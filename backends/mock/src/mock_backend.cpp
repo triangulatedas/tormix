@@ -125,8 +125,11 @@ class MockBackend final : public IMixerBackend {
       sum += level * 0.3;
       ev.levels.push_back({ch.id, static_cast<float>(level)});
     }
-    ev.levels.push_back({"mix.main.l", static_cast<float>(std::min(1.0, sum))});
-    ev.levels.push_back({"mix.main.r", static_cast<float>(std::min(1.0, sum * 0.9))});
+    for (const auto& mix : model_.mixes) {
+      const double scale = mix.id == "main" ? 1.0 : 0.5;
+      ev.levels.push_back({std::format("mix.{}.l", mix.id), static_cast<float>(std::min(1.0, sum * scale))});
+      ev.levels.push_back({std::format("mix.{}.r", mix.id), static_cast<float>(std::min(1.0, sum * scale * 0.9))});
+    }
     return ev;
   }
 
@@ -140,7 +143,7 @@ DeviceModel makeMockModel() {
   DeviceModel m;
   m.info = DeviceInfo{.id = "mock-0", .name = "Mock Mixer 8", .serial = "MOCK0001", .firmware = "1.0", .backend = "mock"};
   m.caps = Capabilities{.preamps = true, .sends = true, .routing = false, .stereoLink = true, .meters = true, .scenes = false};
-  m.mixes = {{"main", "Main L/R"}, {"aux1", "Phones 1"}, {"aux2", "Phones 2"}};
+  m.mixes = {{"main", "Main L/R", "Main L/R"}, {"aux1", "Monitor", "Out 3/4"}, {"aux2", "Out 5/6", "Out 5/6"}};
   constexpr std::array kLabels{"Kick", "Snare", "Bass DI", "Vocal", "Guitar L", "Guitar R", "Keys L", "Keys R"};
   for (int n = 1; n <= 8; ++n) {
     std::optional<int> partner;

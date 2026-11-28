@@ -73,10 +73,10 @@ children:
 - Setting `line/chN/link = 1` makes the daemon update `link`, `linkmaster`, `pan`, `stereopan` and `mute` on both channels of the pair.
 
 ## Stereo width of a linked pair
-- The device has no width parameter. While a pair is linked, `stereopan = 1` and the two `pan` values stay **symmetric**:
+- `line/chN/stereopan` **is the width** w (0..1) of a linked pair, on both channels. The two `pan` values stay **symmetric**:
   `left = 0.5 - w/2`, `right = 0.5 + w/2`. So `w = 1` is hard L/R and `w = 0` is both centred (mono).
-- This was seen while turning Universal Control's width knob on a linked pair (77 updates, `left + right = 1.0` every time).
-  The daemon broadcast both pans each time.
+- Universal Control sends `pan` and `stereopan` for both channels on every step of its width control
+  (seen 2026-11-28 on the Integra7, 106 updates each). An earlier capture only looked at the pans (`left + right = 1.0` every time).
 
 ## Fader resolution (`volume`, curve `fader`)
 - Moving a channel fader in Universal Control broadcasts `volume` only in **steps of 1/68**: there are 69 positions, k/68 for k = 0..68.
@@ -120,13 +120,24 @@ The curve is **piecewise linear** in dB:
   into clipping, and inputs read above 32767.
 - Slots (36 inputs on the HD 8):
   - 0–35: inputs 1–36 (In 1–8, S/PDIF 1–2, ADAT 1–16, USB 1–10), **pre-fader**: they ignore the channel fader.
-  - 36, 37: **main mix L/R**, post channel fader (they follow it and go silent at -inf). Not affected by the hardware main knob.
-  - 64, 65: so far always equal to 36, 37.
-  - 38–63: always 0 so far, probably the aux mixes. To be checked.
+  - 36–63: **aux mixes 1–14, L/R each** (aux k at 36 + 2(k-1)). A send of the Integra7 to aux 13 (Loopback 1) showed up on 60/61.
+  - 64, 65: **main mix L/R**, post channel fader (they follow it and go silent at -inf). Not affected by the hardware main knob.
+  - Aux 1 (Out 3/4) read the same as main while `speakerB` was on, so Speaker B probably feeds Out 3/4 from the main mix (to be checked).
 - Seen on 2026-11-28 with the Integra7 on S/PDIF 1/2 at fader -12.3 dB: main = input - 15.3 dB (fader + 3 dB centre pan law).
 
+## Aux mixes (`aux/ch1..14`, sends `line/chN/auxM`)
+- 14 stereo aux mixes on the HD 8: Out 3/4, 5/6, 7/8, 9/10, ADAT 1/2 … 15/16, Loopback 1, Loopback 2. Each has `volume`, `mute`, `mono`.
+- Sends (`line/chN/auxM`) come **without a range** in `Synchronize`; they behave like `volume` (fader curve, -96..+10 dB, 0 dB = 50/68).
+- Sends are **pre-fader** and keep L/R apart: with the Integra7 (linked S/PDIF 1/2, fader -12.3 dB) sent to aux 13 at 0 dB,
+  aux 13 L/R read exactly input 9/10; at -20 dB, exactly 20 dB less. No pan law applied.
+- Default sends: USB 3/4 → aux 1, USB 5/6 → aux 2, USB 7/8 → aux 3, USB 9/10 → aux 4, all at 0 dB.
+- There is **one pan per channel** (`line/chN/pan`), shared by all mixes. Universal Control's "fader flip" (faders show the
+  sends to one aux) only changes its own view; its pan controls then still send `line/chN/pan`.
+- Universal Control's aux strip, as seen on the wire (2026-11-28, Loopback 1):
+  - headphone icon → `global/phones1_src` = that aux (enum: Main L/R, Out 3/4 … ADAT 15/16, Loopback 1, Loopback 2).
+  - link icon → `aux/chN/mono` (toggles mono; nothing changes on screen).
+
 ## Open questions
-- Meter slots 38–65 (aux mixes?) and the `MS` trailer.
-- What `aux` sends look like (`line/chN/auxM`) and whether mix selection is stateful.
+- The `MS` trailer.
 - Paths and values for `global/*` writes, and scene recall (`FR`/`FD`, maybe `JM InvokeMethod`).
 - Which `clientOptions` flags matter (Universal Control sends an empty string).

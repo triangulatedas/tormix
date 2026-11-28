@@ -91,6 +91,9 @@ void DeviceLayout::ensureDefaults(const DeviceModel& model) {
   bool mixExists = false;
   for (const auto& m : model.mixes) mixExists |= m.id == mix;
   if (!mixExists && !model.mixes.empty()) mix = model.mixes.front().id;
+  bool chosenExists = false;
+  for (const auto& m : model.mixes) chosenExists |= m.id == chosenAux && m.id != "main";
+  if (!chosenExists) chosenAux.clear();
 }
 
 bool DeviceLayout::applyPreset(std::string_view name) {
@@ -115,7 +118,7 @@ void DeviceLayout::saveActivePreset() {
 std::string LayoutStore::toJson() const {
   json root{{"version", kVersion}, {"devices", json::object()}};
   for (const auto& [id, d] : devices_) {
-    json dev{{"mix", d.mix}, {"mergeStereo", d.mergeStereo}, {"colorStrips", d.colorStrips}, {"activePreset", d.activePreset},
+    json dev{{"mix", d.mix}, {"mergeStereo", d.mergeStereo}, {"colorStrips", d.colorStrips}, {"chosenAux", d.chosenAux}, {"activePreset", d.activePreset},
              {"channels", json::object()}, {"presets", json::object()}, {"softLinks", d.softLinks}};
     for (const auto& [n, c] : d.channels) {
       json ch{{"visible", c.visible}};
@@ -125,6 +128,7 @@ std::string LayoutStore::toJson() const {
     for (const auto& [name, set] : d.presets) dev["presets"][name] = set;
     root["devices"][id] = std::move(dev);
   }
+  if (!shortcuts.empty()) root["shortcuts"] = shortcuts;
   return root.dump(2);
 }
 
@@ -138,6 +142,7 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
       d.mix = dev.value("mix", std::string{"main"});
       d.mergeStereo = dev.value("mergeStereo", true);
       d.colorStrips = dev.value("colorStrips", false);
+      d.chosenAux = dev.value("chosenAux", std::string{});
       d.activePreset = dev.value("activePreset", std::string{});
       d.softLinks = dev.value("softLinks", std::set<int>{});
       for (const auto& [n, ch] : dev.value("channels", json::object()).items()) {
@@ -150,6 +155,7 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
         d.presets[name] = list.get<std::set<int>>();
       store.devices_[id] = std::move(d);
     }
+    store.shortcuts = root.value("shortcuts", std::map<std::string, std::string>{});
   } catch (const std::exception& e) {
     return std::unexpected(Error{Error::Code::InvalidArgument, std::format("layout: {}", e.what())});
   }

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <format>
 
 #include "oqm/mixer/taper.hpp"
@@ -63,7 +64,8 @@ std::string formatValue(const Param& p) {
         return std::format("{:.1f}{}", eng, db ? " dB" : "");
       }
       if (p.info.curve == Curve::Fader) {
-        const double db = faderToDb(*f);
+        double db = faderToDb(*f);
+        if (std::abs(db) < 0.05) db = 0.0;  // no "-0.0 dB"
         return db <= kFaderFloorDb ? std::string("-inf dB") : std::format("{:.1f} dB", db);
       }
       break;

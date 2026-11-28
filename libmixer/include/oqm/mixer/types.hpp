@@ -55,8 +55,9 @@ struct Channel {
 };
 
 struct Mix {
-  std::string id;     // "main", "aux3"
-  std::string label;  // "Main L/R", "Out 3/4"
+  std::string id;             // "main", "aux3"
+  std::string label;          // name set on the device ("Monitor"), else the hardware label
+  std::string hardwareLabel;  // physical outputs: "Main L/R", "Out 3/4"
 };
 
 struct Capabilities {

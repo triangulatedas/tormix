@@ -126,11 +126,30 @@ TEST_CASE("buildModel rejects other messages") {
   CHECK_FALSE(buildModel(nlohmann::json{{"id", "SubscriptionReply"}}, {}));
 }
 
-TEST_CASE("meter slots map to inputs, then main L/R") {
-  CHECK(meterId(0, 36) == "input.1");
-  CHECK(meterId(8, 36) == "input.9");
-  CHECK(meterId(35, 36) == "input.36");
-  CHECK(meterId(36, 36) == "mix.main.l");
-  CHECK(meterId(37, 36) == "mix.main.r");
-  CHECK(meterId(64, 36) == "x.meter.64");
+TEST_CASE("meter slots map to inputs, then aux mixes, then main L/R") {
+  CHECK(meterId(0, 36, 14) == "input.1");
+  CHECK(meterId(8, 36, 14) == "input.9");
+  CHECK(meterId(35, 36, 14) == "input.36");
+  CHECK(meterId(36, 36, 14) == "mix.aux1.l");
+  CHECK(meterId(37, 36, 14) == "mix.aux1.r");
+  CHECK(meterId(60, 36, 14) == "mix.aux13.l");  // seen with a send to Loopback 1
+  CHECK(meterId(61, 36, 14) == "mix.aux13.r");
+  CHECK(meterId(64, 36, 14) == "mix.main.l");
+  CHECK(meterId(65, 36, 14) == "mix.main.r");
+  CHECK(meterId(66, 36, 14) == "x.meter.66");
+}
+
+TEST_CASE("aux sends use the channel fader curve") {
+  const auto sync = nlohmann::json::parse(R"({
+    "id": "Synchronize",
+    "children": {"line": {"children": {"ch1": {
+      "values": {"chnum": "In 1", "volume": 0.5, "aux3": 0.7353},
+      "ranges": {"volume": {"min": -96.0, "max": 10.0, "units": "gain", "curve": "fader"}}}}}}
+  })");
+  auto model = buildModel(sync, DeviceInfo{.id = "quantum-T", .name = "T", .serial = "T", .firmware = "", .backend = "quantum"});
+  REQUIRE(model);
+  const auto* send = model->find("mix.aux3.input.1.level");
+  REQUIRE(send);
+  CHECK(send->info.curve == Curve::Fader);
+  CHECK(formatValue(*send) == "0.0 dB");
 }

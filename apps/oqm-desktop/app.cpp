@@ -131,6 +131,22 @@ void centeredText(const std::string& text, float width, ImU32 color = 0) {
   if (color) ImGui::PopStyleColor();
 }
 
+ImGuiKey keyFromName(std::string_view name) {
+  if (name.empty()) return ImGuiKey_None;
+  for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k)
+    if (name == ImGui::GetKeyName(static_cast<ImGuiKey>(k))) return static_cast<ImGuiKey>(k);
+  return ImGuiKey_None;
+}
+
+// Keys that can be bound: keyboard keys only (no mouse buttons, gamepad or bare modifiers).
+bool bindable(ImGuiKey k) {
+  if (k >= ImGuiKey_MouseLeft && k <= ImGuiKey_MouseWheelY) return false;
+  if (k >= ImGuiKey_GamepadStart && k <= ImGuiKey_GamepadRStickDown) return false;
+  if (k >= ImGuiKey_LeftCtrl && k <= ImGuiKey_RightSuper) return false;
+  if (k >= ImGuiKey_ReservedForModCtrl && k <= ImGuiKey_ReservedForModSuper) return false;
+  return k != ImGuiKey_Escape;
+}
+
 }  // namespace
 
 App::App(std::unique_ptr<IMixerBackend> backend, std::filesystem::path layoutFile)
@@ -211,7 +227,9 @@ void App::draw() {
   drawStatusBar();
   ImGui::End();
 
+  handleShortcuts(*model, layout);
   if (showChannels_) drawChannelWindow(*model, layout);
+  if (showShortcuts_) drawShortcutsWindow();
 }
 
 void App::drawToolbar(const DeviceModel& m, surface::DeviceLayout& layout) {
@@ -226,11 +244,17 @@ void App::drawToolbar(const DeviceModel& m, surface::DeviceLayout& layout) {
   ImGui::TextUnformatted("Mix");
   ImGui::SameLine();
   const auto current = std::ranges::find(m.mixes, layout.mix, &Mix::id);
-  const std::string currentLabel = current == m.mixes.end() ? layout.mix : current->label;
+  auto mixTitle = [&](const Mix& mix) {
+    std::string t = mix.label == mix.hardwareLabel || mix.hardwareLabel.empty() ? mix.label
+                                                                                  : std::format("{} ({})", mix.label, mix.hardwareLabel);
+    if (mix.id == layout.chosenAux) t += "  - chosen";
+    return t;
+  };
+  const std::string currentLabel = current == m.mixes.end() ? layout.mix : mixTitle(*current);
   ImGui::SetNextItemWidth(170);
   if (ImGui::BeginCombo("##mix", currentLabel.c_str())) {
     for (const auto& mix : m.mixes) {
-      if (ImGui::Selectable(std::format("{}##{}", mix.label, mix.id).c_str(), mix.id == layout.mix)) {
+      if (ImGui::Selectable(std::format("{}##{}", mixTitle(mix), mix.id).c_str(), mix.id == layout.mix)) {
         layout.mix = mix.id;
         markLayoutDirty();
       }
@@ -268,6 +292,18 @@ void App::drawToolbar(const DeviceModel& m, surface::DeviceLayout& layout) {
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Tint the whole strip with the channel color (set in Universal Control)");
   flow(checkboxWidth("Channels"));
   ImGui::Checkbox("Channels", &showChannels_);
+  flow(buttonWidth("Flip all"));
+  {
+    const bool allFlipped = !layout.chosenAux.empty() && layout.mix == layout.chosenAux;
+    ImGui::BeginDisabled(layout.chosenAux.empty());
+    if (ui::toggle("Flip all", allFlipped, ImVec2(0, 0), mixColor(layout.chosenAux))) run(surface::Command::FlipAllToChosen, m, layout);
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      ImGui::SetTooltip(layout.chosenAux.empty() ? "Mark an aux mix as chosen first (select it, then CHOSEN on the mix strip)"
+                                                 : "All faders show their sends to the chosen aux");
+  }
+  flow(buttonWidth("Shortcuts"));
+  if (ImGui::Button("Shortcuts")) showShortcuts_ = !showShortcuts_;
 
   if (showSavePreset_) {
     ImGui::OpenPopup("Save view");
@@ -294,6 +330,7 @@ void App::drawToolbar(const DeviceModel& m, surface::DeviceLayout& layout) {
 }
 
 void App::drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float height) {
+  hoveredStrip_.reset();
   const float mixW = kMixStripWidth + ImGui::GetStyle().ItemSpacing.x * 2;
   ImGui::BeginChild("##strips", ImVec2(ImGui::GetContentRegionAvail().x - mixW, height), ImGuiChildFlags_None,
                     ImGuiWindowFlags_HorizontalScrollbar);
@@ -346,6 +383,133 @@ std::optional<std::uint32_t> App::channelColor(int channel) const {
   return colorOf(session_.param(std::format("input.{}.color", channel)));
 }
 
+ImU32 App::mixColor(const std::string& mixId) const {
+  if (auto c = colorOf(session_.param(std::format("mix.{}.color", mixId)))) return fromRgb(*c);
+  return IM_COL32(90, 200, 110, 255);  // green, like Universal Control's flipped faders
+}
+
+bool App::stripFlipped(const surface::DeviceLayout& layout, int firstChannel) const {
+  return !layout.chosenAux.empty() && layout.mix != layout.chosenAux && flipped_.contains(firstChannel);
+}
+
+std::string App::stripMix(const surface::DeviceLayout& layout, int firstChannel) const {
+  return stripFlipped(layout, firstChannel) ? layout.chosenAux : layout.mix;
+}
+
+void App::drawFlipButton(const DeviceModel& m, const surface::DeviceLayout& layout, int firstChannel, float w) {
+  const auto mix = std::ranges::find(m.mixes, layout.chosenAux, &Mix::id);
+  const bool usable = mix != m.mixes.end() && layout.mix != layout.chosenAux;
+  const std::string label = mix == m.mixes.end() ? std::string("AUX") : fitText(mix->label, w - 8.0f);
+  ImGui::PushID("flip");
+  ImGui::BeginDisabled(!usable);
+  if (ui::toggle(std::format("{}##flip", label).c_str(), stripFlipped(layout, firstChannel), ImVec2(w, 0),
+                 mixColor(layout.chosenAux))) {
+    if (!flipped_.erase(firstChannel)) flipped_.insert(firstChannel);
+  }
+  ImGui::EndDisabled();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    if (mix == m.mixes.end()) ImGui::SetTooltip("No chosen aux yet: select an aux mix and press CHOSEN on the mix strip");
+    else if (!usable) ImGui::SetTooltip("All faders already show %s", mix->label.c_str());
+    else ImGui::SetTooltip("Fader controls this strip's send to %s (toggle)", mix->label.c_str());
+  }
+  ImGui::PopID();
+}
+
+std::string App::keyFor(const surface::CommandInfo& info) const {
+  if (auto it = layouts_.shortcuts.find(std::string(info.id)); it != layouts_.shortcuts.end()) return it->second;
+  return std::string(info.defaultKey);
+}
+
+void App::handleShortcuts(const DeviceModel& m, surface::DeviceLayout& layout) {
+  const auto& io = ImGui::GetIO();
+  if (!capturingCommand_.empty() || io.WantTextInput || io.KeyCtrl || io.KeySuper || io.KeyAlt) return;
+  for (const auto& info : surface::kCommands) {
+    const ImGuiKey key = keyFromName(keyFor(info));
+    if (key != ImGuiKey_None && ImGui::IsKeyPressed(key, false)) run(info.command, m, layout);
+  }
+}
+
+void App::drawShortcutsWindow() {
+  ImGui::SetNextWindowSize(ImVec2(560, 220), ImGuiCond_FirstUseEver);
+  if (!ImGui::Begin("Shortcuts", &showShortcuts_)) {
+    ImGui::End();
+    return;
+  }
+  ImGui::TextDisabled("Click a key to change it: press the new key, Backspace to clear, Esc to cancel.");
+  if (ImGui::BeginTable("##shortcuts", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
+    ImGui::TableSetupColumn("Command");
+    ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthFixed, 110);
+    ImGui::TableSetupColumn("Controller", ImGuiTableColumnFlags_WidthFixed, 100);
+    ImGui::TableSetupColumn("##reset", ImGuiTableColumnFlags_WidthFixed, 60);
+    ImGui::TableHeadersRow();
+    for (const auto& info : surface::kCommands) {
+      const std::string id(info.id);
+      ImGui::PushID(id.c_str());
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted(std::string(info.label).c_str());
+      ImGui::TableNextColumn();
+      const bool capturing = capturingCommand_ == id;
+      const std::string key = keyFor(info);
+      if (ui::toggle(capturing ? "press a key..." : key.empty() ? "(none)" : key.c_str(), capturing, ImVec2(-1, 0),
+                     IM_COL32(240, 200, 90, 255)))
+        capturingCommand_ = capturing ? std::string{} : id;
+      if (capturing) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+          capturingCommand_.clear();
+        } else if (ImGui::IsKeyPressed(ImGuiKey_Backspace, false) || ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
+          layouts_.shortcuts[id] = "";
+          capturingCommand_.clear();
+          markLayoutDirty();
+        } else {
+          for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k) {
+            const auto ik = static_cast<ImGuiKey>(k);
+            if (!bindable(ik) || !ImGui::IsKeyPressed(ik, false)) continue;
+            const std::string name = ImGui::GetKeyName(ik);
+            for (const auto& other : surface::kCommands)  // one key, one command
+              if (other.id != info.id && keyFor(other) == name) layouts_.shortcuts[std::string(other.id)] = "";
+            layouts_.shortcuts[id] = name;
+            capturingCommand_.clear();
+            markLayoutDirty();
+            break;
+          }
+        }
+      }
+      ImGui::TableNextColumn();
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextDisabled("X-Touch: later");
+      ImGui::TableNextColumn();
+      if (ImGui::SmallButton("Reset")) {
+        layouts_.shortcuts.erase(id);
+        markLayoutDirty();
+      }
+      ImGui::PopID();
+    }
+    ImGui::EndTable();
+  }
+  ImGui::End();
+}
+
+void App::run(surface::Command command, const DeviceModel& m, surface::DeviceLayout& layout) {
+  if (layout.chosenAux.empty()) return;
+  switch (command) {
+    case surface::Command::FlipStripToChosen:
+      if (hoveredStrip_ && layout.mix != layout.chosenAux && !flipped_.erase(*hoveredStrip_)) flipped_.insert(*hoveredStrip_);
+      break;
+    case surface::Command::FlipAllToChosen:
+      if (layout.mix == layout.chosenAux) {
+        const bool back = std::ranges::any_of(m.mixes, [&](const Mix& mx) { return mx.id == mixBeforeFlipAll_; });
+        layout.mix = back && mixBeforeFlipAll_ != layout.chosenAux ? mixBeforeFlipAll_ : std::string("main");
+      } else {
+        mixBeforeFlipAll_ = layout.mix;
+        layout.mix = layout.chosenAux;
+      }
+      markLayoutDirty();
+      break;
+  }
+}
+
 std::optional<ui::MeterView> App::meterView(const std::string& id) {
   constexpr float kFallDbPerSec = 26.0f;
   constexpr float kPeakFallDbPerSec = 15.0f;
@@ -395,8 +559,9 @@ void App::drawPreamp(const Channel& ch, float w) {
   ImGui::EndGroup();
 }
 
-void App::drawPan(const surface::DeviceLayout& layout, const Channel& ch, float w, bool enabled) {
-  const std::string id = std::format("mix.{}.input.{}.pan", layout.mix, ch.number);
+void App::drawPan(const Channel& ch, float w, bool enabled) {
+  // One pan per channel on the Quantum; it applies to every mix (PROTOCOL.md "Aux mixes").
+  const std::string id = std::format("mix.main.input.{}.pan", ch.number);
   ImGui::PushID(ch.number);
   if (enabled && session_.param(id)) {
     float p = session_.getFloat(id).value_or(0.5f);
@@ -427,6 +592,9 @@ void App::drawWidth(const Channel& ch, float w, bool enabled) {
       const auto [l, r] = surface::pansForWidth(width);
       (void)session_.set(panL, l);
       (void)session_.set(panR, r);
+      // Universal Control also sends the width itself, as stereopan on both channels.
+      for (const int n : {first, second})
+        if (const auto id = std::format("input.{}.x.stereopan", n); session_.param(id)) (void)session_.set(id, width);
     }
     if (ImGui::IsItemDeactivated()) {
       session_.endEdit(panL);
@@ -503,6 +671,7 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
   ImGui::PushID(n);
   if (colors.body) ImGui::PushStyleColor(ImGuiCol_ChildBg, *colors.body);
   ImGui::BeginChild("##strip", ImVec2(kStripWidth, height), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
+  if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) hoveredStrip_ = n;
   if (colors.body) ImGui::PopStyleColor();
   const float w = ImGui::GetContentRegionAvail().x;
 
@@ -519,8 +688,8 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
   drawPreamp(ch, w);
   drawLinkButton(m, layout, ch, w);
   // A hardware-linked pair has a stereo width (its two pans move symmetrically).
-  if (ch.stereoPartner) drawWidth(ch, w, layout.mix == "main");
-  else drawPan(layout, ch, w, layout.mix == "main");
+  if (ch.stereoPartner) drawWidth(ch, w, true);
+  else drawPan(ch, w, true);
 
   // Mute / solo (channel-wide on the Quantum, stored under the main mix)
   const std::string mainSend = std::format("mix.main.input.{}", n);
@@ -528,16 +697,19 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
   linkedToggle(m, layout, mainSend + ".mute", "M", half, kMuteColor);
   ImGui::SameLine();
   linkedToggle(m, layout, mainSend + ".solo", "S", half, kSoloColor);
+  drawFlipButton(m, layout, n, w);
 
-  // Fader for the selected mix
-  const std::string levelId = std::format("mix.{}.input.{}.level", layout.mix, n);
+  // Fader for the selected mix (or the chosen aux while flipped)
+  const bool flipped = stripFlipped(layout, n);
+  const std::string levelId = std::format("mix.{}.input.{}.level", stripMix(layout, n), n);
   const float valueH = ImGui::GetTextLineHeightWithSpacing();
   const float faderH = std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH);
   if (const auto* lp = session_.param(levelId)) {
     float v = session_.getFloat(levelId).value_or(0.0f);
     const auto meters = partner ? meterViews({std::format("input.{}", n), std::format("input.{}", partner->number)})
                                 : meterViews({std::format("input.{}", n)});
-    const bool changed = ui::fader("level", &v, ImVec2(w, faderH), colors.header, meters);
+    const bool changed =
+        ui::fader("level", &v, ImVec2(w, faderH), colors.header, meters, flipped ? mixColor(layout.chosenAux) : 0);
     linkedFloat(m, layout, levelId, changed, v);
     centeredText(formatValue(*lp), w);
   } else {
@@ -557,6 +729,8 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   if (colors.body) ImGui::PushStyleColor(ImGuiCol_ChildBg, *colors.body);
   ImGui::BeginChild("##softstrip", ImVec2(kStripWidth * 2 + style.ItemSpacing.x, height), ImGuiChildFlags_Borders,
                     ImGuiWindowFlags_NoScrollbar);
+  if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
+    hoveredStrip_ = a.number;
   if (colors.body) ImGui::PopStyleColor();
   const float w = ImGui::GetContentRegionAvail().x;
   const float col = (w - style.ItemSpacing.x) * 0.5f;
@@ -579,10 +753,10 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   drawLinkButton(m, layout, a, w);
 
   // Per channel: pans (main mix), so L/R can be placed or swapped freely
-  const bool panOn = layout.mix == "main";
-  drawPan(layout, a, col, panOn);
+  const bool panOn = true;
+  drawPan(a, col, panOn);
   ImGui::SameLine();
-  drawPan(layout, b, col, panOn);
+  drawPan(b, col, panOn);
 
   // Shared: mute / solo
   const std::string mainSend = std::format("mix.main.input.{}", a.number);
@@ -590,16 +764,19 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   linkedToggle(m, layout, mainSend + ".mute", "M", half, kMuteColor);
   ImGui::SameLine();
   linkedToggle(m, layout, mainSend + ".solo", "S", half, kSoloColor);
+  drawFlipButton(m, layout, a.number, w);
 
-  // Shared fader for the selected mix (sets both channels)
-  const std::string levelA = std::format("mix.{}.input.{}.level", layout.mix, a.number);
-  const std::string levelB = std::format("mix.{}.input.{}.level", layout.mix, b.number);
+  // Shared fader for the selected mix or the chosen aux (sets both channels)
+  const bool flipped = stripFlipped(layout, a.number);
+  const std::string levelA = std::format("mix.{}.input.{}.level", stripMix(layout, a.number), a.number);
+  const std::string levelB = std::format("mix.{}.input.{}.level", stripMix(layout, a.number), b.number);
   const float valueH = ImGui::GetTextLineHeightWithSpacing();
   const float faderH = std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH);
   if (const auto* lp = session_.param(levelA)) {
     float v = session_.getFloat(levelA).value_or(0.0f);
     const auto meters = meterViews({std::format("input.{}", a.number), std::format("input.{}", b.number)});
-    const bool changed = ui::fader("level", &v, ImVec2(w, faderH), colors.header, meters);
+    const bool changed =
+        ui::fader("level", &v, ImVec2(w, faderH), colors.header, meters, flipped ? mixColor(layout.chosenAux) : 0);
     linkedFloat(m, layout, levelA, changed, v);
     const float vb = session_.getFloat(levelB).value_or(v);
     if (std::abs(vb - v) > 0.002f) {
@@ -613,7 +790,7 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   ImGui::PopID();
 }
 
-void App::drawMixStrip(const DeviceModel& m, const surface::DeviceLayout& layout, float height) {
+void App::drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, float height) {
   const auto colors = stripColors(colorOf(session_.param(std::format("mix.{}.color", layout.mix))),
                                   IM_COL32(90, 90, 100, 255), layout.colorStrips);
   if (colors.body) ImGui::PushStyleColor(ImGuiCol_ChildBg, *colors.body);
@@ -622,22 +799,35 @@ void App::drawMixStrip(const DeviceModel& m, const surface::DeviceLayout& layout
   const float w = ImGui::GetContentRegionAvail().x;
   const auto mix = std::ranges::find(m.mixes, layout.mix, &Mix::id);
   const std::string label = mix == m.mixes.end() ? layout.mix : mix->label;
+  // Second line: the physical outputs when the mix has its own name, else "mix out".
+  const std::string sub =
+      mix != m.mixes.end() && !mix->hardwareLabel.empty() && mix->hardwareLabel != mix->label ? mix->hardwareLabel : "mix out";
   const ImVec2 hp = ImGui::GetCursorScreenPos();
   ImGui::GetWindowDrawList()->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()), colors.header, 3.0f);
   ImGui::Dummy(ImVec2(0, 2));
   centeredText(label, w, colors.text);
-  centeredText("mix out", w, colors.subText);
+  centeredText(sub, w, colors.subText);
   ImGui::Dummy(ImVec2(0, 4));
 
   const std::string base = "mix." + layout.mix;
   toggleControl(base + ".mute", "MUTE", w, kMuteColor);
+  if (layout.mix != "main") {  // aux mixes only
+    toggleControl(base + ".mono", "MONO", w, kLinkColor);
+    const bool chosen = layout.chosenAux == layout.mix;
+    if (ui::toggle("CHOSEN", chosen, ImVec2(w, 0), mixColor(layout.mix))) {
+      layout.chosenAux = chosen ? std::string{} : layout.mix;
+      if (layout.chosenAux.empty()) flipped_.clear();
+      markLayoutDirty();
+    }
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("The chosen aux is the one each strip's flip button (and the flip keys) switch to");
+  }
   const std::string levelId = base + ".level";
   const float valueH = ImGui::GetTextLineHeightWithSpacing();
   const float faderH = std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH);
   if (const auto* lp = session_.param(levelId)) {
     float v = session_.getFloat(levelId).value_or(0.0f);
-    // Only the main mix's output meters are known so far (PROTOCOL.md "Meters").
-    const auto meters = layout.mix == "main" ? meterViews({"mix.main.l", "mix.main.r"}) : std::vector<ui::MeterView>{};
+    const auto meters = meterViews({base + ".l", base + ".r"});
     const bool changed = ui::fader("mixlevel", &v, ImVec2(w, faderH), IM_COL32(200, 200, 210, 255), meters);
     floatControl(levelId, changed, v);
     centeredText(formatValue(*lp), w);

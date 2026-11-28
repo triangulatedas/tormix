@@ -29,6 +29,7 @@ struct DeviceLayout {
   std::string mix = "main";
   bool mergeStereo = true;  // show a linked pair as one strip
   bool colorStrips = false; // tint the whole strip with the channel color, not just its header
+  std::string chosenAux;    // aux mix that strips can flip to quickly ("aux3"); empty = none
   std::string activePreset;
   bool presetModified = false;
   std::map<int, ChannelLayout> channels;           // by channel number
@@ -66,6 +67,9 @@ struct DeviceLayout {
 class LayoutStore {
  public:
   [[nodiscard]] DeviceLayout& forDevice(const std::string& deviceId) { return devices_[deviceId]; }
+
+  // Keyboard shortcuts: command id -> key name (as the surface spells it). Missing = default.
+  std::map<std::string, std::string> shortcuts;
 
   [[nodiscard]] std::string toJson() const;
   static std::expected<LayoutStore, Error> fromJson(std::string_view text);

@@ -34,7 +34,7 @@ constexpr std::array kBusKeys{
 
 constexpr auto kToggleKeys = std::to_array<std::string_view>({
     "mute", "solo", "48v", "pad", "hpf", "link", "linkmaster", "select", "disabled",
-    "autogain", "preampactive", "clip", "stereopan", "mono", "dim", "speakerA", "speakerB", "adatEnable",
+    "autogain", "preampactive", "clip", "mono", "dim", "speakerA", "speakerB", "adatEnable",
 });
 constexpr auto kReadOnlyKeys = std::to_array<std::string_view>({"clip", "chnum", "autogainStatus", "buildNumber"});
 
@@ -141,8 +141,10 @@ void addParams(DeviceModel& model, std::string_view nativePrefix, const json& no
       } else {
         p.info.kind = ParamKind::Continuous;
       }
-      if (ranges.contains(key)) {
-        const auto& r = ranges[key];
+      // Aux sends (auxN) come without a range; they are faders like `volume` (same 69 steps in Universal Control).
+      const bool auxSend = auxNumber(key).has_value() && !ranges.contains(key) && ranges.contains("volume");
+      if (ranges.contains(key) || auxSend) {
+        const auto& r = ranges[auxSend ? std::string("volume") : key];
         p.info.min = r.value("min", 0.0);
         p.info.max = r.value("max", 1.0);
         p.info.units = r.value("units", std::string{});
@@ -182,10 +184,12 @@ std::string colorFromDevice(std::uint32_t abgr) {
   return colorText((a << 24) | (r << 16) | (g << 8) | b);
 }
 
-std::string meterId(std::size_t index, std::size_t inputCount) {
+std::string meterId(std::size_t index, std::size_t inputCount, std::size_t auxCount) {
   if (index < inputCount) return std::format("input.{}", index + 1);
-  if (index == inputCount) return "mix.main.l";
-  if (index == inputCount + 1) return "mix.main.r";
+  const std::size_t out = index - inputCount;
+  const char* side = out % 2 == 0 ? "l" : "r";
+  if (out < auxCount * 2) return std::format("mix.aux{}.{}", out / 2 + 1, side);
+  if (out < auxCount * 2 + 2) return std::format("mix.main.{}", side);
   return std::format("x.meter.{}", index);
 }
 
@@ -279,20 +283,22 @@ std::expected<DeviceModel, Error> buildModel(const json& sync, DeviceInfo info) 
     model.inputs.push_back(std::move(ch));
   }
 
-  auto busLabel = [](const json& node) {
-    const auto values = node.value("values", json::object());
-    auto label = collapseSpaces(values.value("username", std::string{}));
-    return label.empty() ? collapseSpaces(values.value("chnum", std::string{})) : label;
+  auto busHardware = [](const json& node) {
+    return collapseSpaces(node.value("values", json::object()).value("chnum", std::string{}));
+  };
+  auto busLabel = [&](const json& node) {
+    auto label = collapseSpaces(node.value("values", json::object()).value("username", std::string{}));
+    return label.empty() ? busHardware(node) : label;
   };
 
   for (const auto& [n, node] : channelNodes(children, "main")) {
     if (n != 1) continue;
     addParams(model, "main/ch1", *node);
-    model.mixes.push_back(Mix{.id = "main", .label = busLabel(*node)});
+    model.mixes.push_back(Mix{.id = "main", .label = busLabel(*node), .hardwareLabel = busHardware(*node)});
   }
   for (const auto& [n, node] : channelNodes(children, "aux")) {
     addParams(model, std::format("aux/ch{}", n), *node);
-    model.mixes.push_back(Mix{.id = std::format("aux{}", n), .label = busLabel(*node)});
+    model.mixes.push_back(Mix{.id = std::format("aux{}", n), .label = busLabel(*node), .hardwareLabel = busHardware(*node)});
   }
 
   if (model.inputs.empty()) return std::unexpected(Error{Error::Code::Protocol, "Synchronize has no input channels"});

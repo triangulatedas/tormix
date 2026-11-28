@@ -29,8 +29,9 @@ namespace oqm::quantum {
 // in Synchronize and PC) -> "#RRGGBB", or "" when alpha is 0 (no color).
 [[nodiscard]] std::string colorFromDevice(std::uint32_t abgr);
 
-// Canonical id of meter slot `index` in an MS datagram (see PROTOCOL.md "Meters").
-[[nodiscard]] std::string meterId(std::size_t index, std::size_t inputCount);
+// Canonical id of meter slot `index` in an MS datagram (see PROTOCOL.md "Meters"):
+// inputs, then each aux mix L/R ("mix.auxK.l"/".r"), then the main mix L/R.
+[[nodiscard]] std::string meterId(std::size_t index, std::size_t inputCount, std::size_t auxCount);
 [[nodiscard]] std::optional<std::string> nativeFromCanonical(std::string_view canonicalId);
 
 // `synchronize` is the parsed JSON of the ZM "Synchronize" message.

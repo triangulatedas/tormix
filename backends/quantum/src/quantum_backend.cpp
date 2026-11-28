@@ -1,5 +1,6 @@
 #include "oqm/quantum/quantum_backend.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <condition_variable>
@@ -192,9 +193,10 @@ class QuantumBackend final : public IMixerBackend {
       if (model && !meterPeaks.empty() && Clock::now() - lastMeters >= kMeterInterval) {
         lastMeters = Clock::now();
         MetersEvent ev{model->info.id, {}};
+        const auto auxCount = static_cast<std::size_t>(std::ranges::count_if(model->mixes, [](const Mix& mx) { return mx.id != "main"; }));
         ev.levels.reserve(meterPeaks.size());
         for (std::size_t i = 0; i < meterPeaks.size(); ++i) {
-          ev.levels.push_back({meterId(i, model->inputs.size()), meterPeaks[i]});
+          ev.levels.push_back({meterId(i, model->inputs.size(), auxCount), meterPeaks[i]});
           meterPeaks[i] = 0.0f;
         }
         events_.push(std::move(ev));

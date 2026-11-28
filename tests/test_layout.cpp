@@ -13,7 +13,7 @@ namespace {
 DeviceModel model3() {
   DeviceModel m;
   m.info.id = "dev";
-  m.mixes = {{"main", "Main"}, {"aux1", "Phones"}};
+  m.mixes = {{"main", "Main", "Main L/R"}, {"aux1", "Phones", "Out 3/4"}};
   m.inputs = {
       {.number = 1, .id = "input.1", .hardwareLabel = "In 1", .userLabel = "Kick", .kind = ChannelKind::Analog, .stereoPartner = {}},
       {.number = 2, .id = "input.2", .hardwareLabel = "ADAT 1", .userLabel = "", .kind = ChannelKind::Digital, .stereoPartner = {}},
@@ -69,6 +69,8 @@ TEST_CASE("layout JSON round trip") {
   l.mix = "aux1";
   l.mergeStereo = false;
   l.colorStrips = true;
+  l.chosenAux = "aux1";
+  store.shortcuts["flip.strip"] = "F";
   l.channels[2].label = "Room";
   l.setVisible(3, false);
 
@@ -78,6 +80,8 @@ TEST_CASE("layout JSON round trip") {
   CHECK(r.mix == "aux1");
   CHECK_FALSE(r.mergeStereo);
   CHECK(r.colorStrips);
+  CHECK(r.chosenAux == "aux1");
+  CHECK(loaded->shortcuts.at("flip.strip") == "F");
   CHECK(r.channels[2].label == "Room");
   CHECK_FALSE(r.isVisible(3));
   CHECK(r.presets == l.presets);

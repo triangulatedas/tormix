@@ -35,7 +35,7 @@ struct LogEvent {
 };
 
 // Peak meter levels since the previous MetersEvent, linear 0..1 of full scale
-// (dBFS = 20*log10(level)). Ids: "input.N" (pre-fader), "mix.main.l"/"mix.main.r";
+// (dBFS = 20*log10(level)). Ids: "input.N" (pre-fader), "mix.<id>.l"/"mix.<id>.r";
 // meters whose meaning is not known yet use "x.meter.<index>".
 struct MeterLevel {
   std::string id;

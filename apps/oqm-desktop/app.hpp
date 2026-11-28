@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <initializer_list>
 #include <map>
+#include <set>
 #include <vector>
 #include <cstdint>
 #include <memory>
@@ -12,6 +13,7 @@
 #include <string>
 
 #include "oqm/mixer/session.hpp"
+#include "oqm/surface/commands.hpp"
 #include "oqm/surface/layout.hpp"
 #include "widgets.hpp"
 
@@ -35,10 +37,19 @@ class App {
   void drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& a, const Channel& b,
                            float height);
   void drawPreamp(const Channel& ch, float width);
-  void drawPan(const surface::DeviceLayout& layout, const Channel& ch, float width, bool enabled);
+  void drawPan(const Channel& ch, float width, bool enabled);
   void drawWidth(const Channel& ch, float width, bool enabled);  // hardware-linked pair
   void drawLinkButton(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& ch, float width);
-  void drawMixStrip(const DeviceModel& m, const surface::DeviceLayout& layout, float height);
+  void drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, float height);
+  void drawFlipButton(const DeviceModel& m, const surface::DeviceLayout& layout, int firstChannel, float width);
+  void drawShortcutsWindow();
+  void handleShortcuts(const DeviceModel& m, surface::DeviceLayout& layout);
+  void run(surface::Command command, const DeviceModel& m, surface::DeviceLayout& layout);
+  // Mix a strip's fader controls: the chosen aux while that strip is flipped, else the selected mix.
+  [[nodiscard]] std::string stripMix(const surface::DeviceLayout& layout, int firstChannel) const;
+  [[nodiscard]] bool stripFlipped(const surface::DeviceLayout& layout, int firstChannel) const;
+  [[nodiscard]] ImU32 mixColor(const std::string& mixId) const;
+  [[nodiscard]] std::string keyFor(const surface::CommandInfo& info) const;  // bound key name, "" = none
   void drawChannelWindow(const DeviceModel& m, surface::DeviceLayout& layout);
   void drawStatusBar();
   [[nodiscard]] std::optional<std::uint32_t> channelColor(int channel) const;  // 0xRRGGBB set on the device
@@ -64,6 +75,11 @@ class App {
   std::chrono::steady_clock::time_point layoutChanged_{};
   bool showChannels_ = false;
   bool showSavePreset_ = false;
+  bool showShortcuts_ = false;
+  std::set<int> flipped_;            // strips (by first channel) flipped to the chosen aux
+  std::optional<int> hoveredStrip_;  // strip under the mouse this frame (first channel)
+  std::string mixBeforeFlipAll_;     // mix to return to when "flip all" is toggled off
+  std::string capturingCommand_;     // shortcuts window: command waiting for a key
   std::string status_;
   struct MeterState {
     float db = -120.0f;
