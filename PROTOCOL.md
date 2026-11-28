@@ -1,0 +1,78 @@
+# Quantum HD 8 – ucdaemon protocol notes
+
+These notes come only from watching network traffic between Universal Control and `ucdaemon` on macOS, and from our own client connecting to it. No binary disassembly was used.
+
+Observed setup: Universal Control on macOS, Quantum HD 8 firmware v3.03 (build v3.03.112204).
+
+## Transport
+- `ucdaemon` runs as root and listens on **TCP 49154**, on `127.0.0.1` *and* the LAN interface.
+- The client also opens a **UDP** port and announces it in a `UM` packet. The daemon sends meter data there.
+- Universal Control also has UDP *:47809 open. That is the UCNET discovery port, and we haven't needed it yet.
+
+## Framing (TCP and UDP)
+```
+"UC" 00 01 | len:u16 LE | type:2 ASCII | cbytes:4 | payload
+```
+- `len` covers `type + cbytes + payload`.
+- `cbytes` = `[src_id, 00, dst_id, 00]`. The daemon swaps the two IDs in its replies. The *dst* byte picks the endpoint inside ucdaemon:
+
+| endpoint | meaning |
+|---|---|
+| `0x65` | MIDI endpoints (`UpdateMidiEndpoints`) |
+| `0x67` | device list (`UpdateDevices`, `InvokeMethod`) |
+| `0x66` | **the Quantum HD 8 mixer session** (`Synchronize`, `PV`, meters) |
+
+- The client picks its own src ID. Universal Control uses `0x69`/`0x64`/`0x6a`.
+
+## Packet types seen
+| type | dir | payload |
+|---|---|---|
+| `UM` | C→D | `u16 LE` UDP port for meters. The cbytes are `00 00 <endpoint> 00`. |
+| `JM` | both | `u32 LE` length + JSON (`Subscribe`, `SubscriptionReply`, `InvokeMethod`, `MethodResponse`) |
+| `ZM` | D→C | `u32 LE` **compressed** length + zlib-compressed **JSON** (`Synchronize`, `UpdateDevices`, `UpdateMidiEndpoints`). The inflated size is not sent. |
+| `KA` | C→D | keep-alive, empty payload. Universal Control sends one about every 1.5 s per endpoint. |
+| `PV` | both | parameter value: `path\0` + `00 00` + `f32 LE` |
+| `FR`/`FD` | C→D / D→C | file request and data (scene list, for example `FR` "Listscene" → JSON file list) |
+| `MS` | D→C (UDP) | meter levels (`"levl"`), 171-byte datagrams, about 4/s while idle. Not decoded yet. |
+
+## Session handshake (endpoint 0x66)
+1. `UM` with cbytes `00 00 66 00`, payload = our UDP port.
+2. `JM` with cbytes `<id> 00 66 00`:
+   ```json
+   {"id":"Subscribe","clientName":"...","clientInternalName":"...","clientType":"Mac",
+    "clientDescription":"...","clientIdentifier":"...","clientOptions":"...","clientEncoding":23106}
+   ```
+   The daemon accepts any client name. It doesn't have to be "Universal Control".
+3. The daemon replies with `ZM {"id":"Synchronize", ...}` (about 33 KB of JSON) and then `JM SubscriptionReply`.
+4. The client sends `KA` regularly. Parameter changes from either side then arrive as `PV` messages.
+
+## State tree (`Synchronize`)
+```
+children:
+  global   values: mainOutVolume, mainOutVolumeLink, phones1_src, phones1_volume,
+                   phones2_src, phones2_volume, spdifSource, mute, dim, dimLevel,
+                   muteButtonMode, mixerMode, ledBrightness, adatEnable,
+                   speakerSelectMode, speakerA, speakerB, buildNumber
+           strings: enum labels per value (e.g. mixerMode: Mixer Bypass / Analog + ADAT / Analog)
+  line/ch1..ch36   inputs: In 1-8, S/PDIF 1-2, ADAT 1-16, USB 1-10
+           values: chnum, name, username, select, mute, solo, volume, pan, stereopan,
+                   link, linkmaster, aux1..aux14, preampactive, trim, preampgain,
+                   48v, hpf, autogain, autogainStatus, pad, clip, disabled, icon_id, color
+           ranges: volume {min -96, max 10, units gain, curve fader},
+                   preampgain {min 0, max 75, curve linear}
+  aux/ch1..ch14    outputs / cue mixes (Out 3/4 ...): volume, mute, mono, username, ...
+  main/ch1         Main L/R: volume, mute, mono, ...
+```
+- Every value travels **normalized 0..1** as f32. The `ranges` section gives the engineering units and the taper curve.
+- Parameter paths are `<section>/<chN>/<value>`, for example `line/ch5/48v` or `line/ch8/volume`.
+- `global` values are probably `global/<value>` (not seen in a PV yet).
+
+## Linking behavior
+- When a channel is part of a stereo link, the daemon **echoes a PV for both channels**. A change to `ch8/volume` comes back as both `ch7/volume` and `ch8/volume`.
+- Setting `line/chN/link = 1` makes the daemon update `link`, `linkmaster`, `pan`, `stereopan` and `mute` on both channels of the pair.
+
+## Open questions
+- Decoding the `MS` meter datagram.
+- What `aux` sends look like (`line/chN/auxM`) and whether mix selection is stateful.
+- Paths and values for `global/*` writes, and scene recall (`FR`/`FD`, maybe `JM InvokeMethod`).
+- Which `clientOptions` flags matter (Universal Control sends an empty string).

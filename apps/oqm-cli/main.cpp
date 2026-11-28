@@ -1,0 +1,337 @@
+// oqm-cli: command-line front end for Open Quantum Mixer backends.
+//
+//   oqm-cli check                          which vendor apps are running / in the way
+//   oqm-cli list   [--params] [--filter s] device, channels and mixes (or all parameters)
+//   oqm-cli get    <param>...              current values
+//   oqm-cli set    <param> <value>         value: 0..1, on/off, or "<n>dB" for linear dB params
+//   oqm-cli watch  [--seconds N]           print changes as they happen
+//
+// Common options: --backend quantum|mock (default quantum), --host H, --port P
+
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <format>
+#include <optional>
+#include <print>
+#include <span>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "oqm/backends/registry.hpp"
+#include "oqm/platform/processes.hpp"
+
+namespace {
+
+using namespace std::chrono_literals;
+using oqm::BackendEvent;
+using oqm::DeviceModel;
+
+struct Options {
+  std::string command;
+  std::vector<std::string> args;
+  std::string backend = "quantum";
+  oqm::BackendOptions backendOptions;
+  bool params = false;
+  std::string filter;
+  int seconds = 0;
+};
+
+void usage() {
+  std::println(stderr,
+               "usage: oqm-cli <check|list|get|set|watch> [args] [--backend quantum|mock] [--host H] [--port P]\n"
+               "       list  [--params] [--filter text]\n"
+               "       get   <param>...\n"
+               "       set   <param> <value>     value: 0..1, on/off, or e.g. 30dB for linear dB params\n"
+               "       watch [--seconds N]");
+}
+
+std::optional<Options> parseArgs(std::span<char*> argv) {
+  Options o;
+  for (std::size_t i = 1; i < argv.size(); ++i) {
+    std::string a = argv[i];
+    auto value = [&]() -> std::optional<std::string> {
+      if (i + 1 >= argv.size()) return std::nullopt;
+      return std::string(argv[++i]);
+    };
+    if (a == "--backend") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.backend = *v;
+    } else if (a == "--host") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.backendOptions.host = *v;
+    } else if (a == "--port") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.backendOptions.port = static_cast<std::uint16_t>(std::stoi(*v));
+    } else if (a == "--params") {
+      o.params = true;
+    } else if (a == "--filter") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.filter = *v;
+    } else if (a == "--seconds") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.seconds = std::stoi(*v);
+    } else if (a == "-h" || a == "--help") {
+      return std::nullopt;
+    } else if (o.command.empty()) {
+      o.command = a;
+    } else {
+      o.args.push_back(a);
+    }
+  }
+  if (o.command.empty()) return std::nullopt;
+  return o;
+}
+
+// ---------- check ----------
+int cmdCheck() {
+  const auto processes = oqm::platform::listProcesses();
+  bool allOk = true;
+  for (const auto& backend : oqm::backends::builtinBackends()) {
+    if (backend.processRules.empty()) continue;
+    std::println("{}{}", backend.displayName, backend.create ? "" : "  [not implemented yet]");
+    for (const auto& r : oqm::platform::checkRules(backend.processRules, processes)) {
+      using enum oqm::platform::RuleKind;
+      const bool running = !r.matches.empty();
+      std::string_view mark = r.rule->kind == Info ? "i" : (r.ok ? "ok" : "!!");
+      std::string state = running ? std::format("running (pid {})", r.matches.front().pid) : "not running";
+      std::string_view role = r.rule->kind == Required ? "required" : r.rule->kind == Conflicting ? "must be closed" : "info";
+      std::println("  [{:>2}] {:<40} {:<22} {} - {}", mark, r.rule->displayName, state, role, r.rule->reason);
+      if (!r.ok && backend.create) allOk = false;
+    }
+  }
+  return allOk ? 0 : 1;
+}
+
+// ---------- backend helpers ----------
+struct Session {
+  std::unique_ptr<oqm::IMixerBackend> backend;
+  std::optional<DeviceModel> model;
+};
+
+void printLog(const BackendEvent& e) {
+  if (const auto* l = std::get_if<oqm::LogEvent>(&e); l && l->level >= oqm::LogEvent::Level::Warn)
+    std::println(stderr, "{}", l->message);
+}
+
+std::optional<Session> connect(const Options& o) {
+  const auto* desc = oqm::backends::findBackend(o.backend);
+  if (!desc) {
+    std::println(stderr, "unknown backend '{}'", o.backend);
+    return std::nullopt;
+  }
+  if (!desc->create) {
+    std::println(stderr, "backend '{}' is not implemented yet", o.backend);
+    return std::nullopt;
+  }
+  // Fail fast with a helpful message if a required process is missing.
+  const auto processes = oqm::platform::listProcesses();
+  for (const auto& r : oqm::platform::checkRules(desc->processRules, processes)) {
+    if (!r.ok) {
+      std::println(stderr, "{} {}: {}", r.rule->displayName,
+                   r.rule->kind == oqm::platform::RuleKind::Required ? "is not running" : "is running", r.rule->reason);
+      return std::nullopt;
+    }
+  }
+
+  Session s{desc->create(o.backendOptions), std::nullopt};
+  if (auto r = s.backend->start(); !r) {
+    std::println(stderr, "start failed: {}", r.error().message);
+    return std::nullopt;
+  }
+  std::vector<BackendEvent> events;
+  const auto deadline = std::chrono::steady_clock::now() + 6s;
+  while (!s.model && std::chrono::steady_clock::now() < deadline) {
+    s.backend->poll(events);
+    for (auto& e : events) {
+      printLog(e);
+      if (auto* c = std::get_if<oqm::ConnectedEvent>(&e)) s.model = std::move(c->model);
+    }
+    events.clear();
+    std::this_thread::sleep_for(20ms);
+  }
+  if (!s.model) {
+    std::println(stderr, "no device reported within 6 s");
+    return std::nullopt;
+  }
+  return s;
+}
+
+std::string_view kindName(oqm::ChannelKind k) {
+  switch (k) {
+    case oqm::ChannelKind::Analog: return "analog";
+    case oqm::ChannelKind::Digital: return "digital";
+    case oqm::ChannelKind::Playback: return "playback";
+    case oqm::ChannelKind::Other: break;
+  }
+  return "other";
+}
+
+std::string valueOf(const DeviceModel& m, const std::string& id) {
+  const auto* p = m.find(id);
+  return p ? oqm::formatValue(*p) : "-";
+}
+
+// ---------- list ----------
+int cmdList(const Options& o) {
+  auto s = connect(o);
+  if (!s) return 1;
+  const auto& m = *s->model;
+  std::println("{}  id={}  serial={}  firmware={}", m.info.name, m.info.id, m.info.serial, m.info.firmware);
+  std::println("{} inputs, {} mixes, {} parameters\n", m.inputs.size(), m.mixes.size(), m.params.size());
+
+  if (o.params) {
+    for (const auto& [id, p] : m.params) {
+      if (!o.filter.empty() && id.find(o.filter) == std::string::npos && p.info.nativeId.find(o.filter) == std::string::npos)
+        continue;
+      std::println("{:<34} {:<14} {:<28}{}", id, oqm::formatValue(p), p.info.nativeId, p.info.readOnly ? " (ro)" : "");
+    }
+    return 0;
+  }
+
+  std::println("{:>3}  {:<10} {:<9} {:<18} {:>5}  {:>9} {:>4} {:>4} {:>8} {:>5}", "#", "hw", "kind", "label", "link",
+               "gain", "48V", "pad", "main lvl", "mute");
+  for (const auto& ch : m.inputs) {
+    const auto base = std::format("input.{}", ch.number);
+    const auto send = std::format("mix.main.input.{}", ch.number);
+    std::println("{:>3}  {:<10} {:<9} {:<18} {:>5}  {:>9} {:>4} {:>4} {:>8} {:>5}", ch.number, ch.hardwareLabel,
+                 kindName(ch.kind), ch.userLabel, ch.stereoPartner ? std::format("+{}", *ch.stereoPartner) : "",
+                 valueOf(m, base + ".gain"), valueOf(m, base + ".phantom"), valueOf(m, base + ".pad"),
+                 valueOf(m, send + ".level"), valueOf(m, send + ".mute"));
+  }
+  std::println("\nmixes:");
+  for (const auto& mix : m.mixes)
+    std::println("  {:<6} {:<16} level={} mute={}", mix.id, mix.label, valueOf(m, "mix." + mix.id + ".level"),
+                 valueOf(m, "mix." + mix.id + ".mute"));
+  return 0;
+}
+
+// ---------- get ----------
+int cmdGet(const Options& o) {
+  if (o.args.empty()) return usage(), 2;
+  auto s = connect(o);
+  if (!s) return 1;
+  int rc = 0;
+  for (const auto& id : o.args) {
+    const auto* p = s->model->find(id);
+    if (!p) {
+      std::println(stderr, "{}: not found", id);
+      rc = 1;
+      continue;
+    }
+    std::println("{} = {}  (normalized {})", id, oqm::formatValue(*p), oqm::toString(p->value));
+  }
+  return rc;
+}
+
+// ---------- set ----------
+std::optional<float> parseValue(const oqm::Param& p, std::string text) {
+  std::ranges::transform(text, text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  if (text == "on" || text == "true") return 1.0f;
+  if (text == "off" || text == "false") return 0.0f;
+  const bool db = text.ends_with("db");
+  if (db) text.resize(text.size() - 2);
+  float v = 0;
+  auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), v);
+  if (ec != std::errc{} || ptr != text.data() + text.size()) return std::nullopt;
+  if (!db) return v;
+  if (p.info.curve != oqm::Curve::Linear || p.info.max <= p.info.min) return std::nullopt;  // fader taper unknown yet
+  return static_cast<float>((v - p.info.min) / (p.info.max - p.info.min));
+}
+
+int cmdSet(const Options& o) {
+  if (o.args.size() != 2) return usage(), 2;
+  auto s = connect(o);
+  if (!s) return 1;
+  const auto& id = o.args[0];
+  const auto* p = s->model->find(id);
+  if (!p) {
+    std::println(stderr, "{}: not found", id);
+    return 1;
+  }
+  auto v = parseValue(*p, o.args[1]);
+  if (!v || *v < 0.0f || *v > 1.0f) {
+    std::println(stderr, "invalid value '{}' (use 0..1, on/off{})", o.args[1],
+                 p->info.curve == oqm::Curve::Linear ? ", or e.g. 30dB" : "");
+    return 2;
+  }
+  std::println("{}: {} -> setting {:.4f}", id, oqm::formatValue(*p), *v);
+  if (auto r = s->backend->set(s->model->info.id, id, *v); !r) {
+    std::println(stderr, "set failed: {}", r.error().message);
+    return 1;
+  }
+  // Wait for the device to confirm.
+  std::vector<BackendEvent> events;
+  const auto deadline = std::chrono::steady_clock::now() + 2s;
+  while (std::chrono::steady_clock::now() < deadline) {
+    s->backend->poll(events);
+    for (auto& e : events) {
+      printLog(e);
+      if (auto* c = std::get_if<oqm::ValueChangedEvent>(&e); c && c->paramId == id) {
+        auto copy = *p;
+        copy.value = c->value;
+        std::println("confirmed: {} = {}", id, oqm::formatValue(copy));
+        return 0;
+      }
+    }
+    events.clear();
+    std::this_thread::sleep_for(20ms);
+  }
+  std::println(stderr, "no confirmation within 2 s");
+  return 1;
+}
+
+// ---------- watch ----------
+int cmdWatch(const Options& o) {
+  auto s = connect(o);
+  if (!s) return 1;
+  auto& m = *s->model;
+  std::println("watching {} ({}), Ctrl-C to stop", m.info.name, m.info.id);
+  std::vector<BackendEvent> events;
+  const auto start = std::chrono::steady_clock::now();
+  while (o.seconds <= 0 || std::chrono::steady_clock::now() - start < std::chrono::seconds(o.seconds)) {
+    s->backend->poll(events);
+    for (auto& e : events) {
+      printLog(e);
+      if (auto* c = std::get_if<oqm::ValueChangedEvent>(&e)) {
+        if (auto* p = m.find(c->paramId)) {
+          p->value = c->value;
+          std::println("{:<34} {}", c->paramId, oqm::formatValue(*p));
+        } else {
+          std::println("{:<34} {}", c->paramId, oqm::toString(c->value));
+        }
+      } else if (auto* d = std::get_if<oqm::DisconnectedEvent>(&e)) {
+        std::println("disconnected: {}", d->reason);
+      } else if (auto* cn = std::get_if<oqm::ConnectedEvent>(&e)) {
+        m = std::move(cn->model);
+        std::println("reconnected: {}", m.info.name);
+      }
+    }
+    events.clear();
+    std::this_thread::sleep_for(20ms);
+  }
+  return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  auto opts = parseArgs(std::span(argv, static_cast<std::size_t>(argc)));
+  if (!opts) {
+    usage();
+    return 2;
+  }
+  if (opts->command == "check") return cmdCheck();
+  if (opts->command == "list") return cmdList(*opts);
+  if (opts->command == "get") return cmdGet(*opts);
+  if (opts->command == "set") return cmdSet(*opts);
+  if (opts->command == "watch") return cmdWatch(*opts);
+  usage();
+  return 2;
+}

@@ -1,0 +1,104 @@
+#include <doctest/doctest.h>
+
+#include <nlohmann/json.hpp>
+
+#include "oqm/quantum/model.hpp"
+
+using namespace oqm;
+using namespace oqm::quantum;
+
+TEST_CASE("native <-> canonical mapping") {
+  struct Case {
+    const char* native;
+    const char* canonical;
+  };
+  const Case cases[] = {
+      {"line/ch8/volume", "mix.main.input.8.level"},
+      {"line/ch5/mute", "mix.main.input.5.mute"},
+      {"line/ch5/pan", "mix.main.input.5.pan"},
+      {"line/ch3/aux7", "mix.aux7.input.3.level"},
+      {"line/ch5/48v", "input.5.phantom"},
+      {"line/ch1/preampgain", "input.1.gain"},
+      {"line/ch21/link", "input.21.link"},
+      {"line/ch21/linkmaster", "input.21.x.linkmaster"},
+      {"aux/ch2/volume", "mix.aux2.level"},
+      {"aux/ch2/username", "mix.aux2.name"},
+      {"main/ch1/volume", "mix.main.level"},
+      {"main/ch1/color", "mix.main.x.color"},
+      {"global/dim", "device.dim"},
+  };
+  for (const auto& c : cases) {
+    CAPTURE(c.native);
+    CHECK(canonicalFromNative(c.native) == c.canonical);
+    CHECK(nativeFromCanonical(c.canonical) == c.native);
+  }
+  CHECK_FALSE(canonicalFromNative("bogus"));
+  CHECK_FALSE(canonicalFromNative("line/x5/volume"));
+  CHECK_FALSE(nativeFromCanonical("mix.aux2.input.3.mute"));  // aux sends only have a level
+  CHECK_FALSE(nativeFromCanonical("input.five.gain"));
+}
+
+TEST_CASE("buildModel from a minimal Synchronize message") {
+  const auto sync = nlohmann::json::parse(R"({
+    "id": "Synchronize",
+    "children": {
+      "global": {"values": {"dim": 0.0, "mixerMode": 0.5, "buildNumber": "v9.99"},
+                 "strings": {"mixerMode": ["Mixer Bypass", "Analog + ADAT", "Analog"]}},
+      "line": {"children": {
+        "ch2": {"values": {"chnum": "In  2", "username": "Synth R", "volume": 0.5, "mute": 0.0,
+                           "link": 1.0, "linkmaster": 0.0, "48v": 0.0, "preampgain": 0.4, "aux1": 0.25}},
+        "ch1": {"values": {"chnum": "In  1", "username": "Synth L", "volume": 0.5, "mute": 1.0,
+                           "link": 1.0, "linkmaster": 1.0, "48v": 1.0, "preampgain": 0.4, "aux1": 0.25},
+                "ranges": {"preampgain": {"min": 0.0, "max": 75.0, "units": "gain.0", "curve": "linear"},
+                           "volume": {"min": -96.0, "max": 10.0, "units": "gain", "curve": "fader"}}},
+        "ch3": {"values": {"chnum": "USB  1", "username": "USB  1", "volume": 0.0}}
+      }},
+      "aux": {"children": {"ch1": {"values": {"chnum": "Out  3/4", "username": "Out  3/4", "volume": 0.6}}}},
+      "main": {"children": {"ch1": {"values": {"chnum": "Main L/R", "username": "", "volume": 0.65}}}}
+    }
+  })");
+
+  auto model = buildModel(sync, DeviceInfo{.id = "quantum-T", .name = "Quantum Test", .serial = "T", .firmware = "", .backend = "quantum"});
+  REQUIRE(model);
+  CHECK(model->info.firmware == "v9.99");
+
+  REQUIRE(model->inputs.size() == 3);
+  CHECK(model->inputs[0].number == 1);  // sorted
+  CHECK(model->inputs[0].hardwareLabel == "In 1");
+  CHECK(model->inputs[0].userLabel == "Synth L");
+  CHECK(model->inputs[0].stereoPartner == 2);
+  CHECK(model->inputs[1].stereoPartner == 1);
+  CHECK(model->inputs[2].kind == ChannelKind::Playback);
+  CHECK(model->inputs[2].userLabel.empty());  // same as hardware label
+
+  REQUIRE(model->mixes.size() == 2);
+  CHECK(model->mixes[0].id == "main");
+  CHECK(model->mixes[0].label == "Main L/R");
+  CHECK(model->mixes[1].id == "aux1");
+  CHECK(model->mixes[1].label == "Out 3/4");
+
+  const auto* gain = model->find("input.1.gain");
+  REQUIRE(gain);
+  CHECK(gain->info.nativeId == "line/ch1/preampgain");
+  CHECK(gain->info.max == 75.0);
+  CHECK(formatValue(*gain) == "30.0 dB");
+
+  const auto* phantom = model->find("input.1.phantom");
+  REQUIRE(phantom);
+  CHECK(phantom->info.kind == ParamKind::Toggle);
+  CHECK(formatValue(*phantom) == "on");
+
+  const auto* mode = model->find("device.mixerMode");
+  REQUIRE(mode);
+  CHECK(mode->info.kind == ParamKind::Enum);
+  CHECK(formatValue(*mode) == "Analog + ADAT");
+
+  CHECK(model->find("mix.aux1.input.2.level"));
+  CHECK(model->find("mix.aux1.level"));
+  CHECK(model->find("mix.main.level"));
+  CHECK(model->find("input.1.x.chnum")->info.readOnly);
+}
+
+TEST_CASE("buildModel rejects other messages") {
+  CHECK_FALSE(buildModel(nlohmann::json{{"id", "SubscriptionReply"}}, {}));
+}

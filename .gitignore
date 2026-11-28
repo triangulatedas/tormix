@@ -1,0 +1,16 @@
+# build output
+build/
+out/
+compile_commands.json
+
+# protocol captures can contain personal data (computer name, channel labels)
+captures/
+*.pcap
+*.pcapng
+
+# misc
+.DS_Store
+__pycache__/
+*.pyc
+.vscode/
+.idea/

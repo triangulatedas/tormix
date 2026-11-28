@@ -1,0 +1,96 @@
+#include <doctest/doctest.h>
+
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include <zlib.h>
+
+#include "oqm/quantum/ucnet.hpp"
+
+using namespace oqm::ucnet;
+
+namespace {
+
+std::vector<std::byte> bytesFromHex(std::string_view hex) {
+  std::vector<std::byte> out;
+  for (std::size_t i = 0; i + 1 < hex.size(); i += 2)
+    out.push_back(std::byte(std::stoi(std::string(hex.substr(i, 2)), nullptr, 16)));
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("encode/decode round trip") {
+  auto pv = makeParamValue(0x6a, kEndpointMixer, "line/ch5/48v", 1.0f);
+  auto wire = encode(pv);
+  CHECK(wire.size() == 6 + 6 + pv.payload.size());
+  CHECK(std::memcmp(wire.data(), "UC\x00\x01", 4) == 0);
+
+  StreamDecoder dec;
+  dec.feed(wire);
+  auto p = dec.next();
+  REQUIRE(p);
+  CHECK(p->type == "PV");
+  CHECK(p->src == 0x6a);
+  CHECK(p->dst == kEndpointMixer);
+  auto msg = parseParamValue(*p);
+  REQUIRE(msg);
+  CHECK(msg->path == "line/ch5/48v");
+  CHECK(msg->value == 1.0f);
+  CHECK_FALSE(dec.next());
+}
+
+TEST_CASE("PV payload as observed on the wire") {
+  // "line/ch8/volume" \0 00 00 + f32 LE 0.852941
+  Packet p{.type = "PV", .src = 0x66, .dst = 0x6a,
+           .payload = bytesFromHex("6c696e652f6368382f766f6c756d65000000585a5a3f")};
+  auto msg = parseParamValue(p);
+  REQUIRE(msg);
+  CHECK(msg->path == "line/ch8/volume");
+  CHECK(msg->value == doctest::Approx(0.852941f).epsilon(1e-5));
+  // and we encode it byte-identically
+  CHECK(makeParamValue(0x66, 0x6a, msg->path, msg->value).payload == p.payload);
+}
+
+TEST_CASE("decoder handles split, concatenated and garbage input") {
+  auto a = encode(makeKeepAlive(0x6a, kEndpointMixer));
+  auto b = encode(makeJson(0x6a, kEndpointMixer, R"({"id":"Subscribe"})"));
+  std::vector<std::byte> stream = {std::byte{0xde}, std::byte{0xad}};
+  stream.insert(stream.end(), a.begin(), a.end());
+  stream.insert(stream.end(), b.begin(), b.end());
+
+  StreamDecoder dec;
+  std::vector<Packet> got;
+  for (auto byte : stream) {  // worst case: one byte at a time
+    dec.feed(std::span(&byte, 1));
+    while (auto p = dec.next()) got.push_back(std::move(*p));
+  }
+  REQUIRE(got.size() == 2);
+  CHECK(got[0].type == "KA");
+  CHECK(got[1].type == "JM");
+  CHECK(jsonText(got[1]).value() == R"({"id":"Subscribe"})");
+  CHECK(dec.skippedBytes() == 2);
+}
+
+TEST_CASE("UM announces the UDP port little-endian with src 0") {
+  auto p = makeUdpAnnounce(kEndpointMixer, 0xc0c7);
+  CHECK(p.src == 0);
+  CHECK(p.dst == kEndpointMixer);
+  CHECK(p.payload == bytesFromHex("c7c0"));
+}
+
+TEST_CASE("ZM payload is u32 compressed size + zlib JSON") {
+  // Large and repetitive, so it inflates to far more than the compressed size.
+  std::string json = R"({"id": "Synchronize","pad": ")" + std::string(100000, 'x') + R"("})";
+  uLongf compLen = compressBound(json.size());
+  std::vector<Bytef> comp(compLen);
+  REQUIRE(compress(comp.data(), &compLen, reinterpret_cast<const Bytef*>(json.data()), json.size()) == Z_OK);
+  Packet p{.type = "ZM", .src = 0x65, .dst = 0x6a, .payload = {}};
+  const auto n = static_cast<std::uint32_t>(compLen);
+  for (int i = 0; i < 4; ++i) p.payload.push_back(std::byte((n >> (8 * i)) & 0xFF));
+  for (uLongf i = 0; i < compLen; ++i) p.payload.push_back(std::byte(comp[i]));
+  auto text = jsonText(p);
+  REQUIRE(text);
+  CHECK(*text == json);
+}

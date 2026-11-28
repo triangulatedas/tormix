@@ -1,0 +1,93 @@
+#pragma once
+// Device-independent mixer model shared by all backends and surfaces.
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+namespace oqm {
+
+struct Error {
+  enum class Code : std::uint8_t { NotConnected, Io, Protocol, NotFound, Unsupported, InvalidArgument };
+  Code code = Code::Io;
+  std::string message;
+};
+
+enum class ParamKind : std::uint8_t { Continuous, Toggle, Enum, Text };
+enum class Curve : std::uint8_t { Linear, Fader, Unknown };
+
+// Static description of one parameter.
+struct ParamInfo {
+  std::string id;        // canonical, device-relative: "input.5.gain", "mix.aux3.input.5.level"
+  std::string nativeId;  // backend's own path: "line/ch5/preampgain"
+  ParamKind kind = ParamKind::Continuous;
+  double min = 0.0;      // engineering range (for display)
+  double max = 1.0;
+  std::string units;     // "dB", "gain", ...
+  Curve curve = Curve::Linear;
+  std::vector<std::string> enumLabels;
+  bool readOnly = false;
+};
+
+// Continuous/toggle/enum values travel normalized 0..1; text as string.
+using ParamValue = std::variant<float, std::string>;
+
+struct Param {
+  ParamInfo info;
+  ParamValue value;
+};
+
+enum class ChannelKind : std::uint8_t { Analog, Digital, Playback, Other };
+
+struct Channel {
+  int number = 0;               // 1-based
+  std::string id;               // "input.5"
+  std::string hardwareLabel;    // "In 5"
+  std::string userLabel;        // user-assigned name, may be empty
+  ChannelKind kind = ChannelKind::Other;
+  std::optional<int> stereoPartner;  // number of the linked channel, if linked
+};
+
+struct Mix {
+  std::string id;     // "main", "aux3"
+  std::string label;  // "Main L/R", "Out 3/4"
+};
+
+struct Capabilities {
+  bool preamps = false;
+  bool sends = false;
+  bool routing = false;
+  bool stereoLink = false;
+  bool meters = false;
+  bool scenes = false;
+};
+
+struct DeviceInfo {
+  std::string id;        // stable id, e.g. "quantum-<serial>"
+  std::string name;      // "Quantum HD 8"
+  std::string serial;
+  std::string firmware;
+  std::string backend;   // "quantum", "mock", ...
+};
+
+struct DeviceModel {
+  DeviceInfo info;
+  Capabilities caps;
+  std::vector<Channel> inputs;
+  std::vector<Mix> mixes;
+  std::map<std::string, Param, std::less<>> params;
+
+  [[nodiscard]] const Param* find(std::string_view id) const;
+  [[nodiscard]] Param* find(std::string_view id);
+};
+
+[[nodiscard]] std::string toString(const ParamValue& v);
+// Normalized value -> engineering text ("+32.0 dB"), falls back to the normalized value.
+[[nodiscard]] std::string formatValue(const Param& p);
+
+}  // namespace oqm

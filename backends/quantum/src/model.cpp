@@ -1,0 +1,286 @@
+#include "oqm/quantum/model.hpp"
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <format>
+#include <ranges>
+#include <utility>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+namespace oqm::quantum {
+
+namespace {
+
+using json = nlohmann::json;
+using Pair = std::pair<std::string_view, std::string_view>;  // native key, canonical suffix
+
+// line/chN/<native>  <->  input.N.<canonical>
+constexpr std::array kInputKeys{
+    Pair{"preampgain", "gain"}, Pair{"trim", "trim"}, Pair{"48v", "phantom"}, Pair{"pad", "pad"},
+    Pair{"hpf", "hpf"},         Pair{"link", "link"}, Pair{"username", "name"}, Pair{"autogain", "autogain"},
+    Pair{"select", "select"},   Pair{"clip", "clip"},
+};
+// line/chN/<native>  <->  mix.main.input.N.<canonical>
+constexpr std::array kMainSendKeys{
+    Pair{"volume", "level"}, Pair{"mute", "mute"}, Pair{"solo", "solo"}, Pair{"pan", "pan"},
+};
+// aux/chM/<native> or main/ch1/<native>  <->  mix.<id>.<canonical>
+constexpr std::array kBusKeys{
+    Pair{"volume", "level"}, Pair{"mute", "mute"}, Pair{"mono", "mono"}, Pair{"username", "name"},
+};
+
+constexpr auto kToggleKeys = std::to_array<std::string_view>({
+    "mute", "solo", "48v", "pad", "hpf", "link", "linkmaster", "select", "disabled",
+    "autogain", "preampactive", "clip", "stereopan", "mono", "dim", "speakerA", "speakerB", "adatEnable",
+});
+constexpr auto kReadOnlyKeys = std::to_array<std::string_view>({"clip", "chnum", "autogainStatus", "buildNumber"});
+
+template <std::size_t N>
+std::optional<std::string_view> lookup(const std::array<Pair, N>& table, std::string_view key, bool forward) {
+  for (const auto& [native, canonical] : table) {
+    if ((forward ? native : canonical) == key) return forward ? canonical : native;
+  }
+  return std::nullopt;
+}
+
+template <std::size_t N>
+bool contains(const std::array<std::string_view, N>& set, std::string_view key) {
+  return std::ranges::find(set, key) != set.end();
+}
+
+std::optional<int> parseInt(std::string_view s) {
+  int v = 0;
+  auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+  if (ec != std::errc{} || ptr != s.data() + s.size()) return std::nullopt;
+  return v;
+}
+
+// "ch12" -> 12
+std::optional<int> channelNumber(std::string_view s) {
+  if (!s.starts_with("ch")) return std::nullopt;
+  return parseInt(s.substr(2));
+}
+
+// "aux3" -> 3
+std::optional<int> auxNumber(std::string_view s) {
+  if (!s.starts_with("aux")) return std::nullopt;
+  return parseInt(s.substr(3));
+}
+
+std::vector<std::string_view> split(std::string_view s, char sep, std::size_t maxParts) {
+  std::vector<std::string_view> parts;
+  while (parts.size() + 1 < maxParts) {
+    auto pos = s.find(sep);
+    if (pos == std::string_view::npos) break;
+    parts.push_back(s.substr(0, pos));
+    s.remove_prefix(pos + 1);
+  }
+  parts.push_back(s);
+  return parts;
+}
+
+std::string collapseSpaces(std::string_view s) {
+  std::string out;
+  for (char c : s) {
+    if (c == ' ' && (out.empty() || out.back() == ' ')) continue;
+    out.push_back(c);
+  }
+  while (!out.empty() && out.back() == ' ') out.pop_back();
+  return out;
+}
+
+std::string busCanonical(std::string_view busId, std::string_view key) {
+  if (auto s = lookup(kBusKeys, key, true)) return std::format("mix.{}.{}", busId, *s);
+  return std::format("mix.{}.x.{}", busId, key);
+}
+
+std::optional<std::string> busNative(std::string_view section, int ch, std::string_view rest) {
+  if (rest.starts_with("x.")) return std::format("{}/ch{}/{}", section, ch, rest.substr(2));
+  if (auto n = lookup(kBusKeys, rest, false)) return std::format("{}/ch{}/{}", section, ch, *n);
+  return std::nullopt;
+}
+
+Curve parseCurve(const std::string& c) {
+  if (c == "linear") return Curve::Linear;
+  if (c == "fader") return Curve::Fader;
+  return Curve::Unknown;
+}
+
+void addParams(DeviceModel& model, std::string_view nativePrefix, const json& node) {
+  const auto values = node.value("values", json::object());
+  const auto ranges = node.value("ranges", json::object());
+  const auto strings = node.value("strings", json::object());
+
+  for (const auto& [key, raw] : values.items()) {
+    const auto nativeId = std::format("{}/{}", nativePrefix, key);
+    auto canonical = canonicalFromNative(nativeId);
+    if (!canonical) continue;
+
+    Param p;
+    p.info.id = *canonical;
+    p.info.nativeId = nativeId;
+    p.info.readOnly = contains(kReadOnlyKeys, key);
+
+    if (raw.is_string()) {
+      p.info.kind = ParamKind::Text;
+      p.value = raw.get<std::string>();
+    } else if (raw.is_number() || raw.is_boolean()) {
+      p.value = raw.is_boolean() ? (raw.get<bool>() ? 1.0f : 0.0f) : raw.get<float>();
+      if (strings.contains(key) && strings[key].is_array()) {
+        p.info.kind = ParamKind::Enum;
+        for (const auto& label : strings[key]) p.info.enumLabels.push_back(collapseSpaces(label.get<std::string>()));
+      } else if (contains(kToggleKeys, key)) {
+        p.info.kind = ParamKind::Toggle;
+      } else {
+        p.info.kind = ParamKind::Continuous;
+      }
+      if (ranges.contains(key)) {
+        const auto& r = ranges[key];
+        p.info.min = r.value("min", 0.0);
+        p.info.max = r.value("max", 1.0);
+        p.info.units = r.value("units", std::string{});
+        p.info.curve = parseCurve(r.value("curve", std::string{"linear"}));
+      }
+    } else {
+      continue;  // objects/arrays/null: not a parameter
+    }
+    model.params.insert_or_assign(p.info.id, std::move(p));
+  }
+}
+
+// children of e.g. "line" sorted by channel number
+std::vector<std::pair<int, const json*>> channelNodes(const json& children, std::string_view section) {
+  std::vector<std::pair<int, const json*>> out;
+  auto it = children.find(section);
+  if (it == children.end()) return out;
+  auto ch = it->find("children");
+  if (ch == it->end()) return out;
+  for (const auto& [name, node] : ch->items())
+    if (auto n = channelNumber(name)) out.emplace_back(*n, &node);
+  std::ranges::sort(out, {}, &std::pair<int, const json*>::first);
+  return out;
+}
+
+ChannelKind kindFromLabel(std::string_view label) {
+  if (label.starts_with("In")) return ChannelKind::Analog;
+  if (label.starts_with("S/PDIF") || label.starts_with("ADAT")) return ChannelKind::Digital;
+  if (label.starts_with("USB")) return ChannelKind::Playback;
+  return ChannelKind::Other;
+}
+
+}  // namespace
+
+std::optional<std::string> canonicalFromNative(std::string_view nativePath) {
+  const auto parts = split(nativePath, '/', 3);
+  if (parts.size() == 2 && parts[0] == "global") return std::format("device.{}", parts[1]);
+  if (parts.size() != 3) return std::nullopt;
+  const auto section = parts[0];
+  const auto key = parts[2];
+  const auto ch = channelNumber(parts[1]);
+  if (!ch) return std::nullopt;
+
+  if (section == "line") {
+    if (auto s = lookup(kMainSendKeys, key, true)) return std::format("mix.main.input.{}.{}", *ch, *s);
+    if (auto aux = auxNumber(key)) return std::format("mix.aux{}.input.{}.level", *aux, *ch);
+    if (auto s = lookup(kInputKeys, key, true)) return std::format("input.{}.{}", *ch, *s);
+    return std::format("input.{}.x.{}", *ch, key);
+  }
+  if (section == "aux") return busCanonical(std::format("aux{}", *ch), key);
+  if (section == "main" && *ch == 1) return busCanonical("main", key);
+  return std::nullopt;
+}
+
+std::optional<std::string> nativeFromCanonical(std::string_view id) {
+  if (id.starts_with("device.")) return std::format("global/{}", id.substr(7));
+
+  if (id.starts_with("input.")) {
+    const auto parts = split(id.substr(6), '.', 2);  // N, rest
+    if (parts.size() != 2) return std::nullopt;
+    const auto ch = parseInt(parts[0]);
+    if (!ch) return std::nullopt;
+    if (parts[1].starts_with("x.")) return std::format("line/ch{}/{}", *ch, parts[1].substr(2));
+    if (auto n = lookup(kInputKeys, parts[1], false)) return std::format("line/ch{}/{}", *ch, *n);
+    return std::nullopt;
+  }
+
+  if (id.starts_with("mix.")) {
+    const auto parts = split(id.substr(4), '.', 2);  // mixId, rest
+    if (parts.size() != 2) return std::nullopt;
+    const auto mixId = parts[0];
+    const auto rest = parts[1];
+
+    if (rest.starts_with("input.")) {
+      const auto sub = split(rest.substr(6), '.', 2);  // N, field
+      if (sub.size() != 2) return std::nullopt;
+      const auto ch = parseInt(sub[0]);
+      if (!ch) return std::nullopt;
+      if (mixId == "main") {
+        if (auto n = lookup(kMainSendKeys, sub[1], false)) return std::format("line/ch{}/{}", *ch, *n);
+        return std::nullopt;
+      }
+      if (auto aux = auxNumber(mixId); aux && sub[1] == "level") return std::format("line/ch{}/aux{}", *ch, *aux);
+      return std::nullopt;
+    }
+    if (mixId == "main") return busNative("main", 1, rest);
+    if (auto aux = auxNumber(mixId)) return busNative("aux", *aux, rest);
+  }
+  return std::nullopt;
+}
+
+std::expected<DeviceModel, Error> buildModel(const json& sync, DeviceInfo info) {
+  if (!sync.is_object() || sync.value("id", std::string{}) != "Synchronize")
+    return std::unexpected(Error{Error::Code::Protocol, "not a Synchronize message"});
+  auto childrenIt = sync.find("children");
+  if (childrenIt == sync.end() || !childrenIt->is_object())
+    return std::unexpected(Error{Error::Code::Protocol, "Synchronize without children"});
+  const auto& children = *childrenIt;
+
+  DeviceModel model;
+  model.info = std::move(info);
+  model.caps = Capabilities{.preamps = true, .sends = true, .routing = false, .stereoLink = true,
+                            .meters = false /* UDP meters not decoded yet */, .scenes = false};
+
+  if (auto g = children.find("global"); g != children.end()) {
+    addParams(model, "global", *g);
+    if (model.info.firmware.empty())
+      model.info.firmware = g->value("values", json::object()).value("buildNumber", std::string{});
+  }
+
+  for (const auto& [n, node] : channelNodes(children, "line")) {
+    addParams(model, std::format("line/ch{}", n), *node);
+    const auto values = node->value("values", json::object());
+    Channel ch;
+    ch.number = n;
+    ch.id = std::format("input.{}", n);
+    ch.hardwareLabel = collapseSpaces(values.value("chnum", std::string{}));
+    ch.userLabel = collapseSpaces(values.value("username", std::string{}));
+    if (ch.userLabel == ch.hardwareLabel) ch.userLabel.clear();
+    ch.kind = kindFromLabel(ch.hardwareLabel);
+    if (values.value("link", 0.0) >= 0.5) ch.stereoPartner = values.value("linkmaster", 0.0) >= 0.5 ? n + 1 : n - 1;
+    model.inputs.push_back(std::move(ch));
+  }
+
+  auto busLabel = [](const json& node) {
+    const auto values = node.value("values", json::object());
+    auto label = collapseSpaces(values.value("username", std::string{}));
+    return label.empty() ? collapseSpaces(values.value("chnum", std::string{})) : label;
+  };
+
+  for (const auto& [n, node] : channelNodes(children, "main")) {
+    if (n != 1) continue;
+    addParams(model, "main/ch1", *node);
+    model.mixes.push_back(Mix{.id = "main", .label = busLabel(*node)});
+  }
+  for (const auto& [n, node] : channelNodes(children, "aux")) {
+    addParams(model, std::format("aux/ch{}", n), *node);
+    model.mixes.push_back(Mix{.id = std::format("aux{}", n), .label = busLabel(*node)});
+  }
+
+  if (model.inputs.empty()) return std::unexpected(Error{Error::Code::Protocol, "Synchronize has no input channels"});
+  return model;
+}
+
+}  // namespace oqm::quantum

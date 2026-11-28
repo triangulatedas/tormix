@@ -1,0 +1,62 @@
+#pragma once
+// UCNET framing as spoken by PreSonus ucdaemon (see PROTOCOL.md).
+// Pure functions, no I/O, so everything here is unit-testable.
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "oqm/mixer/types.hpp"
+
+namespace oqm::ucnet {
+
+inline constexpr std::uint16_t kDefaultPort = 49154;
+
+// Endpoints inside ucdaemon, addressed by the dst byte of the cbytes.
+inline constexpr std::uint8_t kEndpointMidi = 0x65;
+inline constexpr std::uint8_t kEndpointMixer = 0x66;
+inline constexpr std::uint8_t kEndpointDevices = 0x67;
+
+struct Packet {
+  std::string type;  // two ASCII chars: "JM", "ZM", "PV", "KA", "UM", ...
+  std::uint8_t src = 0;
+  std::uint8_t dst = 0;
+  std::vector<std::byte> payload;
+};
+
+[[nodiscard]] std::vector<std::byte> encode(const Packet& packet);
+
+// Splits a TCP byte stream (or UDP datagrams) into packets.
+class StreamDecoder {
+ public:
+  void feed(std::span<const std::byte> data);
+  [[nodiscard]] std::optional<Packet> next();
+  [[nodiscard]] std::size_t skippedBytes() const { return skipped_; }
+
+ private:
+  std::vector<std::byte> buffer_;
+  std::size_t skipped_ = 0;
+};
+
+// --- builders ---
+[[nodiscard]] Packet makeUdpAnnounce(std::uint8_t endpoint, std::uint16_t udpPort);  // "UM"
+[[nodiscard]] Packet makeJson(std::uint8_t src, std::uint8_t dst, std::string_view json);  // "JM"
+[[nodiscard]] Packet makeKeepAlive(std::uint8_t src, std::uint8_t dst);  // "KA"
+[[nodiscard]] Packet makeParamValue(std::uint8_t src, std::uint8_t dst, std::string_view path, float value);  // "PV"
+
+// --- parsers ---
+// JSON text of a "JM" packet, or the decompressed body of "ZM"/"ZB".
+[[nodiscard]] std::expected<std::string, Error> jsonText(const Packet& packet);
+
+struct ParamValueMsg {
+  std::string path;
+  float value = 0.0f;
+};
+[[nodiscard]] std::expected<ParamValueMsg, Error> parseParamValue(const Packet& packet);
+
+}  // namespace oqm::ucnet

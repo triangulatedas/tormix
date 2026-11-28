@@ -1,0 +1,171 @@
+#include "oqm/quantum/ucnet.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cstring>
+#include <format>
+
+#include <zlib.h>
+
+namespace oqm::ucnet {
+
+namespace {
+
+constexpr std::array<std::byte, 4> kMagic{std::byte{'U'}, std::byte{'C'}, std::byte{0x00}, std::byte{0x01}};
+constexpr std::size_t kHeaderSize = 6;     // magic + u16 length
+constexpr std::size_t kMinBody = 6;        // type(2) + cbytes(4)
+constexpr std::size_t kMaxInflated = 64u * 1024u * 1024u;
+
+void putU16(std::vector<std::byte>& out, std::uint16_t v) {
+  out.push_back(std::byte(v & 0xFF));
+  out.push_back(std::byte(v >> 8));
+}
+
+void putU32(std::vector<std::byte>& out, std::uint32_t v) {
+  for (int i = 0; i < 4; ++i) out.push_back(std::byte((v >> (8 * i)) & 0xFF));
+}
+
+std::uint32_t getU32(std::span<const std::byte> b) {
+  return std::to_integer<std::uint32_t>(b[0]) | (std::to_integer<std::uint32_t>(b[1]) << 8) |
+         (std::to_integer<std::uint32_t>(b[2]) << 16) | (std::to_integer<std::uint32_t>(b[3]) << 24);
+}
+
+Error protocolError(std::string msg) { return Error{Error::Code::Protocol, std::move(msg)}; }
+
+}  // namespace
+
+std::vector<std::byte> encode(const Packet& packet) {
+  std::vector<std::byte> out;
+  const std::size_t bodyLen = kMinBody + packet.payload.size();
+  out.reserve(kHeaderSize + bodyLen);
+  out.insert(out.end(), kMagic.begin(), kMagic.end());
+  putU16(out, static_cast<std::uint16_t>(bodyLen));
+  for (std::size_t i = 0; i < 2; ++i)
+    out.push_back(std::byte(i < packet.type.size() ? packet.type[i] : ' '));
+  out.push_back(std::byte{packet.src});
+  out.push_back(std::byte{0});
+  out.push_back(std::byte{packet.dst});
+  out.push_back(std::byte{0});
+  out.insert(out.end(), packet.payload.begin(), packet.payload.end());
+  return out;
+}
+
+void StreamDecoder::feed(std::span<const std::byte> data) { buffer_.insert(buffer_.end(), data.begin(), data.end()); }
+
+std::optional<Packet> StreamDecoder::next() {
+  for (;;) {
+    auto it = std::search(buffer_.begin(), buffer_.end(), kMagic.begin(), kMagic.end());
+    if (it == buffer_.end()) {
+      // No magic yet: drop garbage but keep 3 bytes that may start a split magic.
+      if (buffer_.size() > kMagic.size() - 1) {
+        const auto drop = buffer_.size() - (kMagic.size() - 1);
+        skipped_ += drop;
+        buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(drop));
+      }
+      return std::nullopt;
+    }
+    if (it != buffer_.begin()) {
+      skipped_ += static_cast<std::size_t>(it - buffer_.begin());
+      buffer_.erase(buffer_.begin(), it);
+    }
+    if (buffer_.size() < kHeaderSize) return std::nullopt;
+    const std::size_t bodyLen =
+        std::to_integer<std::size_t>(buffer_[4]) | (std::to_integer<std::size_t>(buffer_[5]) << 8);
+    if (bodyLen < kMinBody) {  // corrupt: resync past this magic
+      skipped_ += kMagic.size();
+      buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(kMagic.size()));
+      continue;
+    }
+    if (buffer_.size() < kHeaderSize + bodyLen) return std::nullopt;
+
+    const auto* body = buffer_.data() + kHeaderSize;
+    Packet p;
+    p.type = {static_cast<char>(body[0]), static_cast<char>(body[1])};
+    p.src = std::to_integer<std::uint8_t>(body[2]);
+    p.dst = std::to_integer<std::uint8_t>(body[4]);
+    p.payload.assign(body + kMinBody, body + bodyLen);
+    buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(kHeaderSize + bodyLen));
+    return p;
+  }
+}
+
+Packet makeUdpAnnounce(std::uint8_t endpoint, std::uint16_t udpPort) {
+  Packet p{.type = "UM", .src = 0, .dst = endpoint, .payload = {}};
+  putU16(p.payload, udpPort);
+  return p;
+}
+
+Packet makeJson(std::uint8_t src, std::uint8_t dst, std::string_view json) {
+  Packet p{.type = "JM", .src = src, .dst = dst, .payload = {}};
+  putU32(p.payload, static_cast<std::uint32_t>(json.size()));
+  for (char c : json) p.payload.push_back(std::byte(static_cast<unsigned char>(c)));
+  return p;
+}
+
+Packet makeKeepAlive(std::uint8_t src, std::uint8_t dst) { return Packet{.type = "KA", .src = src, .dst = dst, .payload = {}}; }
+
+Packet makeParamValue(std::uint8_t src, std::uint8_t dst, std::string_view path, float value) {
+  Packet p{.type = "PV", .src = src, .dst = dst, .payload = {}};
+  for (char c : path) p.payload.push_back(std::byte(static_cast<unsigned char>(c)));
+  p.payload.push_back(std::byte{0});  // terminator
+  p.payload.push_back(std::byte{0});  // two reserved bytes, always zero so far
+  p.payload.push_back(std::byte{0});
+  putU32(p.payload, std::bit_cast<std::uint32_t>(value));
+  return p;
+}
+
+std::expected<std::string, Error> jsonText(const Packet& packet) {
+  if (packet.payload.size() < 4) return std::unexpected(protocolError(packet.type + " payload too short"));
+  const std::uint32_t declared = getU32(packet.payload);
+  const std::span<const std::byte> rest{packet.payload.data() + 4, packet.payload.size() - 4};
+
+  if (packet.type == "JM") {
+    const auto n = std::min<std::size_t>(declared, rest.size());
+    return std::string(reinterpret_cast<const char*>(rest.data()), n);
+  }
+  if (packet.type == "ZM" || packet.type == "ZB") {
+    // The u32 is the *compressed* length; the inflated size is not announced.
+    const auto input = rest.first(std::min<std::size_t>(declared, rest.size()));
+    z_stream zs{};
+    if (inflateInit(&zs) != Z_OK) return std::unexpected(protocolError("inflateInit failed"));
+    zs.next_in = const_cast<Bytef*>(reinterpret_cast<const Bytef*>(input.data()));
+    zs.avail_in = static_cast<uInt>(input.size());
+    std::string out;
+    int rc = Z_OK;
+    while (rc == Z_OK) {
+      if (out.size() >= kMaxInflated) {
+        inflateEnd(&zs);
+        return std::unexpected(protocolError("inflated payload too large"));
+      }
+      const std::size_t chunk = std::max<std::size_t>(input.size() * 4, 16 * 1024);
+      const std::size_t used = out.size();
+      out.resize(used + chunk);
+      zs.next_out = reinterpret_cast<Bytef*>(out.data() + used);
+      zs.avail_out = static_cast<uInt>(chunk);
+      rc = inflate(&zs, Z_NO_FLUSH);
+      out.resize(used + (chunk - zs.avail_out));
+      if (rc == Z_BUF_ERROR && zs.avail_in == 0) break;  // truncated input
+    }
+    inflateEnd(&zs);
+    if (rc != Z_STREAM_END) return std::unexpected(protocolError(std::format("zlib error {}", rc)));
+    return out;
+  }
+  return std::unexpected(protocolError("packet type " + packet.type + " carries no JSON"));
+}
+
+std::expected<ParamValueMsg, Error> parseParamValue(const Packet& packet) {
+  if (packet.type != "PV") return std::unexpected(protocolError("not a PV packet"));
+  const auto& b = packet.payload;
+  auto nul = std::find(b.begin(), b.end(), std::byte{0});
+  if (nul == b.end()) return std::unexpected(protocolError("PV without path terminator"));
+  const auto pathLen = static_cast<std::size_t>(nul - b.begin());
+  // path \0, 2 reserved bytes, f32 LE
+  if (b.size() < pathLen + 1 + 2 + 4) return std::unexpected(protocolError("PV too short"));
+  ParamValueMsg msg;
+  msg.path.assign(reinterpret_cast<const char*>(b.data()), pathLen);
+  msg.value = std::bit_cast<float>(getU32(std::span(b).subspan(pathLen + 3, 4)));
+  return msg;
+}
+
+}  // namespace oqm::ucnet
