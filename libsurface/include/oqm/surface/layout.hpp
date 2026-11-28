@@ -29,7 +29,11 @@ struct DeviceLayout {
   std::string mix = "main";
   bool mergeStereo = true;  // show a linked pair as one strip
   bool colorStrips = false; // tint the whole strip with the channel color, not just its header
-  std::string chosenAux;    // aux mix that strips can flip to quickly ("aux3"); empty = none
+  std::string lastAux;      // last aux mix shown on the faders; the "Main/aux" toggle key returns to it
+  // Aux mixes in use ("active routes"): shown as send knobs on strips and as return (aux master) strips.
+  std::set<std::string> activeRoutes;
+  bool showSends = false;
+  bool showReturns = false;
   std::string activePreset;
   bool presetModified = false;
   std::map<int, ChannelLayout> channels;           // by channel number

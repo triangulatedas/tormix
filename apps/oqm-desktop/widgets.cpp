@@ -25,7 +25,7 @@ bool applyWheel(float* v, float step) {
 
 }  // namespace
 
-bool knob(const char* id, float* v, float diameter, const char* valueText) {
+bool knob(const char* id, float* v, float diameter, const char* valueText, ImU32 arcColor) {
   ImGui::PushID(id);
   const ImVec2 pos = ImGui::GetCursorScreenPos();
   const float textH = ImGui::GetTextLineHeight();
@@ -51,7 +51,7 @@ bool knob(const char* id, float* v, float diameter, const char* valueText) {
   dl->PathArcTo(c, r - 4.0f, a0, a1, 32);
   dl->PathStroke(IM_COL32(70, 70, 80, 255), 0, 3.0f);
   dl->PathArcTo(c, r - 4.0f, a0, av, 32);
-  dl->PathStroke(IM_COL32(240, 170, 60, 255), 0, 3.0f);
+  dl->PathStroke(arcColor ? arcColor : IM_COL32(240, 170, 60, 255), 0, 3.0f);
   dl->AddLine(c, ImVec2(c.x + std::cos(av) * (r - 7.0f), c.y + std::sin(av) * (r - 7.0f)), IM_COL32(235, 235, 235, 255),
               2.0f);
   if (valueText) {
@@ -91,7 +91,7 @@ void drawMeter(ImDrawList* dl, float x0, float x1, float top, float bottom, cons
 
 }  // namespace
 
-bool fader(const char* id, float* v, ImVec2 size, ImU32 accent, std::span<const MeterView> meters, ImU32 capColor) {
+bool fader(const char* id, float* v, ImVec2 size, ImU32 accent, std::span<const MeterView> meters) {
   ImGui::PushID(id);
   const ImVec2 pos = ImGui::GetCursorScreenPos();
   ImGui::InvisibleButton("##fader", size);
@@ -126,9 +126,7 @@ bool fader(const char* id, float* v, ImVec2 size, ImU32 accent, std::span<const 
   const float capW = std::min(size.x - 8.0f, 34.0f);
   const ImVec2 c0(cx - capW * 0.5f, capY - capH * 0.5f);
   const ImVec2 c1(cx + capW * 0.5f, capY + capH * 0.5f);
-  const ImU32 capFill = capColor ? capColor : hot ? IM_COL32(205, 205, 215, 255) : IM_COL32(170, 170, 180, 255);
-  dl->AddRectFilled(c0, c1, capFill, 3.0f);
-  if (capColor && hot) dl->AddRect(c0, c1, IM_COL32(255, 255, 255, 200), 3.0f, 0, 1.5f);
+  dl->AddRectFilled(c0, c1, hot ? IM_COL32(205, 205, 215, 255) : IM_COL32(170, 170, 180, 255), 3.0f);
   dl->AddLine(ImVec2(c0.x + 3.0f, capY), ImVec2(c1.x - 3.0f, capY), IM_COL32(30, 30, 30, 255), 2.0f);
   // meters, right-aligned in the space beside the cap
   constexpr float kBarW = 5.0f;

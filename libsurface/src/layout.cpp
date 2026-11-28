@@ -91,9 +91,12 @@ void DeviceLayout::ensureDefaults(const DeviceModel& model) {
   bool mixExists = false;
   for (const auto& m : model.mixes) mixExists |= m.id == mix;
   if (!mixExists && !model.mixes.empty()) mix = model.mixes.front().id;
-  bool chosenExists = false;
-  for (const auto& m : model.mixes) chosenExists |= m.id == chosenAux && m.id != "main";
-  if (!chosenExists) chosenAux.clear();
+  bool lastExists = false;
+  for (const auto& m : model.mixes) lastExists |= m.id == lastAux && m.id != "main";
+  if (!lastExists) lastAux.clear();
+  std::erase_if(activeRoutes, [&](const std::string& id) {
+    return id == "main" || std::ranges::none_of(model.mixes, [&](const Mix& m) { return m.id == id; });
+  });
 }
 
 bool DeviceLayout::applyPreset(std::string_view name) {
@@ -118,7 +121,8 @@ void DeviceLayout::saveActivePreset() {
 std::string LayoutStore::toJson() const {
   json root{{"version", kVersion}, {"devices", json::object()}};
   for (const auto& [id, d] : devices_) {
-    json dev{{"mix", d.mix}, {"mergeStereo", d.mergeStereo}, {"colorStrips", d.colorStrips}, {"chosenAux", d.chosenAux}, {"activePreset", d.activePreset},
+    json dev{{"mix", d.mix}, {"mergeStereo", d.mergeStereo}, {"colorStrips", d.colorStrips}, {"lastAux", d.lastAux}, {"activeRoutes", d.activeRoutes}, {"showSends", d.showSends},
+             {"showReturns", d.showReturns}, {"activePreset", d.activePreset},
              {"channels", json::object()}, {"presets", json::object()}, {"softLinks", d.softLinks}};
     for (const auto& [n, c] : d.channels) {
       json ch{{"visible", c.visible}};
@@ -142,7 +146,10 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
       d.mix = dev.value("mix", std::string{"main"});
       d.mergeStereo = dev.value("mergeStereo", true);
       d.colorStrips = dev.value("colorStrips", false);
-      d.chosenAux = dev.value("chosenAux", std::string{});
+      d.lastAux = dev.value("lastAux", dev.value("chosenAux", std::string{}));  // "chosenAux": older layouts
+      d.activeRoutes = dev.value("activeRoutes", std::set<std::string>{});
+      d.showSends = dev.value("showSends", false);
+      d.showReturns = dev.value("showReturns", false);
       d.activePreset = dev.value("activePreset", std::string{});
       d.softLinks = dev.value("softLinks", std::set<int>{});
       for (const auto& [n, ch] : dev.value("channels", json::object()).items()) {

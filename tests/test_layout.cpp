@@ -69,8 +69,10 @@ TEST_CASE("layout JSON round trip") {
   l.mix = "aux1";
   l.mergeStereo = false;
   l.colorStrips = true;
-  l.chosenAux = "aux1";
-  store.shortcuts["flip.strip"] = "F";
+  l.lastAux = "aux1";
+  l.activeRoutes = {"aux1"};
+  l.showSends = true;
+  store.shortcuts["faders.toggle"] = "F";
   l.channels[2].label = "Room";
   l.setVisible(3, false);
 
@@ -80,8 +82,11 @@ TEST_CASE("layout JSON round trip") {
   CHECK(r.mix == "aux1");
   CHECK_FALSE(r.mergeStereo);
   CHECK(r.colorStrips);
-  CHECK(r.chosenAux == "aux1");
-  CHECK(loaded->shortcuts.at("flip.strip") == "F");
+  CHECK(r.lastAux == "aux1");
+  CHECK(r.activeRoutes == std::set<std::string>{"aux1"});
+  CHECK(r.showSends);
+  CHECK_FALSE(r.showReturns);
+  CHECK(loaded->shortcuts.at("faders.toggle") == "F");
   CHECK(r.channels[2].label == "Room");
   CHECK_FALSE(r.isVisible(3));
   CHECK(r.presets == l.presets);
@@ -181,4 +186,11 @@ TEST_CASE("stereo width <-> symmetric pans (as the Quantum does it)") {
   CHECK(surface::pansForWidth(0.0f) == std::pair{0.5f, 0.5f});
   CHECK(surface::pansForWidth(0.5f) == std::pair{0.25f, 0.75f});
   CHECK(surface::pansForWidth(2.0f) == std::pair{0.0f, 1.0f});  // clamped
+}
+
+TEST_CASE("active routes that the device does not have are dropped") {
+  DeviceLayout l;
+  l.activeRoutes = {"aux1", "aux9", "main"};
+  l.ensureDefaults(model3());
+  CHECK(l.activeRoutes == std::set<std::string>{"aux1"});
 }

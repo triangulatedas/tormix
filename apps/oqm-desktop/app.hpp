@@ -5,7 +5,6 @@
 #include <filesystem>
 #include <initializer_list>
 #include <map>
-#include <set>
 #include <vector>
 #include <array>
 #include <cstdint>
@@ -42,7 +41,11 @@ class App {
   void drawWidth(const Channel& ch, float width, bool enabled);  // hardware-linked pair
   void drawLinkButton(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& ch, float width);
   void drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, float height);
-  void drawFlipButton(const DeviceModel& m, const surface::DeviceLayout& layout, int firstChannel, float width);
+  // Send knobs for the active routes (two per row); `firstChannel` is the strip's (first) channel.
+  void drawSends(const DeviceModel& m, const surface::DeviceLayout& layout, int firstChannel, float width);
+  // Aux master strip ("return") for an active route.
+  void drawReturnStrip(surface::DeviceLayout& layout, const Mix& mix, float height);
+  [[nodiscard]] std::vector<const Mix*> activeRoutes(const DeviceModel& m, const surface::DeviceLayout& layout) const;
   void drawShortcutsWindow();
   void drawMonitorStrip(float height);  // main out, mute/dim, speakers, phones (device.* params)
   void drawSettingsWindow();
@@ -55,9 +58,6 @@ class App {
   void volumeKnob(const std::string& id, const char* label, float width);
   void handleShortcuts(const DeviceModel& m, surface::DeviceLayout& layout);
   void run(surface::Command command, const DeviceModel& m, surface::DeviceLayout& layout);
-  // Mix a strip's fader controls: the chosen aux while that strip is flipped, else the selected mix.
-  [[nodiscard]] std::string stripMix(const surface::DeviceLayout& layout, int firstChannel) const;
-  [[nodiscard]] bool stripFlipped(const surface::DeviceLayout& layout, int firstChannel) const;
   [[nodiscard]] ImU32 mixColor(const std::string& mixId) const;
   [[nodiscard]] std::string keyFor(const surface::CommandInfo& info) const;  // bound key name, "" = none
   void drawChannelWindow(const DeviceModel& m, surface::DeviceLayout& layout);
@@ -88,12 +88,11 @@ class App {
   bool showShortcuts_ = false;
   bool showSettings_ = false;
   bool showScenes_ = false;
+  bool openRoutes_ = false;  // a strip asked to open the "Aux mixes" checklist
+  void showMix(surface::DeviceLayout& layout, const std::string& mixId);  // what the faders control
   std::string selectedScene_;
   std::array<char, 64> sceneName_{};
   std::array<std::array<char, 32>, 2> nameEdit_{};  // header menu text fields
-  std::set<int> flipped_;            // strips (by first channel) flipped to the chosen aux
-  std::optional<int> hoveredStrip_;  // strip under the mouse this frame (first channel)
-  std::string mixBeforeFlipAll_;     // mix to return to when "flip all" is toggled off
   std::string capturingCommand_;     // shortcuts window: command waiting for a key
   std::string status_;
   struct MeterState {
