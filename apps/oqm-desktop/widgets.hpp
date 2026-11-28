@@ -10,8 +10,10 @@
 namespace oqm::ui {
 
 // Rotary knob, vertical drag (Shift = fine), mouse wheel. Returns true when *v changed.
-// `arcColor` (0 = orange) colors the value arc.
-bool knob(const char* id, float* v, float diameter, const char* valueText, ImU32 arcColor = 0);
+// `arcColor` (0 = orange) colors the value arc; `fromCentre` draws it from 12 o'clock (for -/+ values).
+// `detent` (0..1, or < 0 for none): dragging sticks there for a moment, the wheel stops on it.
+bool knob(const char* id, float* v, float diameter, const char* valueText, ImU32 arcColor = 0, bool fromCentre = false,
+          float detent = -1.0f);
 
 // One meter bar next to a fader, in dBFS (already smoothed by the caller).
 struct MeterView {
@@ -22,12 +24,28 @@ inline constexpr float kMeterFloorDb = -60.0f;  // bottom of the meter scale
 
 // Vertical fader, relative drag (Shift = fine), mouse wheel. Returns true when *v changed.
 // `meters` (0-2 bars) are drawn to the right of the fader cap on a -60..0 dBFS scale.
-bool fader(const char* id, float* v, ImVec2 size, ImU32 accent, std::span<const MeterView> meters = {});
+// `detent` (0..1, usually 0 dB; < 0 for none): marked on the scale, dragging sticks there for a moment,
+// the wheel stops on it, double-click jumps to it.
+bool fader(const char* id, float* v, ImVec2 size, ImU32 accent, std::span<const MeterView> meters = {},
+           float detent = -1.0f);
 
 // Latching button drawn "lit" when on. Returns true when clicked.
 bool toggle(const char* label, bool on, ImVec2 size, ImU32 onColor);
 
-// Small horizontal pan slider centred on 0.5. Double-click resets to centre.
+// One button of a joined row ("segmented control"). Put ImGui::SameLine(0, 1) between
+// segments. Text after "##" is hidden. Returns true when clicked.
+enum class Seg { Only, First, Middle, Last };
+bool segment(const char* label, bool on, ImU32 onColor, Seg pos);
+float segmentWidth(const char* label);
+
+// Button with a down caret, for opening a popup menu. Returns true when clicked.
+bool dropdown(const char* label);
+float dropdownWidth(const char* label);
+
+// Square button with a chain icon: joined when on, broken when off.
+bool linkIcon(const char* id, bool on, float size, ImU32 onColor);
+
+// Small horizontal pan slider centred on 0.5, with a centre detent. Double-click resets to centre.
 bool pan(const char* id, float* v, float width);
 
 // Stereo width of a linked pair, 0 = mono .. 1 = full L/R. Draws the L and R

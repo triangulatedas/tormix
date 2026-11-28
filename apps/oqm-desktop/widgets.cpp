@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <numbers>
 
 namespace oqm::ui {
@@ -23,9 +24,48 @@ bool applyWheel(float* v, float step) {
   return true;
 }
 
+// Detent: dragging holds the value at `detent` for kDetentPx of mouse travel on each side,
+// so 0 dB / centre is easy to hit. The unsnapped position lives in ImGui storage while dragging.
+constexpr float kDetentPx = 14.0f;
+
+float toRaw(float v, float d, float z) { return v < d ? v - z : v > d ? v + z : d; }
+float fromRaw(float raw, float d, float z) {
+  return std::clamp(raw < d - z ? raw + z : raw > d + z ? raw - z : d, 0.0f, 1.0f);
+}
+
+// `delta` is the normalized change for this frame; `range` the pixels for full travel. Returns true when *v changed.
+bool dragDetent(float* v, float delta, float range, float detent) {
+  const float before = *v;
+  if (detent < 0.0f) {
+    *v = std::clamp(*v + delta, 0.0f, 1.0f);
+    return *v != before;
+  }
+  const float z = kDetentPx / range;
+  auto* store = ImGui::GetStateStorage();
+  const ImGuiID key = ImGui::GetItemID();
+  if (ImGui::GetIO().KeyShift) {  // fine adjust: no detent, so values right next to it can be set
+    *v = std::clamp(*v + delta, 0.0f, 1.0f);
+    store->SetFloat(key, toRaw(*v, detent, z));
+    return *v != before;
+  }
+  float raw = ImGui::IsItemActivated() ? toRaw(*v, detent, z) : store->GetFloat(key, toRaw(*v, detent, z));
+  raw = std::clamp(raw + delta, -z, 1.0f + z);
+  store->SetFloat(key, raw);
+  *v = fromRaw(raw, detent, z);
+  return *v != before;
+}
+
+// Mouse wheel; a step that would cross the detent stops on it.
+bool wheelDetent(float* v, float step, float detent) {
+  const float before = *v;
+  if (!applyWheel(v, step)) return false;
+  if (detent >= 0.0f && before != detent && (before - detent) * (*v - detent) < 0.0f) *v = detent;
+  return *v != before;
+}
+
 }  // namespace
 
-bool knob(const char* id, float* v, float diameter, const char* valueText, ImU32 arcColor) {
+bool knob(const char* id, float* v, float diameter, const char* valueText, ImU32 arcColor, bool fromCentre, float detent) {
   ImGui::PushID(id);
   const ImVec2 pos = ImGui::GetCursorScreenPos();
   const float textH = ImGui::GetTextLineHeight();
@@ -33,12 +73,9 @@ bool knob(const char* id, float* v, float diameter, const char* valueText, ImU32
   bool changed = false;
   if (ImGui::IsItemActive()) {
     const float dy = ImGui::GetIO().MouseDelta.y;
-    if (dy != 0.0f) {
-      *v = std::clamp(*v - dragStep(dy, 200.0f), 0.0f, 1.0f);
-      changed = true;
-    }
+    if (dy != 0.0f || ImGui::IsItemActivated()) changed = dragDetent(v, -dragStep(dy, 200.0f), 200.0f, detent);
   }
-  changed |= applyWheel(v, 0.02f);
+  changed |= wheelDetent(v, 0.02f, detent);
 
   auto* dl = ImGui::GetWindowDrawList();
   const float r = diameter * 0.5f;
@@ -50,8 +87,14 @@ bool knob(const char* id, float* v, float diameter, const char* valueText, ImU32
   dl->AddCircleFilled(c, r - 2.0f, ImGui::GetColorU32(hot ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), 32);
   dl->PathArcTo(c, r - 4.0f, a0, a1, 32);
   dl->PathStroke(IM_COL32(70, 70, 80, 255), 0, 3.0f);
-  dl->PathArcTo(c, r - 4.0f, a0, av, 32);
+  const float aStart = fromCentre ? (a0 + a1) * 0.5f : a0;
+  dl->PathArcTo(c, r - 4.0f, std::min(aStart, av), std::max(aStart, av), 32);
   dl->PathStroke(arcColor ? arcColor : IM_COL32(240, 170, 60, 255), 0, 3.0f);
+  if (detent >= 0.0f) {  // detent mark just outside the arc
+    const float ad = a0 + (a1 - a0) * detent;
+    dl->AddCircleFilled(ImVec2(c.x + std::cos(ad) * (r + 0.5f), c.y + std::sin(ad) * (r + 0.5f)), 1.6f,
+                        *v == detent ? IM_COL32(255, 255, 255, 255) : IM_COL32(150, 150, 160, 255));
+  }
   dl->AddLine(c, ImVec2(c.x + std::cos(av) * (r - 7.0f), c.y + std::sin(av) * (r - 7.0f)), IM_COL32(235, 235, 235, 255),
               2.0f);
   if (valueText) {
@@ -91,7 +134,7 @@ void drawMeter(ImDrawList* dl, float x0, float x1, float top, float bottom, cons
 
 }  // namespace
 
-bool fader(const char* id, float* v, ImVec2 size, ImU32 accent, std::span<const MeterView> meters) {
+bool fader(const char* id, float* v, ImVec2 size, ImU32 accent, std::span<const MeterView> meters, float detent) {
   ImGui::PushID(id);
   const ImVec2 pos = ImGui::GetCursorScreenPos();
   ImGui::InvisibleButton("##fader", size);
@@ -100,12 +143,13 @@ bool fader(const char* id, float* v, ImVec2 size, ImU32 accent, std::span<const 
   const float travel = std::max(1.0f, size.y - capH);
   if (ImGui::IsItemActive()) {
     const float dy = ImGui::GetIO().MouseDelta.y;
-    if (dy != 0.0f) {
-      *v = std::clamp(*v - dragStep(dy, travel), 0.0f, 1.0f);
-      changed = true;
-    }
+    if (dy != 0.0f || ImGui::IsItemActivated()) changed = dragDetent(v, -dragStep(dy, travel), travel, detent);
   }
-  changed |= applyWheel(v, 0.01f);
+  if (detent >= 0.0f && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+    changed = *v != detent;
+    *v = detent;
+  }
+  changed |= wheelDetent(v, 0.01f, detent);
 
   auto* dl = ImGui::GetWindowDrawList();
   const float cx = pos.x + size.x * 0.5f;
@@ -120,6 +164,12 @@ bool fader(const char* id, float* v, ImVec2 size, ImU32 accent, std::span<const 
     const float y = bottom - travel * static_cast<float>(i) / 10.0f;
     const float w = (i % 5 == 0) ? 8.0f : 4.0f;
     dl->AddLine(ImVec2(cx - 6.0f - w, y), ImVec2(cx - 6.0f, y), IM_COL32(90, 90, 100, 255));
+  }
+  if (detent >= 0.0f) {  // 0 dB mark, both sides of the track
+    const float y = bottom - travel * detent;
+    const ImU32 col = *v == detent ? IM_COL32(255, 255, 255, 255) : IM_COL32(175, 175, 185, 255);
+    dl->AddLine(ImVec2(cx - 18.0f, y), ImVec2(cx - 5.0f, y), col, 2.0f);
+    dl->AddLine(ImVec2(cx + 5.0f, y), ImVec2(cx + 9.0f, y), col, 2.0f);
   }
   // cap
   const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
@@ -152,6 +202,90 @@ bool toggle(const char* label, bool on, ImVec2 size, ImU32 onColor) {
   return clicked;
 }
 
+namespace {
+
+const char* labelEnd(const char* label) {
+  const char* hash = std::strstr(label, "##");
+  return hash ? hash : label + std::strlen(label);
+}
+
+ImU32 frameColor(bool on, ImU32 onColor) {
+  if (on) return onColor;
+  if (ImGui::IsItemActive()) return ImGui::GetColorU32(ImGuiCol_FrameBgActive);
+  return ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg);
+}
+
+}  // namespace
+
+float segmentWidth(const char* label) {
+  return ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2;
+}
+
+bool segment(const char* label, bool on, ImU32 onColor, Seg pos) {
+  const ImVec2 size(segmentWidth(label), ImGui::GetFrameHeight());
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  const bool clicked = ImGui::InvisibleButton(label, size);
+  ImDrawFlags corners = ImDrawFlags_RoundCornersAll;
+  if (pos == Seg::First) corners = ImDrawFlags_RoundCornersLeft;
+  else if (pos == Seg::Last) corners = ImDrawFlags_RoundCornersRight;
+  else if (pos == Seg::Middle) corners = ImDrawFlags_RoundCornersNone;
+  auto* dl = ImGui::GetWindowDrawList();
+  ImU32 bg = frameColor(on, onColor);
+  if (on && ImGui::IsItemHovered()) bg = (bg & 0x00FFFFFF) | (0xE0u << 24);
+  dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), bg, ImGui::GetStyle().FrameRounding + 1.0f, corners);
+  const ImVec2 ts = ImGui::CalcTextSize(label, nullptr, true);
+  dl->AddText(ImVec2(p.x + (size.x - ts.x) * 0.5f, p.y + (size.y - ts.y) * 0.5f),
+              on ? IM_COL32(20, 20, 24, 255) : ImGui::GetColorU32(ImGuiCol_Text), label, labelEnd(label));
+  return clicked;
+}
+
+float dropdownWidth(const char* label) { return segmentWidth(label) + ImGui::GetFontSize() * 0.9f; }
+
+bool dropdown(const char* label) {
+  const ImVec2 size(dropdownWidth(label), ImGui::GetFrameHeight());
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  const bool clicked = ImGui::InvisibleButton(label, size);
+  auto* dl = ImGui::GetWindowDrawList();
+  const ImU32 border = IM_COL32(90, 90, 105, 255);
+  if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+    dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), ImGui::GetColorU32(ImGuiCol_FrameBgHovered),
+                      ImGui::GetStyle().FrameRounding + 1.0f);
+  dl->AddRect(p, ImVec2(p.x + size.x, p.y + size.y), border, ImGui::GetStyle().FrameRounding + 1.0f);
+  const ImVec2 ts = ImGui::CalcTextSize(label, nullptr, true);
+  const float padX = ImGui::GetStyle().FramePadding.x;
+  dl->AddText(ImVec2(p.x + padX, p.y + (size.y - ts.y) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), label, labelEnd(label));
+  const float a = ImGui::GetFontSize() * 0.22f;
+  const ImVec2 c(p.x + size.x - padX - a, p.y + size.y * 0.5f + a * 0.3f);
+  dl->AddTriangleFilled(ImVec2(c.x - a, c.y - a * 0.6f), ImVec2(c.x + a, c.y - a * 0.6f), ImVec2(c.x, c.y + a * 0.6f),
+                        IM_COL32(180, 180, 195, 255));
+  return clicked;
+}
+
+bool linkIcon(const char* id, bool on, float size, ImU32 onColor) {
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  const bool clicked = ImGui::InvisibleButton(id, ImVec2(size, size));
+  auto* dl = ImGui::GetWindowDrawList();
+  dl->AddRectFilled(p, ImVec2(p.x + size, p.y + size), frameColor(on, onColor), ImGui::GetStyle().FrameRounding + 1.0f);
+  const ImU32 ink = on ? IM_COL32(20, 20, 24, 255) : IM_COL32(150, 150, 165, 255);
+  const ImVec2 c(p.x + size * 0.5f, p.y + size * 0.5f);
+  const float len = size * 0.42f;  // one chain link
+  const float h = size * 0.30f;
+  const float th = std::max(1.5f, size * 0.075f);
+  auto link = [&](float cx) {
+    dl->AddRect(ImVec2(cx - len * 0.5f, c.y - h * 0.5f), ImVec2(cx + len * 0.5f, c.y + h * 0.5f), ink, h * 0.5f, 0, th);
+  };
+  if (on) {  // two links hooked into each other
+    link(c.x - len * 0.32f);
+    link(c.x + len * 0.32f);
+  } else {   // pulled apart, with a small break between them
+    link(c.x - len * 0.62f);
+    link(c.x + len * 0.62f);
+    dl->AddLine(ImVec2(c.x - size * 0.06f, c.y - h * 0.85f), ImVec2(c.x - size * 0.02f, c.y - h * 0.45f), ink, th * 0.8f);
+    dl->AddLine(ImVec2(c.x + size * 0.06f, c.y + h * 0.85f), ImVec2(c.x + size * 0.02f, c.y + h * 0.45f), ink, th * 0.8f);
+  }
+  return clicked;
+}
+
 bool pan(const char* id, float* v, float width) {
   ImGui::PushID(id);
   const ImVec2 pos = ImGui::GetCursorScreenPos();
@@ -160,16 +294,14 @@ bool pan(const char* id, float* v, float width) {
   bool changed = false;
   if (ImGui::IsItemActive()) {
     const float dx = ImGui::GetIO().MouseDelta.x;
-    if (dx != 0.0f) {
-      *v = std::clamp(*v + dragStep(dx, width * 1.5f), 0.0f, 1.0f);
-      changed = true;
-    }
+    // Pan travel is short, so give it a longer drag range; the detent holds the centre.
+    if (dx != 0.0f || ImGui::IsItemActivated()) changed = dragDetent(v, dragStep(dx, 160.0f), 160.0f, 0.5f);
   }
   if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
     *v = 0.5f;
     changed = true;
   }
-  changed |= applyWheel(v, 0.02f);
+  changed |= wheelDetent(v, 0.02f, 0.5f);
 
   auto* dl = ImGui::GetWindowDrawList();
   const float cy = pos.y + h * 0.5f;

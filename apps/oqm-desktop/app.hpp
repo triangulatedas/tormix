@@ -39,7 +39,7 @@ class App {
   void drawPreamp(const Channel& ch, float width);
   void drawPan(const Channel& ch, float width, bool enabled);
   void drawWidth(const Channel& ch, float width, bool enabled);  // hardware-linked pair
-  void drawLinkButton(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& ch, float width);
+  void drawLinkButton(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& ch, float size);
   void drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, float height);
   // Send knobs for the active routes (two per row); `firstChannel` is the strip's (first) channel.
   void drawSends(const DeviceModel& m, const surface::DeviceLayout& layout, int firstChannel, float width);

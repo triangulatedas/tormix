@@ -53,7 +53,7 @@ TEST_CASE("buildModel from a minimal Synchronize message") {
                            "link": 1.0, "linkmaster": 1.0, "48v": 1.0, "preampgain": 0.4, "aux1": 0.25},
                 "ranges": {"preampgain": {"min": 0.0, "max": 75.0, "units": "gain.0", "curve": "linear"},
                            "volume": {"min": -96.0, "max": 10.0, "units": "gain", "curve": "fader"}}},
-        "ch3": {"values": {"chnum": "USB  1", "username": "USB  1", "volume": 0.0}}
+        "ch3": {"values": {"chnum": "USB  1", "username": "USB  1", "volume": 0.0, "trim": 0.75}}
       }},
       "aux": {"children": {"ch1": {"values": {"chnum": "Out  3/4", "username": "Out  3/4", "volume": 0.6}}}},
       "main": {"children": {"ch1": {"values": {"chnum": "Main L/R", "username": "", "volume": 0.65, "color": 0}}}}
@@ -84,6 +84,10 @@ TEST_CASE("buildModel from a minimal Synchronize message") {
   CHECK(gain->info.nativeId == "line/ch1/preampgain");
   CHECK(gain->info.max == 75.0);
   CHECK(formatValue(*gain) == "30.0 dB");
+
+  const auto* trim = model->find("input.3.trim");  // no range from the device: -12..+12 dB
+  REQUIRE(trim);
+  CHECK(formatValue(*trim) == "6.0 dB");
 
   const auto* phantom = model->find("input.1.phantom");
   REQUIRE(phantom);

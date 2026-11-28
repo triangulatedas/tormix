@@ -70,6 +70,24 @@ void applyStyle(float scale) {
   s.ItemSpacing = ImVec2(6, 5);
   s.Colors[ImGuiCol_WindowBg] = ImVec4(0.10f, 0.10f, 0.12f, 1.0f);
   s.Colors[ImGuiCol_ChildBg] = ImVec4(0.14f, 0.14f, 0.16f, 1.0f);
+  // Neutral greys for idle controls, so only lit buttons and accents carry color.
+  auto grey = [](float v, float a = 1.0f) { return ImVec4(v, v, v * 1.1f, a); };
+  s.Colors[ImGuiCol_FrameBg] = grey(0.21f);
+  s.Colors[ImGuiCol_FrameBgHovered] = grey(0.28f);
+  s.Colors[ImGuiCol_FrameBgActive] = grey(0.33f);
+  s.Colors[ImGuiCol_Button] = grey(0.23f);
+  s.Colors[ImGuiCol_ButtonHovered] = grey(0.30f);
+  s.Colors[ImGuiCol_ButtonActive] = grey(0.36f);
+  s.Colors[ImGuiCol_Header] = grey(0.26f);
+  s.Colors[ImGuiCol_HeaderHovered] = grey(0.32f);
+  s.Colors[ImGuiCol_HeaderActive] = grey(0.38f);
+  s.Colors[ImGuiCol_PopupBg] = ImVec4(0.13f, 0.13f, 0.15f, 0.98f);
+  s.Colors[ImGuiCol_Border] = grey(0.25f, 0.8f);
+  s.Colors[ImGuiCol_CheckMark] = ImVec4(0.45f, 0.70f, 0.95f, 1.0f);
+  s.Colors[ImGuiCol_SliderGrab] = grey(0.55f);
+  s.Colors[ImGuiCol_SliderGrabActive] = grey(0.70f);
+  s.Colors[ImGuiCol_TitleBgActive] = grey(0.18f);
+  s.PopupRounding = 5;
   s.ScaleAllSizes(scale);
 }
 

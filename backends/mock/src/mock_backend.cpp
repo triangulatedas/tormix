@@ -198,6 +198,7 @@ DeviceModel makeMockModel() {
                                .userLabel = kLabels[static_cast<std::size_t>(n - 1)], .kind = ChannelKind::Analog,
                                .stereoPartner = partner});
     addParam(m, std::format("input.{}.gain", n), ParamKind::Continuous, 0.0f, 0, 75, "gain.0");
+    addParam(m, std::format("input.{}.trim", n), ParamKind::Continuous, 0.5f, -12, 12, "gain");
     addParam(m, std::format("input.{}.phantom", n), ParamKind::Toggle, 0.0f);
     addParam(m, std::format("input.{}.pad", n), ParamKind::Toggle, 0.0f);
     addParam(m, std::format("input.{}.link", n), ParamKind::Toggle, partner ? 1.0f : 0.0f);

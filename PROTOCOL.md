@@ -62,6 +62,7 @@ children:
                    48v, hpf, autogain, autogainStatus, pad, clip, disabled, icon_id, color
            ranges: volume {min -96, max 10, units gain, curve fader},
                    preampgain {min 0, max 75, curve linear}
+                   trim: no range given; Universal Control shows -12..+12 dB (0.5 = 0 dB)
   aux/ch1..ch14    outputs / cue mixes (Out 3/4 ...): volume, mute, mono, username, ...
   main/ch1         Main L/R: volume, mute, mono, ...
 ```

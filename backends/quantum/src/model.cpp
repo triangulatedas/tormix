@@ -187,6 +187,11 @@ void addParams(DeviceModel& model, std::string_view nativePrefix, const json& no
         p.info.units = r.value("units", std::string{});
         p.info.curve = parseCurve(r.value("curve", std::string{"linear"}));
       }
+      if (nativePrefix.starts_with("line/") && key == "trim") {  // Synchronize gives no dB range; Universal Control shows -12..+12 dB
+        p.info.min = -12.0;
+        p.info.max = 12.0;
+        p.info.units = "gain";
+      }
     } else {
       continue;  // objects/arrays/null: not a parameter
     }
