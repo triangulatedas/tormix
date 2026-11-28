@@ -3,6 +3,7 @@
 #include "oqm/mixer/session.hpp"
 #include "oqm/mock/mock_backend.hpp"
 #include "oqm/surface/layout.hpp"
+#include "oqm/surface/stereo.hpp"
 
 using namespace oqm;
 using namespace oqm::surface;
@@ -103,4 +104,75 @@ TEST_CASE("session: optimistic set and edit ownership") {
   s.endEdit("mix.main.input.8.level");
 
   CHECK_FALSE(s.set("does.not.exist", 1.0f));
+}
+
+TEST_CASE("software link: which parameters follow") {
+  auto m = mock::makeMockModel();  // 5/6 and 7/8 are hardware linked
+  DeviceLayout l;
+  l.setSoftLink(2, true);  // stored by the odd channel
+  CHECK(l.softLinks == std::set<int>{1});
+  CHECK(l.softPartner(m, 1) == 2);
+  CHECK(l.softPartner(m, 2) == 1);
+  CHECK_FALSE(l.softPartner(m, 3));
+
+  using V = std::vector<std::string>;
+  CHECK(linkedTargets(l, m, "mix.main.input.1.level") == V{"mix.main.input.1.level", "mix.main.input.2.level"});
+  CHECK(linkedTargets(l, m, "mix.aux1.input.2.level") == V{"mix.aux1.input.2.level", "mix.aux1.input.1.level"});
+  CHECK(linkedTargets(l, m, "mix.main.input.1.mute") == V{"mix.main.input.1.mute", "mix.main.input.2.mute"});
+  CHECK(linkedTargets(l, m, "mix.main.input.2.solo") == V{"mix.main.input.2.solo", "mix.main.input.1.solo"});
+  // not linked: pan and preamp
+  CHECK(linkedTargets(l, m, "mix.main.input.1.pan") == V{"mix.main.input.1.pan"});
+  CHECK(linkedTargets(l, m, "input.1.gain") == V{"input.1.gain"});
+  CHECK(linkedTargets(l, m, "input.1.phantom") == V{"input.1.phantom"});
+  // unlinked channel
+  CHECK(linkedTargets(l, m, "mix.main.input.3.level") == V{"mix.main.input.3.level"});
+
+  // A hardware link wins over a stale software link.
+  l.setSoftLink(5, true);
+  CHECK_FALSE(l.softPartner(m, 5));
+  CHECK(linkedTargets(l, m, "mix.main.input.5.level") == V{"mix.main.input.5.level"});
+}
+
+TEST_CASE("software links survive the JSON round trip") {
+  LayoutStore store;
+  store.forDevice("dev").setSoftLink(3, true);
+  auto loaded = LayoutStore::fromJson(store.toJson());
+  REQUIRE(loaded);
+  CHECK(loaded->forDevice("dev").softLinks == std::set<int>{3});
+}
+
+TEST_CASE("hardware link changes update stereo pairs (session + mock)") {
+  MixerSession s(mock::createMockBackend());
+  REQUIRE(s.start());
+  s.update();
+  REQUIRE(s.connected());
+  CHECK(s.model()->input(5)->stereoPartner == 6);
+  CHECK_FALSE(s.model()->input(1)->stereoPartner);
+
+  // Unlink 5/6 on the "device": both channels become independent, pans centred.
+  REQUIRE(s.set("input.5.link", 0.0f));
+  CHECK_FALSE(s.model()->input(5)->stereoPartner);  // optimistic
+  s.update();
+  CHECK_FALSE(s.model()->input(6)->stereoPartner);
+  CHECK(s.getFloat("input.6.link") == 0.0f);
+  CHECK(s.getFloat("mix.main.input.5.pan") == 0.5f);
+
+  // Link 1/2.
+  REQUIRE(s.set("input.1.link", 1.0f));
+  s.update();
+  CHECK(s.model()->input(1)->stereoPartner == 2);
+  CHECK(s.model()->input(2)->stereoPartner == 1);
+  CHECK(s.getFloat("mix.main.input.1.pan") == 0.0f);
+  CHECK(s.getFloat("mix.main.input.2.pan") == 1.0f);
+}
+
+TEST_CASE("stereo width <-> symmetric pans (as the Quantum does it)") {
+  CHECK(surface::widthFromPans(0.0f, 1.0f) == 1.0f);
+  CHECK(surface::widthFromPans(0.5f, 0.5f) == 0.0f);
+  CHECK(surface::widthFromPans(0.108f, 0.892f) == doctest::Approx(0.784f));
+  CHECK(surface::widthFromPans(0.9f, 0.1f) == 0.0f);  // never negative
+  CHECK(surface::pansForWidth(1.0f) == std::pair{0.0f, 1.0f});
+  CHECK(surface::pansForWidth(0.0f) == std::pair{0.5f, 0.5f});
+  CHECK(surface::pansForWidth(0.5f) == std::pair{0.25f, 0.75f});
+  CHECK(surface::pansForWidth(2.0f) == std::pair{0.0f, 1.0f});  // clamped
 }

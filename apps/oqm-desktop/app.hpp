@@ -26,6 +26,12 @@ class App {
   void drawToolbar(const DeviceModel& m, surface::DeviceLayout& layout);
   void drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float height);
   void drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& ch, float height);
+  void drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& a, const Channel& b,
+                           float height);
+  void drawPreamp(const Channel& ch, float width);
+  void drawPan(const surface::DeviceLayout& layout, const Channel& ch, float width, bool enabled);
+  void drawWidth(const Channel& ch, float width, bool enabled);  // hardware-linked pair
+  void drawLinkButton(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& ch, float width);
   void drawMixStrip(const DeviceModel& m, const surface::DeviceLayout& layout, float height);
   void drawChannelWindow(const DeviceModel& m, surface::DeviceLayout& layout);
   void drawStatusBar();
@@ -33,6 +39,11 @@ class App {
   // Widget helpers that wire ImGui items to the session with edit ownership.
   void floatControl(const std::string& id, bool changed, float value);
   void toggleControl(const std::string& id, const char* label, float width, unsigned int color);
+  // Same, but also drives the software-linked partner (see surface::linkedTargets).
+  void linkedFloat(const DeviceModel& m, const surface::DeviceLayout& layout, const std::string& id, bool changed,
+                   float value);
+  void linkedToggle(const DeviceModel& m, const surface::DeviceLayout& layout, const std::string& id, const char* label,
+                    float width, unsigned int color);
   void markLayoutDirty();
 
   MixerSession session_;

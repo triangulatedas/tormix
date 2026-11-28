@@ -6,9 +6,11 @@
 #include <expected>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "oqm/mixer/types.hpp"
 
@@ -30,6 +32,15 @@ struct DeviceLayout {
   bool presetModified = false;
   std::map<int, ChannelLayout> channels;           // by channel number
   std::map<std::string, std::set<int>> presets;    // name -> visible channels
+  // Software-linked pairs, by their first (odd) channel. Levels in every mix
+  // (main, aux and phones sends), mute and solo move together; pan and the
+  // preamp (gain/48V/pad) stay per channel, so L/R can be placed or swapped
+  // freely. The device itself keeps the two channels unlinked.
+  std::set<int> softLinks;
+
+  // Partner of `channel` if its pair is software linked (and not hardware linked).
+  [[nodiscard]] std::optional<int> softPartner(const DeviceModel& model, int channel) const;
+  void setSoftLink(int channel, bool linked);
 
   [[nodiscard]] bool isVisible(int channel) const;
   void setVisible(int channel, bool visible);
@@ -41,6 +52,12 @@ struct DeviceLayout {
   bool applyPreset(std::string_view name);
   void saveActivePreset();
 };
+
+// Parameter ids a surface should set when the user changes `paramId`:
+// the id itself, plus the partner's matching level/mute/solo for a
+// software-linked pair.
+[[nodiscard]] std::vector<std::string> linkedTargets(const DeviceLayout& layout, const DeviceModel& model,
+                                                     std::string_view paramId);
 
 // Built-in preset contents, derived from the device model.
 [[nodiscard]] std::set<int> builtinPreset(std::string_view name, const DeviceModel& model);

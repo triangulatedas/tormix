@@ -149,4 +149,40 @@ bool pan(const char* id, float* v, float width) {
   return changed;
 }
 
+bool stereoWidth(const char* id, float* v, float width) {
+  ImGui::PushID(id);
+  const ImVec2 pos = ImGui::GetCursorScreenPos();
+  const float h = ImGui::GetFrameHeight() * 0.6f;
+  ImGui::InvisibleButton("##width", ImVec2(width, h));
+  bool changed = false;
+  if (ImGui::IsItemActive()) {
+    const float dx = ImGui::GetIO().MouseDelta.x;
+    if (dx != 0.0f) {
+      *v = std::clamp(*v + dragStep(dx, width * 0.75f), 0.0f, 1.0f);
+      changed = true;
+    }
+  }
+  if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+    *v = 1.0f;
+    changed = true;
+  }
+  changed |= applyWheel(v, 0.02f);
+
+  auto* dl = ImGui::GetWindowDrawList();
+  const float cy = pos.y + h * 0.5f;
+  const float x0 = pos.x + 5.0f;
+  const float x1 = pos.x + width - 5.0f;
+  const float mid = (x0 + x1) * 0.5f;
+  const float half = (x1 - x0) * 0.5f * *v;
+  const ImU32 spread = IM_COL32(120, 180, 240, 255);
+  dl->AddRectFilled(ImVec2(x0, cy - 2.0f), ImVec2(x1, cy + 2.0f), IM_COL32(25, 25, 30, 255), 2.0f);
+  dl->AddRectFilled(ImVec2(mid - half, cy - 3.0f), ImVec2(mid + half, cy + 3.0f), spread, 3.0f);
+  dl->AddLine(ImVec2(mid, cy - 5.0f), ImVec2(mid, cy + 5.0f), IM_COL32(110, 110, 120, 255));
+  // L and R positions
+  dl->AddCircleFilled(ImVec2(mid - half, cy), 4.5f, IM_COL32(220, 220, 230, 255));
+  dl->AddCircleFilled(ImVec2(mid + half, cy), 4.5f, IM_COL32(220, 220, 230, 255));
+  ImGui::PopID();
+  return changed;
+}
+
 }  // namespace oqm::ui

@@ -1,5 +1,6 @@
 #include "oqm/surface/layout.hpp"
 
+#include <charconv>
 #include <format>
 #include <fstream>
 #include <sstream>
@@ -24,6 +25,40 @@ void DeviceLayout::setVisible(int channel, bool visible) {
     c.visible = visible;
     presetModified = true;
   }
+}
+
+std::optional<int> DeviceLayout::softPartner(const DeviceModel& model, int channel) const {
+  const int first = channel % 2 == 1 ? channel : channel - 1;
+  if (!softLinks.contains(first)) return std::nullopt;
+  const int other = pairNeighbour(channel);
+  const auto* a = model.input(channel);
+  const auto* b = model.input(other);
+  if (!a || !b || a->stereoPartner || b->stereoPartner) return std::nullopt;  // hardware link wins
+  return other;
+}
+
+void DeviceLayout::setSoftLink(int channel, bool linked) {
+  const int first = channel % 2 == 1 ? channel : channel - 1;
+  if (linked) softLinks.insert(first);
+  else softLinks.erase(first);
+}
+
+std::vector<std::string> linkedTargets(const DeviceLayout& layout, const DeviceModel& model, std::string_view paramId) {
+  std::vector<std::string> out{std::string(paramId)};
+  // Linked: "mix.<mix>.input.<n>.{level,mute,solo}". Not linked: pan, preamp.
+  if (!paramId.starts_with("mix.")) return out;
+  const auto inputPos = paramId.find(".input.");
+  if (inputPos == std::string_view::npos) return out;
+  const auto numStart = inputPos + 7;
+  const auto numEnd = paramId.find('.', numStart);
+  if (numEnd == std::string_view::npos) return out;
+  const auto field = paramId.substr(numEnd + 1);
+  if (field != "level" && field != "mute" && field != "solo") return out;
+  int n = 0;
+  if (std::from_chars(paramId.data() + numStart, paramId.data() + numEnd, n).ec != std::errc{}) return out;
+  if (auto partner = layout.softPartner(model, n))
+    out.push_back(std::format("{}{}.{}", paramId.substr(0, numStart), *partner, field));
+  return out;
 }
 
 std::string DeviceLayout::labelFor(const Channel& ch) const {
@@ -81,7 +116,7 @@ std::string LayoutStore::toJson() const {
   json root{{"version", kVersion}, {"devices", json::object()}};
   for (const auto& [id, d] : devices_) {
     json dev{{"mix", d.mix}, {"mergeStereo", d.mergeStereo}, {"activePreset", d.activePreset},
-             {"channels", json::object()}, {"presets", json::object()}};
+             {"channels", json::object()}, {"presets", json::object()}, {"softLinks", d.softLinks}};
     for (const auto& [n, c] : d.channels) {
       json ch{{"visible", c.visible}};
       if (!c.label.empty()) ch["label"] = c.label;
@@ -103,6 +138,7 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
       d.mix = dev.value("mix", std::string{"main"});
       d.mergeStereo = dev.value("mergeStereo", true);
       d.activePreset = dev.value("activePreset", std::string{});
+      d.softLinks = dev.value("softLinks", std::set<int>{});
       for (const auto& [n, ch] : dev.value("channels", json::object()).items()) {
         ChannelLayout c;
         c.visible = ch.value("visible", true);

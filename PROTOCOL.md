@@ -71,6 +71,12 @@ children:
 - When a channel is part of a stereo link, the daemon **echoes a PV for both channels**. A change to `ch8/volume` comes back as both `ch7/volume` and `ch8/volume`.
 - Setting `line/chN/link = 1` makes the daemon update `link`, `linkmaster`, `pan`, `stereopan` and `mute` on both channels of the pair.
 
+## Stereo width of a linked pair
+- The device has no width parameter. While a pair is linked, `stereopan = 1` and the two `pan` values stay **symmetric**:
+  `left = 0.5 - w/2`, `right = 0.5 + w/2`. So `w = 1` is hard L/R and `w = 0` is both centred (mono).
+- This was seen while turning Universal Control's width knob on a linked pair (77 updates, `left + right = 1.0` every time).
+  The daemon broadcast both pans each time.
+
 ## Open questions
 - Decoding the `MS` meter datagram.
 - What `aux` sends look like (`line/chN/auxM`) and whether mix selection is stateful.

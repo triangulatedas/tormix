@@ -19,4 +19,8 @@ bool toggle(const char* label, bool on, ImVec2 size, ImU32 onColor);
 // Small horizontal pan slider centred on 0.5. Double-click resets to centre.
 bool pan(const char* id, float* v, float width);
 
+// Stereo width of a linked pair, 0 = mono .. 1 = full L/R. Draws the L and R
+// positions spreading out from the centre. Drag sideways, wheel; double-click = full width.
+bool stereoWidth(const char* id, float* v, float width);
+
 }  // namespace oqm::ui

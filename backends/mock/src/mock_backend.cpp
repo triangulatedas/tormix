@@ -69,6 +69,25 @@ class MockBackend final : public IMixerBackend {
     p->value = value;
     events_.push(ValueChangedEvent{model_.info.id, std::string(paramId), value});
 
+    // Like the Quantum: (un)linking applies to both channels and resets their pans.
+    if (auto ip = splitInputParam(paramId); ip && ip->prefix.empty() && ip->rest == "link") {
+      const int n = ip->channel;
+      const int other = pairNeighbour(n);
+      const bool linked = std::get<float>(value) >= 0.5f;
+      const int first = std::min(n, other);
+      auto put = [&](const std::string& id, float v) {
+        if (auto* q = model_.find(id)) {
+          q->value = v;
+          events_.push(ValueChangedEvent{model_.info.id, id, v});
+        }
+      };
+      put(std::format("input.{}.link", other), linked ? 1.0f : 0.0f);
+      put(std::format("mix.main.input.{}.pan", first), linked ? 0.0f : 0.5f);
+      put(std::format("mix.main.input.{}.pan", first + 1), linked ? 1.0f : 0.5f);
+      model_.refreshStereoPairs();
+      return {};
+    }
+
     // Like the Quantum: a linked stereo pair mirrors everything except pan and name.
     if (auto ip = splitInputParam(paramId); ip && ip->rest != "pan" && ip->rest != "name" && ip->rest != "link") {
       const auto& ch = model_.inputs.at(static_cast<std::size_t>(ip->channel - 1));

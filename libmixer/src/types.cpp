@@ -1,5 +1,6 @@
 #include "oqm/mixer/types.hpp"
 
+#include <algorithm>
 #include <format>
 
 namespace oqm {
@@ -12,6 +13,26 @@ const Param* DeviceModel::find(std::string_view id) const {
 Param* DeviceModel::find(std::string_view id) {
   auto it = params.find(id);
   return it == params.end() ? nullptr : &it->second;
+}
+
+const Channel* DeviceModel::input(int number) const {
+  for (const auto& ch : inputs)
+    if (ch.number == number) return &ch;
+  return nullptr;
+}
+
+void DeviceModel::refreshStereoPairs() {
+  auto linked = [&](int n) {
+    const auto* p = find(std::format("input.{}.link", n));
+    const auto* f = p ? std::get_if<float>(&p->value) : nullptr;
+    return f && *f >= 0.5f;
+  };
+  for (auto& ch : inputs) {
+    const int other = pairNeighbour(ch.number);
+    const int first = std::min(ch.number, other);  // the odd channel's link state is authoritative
+    if (linked(first) && input(other)) ch.stereoPartner = other;
+    else ch.stereoPartner.reset();
+  }
 }
 
 std::string toString(const ParamValue& v) {

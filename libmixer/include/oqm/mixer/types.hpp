@@ -84,7 +84,15 @@ struct DeviceModel {
 
   [[nodiscard]] const Param* find(std::string_view id) const;
   [[nodiscard]] Param* find(std::string_view id);
+  [[nodiscard]] const Channel* input(int number) const;
+
+  // Recompute Channel::stereoPartner from the "input.N.link" parameters.
+  // Pairs are odd/even neighbours (1/2, 3/4, ...), as on the Quantum.
+  void refreshStereoPairs();
 };
+
+// Odd/even neighbour of a channel: 1<->2, 3<->4, ...
+[[nodiscard]] constexpr int pairNeighbour(int channel) { return channel % 2 == 1 ? channel + 1 : channel - 1; }
 
 [[nodiscard]] std::string toString(const ParamValue& v);
 // Normalized value -> engineering text ("+32.0 dB"), falls back to the normalized value.
