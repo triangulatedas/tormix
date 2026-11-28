@@ -11,13 +11,18 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(OQM_BUILD_TESTS "Build unit tests" ON)
+option(OQM_BUILD_DESKTOP "Build the ImGui desktop app" ON)
 
 include(cmake/Warnings.cmake)
 include(cmake/Dependencies.cmake)
 
 add_subdirectory(libmixer)
+add_subdirectory(libsurface)
 add_subdirectory(backends)
 add_subdirectory(apps/oqm-cli)
+if(OQM_BUILD_DESKTOP)
+  add_subdirectory(apps/oqm-desktop)
+endif()
 
 if(OQM_BUILD_TESTS)
   enable_testing()

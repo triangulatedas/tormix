@@ -1,8 +1,11 @@
 #include "oqm/mock/mock_backend.hpp"
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <format>
 #include <mutex>
+#include <optional>
 
 #include "oqm/mixer/event_queue.hpp"
 
@@ -17,6 +20,23 @@ void addParam(DeviceModel& m, std::string id, ParamKind kind, float value, doubl
                      .curve = curve, .enumLabels = {}, .readOnly = false};
   p.value = value;
   m.params.insert_or_assign(std::move(id), std::move(p));
+}
+
+// "mix.X.input.N.rest" / "input.N.rest" -> (prefix, N, rest)
+struct InputParam {
+  std::string prefix;
+  int channel = 0;
+  std::string rest;
+};
+std::optional<InputParam> splitInputParam(std::string_view id) {
+  const auto pos = id.find("input.");
+  if (pos == std::string_view::npos) return std::nullopt;
+  auto tail = id.substr(pos + 6);
+  const auto dot = tail.find('.');
+  if (dot == std::string_view::npos) return std::nullopt;
+  int n = 0;
+  if (std::from_chars(tail.data(), tail.data() + dot, n).ec != std::errc{}) return std::nullopt;
+  return InputParam{std::string(id.substr(0, pos)), n, std::string(tail.substr(dot + 1))};
 }
 
 class MockBackend final : public IMixerBackend {
@@ -47,7 +67,19 @@ class MockBackend final : public IMixerBackend {
     if (p->info.readOnly) return std::unexpected(Error{Error::Code::InvalidArgument, "parameter is read-only"});
     if (auto* f = std::get_if<float>(&value)) value = std::clamp(*f, 0.0f, 1.0f);
     p->value = value;
-    events_.push(ValueChangedEvent{model_.info.id, std::string(paramId), std::move(value)});
+    events_.push(ValueChangedEvent{model_.info.id, std::string(paramId), value});
+
+    // Like the Quantum: a linked stereo pair mirrors everything except pan and name.
+    if (auto ip = splitInputParam(paramId); ip && ip->rest != "pan" && ip->rest != "name" && ip->rest != "link") {
+      const auto& ch = model_.inputs.at(static_cast<std::size_t>(ip->channel - 1));
+      if (ch.stereoPartner) {
+        const auto partnerId = std::format("{}input.{}.{}", ip->prefix, *ch.stereoPartner, ip->rest);
+        if (auto* partner = model_.find(partnerId)) {
+          partner->value = value;
+          events_.push(ValueChangedEvent{model_.info.id, partnerId, value});
+        }
+      }
+    }
     return {};
   }
 
@@ -67,20 +99,25 @@ DeviceModel makeMockModel() {
   m.info = DeviceInfo{.id = "mock-0", .name = "Mock Mixer 8", .serial = "MOCK0001", .firmware = "1.0", .backend = "mock"};
   m.caps = Capabilities{.preamps = true, .sends = true, .routing = false, .stereoLink = true, .meters = false, .scenes = false};
   m.mixes = {{"main", "Main L/R"}, {"aux1", "Phones 1"}, {"aux2", "Phones 2"}};
+  constexpr std::array kLabels{"Kick", "Snare", "Bass DI", "Vocal", "Guitar L", "Guitar R", "Keys L", "Keys R"};
   for (int n = 1; n <= 8; ++n) {
+    std::optional<int> partner;
+    if (n >= 5) partner = (n % 2 == 1) ? n + 1 : n - 1;  // 5/6 and 7/8 are stereo pairs
     m.inputs.push_back(Channel{.number = n, .id = std::format("input.{}", n), .hardwareLabel = std::format("In {}", n),
-                               .userLabel = {}, .kind = ChannelKind::Analog, .stereoPartner = std::nullopt});
+                               .userLabel = kLabels[static_cast<std::size_t>(n - 1)], .kind = ChannelKind::Analog,
+                               .stereoPartner = partner});
     addParam(m, std::format("input.{}.gain", n), ParamKind::Continuous, 0.0f, 0, 75, "gain.0");
     addParam(m, std::format("input.{}.phantom", n), ParamKind::Toggle, 0.0f);
     addParam(m, std::format("input.{}.pad", n), ParamKind::Toggle, 0.0f);
-    addParam(m, std::format("input.{}.link", n), ParamKind::Toggle, 0.0f);
+    addParam(m, std::format("input.{}.link", n), ParamKind::Toggle, partner ? 1.0f : 0.0f);
     for (const auto& mix : m.mixes) {
       addParam(m, std::format("mix.{}.input.{}.level", mix.id, n), ParamKind::Continuous, 0.75f, -96, 10, "gain",
                Curve::Fader);
       if (mix.id == "main") {
         addParam(m, std::format("mix.main.input.{}.mute", n), ParamKind::Toggle, 0.0f);
         addParam(m, std::format("mix.main.input.{}.solo", n), ParamKind::Toggle, 0.0f);
-        addParam(m, std::format("mix.main.input.{}.pan", n), ParamKind::Continuous, 0.5f);
+        addParam(m, std::format("mix.main.input.{}.pan", n), ParamKind::Continuous,
+                 partner ? (n % 2 == 1 ? 0.0f : 1.0f) : 0.5f);
       }
     }
   }

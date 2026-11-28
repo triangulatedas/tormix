@@ -1,0 +1,144 @@
+#include "oqm/surface/layout.hpp"
+
+#include <format>
+#include <fstream>
+#include <sstream>
+
+#include <nlohmann/json.hpp>
+
+namespace oqm::surface {
+
+namespace {
+using json = nlohmann::json;
+constexpr int kVersion = 1;
+}  // namespace
+
+bool DeviceLayout::isVisible(int channel) const {
+  auto it = channels.find(channel);
+  return it == channels.end() || it->second.visible;
+}
+
+void DeviceLayout::setVisible(int channel, bool visible) {
+  auto& c = channels[channel];
+  if (c.visible != visible) {
+    c.visible = visible;
+    presetModified = true;
+  }
+}
+
+std::string DeviceLayout::labelFor(const Channel& ch) const {
+  if (auto it = channels.find(ch.number); it != channels.end() && !it->second.label.empty()) return it->second.label;
+  if (!ch.userLabel.empty()) return ch.userLabel;
+  return ch.hardwareLabel;
+}
+
+std::set<int> builtinPreset(std::string_view name, const DeviceModel& model) {
+  std::set<int> out;
+  for (const auto& ch : model.inputs) {
+    const bool hardware = ch.kind == ChannelKind::Analog || ch.kind == ChannelKind::Digital;
+    if (name == kPresetTracking && hardware) out.insert(ch.number);
+    else if (name == kPresetMixing) out.insert(ch.number);
+    else if (name == kPresetMinimal && !ch.userLabel.empty()) out.insert(ch.number);
+  }
+  if (name == kPresetMinimal && out.empty()) {  // nothing labelled yet: fall back to analog inputs
+    for (const auto& ch : model.inputs)
+      if (ch.kind == ChannelKind::Analog) out.insert(ch.number);
+  }
+  return out;
+}
+
+void DeviceLayout::ensureDefaults(const DeviceModel& model) {
+  const bool fresh = presets.empty() && channels.empty();
+  for (auto name : {kPresetTracking, kPresetMixing, kPresetMinimal})
+    if (!presets.contains(std::string(name))) presets[std::string(name)] = builtinPreset(name, model);
+  if (fresh) applyPreset(kPresetMixing);
+  // A mix that no longer exists (other device firmware, etc.) falls back to main.
+  bool mixExists = false;
+  for (const auto& m : model.mixes) mixExists |= m.id == mix;
+  if (!mixExists && !model.mixes.empty()) mix = model.mixes.front().id;
+}
+
+bool DeviceLayout::applyPreset(std::string_view name) {
+  auto it = presets.find(std::string(name));
+  if (it == presets.end()) return false;
+  for (auto& [n, c] : channels) c.visible = it->second.contains(n);
+  for (int n : it->second) channels[n].visible = true;
+  activePreset = name;
+  presetModified = false;
+  return true;
+}
+
+void DeviceLayout::saveActivePreset() {
+  if (activePreset.empty()) return;
+  auto& set = presets[activePreset];
+  set.clear();
+  for (const auto& [n, c] : channels)
+    if (c.visible) set.insert(n);
+  presetModified = false;
+}
+
+std::string LayoutStore::toJson() const {
+  json root{{"version", kVersion}, {"devices", json::object()}};
+  for (const auto& [id, d] : devices_) {
+    json dev{{"mix", d.mix}, {"mergeStereo", d.mergeStereo}, {"activePreset", d.activePreset},
+             {"channels", json::object()}, {"presets", json::object()}};
+    for (const auto& [n, c] : d.channels) {
+      json ch{{"visible", c.visible}};
+      if (!c.label.empty()) ch["label"] = c.label;
+      dev["channels"][std::to_string(n)] = std::move(ch);
+    }
+    for (const auto& [name, set] : d.presets) dev["presets"][name] = set;
+    root["devices"][id] = std::move(dev);
+  }
+  return root.dump(2);
+}
+
+std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
+  auto root = json::parse(text, nullptr, false);
+  if (root.is_discarded() || !root.is_object()) return std::unexpected(Error{Error::Code::InvalidArgument, "layout is not valid JSON"});
+  LayoutStore store;
+  try {
+    for (const auto& [id, dev] : root.value("devices", json::object()).items()) {
+      DeviceLayout d;
+      d.mix = dev.value("mix", std::string{"main"});
+      d.mergeStereo = dev.value("mergeStereo", true);
+      d.activePreset = dev.value("activePreset", std::string{});
+      for (const auto& [n, ch] : dev.value("channels", json::object()).items()) {
+        ChannelLayout c;
+        c.visible = ch.value("visible", true);
+        c.label = ch.value("label", std::string{});
+        d.channels[std::stoi(n)] = std::move(c);
+      }
+      for (const auto& [name, list] : dev.value("presets", json::object()).items())
+        d.presets[name] = list.get<std::set<int>>();
+      store.devices_[id] = std::move(d);
+    }
+  } catch (const std::exception& e) {
+    return std::unexpected(Error{Error::Code::InvalidArgument, std::format("layout: {}", e.what())});
+  }
+  return store;
+}
+
+std::expected<void, Error> LayoutStore::save(const std::filesystem::path& file) const {
+  std::error_code ec;
+  std::filesystem::create_directories(file.parent_path(), ec);
+  const auto tmp = std::filesystem::path(file).concat(".tmp");
+  {
+    std::ofstream out(tmp, std::ios::trunc);
+    if (!out) return std::unexpected(Error{Error::Code::Io, std::format("cannot write {}", tmp.string())});
+    out << toJson();
+  }
+  std::filesystem::rename(tmp, file, ec);  // atomic replace
+  if (ec) return std::unexpected(Error{Error::Code::Io, std::format("cannot replace {}: {}", file.string(), ec.message())});
+  return {};
+}
+
+std::expected<LayoutStore, Error> LayoutStore::load(const std::filesystem::path& file) {
+  std::ifstream in(file);
+  if (!in) return LayoutStore{};
+  std::stringstream ss;
+  ss << in.rdbuf();
+  return fromJson(ss.str());
+}
+
+}  // namespace oqm::surface

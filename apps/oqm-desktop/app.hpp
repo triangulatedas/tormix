@@ -1,0 +1,49 @@
+#pragma once
+// The desktop mixer surface: draws the focused device with Dear ImGui.
+
+#include <chrono>
+#include <filesystem>
+#include <memory>
+#include <string>
+
+#include "oqm/mixer/session.hpp"
+#include "oqm/surface/layout.hpp"
+
+namespace oqm::desktop {
+
+class App {
+ public:
+  App(std::unique_ptr<IMixerBackend> backend, std::filesystem::path layoutFile);
+  ~App();
+
+  void update();  // apply backend events, autosave layout
+  void draw();    // one ImGui frame
+  void saveLayout();
+
+  [[nodiscard]] std::string windowTitle() const;
+
+ private:
+  void drawToolbar(const DeviceModel& m, surface::DeviceLayout& layout);
+  void drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float height);
+  void drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& ch, float height);
+  void drawMixStrip(const DeviceModel& m, const surface::DeviceLayout& layout, float height);
+  void drawChannelWindow(const DeviceModel& m, surface::DeviceLayout& layout);
+  void drawStatusBar();
+
+  // Widget helpers that wire ImGui items to the session with edit ownership.
+  void floatControl(const std::string& id, bool changed, float value);
+  void toggleControl(const std::string& id, const char* label, float width, unsigned int color);
+  void markLayoutDirty();
+
+  MixerSession session_;
+  surface::LayoutStore layouts_;
+  std::filesystem::path layoutFile_;
+  std::string preparedDevice_;  // device whose layout defaults were ensured
+  bool layoutDirty_ = false;
+  std::chrono::steady_clock::time_point layoutChanged_{};
+  bool showChannels_ = false;
+  bool showSavePreset_ = false;
+  std::string status_;
+};
+
+}  // namespace oqm::desktop

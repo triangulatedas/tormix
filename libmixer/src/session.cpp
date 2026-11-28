@@ -1,0 +1,78 @@
+#include "oqm/mixer/session.hpp"
+
+#include <format>
+
+namespace oqm {
+
+namespace {
+constexpr std::size_t kMaxLog = 200;
+}
+
+MixerSession::MixerSession(std::unique_ptr<IMixerBackend> backend) : backend_(std::move(backend)) {}
+
+MixerSession::~MixerSession() { stop(); }
+
+std::expected<void, Error> MixerSession::start() { return backend_->start(); }
+
+void MixerSession::stop() {
+  if (backend_) backend_->stop();
+}
+
+std::vector<BackendEvent> MixerSession::update() {
+  std::vector<BackendEvent> events;
+  backend_->poll(events);
+  for (auto& e : events) {
+    if (auto* c = std::get_if<ConnectedEvent>(&e)) {
+      model_ = c->model;
+      held_.clear();
+      addLog(LogEvent::Level::Info, std::format("connected: {} ({})", model_->info.name, model_->info.id));
+    } else if (auto* v = std::get_if<ValueChangedEvent>(&e)) {
+      if (!model_ || v->deviceId != model_->info.id) continue;
+      if (held_.contains(v->paramId)) continue;  // the surface owns this value right now
+      if (auto* p = model_->find(v->paramId)) p->value = v->value;
+    } else if (auto* d = std::get_if<DisconnectedEvent>(&e)) {
+      addLog(LogEvent::Level::Warn, std::format("disconnected: {}", d->reason));
+      model_.reset();
+      held_.clear();
+    } else if (auto* l = std::get_if<LogEvent>(&e)) {
+      addLog(l->level, l->message);
+    }
+  }
+  return events;
+}
+
+const Param* MixerSession::param(std::string_view id) const { return model_ ? model_->find(id) : nullptr; }
+
+std::optional<float> MixerSession::getFloat(std::string_view id) const {
+  const auto* p = param(id);
+  if (!p) return std::nullopt;
+  if (const auto* f = std::get_if<float>(&p->value)) return *f;
+  return std::nullopt;
+}
+
+std::expected<void, Error> MixerSession::set(std::string_view id, ParamValue value) {
+  if (!model_) return std::unexpected(Error{Error::Code::NotConnected, "no device"});
+  auto* p = model_->find(id);
+  if (!p) return std::unexpected(Error{Error::Code::NotFound, std::format("unknown parameter '{}'", id)});
+  if (p->info.readOnly) return std::unexpected(Error{Error::Code::InvalidArgument, "read-only parameter"});
+  auto result = backend_->set(model_->info.id, id, value);
+  if (!result) {
+    addLog(LogEvent::Level::Error, std::format("set {} failed: {}", id, result.error().message));
+    return result;
+  }
+  p->value = std::move(value);
+  return {};
+}
+
+void MixerSession::beginEdit(std::string_view id) { held_.emplace(id); }
+
+void MixerSession::endEdit(std::string_view id) {
+  if (auto it = held_.find(id); it != held_.end()) held_.erase(it);
+}
+
+void MixerSession::addLog(LogEvent::Level level, std::string text) {
+  log_.push_back({level, std::move(text)});
+  while (log_.size() > kMaxLog) log_.pop_front();
+}
+
+}  // namespace oqm

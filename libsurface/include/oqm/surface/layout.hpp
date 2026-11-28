@@ -1,0 +1,63 @@
+#pragma once
+// Per-device surface layout: which channels are visible, custom labels,
+// selected mix, and named visibility presets. Shared by the desktop UI, the
+// web UI and controller banking. Persisted as JSON (layout.json).
+
+#include <expected>
+#include <filesystem>
+#include <map>
+#include <set>
+#include <string>
+#include <string_view>
+
+#include "oqm/mixer/types.hpp"
+
+namespace oqm::surface {
+
+inline constexpr std::string_view kPresetTracking = "Tracking";
+inline constexpr std::string_view kPresetMixing = "Mixing";
+inline constexpr std::string_view kPresetMinimal = "Minimal";
+
+struct ChannelLayout {
+  bool visible = true;
+  std::string label;  // override; empty = use the device's label
+};
+
+struct DeviceLayout {
+  std::string mix = "main";
+  bool mergeStereo = true;  // show a linked pair as one strip
+  std::string activePreset;
+  bool presetModified = false;
+  std::map<int, ChannelLayout> channels;           // by channel number
+  std::map<std::string, std::set<int>> presets;    // name -> visible channels
+
+  [[nodiscard]] bool isVisible(int channel) const;
+  void setVisible(int channel, bool visible);
+  // Layout label, else device user label, else hardware label.
+  [[nodiscard]] std::string labelFor(const Channel& ch) const;
+
+  // Create the built-in presets (if missing) and, for a fresh layout, apply "Mixing".
+  void ensureDefaults(const DeviceModel& model);
+  bool applyPreset(std::string_view name);
+  void saveActivePreset();
+};
+
+// Built-in preset contents, derived from the device model.
+[[nodiscard]] std::set<int> builtinPreset(std::string_view name, const DeviceModel& model);
+
+class LayoutStore {
+ public:
+  [[nodiscard]] DeviceLayout& forDevice(const std::string& deviceId) { return devices_[deviceId]; }
+
+  [[nodiscard]] std::string toJson() const;
+  static std::expected<LayoutStore, Error> fromJson(std::string_view text);
+
+  std::expected<void, Error> save(const std::filesystem::path& file) const;
+  // Missing file -> empty store (not an error).
+  static std::expected<LayoutStore, Error> load(const std::filesystem::path& file);
+
+ private:
+  std::map<std::string, DeviceLayout> devices_;
+};
+
+}  // namespace oqm::surface

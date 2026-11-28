@@ -1,5 +1,6 @@
 add_library(oqm_mixer STATIC
   src/types.cpp
+  src/session.cpp
   src/processes.cpp
   src/net.cpp)
 target_include_directories(oqm_mixer PUBLIC include)
