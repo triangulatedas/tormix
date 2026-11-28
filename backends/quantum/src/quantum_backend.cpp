@@ -71,14 +71,25 @@ class QuantumBackend final : public IMixerBackend {
   }
 
   std::expected<void, Error> set(std::string_view deviceId, std::string_view paramId, ParamValue value) override {
-    const auto* f = std::get_if<float>(&value);
-    if (!f) return std::unexpected(Error{Error::Code::Unsupported, "text parameters cannot be written yet"});
     auto native = nativeFromCanonical(paramId);
     if (!native) return std::unexpected(Error{Error::Code::NotFound, std::format("unknown parameter '{}'", paramId)});
+    std::optional<ucnet::Packet> packet;
+    if (const auto* f = std::get_if<float>(&value)) {
+      packet = ucnet::makeParamValue(kClientMixer, ucnet::kEndpointMixer, *native, std::clamp(*f, 0.0f, 1.0f));
+    } else {
+      const auto& text = std::get<std::string>(value);
+      if (native->ends_with("/color")) {  // colors travel as "#RRGGBB" (or "" for none) and go out as PC
+        auto abgr = colorToDevice(text);
+        if (!abgr) return std::unexpected(Error{Error::Code::InvalidArgument, "color must be #RRGGBB or empty"});
+        packet = ucnet::makeColorValue(kClientMixer, ucnet::kEndpointMixer, *native, *abgr);
+      } else {
+        packet = ucnet::makeStringValue(kClientMixer, ucnet::kEndpointMixer, *native, text);
+      }
+    }
     std::scoped_lock lock(mutex_);
     if (deviceId != deviceId_ && !deviceId.empty())
       return std::unexpected(Error{Error::Code::NotFound, std::format("unknown device '{}'", deviceId)});
-    outgoing_.push_back(ucnet::makeParamValue(kClientMixer, ucnet::kEndpointMixer, *native, std::clamp(*f, 0.0f, 1.0f)));
+    outgoing_.push_back(std::move(*packet));
     return {};
   }
 
@@ -220,6 +231,13 @@ class QuantumBackend final : public IMixerBackend {
           if (!canonical) continue;
           if (auto* p = model->find(*canonical)) p->value = pv->value;
           events_.push(ValueChangedEvent{model->info.id, *canonical, pv->value});
+        } else if (packet->type == "PS" && model) {
+          auto ps = ucnet::parseStringValue(*packet);
+          if (!ps) continue;
+          auto canonical = canonicalFromNative(ps->path);
+          if (!canonical) continue;
+          if (auto* p = model->find(*canonical)) p->value = ps->text;
+          events_.push(ValueChangedEvent{model->info.id, *canonical, ps->text});
         } else if (packet->type == "PC" && model) {
           auto pc = ucnet::parseColorValue(*packet);
           if (!pc) continue;

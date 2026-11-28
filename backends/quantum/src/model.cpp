@@ -221,6 +221,14 @@ std::string colorFromDevice(std::uint32_t abgr) {
   return colorText((a << 24) | (r << 16) | (g << 8) | b);
 }
 
+std::optional<std::uint32_t> colorToDevice(std::string_view text) {
+  if (text.empty()) return 0u;
+  const auto rgb = parseColor(text);
+  if (!rgb) return std::nullopt;
+  const std::uint32_t r = (*rgb >> 16) & 0xFF, g = (*rgb >> 8) & 0xFF, b = *rgb & 0xFF;
+  return 0xFF000000u | (b << 16) | (g << 8) | r;
+}
+
 std::string meterId(std::size_t index, std::size_t inputCount, std::size_t auxCount) {
   if (index < inputCount) return std::format("input.{}", index + 1);
   const std::size_t out = index - inputCount;

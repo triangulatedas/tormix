@@ -155,6 +155,30 @@ std::expected<std::string, Error> jsonText(const Packet& packet) {
   return std::unexpected(protocolError("packet type " + packet.type + " carries no JSON"));
 }
 
+namespace {
+void putPath(std::vector<std::byte>& out, std::string_view path) {
+  for (char c : path) out.push_back(std::byte(static_cast<unsigned char>(c)));
+  out.push_back(std::byte{0});  // terminator
+  out.push_back(std::byte{0});  // two reserved bytes
+  out.push_back(std::byte{0});
+}
+}  // namespace
+
+Packet makeStringValue(std::uint8_t src, std::uint8_t dst, std::string_view path, std::string_view text) {
+  Packet p{.type = "PS", .src = src, .dst = dst, .payload = {}};
+  putPath(p.payload, path);
+  for (char c : text) p.payload.push_back(std::byte(static_cast<unsigned char>(c)));
+  p.payload.push_back(std::byte{0});
+  return p;
+}
+
+Packet makeColorValue(std::uint8_t src, std::uint8_t dst, std::string_view path, std::uint32_t abgr) {
+  Packet p{.type = "PC", .src = src, .dst = dst, .payload = {}};
+  putPath(p.payload, path);
+  putU32(p.payload, abgr);
+  return p;
+}
+
 Packet makeFileRequest(std::uint8_t src, std::uint8_t dst, std::uint16_t requestId, std::string_view name) {
   Packet p{.type = "FR", .src = src, .dst = dst, .payload = {}};
   p.payload.push_back(std::byte(requestId & 0xFF));
@@ -194,6 +218,21 @@ std::expected<ParamValueMsg, Error> parseParamValue(const Packet& packet) {
   auto r = parsePathValue(packet, "PV");
   if (!r) return std::unexpected(r.error());
   return ParamValueMsg{std::move(r->first), std::bit_cast<float>(r->second)};
+}
+
+std::expected<StringValueMsg, Error> parseStringValue(const Packet& packet) {
+  if (packet.type != "PS") return std::unexpected(protocolError("not a PS packet"));
+  const auto& b = packet.payload;
+  auto nul = std::find(b.begin(), b.end(), std::byte{0});
+  if (nul == b.end()) return std::unexpected(protocolError("PS without path terminator"));
+  const auto pathLen = static_cast<std::size_t>(nul - b.begin());
+  if (b.size() < pathLen + 3) return std::unexpected(protocolError("PS too short"));
+  StringValueMsg msg;
+  msg.path.assign(reinterpret_cast<const char*>(b.data()), pathLen);
+  const auto* text = reinterpret_cast<const char*>(b.data()) + pathLen + 3;
+  const auto rest = b.size() - pathLen - 3;
+  msg.text.assign(text, strnlen(text, rest));
+  return msg;
 }
 
 std::expected<ColorValueMsg, Error> parseColorValue(const Packet& packet) {

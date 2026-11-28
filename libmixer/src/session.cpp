@@ -35,6 +35,7 @@ std::vector<BackendEvent> MixerSession::update() {
       if (held_.contains(v->paramId)) continue;  // the surface owns this value right now
       if (auto* p = model_->find(v->paramId)) p->value = v->value;
       if (isLinkParam(v->paramId)) model_->refreshStereoPairs();
+      model_->refreshLabel(v->paramId);
     } else if (auto* d = std::get_if<DisconnectedEvent>(&e)) {
       addLog(LogEvent::Level::Warn, std::format("disconnected: {}", d->reason));
       model_.reset();
@@ -87,6 +88,7 @@ std::expected<void, Error> MixerSession::set(std::string_view id, ParamValue val
   }
   p->value = std::move(value);
   if (isLinkParam(id)) model_->refreshStereoPairs();
+  model_->refreshLabel(id);
   return {};
 }
 

@@ -39,6 +39,38 @@ void DeviceModel::refreshStereoPairs() {
   }
 }
 
+namespace {
+std::string collapseSpaces(std::string_view s) {  // device names pad with double spaces ("ADAT  13")
+  std::string out;
+  for (char c : s) {
+    if (c == ' ' && (out.empty() || out.back() == ' ')) continue;
+    out.push_back(c);
+  }
+  while (!out.empty() && out.back() == ' ') out.pop_back();
+  return out;
+}
+}  // namespace
+
+void DeviceModel::refreshLabel(std::string_view paramId) {
+  if (!paramId.ends_with(".name")) return;
+  const auto* p = find(paramId);
+  const auto* text = p ? std::get_if<std::string>(&p->value) : nullptr;
+  if (!text) return;
+  const auto name = collapseSpaces(*text);
+  for (auto& ch : inputs) {
+    if (paramId == ch.id + ".name") {
+      ch.userLabel = name == ch.hardwareLabel ? std::string{} : name;
+      return;
+    }
+  }
+  for (auto& mix : mixes) {
+    if (paramId == "mix." + mix.id + ".name") {
+      mix.label = name.empty() ? mix.hardwareLabel : name;
+      return;
+    }
+  }
+}
+
 std::string toString(const ParamValue& v) {
   if (const auto* f = std::get_if<float>(&v)) return std::format("{:.4f}", *f);
   return std::get<std::string>(v);

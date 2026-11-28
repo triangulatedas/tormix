@@ -92,6 +92,9 @@ struct DeviceModel {
   // Recompute Channel::stereoPartner from the "input.N.link" parameters.
   // Pairs are odd/even neighbours (1/2, 3/4, ...), as on the Quantum.
   void refreshStereoPairs();
+
+  // After "input.N.name" or "mix.<id>.name" changed: update Channel::userLabel / Mix::label.
+  void refreshLabel(std::string_view paramId);
 };
 
 // Odd/even neighbour of a channel: 1<->2, 3<->4, ...

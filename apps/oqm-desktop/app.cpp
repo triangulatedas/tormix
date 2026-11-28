@@ -695,6 +695,16 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
   centeredText(label, w, colors.text);
   const auto hw = partner ? pairHardwareLabel(ch.hardwareLabel, partner->hardwareLabel) : ch.hardwareLabel;
   centeredText(hw, w, colors.subText);
+  {
+    std::vector<std::string> ids{ch.id};
+    if (const int pn = partner ? partner->number : ch.stereoPartner.value_or(0); pn > 0) ids.push_back(std::format("input.{}", pn));
+    std::vector<std::string> names, cols;
+    for (const auto& i : ids) {
+      names.push_back(i + ".name");
+      cols.push_back(i + ".color");
+    }
+    headerMenu("##hdrmenu", hp, w, hw, names, cols);
+  }
   ImGui::Dummy(ImVec2(0, 4));
 
   drawPreamp(ch, w);
@@ -755,6 +765,8 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   ImGui::Dummy(ImVec2(0, 2));
   centeredText(pairLabel(layout.labelFor(a), layout.labelFor(b)), w, colors.text);
   centeredText(pairHardwareLabel(a.hardwareLabel, b.hardwareLabel), w, colors.subText);
+  headerMenu("##hdrmenu", hp, w, pairHardwareLabel(a.hardwareLabel, b.hardwareLabel), {a.id + ".name", b.id + ".name"},
+             {a.id + ".color", b.id + ".color"});
   ImGui::Dummy(ImVec2(0, 4));
 
   // Per channel: preamps
@@ -819,6 +831,8 @@ void App::drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, floa
   ImGui::Dummy(ImVec2(0, 2));
   centeredText(label, w, colors.text);
   centeredText(sub, w, colors.subText);
+  headerMenu("##mixmenu", hp, w, mix != m.mixes.end() ? mix->hardwareLabel : layout.mix, {"mix." + layout.mix + ".name"},
+             {"mix." + layout.mix + ".color"});
   ImGui::Dummy(ImVec2(0, 4));
 
   const std::string base = "mix." + layout.mix;
@@ -966,6 +980,58 @@ void App::drawSettingsWindow() {
     ImGui::EndTable();
   }
   ImGui::End();
+}
+
+void App::headerMenu(const char* popupId, ImVec2 hp, float w, const std::string& title,
+                     const std::vector<std::string>& nameIds, const std::vector<std::string>& colorIds) {
+  if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) &&
+      ImGui::IsMouseHoveringRect(hp, ImVec2(hp.x + w, hp.y + headerHeight())) && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+    for (std::size_t i = 0; i < nameEdit_.size(); ++i) {
+      nameEdit_[i].fill('\0');
+      const auto* p = i < nameIds.size() ? session_.param(nameIds[i]) : nullptr;
+      if (const auto* s = p ? std::get_if<std::string>(&p->value) : nullptr) {
+        std::string clean;
+        for (char c : *s)
+          if (!(c == ' ' && (clean.empty() || clean.back() == ' '))) clean.push_back(c);
+        std::copy_n(clean.begin(), std::min(clean.size(), nameEdit_[i].size() - 1), nameEdit_[i].begin());
+      }
+    }
+    ImGui::OpenPopup(popupId);
+  }
+  if (!ImGui::BeginPopup(popupId)) return;
+  ImGui::TextDisabled("%s  (stored on the device)", title.c_str());
+  for (std::size_t i = 0; i < nameIds.size() && i < nameEdit_.size(); ++i) {
+    if (!session_.param(nameIds[i])) continue;
+    ImGui::PushID(static_cast<int>(i));
+    ImGui::SetNextItemWidth(200);
+    const bool enter = ImGui::InputText(nameIds.size() > 1 ? (i == 0 ? "L name" : "R name") : "Name", nameEdit_[i].data(),
+                                        nameEdit_[i].size(), ImGuiInputTextFlags_EnterReturnsTrue);
+    if (enter || ImGui::IsItemDeactivatedAfterEdit()) (void)session_.set(nameIds[i], std::string(nameEdit_[i].data()));
+    ImGui::PopID();
+  }
+  if (!colorIds.empty() && session_.param(colorIds.front())) {
+    ImGui::Separator();
+    ImGui::TextUnformatted("Color");
+    // A palette like Universal Control's.
+    constexpr std::array<std::uint32_t, 16> kPalette{0xFF2D1E, 0xFF8C1E, 0xF2D21E, 0xB2FF2A, 0x38FC2A, 0x2AFFB2, 0x2AE5FF, 0x1E8CFF,
+                                                    0x1415B2, 0x942AFF, 0xD21CF0, 0xFF2ACA, 0xFF2A94, 0x8C5A3C, 0x9696A0, 0xF0F0F0};
+    const auto current = colorOf(session_.param(colorIds.front()));
+    for (std::size_t i = 0; i < kPalette.size(); ++i) {
+      const auto rgb = kPalette[i];
+      const ImVec4 col(static_cast<float>((rgb >> 16) & 0xFF) / 255.0f, static_cast<float>((rgb >> 8) & 0xFF) / 255.0f,
+                       static_cast<float>(rgb & 0xFF) / 255.0f, 1.0f);
+      if (i % 8) ImGui::SameLine();
+      ImGui::PushID(static_cast<int>(i));
+      if (current == rgb) ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
+      if (ImGui::ColorButton("##c", col, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoAlpha, ImVec2(22, 22)))
+        for (const auto& id : colorIds) (void)session_.set(id, std::format("#{:06X}", rgb));
+      if (current == rgb) ImGui::PopStyleVar();
+      ImGui::PopID();
+    }
+    if (ImGui::Button("No color"))
+      for (const auto& id : colorIds) (void)session_.set(id, std::string{});
+  }
+  ImGui::EndPopup();
 }
 
 void App::drawScenesWindow() {

@@ -32,7 +32,8 @@ Observed setup: Universal Control on macOS, Quantum HD 8 firmware v3.03 (build v
 | `ZM` | D→C | `u32 LE` **compressed** length + zlib-compressed **JSON** (`Synchronize`, `UpdateDevices`, `UpdateMidiEndpoints`). The inflated size is not sent. |
 | `KA` | C→D | keep-alive, empty payload. Universal Control sends one about every 1.5 s per endpoint. |
 | `PV` | both | parameter value: `path\0` + `00 00` + `f32 LE` |
-| `PC` | D→C | color value: `path\0` + `00 00` + 4 color bytes (see "Channel colors") |
+| `PC` | both | color value: `path\0` + `00 00` + 4 color bytes (see "Channel colors") |
+| `PS` | both | text value: `path\0` + `00 00` + UTF-8 text + `\0` (names: `line/chN/username`, `aux/chN/username`) |
 | `FR`/`FD` | C→D / D→C | file request and data (scene list, for example `FR` "Listscene" → JSON file list) |
 | `MS` | D→C (UDP) | meter levels (`"levl"`), 171-byte datagrams, about 340/s. See "Meters". |
 
@@ -108,7 +109,14 @@ The curve is **piecewise linear** in dB:
 - Captured 2026-11-28 on ADAT 13 (`captures/color-probe/`): `94 2a ff ff`, `ff 2a 2a ff`, `e5 ff 2a ff`, `2a ff b2 ff`,
   `1e 2d ff ff`, `38 fc 2a ff`. That reads as purple, red, yellow, mint, blue, green, which matches what was picked. Confirmed live afterwards: picking red then blue showed up as #FF2A2A, then #1415B2.
   The last one, green, read back from `Synchronize` as 0xFF2AFC38.
-- Writing colors (a client sending `PC`) has not been tried.
+- Writing: a client sends the same `PC` (R, G, B, A bytes); the daemon echoes it to every client. Universal Control repeats
+  `PC` many times while its picker is open. Tested from our client on 2026-11-28 (ADAT 13 → green → back).
+
+## Names (`PS`)
+- Channel and aux names are `line/chN/username` and `aux/chN/username`. Universal Control renames with
+  `PS` `line/ch23/username` + `Test13`; the daemon echoes the `PS` to every client (`captures/uc_names.pcap`).
+- Tested from our client on 2026-11-28: ADAT 13 → "OQM13" → back, Loopback 1 → "OQM Mon" → back; a fresh `Synchronize` shows the new name.
+- `chnum` (the hardware label, "ADAT  13") is read-only; names from the device are padded with double spaces.
 
 ## Meters (`MS` over UDP)
 - The daemon sends meters to the UDP port given in `UM`, about **340 datagrams/s**, 171 bytes each.

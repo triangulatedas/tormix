@@ -171,3 +171,32 @@ TEST_CASE("global settings get labels and units from Universal Control") {
   CHECK(formatValue(*model->find("device.ledBrightness")) == "56%");
   CHECK(formatValue(*model->find("device.mainOutVolume")) == "-10.0 dB");
 }
+
+TEST_CASE("colors convert back to the device order") {
+  CHECK(colorToDevice("#D21CF0") == 0xFFF01CD2u);
+  CHECK(colorToDevice("") == 0u);
+  CHECK_FALSE(colorToDevice("purple"));
+  CHECK(colorFromDevice(*colorToDevice("#38FC2A")) == "#38FC2A");
+}
+
+TEST_CASE("name changes update channel and mix labels") {
+  const auto sync = nlohmann::json::parse(R"({
+    "id": "Synchronize",
+    "children": {
+      "line": {"children": {"ch1": {"values": {"chnum": "ADAT  13", "username": "ADAT  13"}}}},
+      "aux": {"children": {"ch13": {"values": {"chnum": "Loopback  1", "username": "Loopback  1"}}}}
+    }
+  })");
+  auto model = buildModel(sync, DeviceInfo{.id = "quantum-T", .name = "T", .serial = "T", .firmware = "", .backend = "quantum"});
+  REQUIRE(model);
+  model->find("input.1.name")->value = std::string("Test13");
+  model->refreshLabel("input.1.name");
+  CHECK(model->inputs[0].userLabel == "Test13");
+  model->find("input.1.name")->value = std::string("ADAT 13");
+  model->refreshLabel("input.1.name");
+  CHECK(model->inputs[0].userLabel.empty());  // same as the hardware label
+  model->find("mix.aux13.name")->value = std::string("Mon Test");
+  model->refreshLabel("mix.aux13.name");
+  CHECK(model->mixes[0].label == "Mon Test");
+  CHECK(model->mixes[0].hardwareLabel == "Loopback 1");
+}

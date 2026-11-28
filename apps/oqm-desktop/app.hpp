@@ -47,6 +47,10 @@ class App {
   void drawMonitorStrip(float height);  // main out, mute/dim, speakers, phones (device.* params)
   void drawSettingsWindow();
   void drawScenesWindow();
+  // Right-click on a strip header: rename on the device and pick its color.
+  // `nameIds` are the name params to edit (two for a stereo pair), `colorIds` get the same color.
+  void headerMenu(const char* popupId, ImVec2 headerPos, float width, const std::string& title,
+                  const std::vector<std::string>& nameIds, const std::vector<std::string>& colorIds);
   void enumCombo(const std::string& id, float width);
   void volumeKnob(const std::string& id, const char* label, float width);
   void handleShortcuts(const DeviceModel& m, surface::DeviceLayout& layout);
@@ -86,6 +90,7 @@ class App {
   bool showScenes_ = false;
   std::string selectedScene_;
   std::array<char, 64> sceneName_{};
+  std::array<std::array<char, 32>, 2> nameEdit_{};  // header menu text fields
   std::set<int> flipped_;            // strips (by first channel) flipped to the chosen aux
   std::optional<int> hoveredStrip_;  // strip under the mouse this frame (first channel)
   std::string mixBeforeFlipAll_;     // mix to return to when "flip all" is toggled off

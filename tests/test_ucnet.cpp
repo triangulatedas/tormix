@@ -87,6 +87,20 @@ TEST_CASE("scene list request and reply as observed on the wire") {
   CHECK(fd->content == json);
 }
 
+TEST_CASE("PS and PC writes as Universal Control sends them") {
+  // Renaming ADAT 13 to "Test13"
+  const auto ps = makeStringValue(0x6a, 0x66, "line/ch23/username", "Test13");
+  CHECK(ps.type == "PS");
+  CHECK(ps.payload == bytesFromHex("6c696e652f636832332f757365726e616d6500000054657374313300"));
+  auto back = parseStringValue(Packet{.type = "PS", .src = 0x66, .dst = 0x6a, .payload = ps.payload});
+  REQUIRE(back);
+  CHECK(back->path == "line/ch23/username");
+  CHECK(back->text == "Test13");
+  // Setting ADAT 13 to purple #D21CF0
+  const auto pc = makeColorValue(0x6a, 0x66, "line/ch23/color", 0xFFF01CD2u);
+  CHECK(pc.payload == bytesFromHex("6c696e652f636832332f636f6c6f72000000d21cf0ff"));
+}
+
 TEST_CASE("PV payload as observed on the wire") {
   // "line/ch8/volume" \0 00 00 + f32 LE 0.852941
   Packet p{.type = "PV", .src = 0x66, .dst = 0x6a,

@@ -28,6 +28,8 @@ namespace oqm::quantum {
 // A color as the device stores it (u32 0xAABBGGRR; R in the low byte, the same
 // in Synchronize and PC) -> "#RRGGBB", or "" when alpha is 0 (no color).
 [[nodiscard]] std::string colorFromDevice(std::uint32_t abgr);
+// "#RRGGBB" -> device u32 (alpha 0xFF); "" -> 0 (no color). nullopt for anything else.
+[[nodiscard]] std::optional<std::uint32_t> colorToDevice(std::string_view text);
 
 // Canonical id of meter slot `index` in an MS datagram (see PROTOCOL.md "Meters"):
 // inputs, then each aux mix L/R ("mix.auxK.l"/".r"), then the main mix L/R.

@@ -265,14 +265,21 @@ int cmdSet(const Options& o) {
     std::println(stderr, "{}: not found", id);
     return 1;
   }
-  auto v = parseValue(*p, o.args[1]);
-  if (!v || *v < 0.0f || *v > 1.0f) {
-    std::println(stderr, "invalid value '{}' (use 0..1, on/off{})", o.args[1],
-                 p->info.curve == oqm::Curve::Fader ? ", or e.g. -6dB" : p->info.curve == oqm::Curve::Linear ? ", or e.g. 30dB" : "");
-    return 2;
+  oqm::ParamValue value;
+  if (p->info.kind == oqm::ParamKind::Text || p->info.kind == oqm::ParamKind::Color) {
+    value = o.args[1];  // names as typed; colors as #RRGGBB ("" = none)
+    std::println("{}: {} -> setting \"{}\"", id, oqm::formatValue(*p), o.args[1]);
+  } else {
+    auto v = parseValue(*p, o.args[1]);
+    if (!v || *v < 0.0f || *v > 1.0f) {
+      std::println(stderr, "invalid value '{}' (use 0..1, on/off{})", o.args[1],
+                   p->info.curve == oqm::Curve::Fader ? ", or e.g. -6dB" : p->info.curve == oqm::Curve::Linear ? ", or e.g. 30dB" : "");
+      return 2;
+    }
+    value = *v;
+    std::println("{}: {} -> setting {:.4f}", id, oqm::formatValue(*p), *v);
   }
-  std::println("{}: {} -> setting {:.4f}", id, oqm::formatValue(*p), *v);
-  if (auto r = s->backend->set(s->model->info.id, id, *v); !r) {
+  if (auto r = s->backend->set(s->model->info.id, id, value); !r) {
     std::println(stderr, "set failed: {}", r.error().message);
     return 1;
   }

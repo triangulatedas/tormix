@@ -48,6 +48,9 @@ class StreamDecoder {
 [[nodiscard]] Packet makeJson(std::uint8_t src, std::uint8_t dst, std::string_view json);  // "JM"
 [[nodiscard]] Packet makeKeepAlive(std::uint8_t src, std::uint8_t dst);  // "KA"
 [[nodiscard]] Packet makeParamValue(std::uint8_t src, std::uint8_t dst, std::string_view path, float value);  // "PV"
+// "PS" text value: path \0, 2 zero bytes, UTF-8 text \0. "PC" color: path \0, 2 zero bytes, u32 LE 0xAABBGGRR.
+[[nodiscard]] Packet makeStringValue(std::uint8_t src, std::uint8_t dst, std::string_view path, std::string_view text);
+[[nodiscard]] Packet makeColorValue(std::uint8_t src, std::uint8_t dst, std::string_view path, std::uint32_t abgr);
 // "FR" file request: u16 LE request id, name, two zero bytes. "Listscene" lists the stored scenes.
 [[nodiscard]] Packet makeFileRequest(std::uint8_t src, std::uint8_t dst, std::uint16_t requestId, std::string_view name);
 
@@ -67,6 +70,12 @@ struct FileDataMsg {
   std::string content;
 };
 [[nodiscard]] std::expected<FileDataMsg, Error> parseFileData(const Packet& packet);
+
+struct StringValueMsg {
+  std::string path;
+  std::string text;
+};
+[[nodiscard]] std::expected<StringValueMsg, Error> parseStringValue(const Packet& packet);
 
 // "PC": a color parameter. Same layout as PV, but the 4 value bytes are a u32 color.
 struct ColorValueMsg {
