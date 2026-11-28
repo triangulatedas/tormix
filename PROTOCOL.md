@@ -77,6 +77,27 @@ children:
 - This was seen while turning Universal Control's width knob on a linked pair (77 updates, `left + right = 1.0` every time).
   The daemon broadcast both pans each time.
 
+## Fader resolution (`volume`, curve `fader`)
+- Moving a channel fader in Universal Control broadcasts `volume` only in **steps of 1/68**: there are 69 positions, k/68 for k = 0..68.
+  Every value in `captures/fader-db-watch.txt` is an exact multiple of 0.0147. 0 is -inf and 1.0 is +10 dB (the range max).
+
+## Fader taper (curve `fader`)
+Measured on 2026-11-28 with `tools/fader_sweep.py`, which sets steps one at a time while the readout in Universal Control is noted.
+The curve is **piecewise linear** in dB:
+
+| Normalized | dB | Slope |
+|---|---|---|
+| 68/68 → 32/68 | +10.00 → -9.98 | 0.555 dB per step (2.22 per 4 steps, exact) |
+| 32/68 → 8/68 | -9.98 → -37.82 | 1.16 dB per step |
+| 8/68 → 4/68 | -37.82 → -47.25 | not measured in between (5–7/68) |
+| 4/68 → 1/68 | -47.25 → -57.51 | about 3.42 dB per step |
+| 0 | -96 (shown as -inf) | range min |
+
+- Unity (0 dB) is at 50/68 (reads +0.01 dB).
+- All readings: 68 +10.00, 64 +7.78, 60 +5.56, 56 +3.34, 52 +1.12, 51 +0.57, 50 +0.01, 48 -1.10, 44 -3.32, 40 -5.54,
+  36 -7.76, 32 -9.98, 28 -14.60, 24 -19.24, 20 -23.89, 16 -28.53, 12 -33.17, 8 -37.82, 4 -47.25, 2 -54.08, 1 -57.51, 0 -96.
+- Implemented in `libmixer/src/taper.cpp`. Steps 3 and 5–7 are interpolated, so they may be off by up to about 2 dB.
+
 ## Open questions
 - Decoding the `MS` meter datagram.
 - What `aux` sends look like (`line/chN/auxM`) and whether mix selection is stateful.

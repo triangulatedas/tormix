@@ -9,6 +9,7 @@
 // Common options: --backend quantum|mock (default quantum), --host H, --port P
 
 #include <algorithm>
+#include <cstdio>
 #include <charconv>
 #include <chrono>
 #include <format>
@@ -20,6 +21,7 @@
 #include <vector>
 
 #include "oqm/backends/registry.hpp"
+#include "oqm/mixer/taper.hpp"
 #include "oqm/platform/processes.hpp"
 
 namespace {
@@ -43,7 +45,7 @@ void usage() {
                "usage: oqm-cli <check|list|get|set|watch> [args] [--backend quantum|mock] [--host H] [--port P]\n"
                "       list  [--params] [--filter text]\n"
                "       get   <param>...\n"
-               "       set   <param> <value>     value: 0..1, on/off, or e.g. 30dB for linear dB params\n"
+               "       set   <param> <value>     value: 0..1, on/off, or dB (e.g. 30dB, -6dB)\n"
                "       watch [--seconds N]");
 }
 
@@ -241,7 +243,8 @@ std::optional<float> parseValue(const oqm::Param& p, std::string text) {
   auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), v);
   if (ec != std::errc{} || ptr != text.data() + text.size()) return std::nullopt;
   if (!db) return v;
-  if (p.info.curve != oqm::Curve::Linear || p.info.max <= p.info.min) return std::nullopt;  // fader taper unknown yet
+  if (p.info.curve == oqm::Curve::Fader) return static_cast<float>(oqm::dbToFader(v));
+  if (p.info.curve != oqm::Curve::Linear || p.info.max <= p.info.min) return std::nullopt;
   return static_cast<float>((v - p.info.min) / (p.info.max - p.info.min));
 }
 
@@ -258,7 +261,7 @@ int cmdSet(const Options& o) {
   auto v = parseValue(*p, o.args[1]);
   if (!v || *v < 0.0f || *v > 1.0f) {
     std::println(stderr, "invalid value '{}' (use 0..1, on/off{})", o.args[1],
-                 p->info.curve == oqm::Curve::Linear ? ", or e.g. 30dB" : "");
+                 p->info.curve == oqm::Curve::Fader ? ", or e.g. -6dB" : p->info.curve == oqm::Curve::Linear ? ", or e.g. 30dB" : "");
     return 2;
   }
   std::println("{}: {} -> setting {:.4f}", id, oqm::formatValue(*p), *v);
@@ -300,12 +303,14 @@ int cmdWatch(const Options& o) {
     for (auto& e : events) {
       printLog(e);
       if (auto* c = std::get_if<oqm::ValueChangedEvent>(&e)) {
+        const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         if (auto* p = m.find(c->paramId)) {
           p->value = c->value;
-          std::println("{:<34} {}", c->paramId, oqm::formatValue(*p));
+          std::println("{:8.3f}  {:<34} {:<14} {}", t, c->paramId, oqm::formatValue(*p), oqm::toString(c->value));
         } else {
-          std::println("{:<34} {}", c->paramId, oqm::toString(c->value));
+          std::println("{:8.3f}  {:<34} {}", t, c->paramId, oqm::toString(c->value));
         }
+        std::fflush(stdout);
       } else if (auto* d = std::get_if<oqm::DisconnectedEvent>(&e)) {
         std::println("disconnected: {}", d->reason);
       } else if (auto* cn = std::get_if<oqm::ConnectedEvent>(&e)) {

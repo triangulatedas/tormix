@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <format>
 
+#include "oqm/mixer/taper.hpp"
+
 namespace oqm {
 
 const Param* DeviceModel::find(std::string_view id) const {
@@ -58,6 +60,10 @@ std::string formatValue(const Param& p) {
         const double eng = p.info.min + static_cast<double>(*f) * (p.info.max - p.info.min);
         const bool db = p.info.units.starts_with("gain");
         return std::format("{:.1f}{}", eng, db ? " dB" : "");
+      }
+      if (p.info.curve == Curve::Fader) {
+        const double db = faderToDb(*f);
+        return db <= kFaderFloorDb ? std::string("-inf dB") : std::format("{:.1f} dB", db);
       }
       break;
     case ParamKind::Text:
