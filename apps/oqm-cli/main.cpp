@@ -45,12 +45,14 @@ struct Options {
 
 void usage() {
   std::println(stderr,
-               "usage: oqm-cli <check|list|get|set|watch|meters> [args] [--backend quantum|mock] [--host H] [--port P]\n"
+               "usage: oqm-cli <check|list|get|set|watch|meters|scenes|scene> [args] [--backend quantum|mock] [--host H] [--port P]\n"
                "       list  [--params] [--filter text]\n"
                "       get   <param>...\n"
                "       set   <param> <value>     value: 0..1, on/off, or dB (e.g. 30dB, -6dB)\n"
                "       watch [--seconds N]\n"
-               "       meters [--seconds N]       live peak levels in dBFS");
+               "       meters [--seconds N]       live peak levels in dBFS\n"
+               "       scenes                     list scenes on the device\n"
+               "       scene store|recall|delete NAME");
 }
 
 std::optional<Options> parseArgs(std::span<char*> argv) {
@@ -329,6 +331,54 @@ int cmdWatch(const Options& o) {
   return 0;
 }
 
+// ---------- scenes ----------
+// scenes                 list
+// scene store|recall|delete NAME
+int cmdScenes(const Options& o) {
+  auto s = connect(o);
+  if (!s) return 1;
+  auto& b = *s->backend;
+  const std::string action = o.args.empty() ? "list" : o.args[0];
+  std::expected<void, oqm::Error> r;
+  if (action == "list") r = b.requestScenes();
+  else if (o.args.size() == 2 && action == "store") r = b.storeScene(o.args[1]);
+  else if (o.args.size() == 2 && action == "recall") r = b.recallScene(o.args[1]);
+  else if (o.args.size() == 2 && action == "delete") r = b.deleteScene(o.args[1]);
+  else return usage(), 2;
+  if (!r) {
+    std::println(stderr, "{}", r.error().message);
+    return 1;
+  }
+  // Wait for the answer; a store/delete is followed by a fresh list.
+  std::vector<BackendEvent> events;
+  const auto deadline = std::chrono::steady_clock::now() + 3s;
+  bool done = false;
+  int changes = 0;
+  while (std::chrono::steady_clock::now() < deadline) {
+    b.poll(events);
+    for (auto& e : events) {
+      printLog(e);
+      if (auto* sc = std::get_if<oqm::ScenesEvent>(&e); sc && (action == "list" || done)) {
+        for (const auto& name : sc->scenes) std::println("  {}", name);
+        if (action != "recall") return 0;
+      } else if (auto* se = std::get_if<oqm::SceneEvent>(&e)) {
+        std::println("{} {}", se->kind == oqm::SceneEvent::Kind::Stored ? "stored" : se->kind == oqm::SceneEvent::Kind::Deleted ? "deleted" : "recalled", se->scene);
+        done = true;
+      } else if (std::holds_alternative<oqm::ValueChangedEvent>(e) && action == "recall") {
+        ++changes;  // the daemon sends these PVs just before RecalledPreset
+      }
+    }
+    events.clear();
+    std::this_thread::sleep_for(20ms);
+  }
+  if (action == "recall" && done) {
+    std::println("{} parameters changed", changes);
+    return 0;
+  }
+  std::println(stderr, "no answer within 3 s");
+  return 1;
+}
+
 // ---------- meters ----------
 // Prints, twice a second, every meter whose peak in that half second is above -80 dBFS.
 int cmdMeters(const Options& o) {
@@ -383,6 +433,7 @@ int main(int argc, char** argv) {
   if (opts->command == "set") return cmdSet(*opts);
   if (opts->command == "watch") return cmdWatch(*opts);
   if (opts->command == "meters") return cmdMeters(*opts);
+  if (opts->command == "scenes" || opts->command == "scene") return cmdScenes(*opts);
   usage();
   return 2;
 }

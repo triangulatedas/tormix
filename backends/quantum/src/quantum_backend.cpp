@@ -7,6 +7,7 @@
 #include <format>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <stop_token>
 #include <thread>
 #include <vector>
@@ -77,7 +78,25 @@ class QuantumBackend final : public IMixerBackend {
     std::scoped_lock lock(mutex_);
     if (deviceId != deviceId_ && !deviceId.empty())
       return std::unexpected(Error{Error::Code::NotFound, std::format("unknown device '{}'", deviceId)});
-    outgoing_.push_back({*native, std::clamp(*f, 0.0f, 1.0f)});
+    outgoing_.push_back(ucnet::makeParamValue(kClientMixer, ucnet::kEndpointMixer, *native, std::clamp(*f, 0.0f, 1.0f)));
+    return {};
+  }
+
+  std::expected<void, Error> requestScenes() override {
+    std::scoped_lock lock(mutex_);
+    if (deviceId_.empty()) return std::unexpected(Error{Error::Code::NotConnected, "no device"});
+    queueSceneListLocked();
+    return {};
+  }
+
+  std::expected<void, Error> storeScene(std::string_view name) override { return presetCommand("StorePreset", name); }
+  std::expected<void, Error> recallScene(std::string_view name) override { return presetCommand("RestorePreset", name); }
+  std::expected<void, Error> deleteScene(std::string_view name) override {
+    if (name.empty() || name.find('/') != std::string_view::npos)
+      return std::unexpected(Error{Error::Code::InvalidArgument, "invalid scene name"});
+    std::scoped_lock lock(mutex_);
+    if (deviceId_.empty()) return std::unexpected(Error{Error::Code::NotConnected, "no device"});
+    outgoing_.push_back(ucnet::makeFileRequest(kClientMixer, ucnet::kEndpointMixer, nextFileRequest_++, "Dele" + sceneFile(name)));
     return {};
   }
 
@@ -85,6 +104,32 @@ class QuantumBackend final : public IMixerBackend {
 
  private:
   void log(LogEvent::Level level, std::string msg) { events_.push(LogEvent{level, std::move(msg)}); }
+
+  // Scene files are "scene/<name>.scene" (PROTOCOL.md "Scenes").
+  static std::string sceneFile(std::string_view name) { return std::format("scene/{}.scene", name); }
+  static std::string sceneName(std::string file) {
+    if (file.starts_with("scene/")) file.erase(0, 6);
+    if (file.ends_with(".scene")) file.resize(file.size() - 6);
+    return file;
+  }
+
+  void queueSceneListLocked() {
+    const auto id = nextFileRequest_++;
+    sceneListRequests_.insert(id);
+    outgoing_.push_back(ucnet::makeFileRequest(kClientMixer, ucnet::kEndpointMixer, id, "Listscene"));
+  }
+
+  std::expected<void, Error> presetCommand(std::string_view command, std::string_view name) {
+    if (name.empty() || name.find('/') != std::string_view::npos)
+      return std::unexpected(Error{Error::Code::InvalidArgument, "invalid scene name"});
+    json msg{{"id", command}, {"url", "presets"}, {"presetTarget", ""}};
+    if (command == "RestorePreset") msg["presetTargetSlave"] = 0;
+    msg["presetFile"] = sceneFile(name);
+    std::scoped_lock lock(mutex_);
+    if (deviceId_.empty()) return std::unexpected(Error{Error::Code::NotConnected, "no device"});
+    outgoing_.push_back(ucnet::makeJson(kClientMixer, ucnet::kEndpointMixer, msg.dump()));
+    return {};
+  }
 
   void run(std::stop_token st) {
     while (!st.stop_requested()) {
@@ -144,7 +189,30 @@ class QuantumBackend final : public IMixerBackend {
           } else if (id == "Synchronize") {
             pendingSync = std::move(msg);
             pendingSince = Clock::now();
+          } else if ((id == "StoredPreset" || id == "RecalledPreset" || id == "DeletedPreset") && model &&
+                     msg.value("presetType", std::string{}) == "scene") {
+            const auto kind = id == "StoredPreset"    ? SceneEvent::Kind::Stored
+                              : id == "DeletedPreset" ? SceneEvent::Kind::Deleted
+                                                      : SceneEvent::Kind::Recalled;
+            events_.push(SceneEvent{model->info.id, kind, sceneName(msg.value("presetFile", std::string{}))});
+            if (kind != SceneEvent::Kind::Recalled) {
+              std::scoped_lock lock(mutex_);
+              queueSceneListLocked();
+            }
           }
+        } else if (packet->type == "FD" && model) {
+          auto fd = ucnet::parseFileData(*packet);
+          if (!fd) continue;
+          {
+            std::scoped_lock lock(mutex_);
+            if (!sceneListRequests_.erase(fd->requestId)) continue;
+          }
+          auto list = json::parse(fd->content, nullptr, false);
+          if (list.is_discarded()) continue;
+          ScenesEvent ev{model->info.id, {}};
+          for (const auto& f : list.value("files", json::array()))
+            ev.scenes.push_back(sceneName(f.value("name", std::string{})));
+          events_.push(std::move(ev));
         } else if (packet->type == "PV" && model) {
           auto pv = ucnet::parseParamValue(*packet);
           if (!pv) continue;
@@ -174,6 +242,8 @@ class QuantumBackend final : public IMixerBackend {
           model = std::move(*built);
           setDevice(model->info.id);
           events_.push(ConnectedEvent{*model});
+          std::scoped_lock lock(mutex_);
+          queueSceneListLocked();
         }
       }
 
@@ -208,16 +278,13 @@ class QuantumBackend final : public IMixerBackend {
         if (auto r = send(ucnet::makeKeepAlive(kClientMixer, ucnet::kEndpointMixer)); !r) return r.error().message;
       }
 
-      std::vector<ucnet::ParamValueMsg> out;
-      {
+      std::vector<ucnet::Packet> out;
+      if (model) {
         std::scoped_lock lock(mutex_);
         out.swap(outgoing_);
       }
-      for (const auto& pv : out) {
-        if (!model) break;
-        if (auto r = send(ucnet::makeParamValue(kClientMixer, ucnet::kEndpointMixer, pv.path, pv.value)); !r)
-          return r.error().message;
-      }
+      for (const auto& packet : out)
+        if (auto r = send(packet); !r) return r.error().message;
     }
     return "stopped";
   }
@@ -248,7 +315,9 @@ class QuantumBackend final : public IMixerBackend {
   EventQueue<BackendEvent> events_;
   std::mutex mutex_;
   std::condition_variable_any wake_;
-  std::vector<ucnet::ParamValueMsg> outgoing_;  // guarded by mutex_
+  std::vector<ucnet::Packet> outgoing_;          // guarded by mutex_; sent once the device model is known
+  std::uint16_t nextFileRequest_ = 1;           // guarded by mutex_
+  std::set<std::uint16_t> sceneListRequests_;   // guarded by mutex_
   std::string deviceId_;                        // guarded by mutex_
   std::jthread thread_;                         // last: joins before members above are destroyed
 };

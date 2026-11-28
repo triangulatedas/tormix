@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <map>
 #include <chrono>
 #include <cmath>
 #include <format>
@@ -50,7 +51,45 @@ class MockBackend final : public IMixerBackend {
     if (!started_) {
       started_ = true;
       events_.push(ConnectedEvent{model_});
+      pushScenesLocked();
     }
+    return {};
+  }
+
+  // Scenes kept in memory: a snapshot of every numeric parameter.
+  std::expected<void, Error> requestScenes() override {
+    std::scoped_lock lock(mutex_);
+    pushScenesLocked();
+    return {};
+  }
+  std::expected<void, Error> storeScene(std::string_view name) override {
+    std::scoped_lock lock(mutex_);
+    auto& snap = scenes_[std::string(name)];
+    snap.clear();
+    for (const auto& [id, p] : model_.params)
+      if (std::holds_alternative<float>(p.value)) snap[id] = p.value;
+    events_.push(SceneEvent{model_.info.id, SceneEvent::Kind::Stored, std::string(name)});
+    pushScenesLocked();
+    return {};
+  }
+  std::expected<void, Error> recallScene(std::string_view name) override {
+    std::scoped_lock lock(mutex_);
+    auto it = scenes_.find(std::string(name));
+    if (it == scenes_.end()) return std::unexpected(Error{Error::Code::NotFound, "no such scene"});
+    for (const auto& [id, v] : it->second) {
+      auto* p = model_.find(id);
+      if (!p || p->value == v) continue;
+      p->value = v;
+      events_.push(ValueChangedEvent{model_.info.id, id, v});
+    }
+    events_.push(SceneEvent{model_.info.id, SceneEvent::Kind::Recalled, std::string(name)});
+    return {};
+  }
+  std::expected<void, Error> deleteScene(std::string_view name) override {
+    std::scoped_lock lock(mutex_);
+    if (!scenes_.erase(std::string(name))) return std::unexpected(Error{Error::Code::NotFound, "no such scene"});
+    events_.push(SceneEvent{model_.info.id, SceneEvent::Kind::Deleted, std::string(name)});
+    pushScenesLocked();
     return {};
   }
 
@@ -133,6 +172,13 @@ class MockBackend final : public IMixerBackend {
     return ev;
   }
 
+  void pushScenesLocked() {
+    ScenesEvent ev{model_.info.id, {}};
+    for (const auto& [name, snap] : scenes_) ev.scenes.push_back(name);
+    events_.push(std::move(ev));
+  }
+
+  std::map<std::string, std::map<std::string, ParamValue>> scenes_;
   std::chrono::steady_clock::time_point epoch_ = std::chrono::steady_clock::now();
   EventQueue<BackendEvent> events_;
 };

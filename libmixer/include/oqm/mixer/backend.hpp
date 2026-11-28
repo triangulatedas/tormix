@@ -46,7 +46,20 @@ struct MetersEvent {
   std::vector<MeterLevel> levels;
 };
 
-using BackendEvent = std::variant<ConnectedEvent, ValueChangedEvent, DisconnectedEvent, LogEvent, MetersEvent>;
+// Scenes stored on the device (names without extension), in device order.
+struct ScenesEvent {
+  std::string deviceId;
+  std::vector<std::string> scenes;
+};
+struct SceneEvent {
+  enum class Kind : std::uint8_t { Stored, Recalled, Deleted };
+  std::string deviceId;
+  Kind kind = Kind::Recalled;
+  std::string scene;
+};
+
+using BackendEvent =
+    std::variant<ConnectedEvent, ValueChangedEvent, DisconnectedEvent, LogEvent, MetersEvent, ScenesEvent, SceneEvent>;
 
 struct BackendOptions {
   std::string host = "127.0.0.1";
@@ -65,6 +78,17 @@ class IMixerBackend {
                                          ParamValue value) = 0;
   // Move all pending events into `out` (appends).
   virtual void poll(std::vector<BackendEvent>& out) = 0;
+
+  // Scenes (optional). Results arrive as ScenesEvent / SceneEvent.
+  virtual std::expected<void, Error> requestScenes() { return unsupported(); }
+  virtual std::expected<void, Error> storeScene(std::string_view /*name*/) { return unsupported(); }
+  virtual std::expected<void, Error> recallScene(std::string_view /*name*/) { return unsupported(); }
+  virtual std::expected<void, Error> deleteScene(std::string_view /*name*/) { return unsupported(); }
+
+ protected:
+  static std::expected<void, Error> unsupported() {
+    return std::unexpected(Error{Error::Code::Unsupported, "scenes are not supported by this backend"});
+  }
 };
 
 }  // namespace oqm

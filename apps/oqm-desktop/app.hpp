@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 #include <vector>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -45,6 +46,7 @@ class App {
   void drawShortcutsWindow();
   void drawMonitorStrip(float height);  // main out, mute/dim, speakers, phones (device.* params)
   void drawSettingsWindow();
+  void drawScenesWindow();
   void enumCombo(const std::string& id, float width);
   void volumeKnob(const std::string& id, const char* label, float width);
   void handleShortcuts(const DeviceModel& m, surface::DeviceLayout& layout);
@@ -81,6 +83,9 @@ class App {
   bool showSavePreset_ = false;
   bool showShortcuts_ = false;
   bool showSettings_ = false;
+  bool showScenes_ = false;
+  std::string selectedScene_;
+  std::array<char, 64> sceneName_{};
   std::set<int> flipped_;            // strips (by first channel) flipped to the chosen aux
   std::optional<int> hoveredStrip_;  // strip under the mouse this frame (first channel)
   std::string mixBeforeFlipAll_;     // mix to return to when "flip all" is toggled off

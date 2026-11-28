@@ -28,6 +28,7 @@ std::vector<BackendEvent> MixerSession::update() {
       model_ = c->model;
       held_.clear();
       meters_.clear();
+      scenes_.clear();
       addLog(LogEvent::Level::Info, std::format("connected: {} ({})", model_->info.name, model_->info.id));
     } else if (auto* v = std::get_if<ValueChangedEvent>(&e)) {
       if (!model_ || v->deviceId != model_->info.id) continue;
@@ -41,6 +42,16 @@ std::vector<BackendEvent> MixerSession::update() {
       meters_.clear();
     } else if (auto* l = std::get_if<LogEvent>(&e)) {
       addLog(l->level, l->message);
+    } else if (auto* sc = std::get_if<ScenesEvent>(&e)) {
+      if (model_ && sc->deviceId == model_->info.id) scenes_ = sc->scenes;
+    } else if (auto* se = std::get_if<SceneEvent>(&e)) {
+      if (!model_ || se->deviceId != model_->info.id) continue;
+      const char* what = se->kind == SceneEvent::Kind::Stored    ? "stored"
+                         : se->kind == SceneEvent::Kind::Deleted ? "deleted"
+                                                                 : "recalled";
+      if (se->kind != SceneEvent::Kind::Deleted) lastScene_ = se->scene;
+      else if (lastScene_ == se->scene) lastScene_.clear();
+      addLog(LogEvent::Level::Info, std::format("scene {}: {}", what, se->scene));
     } else if (auto* mt = std::get_if<MetersEvent>(&e)) {
       if (!model_ || mt->deviceId != model_->info.id) continue;
       for (const auto& lv : mt->levels) meters_.insert_or_assign(lv.id, lv.level);
@@ -77,6 +88,27 @@ std::expected<void, Error> MixerSession::set(std::string_view id, ParamValue val
   p->value = std::move(value);
   if (isLinkParam(id)) model_->refreshStereoPairs();
   return {};
+}
+
+std::expected<void, Error> MixerSession::storeScene(std::string_view name) {
+  if (!model_) return std::unexpected(Error{Error::Code::NotConnected, "no device"});
+  auto r = backend_->storeScene(name);
+  if (!r) addLog(LogEvent::Level::Error, std::format("store scene {} failed: {}", name, r.error().message));
+  return r;
+}
+
+std::expected<void, Error> MixerSession::recallScene(std::string_view name) {
+  if (!model_) return std::unexpected(Error{Error::Code::NotConnected, "no device"});
+  auto r = backend_->recallScene(name);
+  if (!r) addLog(LogEvent::Level::Error, std::format("recall scene {} failed: {}", name, r.error().message));
+  return r;
+}
+
+std::expected<void, Error> MixerSession::deleteScene(std::string_view name) {
+  if (!model_) return std::unexpected(Error{Error::Code::NotConnected, "no device"});
+  auto r = backend_->deleteScene(name);
+  if (!r) addLog(LogEvent::Level::Error, std::format("delete scene {} failed: {}", name, r.error().message));
+  return r;
 }
 
 void MixerSession::beginEdit(std::string_view id) { held_.emplace(id); }

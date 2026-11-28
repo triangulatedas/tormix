@@ -155,6 +155,27 @@ std::expected<std::string, Error> jsonText(const Packet& packet) {
   return std::unexpected(protocolError("packet type " + packet.type + " carries no JSON"));
 }
 
+Packet makeFileRequest(std::uint8_t src, std::uint8_t dst, std::uint16_t requestId, std::string_view name) {
+  Packet p{.type = "FR", .src = src, .dst = dst, .payload = {}};
+  p.payload.push_back(std::byte(requestId & 0xFF));
+  p.payload.push_back(std::byte(requestId >> 8));
+  for (char c : name) p.payload.push_back(std::byte(static_cast<unsigned char>(c)));
+  p.payload.push_back(std::byte{0});
+  p.payload.push_back(std::byte{0});
+  return p;
+}
+
+std::expected<FileDataMsg, Error> parseFileData(const Packet& packet) {
+  if (packet.type != "FD") return std::unexpected(protocolError("not an FD packet"));
+  const auto& b = packet.payload;
+  constexpr std::size_t kHeader = 14;
+  if (b.size() < kHeader) return std::unexpected(protocolError("FD too short"));
+  FileDataMsg msg;
+  msg.requestId = static_cast<std::uint16_t>(std::to_integer<unsigned>(b[0]) | (std::to_integer<unsigned>(b[1]) << 8));
+  msg.content.assign(reinterpret_cast<const char*>(b.data()) + kHeader, b.size() - kHeader);
+  return msg;
+}
+
 namespace {
 // path \0, 2 reserved bytes, 4 value bytes (PV and PC)
 std::expected<std::pair<std::string, std::uint32_t>, Error> parsePathValue(const Packet& packet, std::string_view type) {

@@ -48,7 +48,9 @@ TEST_CASE("mock backend confirms sets and rejects unknown params") {
   // The mock also sends moving meters on every poll; this test is about the other events.
   auto pollWithoutMeters = [&] {
     backend->poll(ev);
-    std::erase_if(ev, [](const BackendEvent& e) { return std::holds_alternative<MetersEvent>(e); });
+    std::erase_if(ev, [](const BackendEvent& e) {
+      return std::holds_alternative<MetersEvent>(e) || std::holds_alternative<ScenesEvent>(e);
+    });
   };
   pollWithoutMeters();
   REQUIRE(ev.size() == 1);
@@ -64,4 +66,25 @@ TEST_CASE("mock backend confirms sets and rejects unknown params") {
   const auto& change = std::get<ValueChangedEvent>(ev[0]);
   CHECK(change.paramId == "input.3.phantom");
   CHECK(std::get<float>(change.value) == 1.0f);
+}
+
+TEST_CASE("mock backend stores, recalls and deletes scenes") {
+  auto backend = mock::createMockBackend();
+  REQUIRE(backend->start());
+  std::vector<BackendEvent> ev;
+  backend->poll(ev);
+  const auto deviceId = std::get<ConnectedEvent>(ev[0]).model.info.id;
+  REQUIRE(backend->set(deviceId, "input.3.phantom", 0.0f));
+  REQUIRE(backend->storeScene("Test"));
+  REQUIRE(backend->set(deviceId, "input.3.phantom", 1.0f));
+  ev.clear();
+  REQUIRE(backend->recallScene("Test"));
+  backend->poll(ev);
+  bool restored = false;
+  for (const auto& e : ev)
+    if (const auto* c = std::get_if<ValueChangedEvent>(&e); c && c->paramId == "input.3.phantom")
+      restored = std::get<float>(c->value) == 0.0f;
+  CHECK(restored);
+  REQUIRE(backend->deleteScene("Test"));
+  CHECK_FALSE(backend->recallScene("Test"));
 }

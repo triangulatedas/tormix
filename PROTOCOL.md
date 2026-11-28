@@ -161,11 +161,22 @@ The curve is **piecewise linear** in dB:
   sets `phones1_src` to that aux.
 
 ## Scenes
-- At startup Universal Control sends `FR` "Listscene"; the daemon answers with `FD` carrying a JSON file list
-  (`{"files": [{"name": "No sound.scene", "title": ...}]}`). Recalling and saving scenes has not been captured.
+- Scene files are `scene/<name>.scene` on the device. Captured from Universal Control on 2026-11-28 (`captures/uc_scenes*.pcap`).
+- `FR` is a file request: u16 LE request id, a 4-letter command plus argument, two zero bytes. The daemon answers with
+  `FD`: the same request id, 12 header bytes (lengths), then the content.
+  - **List**: `FR` "Listscene" → `FD` `{"files": [{"name": "No sound.scene", "title": "No sound.scene"}, ...]}`.
+    ("Listpreset" answers an empty list; asking for a scene file by name answers an empty `FD`.)
+  - **Delete**: `FR` "Dele" + "scene/OQM Test.scene" → `JM {"id": "DeletedPreset", "presetFile": "scene/OQM Test.scene",
+    "presetName": ..., "presetType": "scene"}` and an empty `FD`.
+- **Store** (current mix): `JM {"id": "StorePreset", "url": "presets", "presetTarget": "", "presetFile": "scene/<name>.scene"}`
+  → `JM {"id": "StoredPreset", "presetFile": ..., "presetName": ..., "presetType": "scene"}`. Storing an existing name replaces it.
+- **Recall**: `JM {"id": "RestorePreset", "url": "presets", "presetTarget": "", "presetTargetSlave": 0, "presetFile": "scene/<name>.scene"}`
+  → `JM {"id": "RecalledPreset", ...}`. The daemon sends a `PV` for every value the recall changes, so clients stay in sync
+  (tested: Integra7 fader at -20 dB came back to -12.3 dB on both channels).
+- Universal Control asks for the list again after a store or delete.
+- Factory scenes on this HD 8: "No sound", "Default mix".
 
 ## Open questions
-- Scene recall/save.
 - The `MS` trailer.
 - Paths and values for `global/*` writes, and scene recall (`FR`/`FD`, maybe `JM InvokeMethod`).
 - Which `clientOptions` flags matter (Universal Control sends an empty string).

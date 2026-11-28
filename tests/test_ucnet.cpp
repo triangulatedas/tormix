@@ -71,6 +71,22 @@ TEST_CASE("MS meter datagram as observed on the wire") {
   CHECK_FALSE(parseMeters(std::span(bytes).first(30)));  // truncated
 }
 
+TEST_CASE("scene list request and reply as observed on the wire") {
+  const auto fr = makeFileRequest(0x6a, 0x66, 1, "Listscene");
+  CHECK(fr.type == "FR");
+  CHECK(fr.payload == bytesFromHex("01004c6973747363656e650000"));
+  const std::string json = R"({"files": [{"name": "No sound.scene","title": "No sound.scene"}]})";
+  std::string hex = "010000000000";
+  hex += std::format("{:02x}00", json.size());
+  hex += "00000000";
+  hex += std::format("{:02x}00", json.size());
+  for (unsigned char c : json) hex += std::format("{:02x}", c);
+  auto fd = parseFileData(Packet{.type = "FD", .src = 0x66, .dst = 0x6a, .payload = bytesFromHex(hex)});
+  REQUIRE(fd);
+  CHECK(fd->requestId == 1);
+  CHECK(fd->content == json);
+}
+
 TEST_CASE("PV payload as observed on the wire") {
   // "line/ch8/volume" \0 00 00 + f32 LE 0.852941
   Packet p{.type = "PV", .src = 0x66, .dst = 0x6a,

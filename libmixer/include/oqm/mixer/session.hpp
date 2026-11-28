@@ -45,6 +45,14 @@ class MixerSession {
   // Optimistically updates the local model and sends the change.
   std::expected<void, Error> set(std::string_view id, ParamValue value);
 
+  // Scenes on the device (empty if the backend has none). The list refreshes after a store.
+  [[nodiscard]] const std::vector<std::string>& scenes() const { return scenes_; }
+  [[nodiscard]] const std::string& lastScene() const { return lastScene_; }  // last stored/recalled this session
+  std::expected<void, Error> requestScenes() { return backend_->requestScenes(); }
+  std::expected<void, Error> storeScene(std::string_view name);
+  std::expected<void, Error> recallScene(std::string_view name);
+  std::expected<void, Error> deleteScene(std::string_view name);
+
   // Edit ownership: echoes for held params are ignored until endEdit().
   void beginEdit(std::string_view id);
   void endEdit(std::string_view id);
@@ -62,6 +70,8 @@ class MixerSession {
   std::optional<DeviceModel> model_;
   std::set<std::string, std::less<>> held_;
   std::map<std::string, float, std::less<>> meters_;
+  std::vector<std::string> scenes_;
+  std::string lastScene_;
   std::deque<LogLine> log_;
 };
 

@@ -48,6 +48,8 @@ class StreamDecoder {
 [[nodiscard]] Packet makeJson(std::uint8_t src, std::uint8_t dst, std::string_view json);  // "JM"
 [[nodiscard]] Packet makeKeepAlive(std::uint8_t src, std::uint8_t dst);  // "KA"
 [[nodiscard]] Packet makeParamValue(std::uint8_t src, std::uint8_t dst, std::string_view path, float value);  // "PV"
+// "FR" file request: u16 LE request id, name, two zero bytes. "Listscene" lists the stored scenes.
+[[nodiscard]] Packet makeFileRequest(std::uint8_t src, std::uint8_t dst, std::uint16_t requestId, std::string_view name);
 
 // --- parsers ---
 // JSON text of a "JM" packet, or the decompressed body of "ZM"/"ZB".
@@ -58,6 +60,13 @@ struct ParamValueMsg {
   float value = 0.0f;
 };
 [[nodiscard]] std::expected<ParamValueMsg, Error> parseParamValue(const Packet& packet);
+
+// "FD" file data: u16 LE request id, 12 header bytes (lengths), then the file content (JSON for "List..." requests).
+struct FileDataMsg {
+  std::uint16_t requestId = 0;
+  std::string content;
+};
+[[nodiscard]] std::expected<FileDataMsg, Error> parseFileData(const Packet& packet);
 
 // "PC": a color parameter. Same layout as PV, but the 4 value bytes are a u32 color.
 struct ColorValueMsg {

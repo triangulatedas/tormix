@@ -234,6 +234,7 @@ void App::draw() {
   if (showChannels_) drawChannelWindow(*model, layout);
   if (showShortcuts_) drawShortcutsWindow();
   if (showSettings_) drawSettingsWindow();
+  if (showScenes_) drawScenesWindow();
 }
 
 void App::drawToolbar(const DeviceModel& m, surface::DeviceLayout& layout) {
@@ -305,6 +306,11 @@ void App::drawToolbar(const DeviceModel& m, surface::DeviceLayout& layout) {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
       ImGui::SetTooltip(layout.chosenAux.empty() ? "Mark an aux mix as chosen first (select it, then CHOSEN on the mix strip)"
                                                  : "All faders show their sends to the chosen aux");
+  }
+  flow(buttonWidth("Scenes"));
+  if (ImGui::Button("Scenes")) {
+    showScenes_ = !showScenes_;
+    if (showScenes_) (void)session_.requestScenes();
   }
   flow(buttonWidth("Shortcuts"));
   if (ImGui::Button("Shortcuts")) showShortcuts_ = !showShortcuts_;
@@ -959,6 +965,76 @@ void App::drawSettingsWindow() {
     }
     ImGui::EndTable();
   }
+  ImGui::End();
+}
+
+void App::drawScenesWindow() {
+  ImGui::SetNextWindowSize(ImVec2(380, 400), ImGuiCond_FirstUseEver);
+  if (!ImGui::Begin("Scenes", &showScenes_)) {
+    ImGui::End();
+    return;
+  }
+  const auto& scenes = session_.scenes();
+  if (std::ranges::find(scenes, selectedScene_) == scenes.end()) selectedScene_.clear();
+  ImGui::TextDisabled("Stored on the device. Recall changes the whole mixer.");
+  if (!session_.lastScene().empty()) ImGui::Text("Last: %s", session_.lastScene().c_str());
+
+  const float buttonsH = ImGui::GetFrameHeightWithSpacing() * 3 + ImGui::GetStyle().ItemSpacing.y * 2;
+  if (ImGui::BeginListBox("##scenes", ImVec2(-1, ImGui::GetContentRegionAvail().y - buttonsH))) {
+    for (const auto& s : scenes) {
+      if (ImGui::Selectable(s.c_str(), s == selectedScene_, ImGuiSelectableFlags_AllowDoubleClick)) {
+        selectedScene_ = s;
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) ImGui::OpenPopup("Recall scene?");
+      }
+    }
+    if (scenes.empty()) ImGui::TextDisabled("No scenes (or the device has not answered yet).");
+    ImGui::EndListBox();
+  }
+
+  const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+  ImGui::BeginDisabled(selectedScene_.empty());
+  if (ImGui::Button("Recall", ImVec2(half, 0))) ImGui::OpenPopup("Recall scene?");
+  ImGui::SameLine();
+  if (ImGui::Button("Delete", ImVec2(half, 0))) ImGui::OpenPopup("Delete scene?");
+  ImGui::EndDisabled();
+
+  ImGui::SetNextItemWidth(-buttonWidth("Save current") - ImGui::GetStyle().ItemSpacing.x);
+  const bool enter = ImGui::InputTextWithHint("##name", "new scene name", sceneName_.data(), sceneName_.size(),
+                                              ImGuiInputTextFlags_EnterReturnsTrue);
+  ImGui::SameLine();
+  const std::string newName = sceneName_.data();
+  const bool validName = !newName.empty() && newName.find('/') == std::string::npos;
+  ImGui::BeginDisabled(!validName);
+  if ((ImGui::Button("Save current") || enter) && validName) {
+    if (std::ranges::find(scenes, newName) != scenes.end()) {
+      ImGui::OpenPopup("Overwrite scene?");
+    } else {
+      (void)session_.storeScene(newName);
+      sceneName_.fill('\0');
+    }
+  }
+  ImGui::EndDisabled();
+  if (ImGui::Button("Refresh", ImVec2(-1, 0))) (void)session_.requestScenes();
+
+  auto confirm = [&](const char* title, const std::string& text, const char* ok, auto&& action) {
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::TextUnformatted(text.c_str());
+    if (ImGui::Button(ok, ImVec2(120, 0))) {
+      action();
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+  };
+  confirm("Recall scene?", std::format("Recall \"{}\"?\nThis changes every setting on the device.", selectedScene_), "Recall",
+          [&] { (void)session_.recallScene(selectedScene_); });
+  confirm("Delete scene?", std::format("Delete \"{}\" from the device?", selectedScene_), "Delete",
+          [&] { (void)session_.deleteScene(selectedScene_); });
+  confirm("Overwrite scene?", std::format("\"{}\" exists. Replace it with the current mix?", newName), "Overwrite", [&] {
+    (void)session_.storeScene(newName);
+    sceneName_.fill('\0');
+  });
   ImGui::End();
 }
 
