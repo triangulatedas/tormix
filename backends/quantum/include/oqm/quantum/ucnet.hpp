@@ -66,4 +66,12 @@ struct ColorValueMsg {
 };
 [[nodiscard]] std::expected<ColorValueMsg, Error> parseColorValue(const Packet& packet);
 
+// "MS" meter datagram (UDP): "UC\0\1", 2 bytes, "MS", cbytes, "levl", u16 offset,
+// u16 count, then count x u16 LE levels (65535 = full scale), then a trailer.
+struct MeterMsg {
+  std::uint16_t offset = 0;
+  std::vector<std::uint16_t> levels;
+};
+[[nodiscard]] std::expected<MeterMsg, Error> parseMeters(std::span<const std::byte> datagram);
+
 }  // namespace oqm::ucnet

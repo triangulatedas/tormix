@@ -205,6 +205,7 @@ def main():
         "clientOptions": "perm users levl redu rtan",
         "clientEncoding": 23106,
     }))
+    udp_log = open(os.path.join(a.out, "udp.bin"), "ab")
     t_end = time.time() + a.active
     next_ka = 0.0
     udp_n = [0]
@@ -215,20 +216,24 @@ def main():
                 next_ka = time.time() + 1.0
             pump()
             parse()
-            try:
-                d, _ = udp.recvfrom(65536)
+            # Drain every waiting datagram: meters arrive at ~340/s, and reading one per
+            # loop lets the socket buffer fill up with stale packets.
+            while True:
+                try:
+                    d, _ = udp.recvfrom(65536)
+                except BlockingIOError:
+                    break
                 udp_n[0] += 1
                 if udp_n[0] <= 3:
                     summary.append(f"UDP {len(d)} bytes: {d[:48].hex()}")
                     print(summary[-1])
-                open(os.path.join(a.out, "udp.bin"), "ab").write(struct.pack("<I", len(d)) + d)
-            except BlockingIOError:
-                pass
+                udp_log.write(struct.pack("<I", len(d)) + d)
     except ConnectionError as e:
         print(f"!! {e}")
         summary.append(f"!! {e}")
     s.close()
     raw_log.close()
+    udp_log.close()
     open(os.path.join(a.out, "summary.txt"), "w").write("\n".join(summary) + "\n")
     print(f"UDP datagrams: {udp_n[0]}")
     print(f"done: {len(summary)} packets/lines, {zb_n} ZB blobs, see {a.out}/")

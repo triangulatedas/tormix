@@ -52,6 +52,25 @@ TEST_CASE("PC color payload as observed on the wire") {
   CHECK_FALSE(parseParamValue(p));  // wrong type
 }
 
+TEST_CASE("MS meter datagram as observed on the wire") {
+  // Header + 66 levels; In 9/10 (slots 8, 9) and main L/R (36, 37) carry the Integra7 demo.
+  std::string hex = "5543000102c04d5366006a006c65766c00004200";
+  for (int i = 0; i < 66; ++i) {
+    const unsigned v = i == 8 ? 3608 : i == 9 ? 5900 : i == 36 ? 616 : i == 37 ? 1007 : 0;
+    hex += std::format("{:02x}{:02x}", v & 0xFF, v >> 8);
+  }
+  hex += "03000000002400040024001c00070040000200";  // trailer, meaning unknown
+  const auto bytes = bytesFromHex(hex);
+  REQUIRE(bytes.size() == 171);
+  auto msg = parseMeters(bytes);
+  REQUIRE(msg);
+  CHECK(msg->offset == 0);
+  REQUIRE(msg->levels.size() == 66);
+  CHECK(msg->levels[8] == 3608);
+  CHECK(msg->levels[37] == 1007);
+  CHECK_FALSE(parseMeters(std::span(bytes).first(30)));  // truncated
+}
+
 TEST_CASE("PV payload as observed on the wire") {
   // "line/ch8/volume" \0 00 00 + f32 LE 0.852941
   Packet p{.type = "PV", .src = 0x66, .dst = 0x6a,

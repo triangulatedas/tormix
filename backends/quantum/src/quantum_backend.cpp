@@ -30,6 +30,7 @@ constexpr std::uint8_t kClientDevices = 0x64;
 constexpr std::uint8_t kClientMixer = 0x6a;
 constexpr auto kKeepAliveInterval = 1s;
 constexpr auto kReconnectDelay = 2s;
+constexpr auto kMeterInterval = 33ms;  // publish meter peaks ~30 times a second
 constexpr auto kDeviceListGrace = 1s;  // wait this long for UpdateDevices before using defaults
 
 std::string subscribeJson() {
@@ -119,9 +120,11 @@ class QuantumBackend final : public IMixerBackend {
     auto pendingSince = Clock::now();
     std::optional<DeviceInfo> deviceInfo;
     std::optional<DeviceModel> model;
+    std::vector<float> meterPeaks;  // max per meter slot since the last MetersEvent
+    auto lastMeters = Clock::now();
 
     while (!st.stop_requested()) {
-      auto n = tcp->recv(buf, 50ms);
+      auto n = tcp->recv(buf, 10ms);
       if (!n) return n.error().message;
       decoder.feed(std::span(buf.data(), *n));
 
@@ -173,10 +176,28 @@ class QuantumBackend final : public IMixerBackend {
         }
       }
 
-      // Meter datagrams: drained so the socket buffer never fills. Decoding is TODO (PROTOCOL.md "MS").
+      // Meter datagrams (~340/s): drain them all, keep the peak per slot, publish ~30 times a second.
       while (true) {
         auto m = udp->recv(buf, 0ms);
         if (!m || *m == 0) break;
+        auto meters = ucnet::parseMeters(std::span<const std::byte>(buf.data(), *m));
+        if (!meters || !model) continue;
+        const std::size_t end = meters->offset + meters->levels.size();
+        if (meterPeaks.size() < end) meterPeaks.resize(end, 0.0f);
+        for (std::size_t i = 0; i < meters->levels.size(); ++i) {
+          float& peak = meterPeaks[meters->offset + i];
+          peak = std::max(peak, static_cast<float>(meters->levels[i]) / 65535.0f);
+        }
+      }
+      if (model && !meterPeaks.empty() && Clock::now() - lastMeters >= kMeterInterval) {
+        lastMeters = Clock::now();
+        MetersEvent ev{model->info.id, {}};
+        ev.levels.reserve(meterPeaks.size());
+        for (std::size_t i = 0; i < meterPeaks.size(); ++i) {
+          ev.levels.push_back({meterId(i, model->inputs.size()), meterPeaks[i]});
+          meterPeaks[i] = 0.0f;
+        }
+        events_.push(std::move(ev));
       }
 
       if (Clock::now() - lastKeepAlive >= kKeepAliveInterval) {

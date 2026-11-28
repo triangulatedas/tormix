@@ -8,6 +8,7 @@
 #include <chrono>
 #include <deque>
 #include <expected>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -38,6 +39,8 @@ class MixerSession {
 
   [[nodiscard]] const Param* param(std::string_view id) const;
   [[nodiscard]] std::optional<float> getFloat(std::string_view id) const;
+  // Latest peak meter level (linear 0..1) or nullopt if the device has no such meter.
+  [[nodiscard]] std::optional<float> meter(std::string_view id) const;
 
   // Optimistically updates the local model and sends the change.
   std::expected<void, Error> set(std::string_view id, ParamValue value);
@@ -58,6 +61,7 @@ class MixerSession {
   std::unique_ptr<IMixerBackend> backend_;
   std::optional<DeviceModel> model_;
   std::set<std::string, std::less<>> held_;
+  std::map<std::string, float, std::less<>> meters_;
   std::deque<LogLine> log_;
 };
 

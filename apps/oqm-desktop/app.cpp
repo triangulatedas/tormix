@@ -346,6 +346,33 @@ std::optional<std::uint32_t> App::channelColor(int channel) const {
   return colorOf(session_.param(std::format("input.{}.color", channel)));
 }
 
+std::optional<ui::MeterView> App::meterView(const std::string& id) {
+  constexpr float kFallDbPerSec = 26.0f;
+  constexpr float kPeakFallDbPerSec = 15.0f;
+  constexpr double kPeakHoldSec = 1.5;
+  const auto level = session_.meter(id);
+  if (!level) return std::nullopt;
+  const float db = *level > 0.0f ? 20.0f * std::log10(*level) : -120.0f;
+  const float dt = ImGui::GetIO().DeltaTime;
+  const double now = ImGui::GetTime();
+  auto& st = meters_[id];
+  st.db = std::max(db, st.db - kFallDbPerSec * dt);
+  if (db >= st.peakDb) {
+    st.peakDb = db;
+    st.peakAt = now;
+  } else if (now - st.peakAt > kPeakHoldSec) {
+    st.peakDb = std::max(st.db, st.peakDb - kPeakFallDbPerSec * dt);
+  }
+  return ui::MeterView{st.db, st.peakDb};
+}
+
+std::vector<ui::MeterView> App::meterViews(std::initializer_list<std::string> ids) {
+  std::vector<ui::MeterView> out;
+  for (const auto& id : ids)
+    if (auto m = meterView(id)) out.push_back(*m);
+  return out;
+}
+
 void App::drawPreamp(const Channel& ch, float w) {
   const std::string in = std::format("input.{}", ch.number);
   const float d = std::min(w, 46.0f);
@@ -508,7 +535,9 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
   const float faderH = std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH);
   if (const auto* lp = session_.param(levelId)) {
     float v = session_.getFloat(levelId).value_or(0.0f);
-    const bool changed = ui::fader("level", &v, ImVec2(w, faderH), colors.header);
+    const auto meters = partner ? meterViews({std::format("input.{}", n), std::format("input.{}", partner->number)})
+                                : meterViews({std::format("input.{}", n)});
+    const bool changed = ui::fader("level", &v, ImVec2(w, faderH), colors.header, meters);
     linkedFloat(m, layout, levelId, changed, v);
     centeredText(formatValue(*lp), w);
   } else {
@@ -569,7 +598,8 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   const float faderH = std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH);
   if (const auto* lp = session_.param(levelA)) {
     float v = session_.getFloat(levelA).value_or(0.0f);
-    const bool changed = ui::fader("level", &v, ImVec2(w, faderH), colors.header);
+    const auto meters = meterViews({std::format("input.{}", a.number), std::format("input.{}", b.number)});
+    const bool changed = ui::fader("level", &v, ImVec2(w, faderH), colors.header, meters);
     linkedFloat(m, layout, levelA, changed, v);
     const float vb = session_.getFloat(levelB).value_or(v);
     if (std::abs(vb - v) > 0.002f) {
@@ -606,7 +636,9 @@ void App::drawMixStrip(const DeviceModel& m, const surface::DeviceLayout& layout
   const float faderH = std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH);
   if (const auto* lp = session_.param(levelId)) {
     float v = session_.getFloat(levelId).value_or(0.0f);
-    const bool changed = ui::fader("mixlevel", &v, ImVec2(w, faderH), IM_COL32(200, 200, 210, 255));
+    // Only the main mix's output meters are known so far (PROTOCOL.md "Meters").
+    const auto meters = layout.mix == "main" ? meterViews({"mix.main.l", "mix.main.r"}) : std::vector<ui::MeterView>{};
+    const bool changed = ui::fader("mixlevel", &v, ImVec2(w, faderH), IM_COL32(200, 200, 210, 255), meters);
     floatControl(levelId, changed, v);
     centeredText(formatValue(*lp), w);
   }

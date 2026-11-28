@@ -3,6 +3,9 @@
 
 #include <chrono>
 #include <filesystem>
+#include <initializer_list>
+#include <map>
+#include <vector>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -10,6 +13,7 @@
 
 #include "oqm/mixer/session.hpp"
 #include "oqm/surface/layout.hpp"
+#include "widgets.hpp"
 
 namespace oqm::desktop {
 
@@ -38,6 +42,9 @@ class App {
   void drawChannelWindow(const DeviceModel& m, surface::DeviceLayout& layout);
   void drawStatusBar();
   [[nodiscard]] std::optional<std::uint32_t> channelColor(int channel) const;  // 0xRRGGBB set on the device
+  // Smoothed meter for a device meter id (fast attack, slow fall, peak hold); nullopt if the device has none.
+  std::optional<ui::MeterView> meterView(const std::string& id);
+  std::vector<ui::MeterView> meterViews(std::initializer_list<std::string> ids);
 
   // Widget helpers that wire ImGui items to the session with edit ownership.
   void floatControl(const std::string& id, bool changed, float value);
@@ -58,6 +65,12 @@ class App {
   bool showChannels_ = false;
   bool showSavePreset_ = false;
   std::string status_;
+  struct MeterState {
+    float db = -120.0f;
+    float peakDb = -120.0f;
+    double peakAt = 0.0;  // ImGui time of the last peak
+  };
+  std::map<std::string, MeterState, std::less<>> meters_;
 };
 
 }  // namespace oqm::desktop

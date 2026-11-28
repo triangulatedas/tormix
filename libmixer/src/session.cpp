@@ -27,6 +27,7 @@ std::vector<BackendEvent> MixerSession::update() {
     if (auto* c = std::get_if<ConnectedEvent>(&e)) {
       model_ = c->model;
       held_.clear();
+      meters_.clear();
       addLog(LogEvent::Level::Info, std::format("connected: {} ({})", model_->info.name, model_->info.id));
     } else if (auto* v = std::get_if<ValueChangedEvent>(&e)) {
       if (!model_ || v->deviceId != model_->info.id) continue;
@@ -37,8 +38,12 @@ std::vector<BackendEvent> MixerSession::update() {
       addLog(LogEvent::Level::Warn, std::format("disconnected: {}", d->reason));
       model_.reset();
       held_.clear();
+      meters_.clear();
     } else if (auto* l = std::get_if<LogEvent>(&e)) {
       addLog(l->level, l->message);
+    } else if (auto* mt = std::get_if<MetersEvent>(&e)) {
+      if (!model_ || mt->deviceId != model_->info.id) continue;
+      for (const auto& lv : mt->levels) meters_.insert_or_assign(lv.id, lv.level);
     }
   }
   return events;
@@ -51,6 +56,12 @@ std::optional<float> MixerSession::getFloat(std::string_view id) const {
   if (!p) return std::nullopt;
   if (const auto* f = std::get_if<float>(&p->value)) return *f;
   return std::nullopt;
+}
+
+std::optional<float> MixerSession::meter(std::string_view id) const {
+  auto it = meters_.find(id);
+  if (it == meters_.end()) return std::nullopt;
+  return it->second;
 }
 
 std::expected<void, Error> MixerSession::set(std::string_view id, ParamValue value) {

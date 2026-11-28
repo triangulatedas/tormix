@@ -28,6 +28,9 @@ namespace oqm::quantum {
 // A color as the device stores it (u32 0xAABBGGRR; R in the low byte, the same
 // in Synchronize and PC) -> "#RRGGBB", or "" when alpha is 0 (no color).
 [[nodiscard]] std::string colorFromDevice(std::uint32_t abgr);
+
+// Canonical id of meter slot `index` in an MS datagram (see PROTOCOL.md "Meters").
+[[nodiscard]] std::string meterId(std::size_t index, std::size_t inputCount);
 [[nodiscard]] std::optional<std::string> nativeFromCanonical(std::string_view canonicalId);
 
 // `synchronize` is the parsed JSON of the ZM "Synchronize" message.

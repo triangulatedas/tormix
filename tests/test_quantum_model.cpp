@@ -125,3 +125,12 @@ TEST_CASE("channel colors keep every bit of the device value") {
 TEST_CASE("buildModel rejects other messages") {
   CHECK_FALSE(buildModel(nlohmann::json{{"id", "SubscriptionReply"}}, {}));
 }
+
+TEST_CASE("meter slots map to inputs, then main L/R") {
+  CHECK(meterId(0, 36) == "input.1");
+  CHECK(meterId(8, 36) == "input.9");
+  CHECK(meterId(35, 36) == "input.36");
+  CHECK(meterId(36, 36) == "mix.main.l");
+  CHECK(meterId(37, 36) == "mix.main.r");
+  CHECK(meterId(64, 36) == "x.meter.64");
+}

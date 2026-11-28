@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
+#include <cmath>
 #include <format>
 #include <mutex>
 #include <optional>
@@ -102,12 +104,33 @@ class MockBackend final : public IMixerBackend {
     return {};
   }
 
-  void poll(std::vector<BackendEvent>& out) override { events_.drainInto(out); }
+  void poll(std::vector<BackendEvent>& out) override {
+    events_.drainInto(out);
+    if (started_) out.emplace_back(fakeMeters());
+  }
 
  private:
   std::mutex mutex_;
   DeviceModel model_ = makeMockModel();
   bool started_ = false;
+  // Moving meter levels so the UI has something to show (In 4 stays silent).
+  MetersEvent fakeMeters() const {
+    const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - epoch_).count();
+    MetersEvent ev{model_.info.id, {}};
+    double sum = 0.0;
+    for (const auto& ch : model_.inputs) {
+      const double n = ch.number;
+      const double env = 0.5 + 0.5 * std::sin(t * (0.7 + 0.13 * n) + n);
+      const double level = ch.number == 4 ? 0.0 : 0.02 + 0.5 * env * env * (0.8 + 0.2 * std::sin(t * 23.0 + n));
+      sum += level * 0.3;
+      ev.levels.push_back({ch.id, static_cast<float>(level)});
+    }
+    ev.levels.push_back({"mix.main.l", static_cast<float>(std::min(1.0, sum))});
+    ev.levels.push_back({"mix.main.r", static_cast<float>(std::min(1.0, sum * 0.9))});
+    return ev;
+  }
+
+  std::chrono::steady_clock::time_point epoch_ = std::chrono::steady_clock::now();
   EventQueue<BackendEvent> events_;
 };
 
@@ -116,7 +139,7 @@ class MockBackend final : public IMixerBackend {
 DeviceModel makeMockModel() {
   DeviceModel m;
   m.info = DeviceInfo{.id = "mock-0", .name = "Mock Mixer 8", .serial = "MOCK0001", .firmware = "1.0", .backend = "mock"};
-  m.caps = Capabilities{.preamps = true, .sends = true, .routing = false, .stereoLink = true, .meters = false, .scenes = false};
+  m.caps = Capabilities{.preamps = true, .sends = true, .routing = false, .stereoLink = true, .meters = true, .scenes = false};
   m.mixes = {{"main", "Main L/R"}, {"aux1", "Phones 1"}, {"aux2", "Phones 2"}};
   constexpr std::array kLabels{"Kick", "Snare", "Bass DI", "Vocal", "Guitar L", "Guitar R", "Keys L", "Keys R"};
   for (int n = 1; n <= 8; ++n) {

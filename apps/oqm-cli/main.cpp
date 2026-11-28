@@ -11,6 +11,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <charconv>
+#include <cmath>
+#include <map>
+#include <utility>
 #include <chrono>
 #include <format>
 #include <optional>
@@ -42,11 +45,12 @@ struct Options {
 
 void usage() {
   std::println(stderr,
-               "usage: oqm-cli <check|list|get|set|watch> [args] [--backend quantum|mock] [--host H] [--port P]\n"
+               "usage: oqm-cli <check|list|get|set|watch|meters> [args] [--backend quantum|mock] [--host H] [--port P]\n"
                "       list  [--params] [--filter text]\n"
                "       get   <param>...\n"
                "       set   <param> <value>     value: 0..1, on/off, or dB (e.g. 30dB, -6dB)\n"
-               "       watch [--seconds N]");
+               "       watch [--seconds N]\n"
+               "       meters [--seconds N]       live peak levels in dBFS");
 }
 
 std::optional<Options> parseArgs(std::span<char*> argv) {
@@ -324,6 +328,46 @@ int cmdWatch(const Options& o) {
   return 0;
 }
 
+// ---------- meters ----------
+// Prints, twice a second, every meter whose peak in that half second is above -80 dBFS.
+int cmdMeters(const Options& o) {
+  auto s = connect(o);
+  if (!s) return 1;
+  std::println("meters on {} (peak dBFS per 0.5 s, silent meters hidden), Ctrl-C to stop", s->model->info.name);
+  std::vector<BackendEvent> events;
+  std::map<std::string, float> peaks;
+  std::vector<std::string> order;  // first-seen order = device order
+  const auto start = std::chrono::steady_clock::now();
+  auto lastPrint = start;
+  while (o.seconds <= 0 || std::chrono::steady_clock::now() - start < std::chrono::seconds(o.seconds)) {
+    s->backend->poll(events);
+    for (auto& e : events) {
+      printLog(e);
+      if (auto* mt = std::get_if<oqm::MetersEvent>(&e)) {
+        for (const auto& lv : mt->levels) {
+          auto [it, inserted] = peaks.try_emplace(lv.id, 0.0f);
+          if (inserted) order.push_back(lv.id);
+          it->second = std::max(it->second, lv.level);
+        }
+      }
+    }
+    events.clear();
+    if (const auto now = std::chrono::steady_clock::now(); now - lastPrint >= 500ms) {
+      lastPrint = now;
+      std::string line = std::format("{:7.1f}", std::chrono::duration<double>(now - start).count());
+      for (const auto& id : order) {
+        const float lv = std::exchange(peaks[id], 0.0f);
+        if (lv <= 0.0001f) continue;  // -80 dBFS
+        line += std::format("  {} {:.1f}", id, 20.0 * std::log10(static_cast<double>(lv)));
+      }
+      std::println("{}", line);
+      std::fflush(stdout);
+    }
+    std::this_thread::sleep_for(10ms);
+  }
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -337,6 +381,7 @@ int main(int argc, char** argv) {
   if (opts->command == "get") return cmdGet(*opts);
   if (opts->command == "set") return cmdSet(*opts);
   if (opts->command == "watch") return cmdWatch(*opts);
+  if (opts->command == "meters") return cmdMeters(*opts);
   usage();
   return 2;
 }

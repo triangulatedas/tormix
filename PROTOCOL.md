@@ -34,7 +34,7 @@ Observed setup: Universal Control on macOS, Quantum HD 8 firmware v3.03 (build v
 | `PV` | both | parameter value: `path\0` + `00 00` + `f32 LE` |
 | `PC` | D→C | color value: `path\0` + `00 00` + 4 color bytes (see "Channel colors") |
 | `FR`/`FD` | C→D / D→C | file request and data (scene list, for example `FR` "Listscene" → JSON file list) |
-| `MS` | D→C (UDP) | meter levels (`"levl"`), 171-byte datagrams, about 4/s while idle. Not decoded yet. |
+| `MS` | D→C (UDP) | meter levels (`"levl"`), 171-byte datagrams, about 340/s. See "Meters". |
 
 ## Session handshake (endpoint 0x66)
 1. `UM` with cbytes `00 00 66 00`, payload = our UDP port.
@@ -110,8 +110,23 @@ The curve is **piecewise linear** in dB:
   The last one, green, read back from `Synchronize` as 0xFF2AFC38.
 - Writing colors (a client sending `PC`) has not been tried.
 
+## Meters (`MS` over UDP)
+- The daemon sends meters to the UDP port given in `UM`, about **340 datagrams/s**, 171 bytes each.
+  Read them all: a client that reads slowly only sees stale packets from its socket buffer (an earlier probe did, and
+  saw "4/s" and values that never followed the fader).
+- Layout: `UC\0\1`, 2 bytes (`02 c0`), `MS`, cbytes, `levl`, u16 LE offset (0), u16 LE count (66),
+  then count × u16 LE levels, then a 19-byte trailer (`03 00 00 00 00 24 00 04 00 24 00 1c 00 07 00 40 00 02 00`, meaning unknown, never changed).
+- Levels are **linear peak amplitude, 65535 = full scale** (dBFS = 20·log10(v/65535)). The main mix pinned at 65535 when driven
+  into clipping, and inputs read above 32767.
+- Slots (36 inputs on the HD 8):
+  - 0–35: inputs 1–36 (In 1–8, S/PDIF 1–2, ADAT 1–16, USB 1–10), **pre-fader**: they ignore the channel fader.
+  - 36, 37: **main mix L/R**, post channel fader (they follow it and go silent at -inf). Not affected by the hardware main knob.
+  - 64, 65: so far always equal to 36, 37.
+  - 38–63: always 0 so far, probably the aux mixes. To be checked.
+- Seen on 2026-11-28 with the Integra7 on S/PDIF 1/2 at fader -12.3 dB: main = input - 15.3 dB (fader + 3 dB centre pan law).
+
 ## Open questions
-- Decoding the `MS` meter datagram.
+- Meter slots 38–65 (aux mixes?) and the `MS` trailer.
 - What `aux` sends look like (`line/chN/auxM`) and whether mix selection is stateful.
 - Paths and values for `global/*` writes, and scene recall (`FR`/`FD`, maybe `JM InvokeMethod`).
 - Which `clientOptions` flags matter (Universal Control sends an empty string).

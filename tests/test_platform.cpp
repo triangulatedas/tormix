@@ -45,7 +45,12 @@ TEST_CASE("mock backend confirms sets and rejects unknown params") {
   auto backend = mock::createMockBackend();
   REQUIRE(backend->start());
   std::vector<BackendEvent> ev;
-  backend->poll(ev);
+  // The mock also sends moving meters on every poll; this test is about the other events.
+  auto pollWithoutMeters = [&] {
+    backend->poll(ev);
+    std::erase_if(ev, [](const BackendEvent& e) { return std::holds_alternative<MetersEvent>(e); });
+  };
+  pollWithoutMeters();
   REQUIRE(ev.size() == 1);
   REQUIRE(std::holds_alternative<ConnectedEvent>(ev[0]));
   const auto deviceId = std::get<ConnectedEvent>(ev[0]).model.info.id;
@@ -54,7 +59,7 @@ TEST_CASE("mock backend confirms sets and rejects unknown params") {
   REQUIRE(backend->set(deviceId, "input.3.phantom", 1.0f));
   CHECK_FALSE(backend->set(deviceId, "input.99.phantom", 1.0f));
   CHECK_FALSE(backend->set("other-device", "input.3.phantom", 1.0f));
-  backend->poll(ev);
+  pollWithoutMeters();
   REQUIRE(ev.size() == 1);
   const auto& change = std::get<ValueChangedEvent>(ev[0]);
   CHECK(change.paramId == "input.3.phantom");

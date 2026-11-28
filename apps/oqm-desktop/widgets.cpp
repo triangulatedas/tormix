@@ -62,7 +62,36 @@ bool knob(const char* id, float* v, float diameter, const char* valueText) {
   return changed;
 }
 
-bool fader(const char* id, float* v, ImVec2 size, ImU32 accent) {
+namespace {
+
+// Bar from the bottom up to `db`: green, yellow above -18 dBFS, red above -6 dBFS.
+void drawMeter(ImDrawList* dl, float x0, float x1, float top, float bottom, const MeterView& m) {
+  const auto y = [&](float db) {
+    const float t = std::clamp((db - kMeterFloorDb) / -kMeterFloorDb, 0.0f, 1.0f);
+    return bottom - (bottom - top) * t;
+  };
+  dl->AddRectFilled(ImVec2(x0, top), ImVec2(x1, bottom), IM_COL32(18, 18, 22, 255));
+  struct Zone {
+    float from, to;
+    ImU32 color;
+  };
+  constexpr Zone zones[] = {{kMeterFloorDb, -18.0f, IM_COL32(70, 200, 90, 255)},
+                            {-18.0f, -6.0f, IM_COL32(230, 200, 60, 255)},
+                            {-6.0f, 0.0f, IM_COL32(235, 70, 60, 255)}};
+  for (const auto& z : zones) {
+    if (m.db <= z.from) break;
+    dl->AddRectFilled(ImVec2(x0, y(std::min(m.db, z.to))), ImVec2(x1, y(z.from)), z.color);
+  }
+  if (m.peakDb > kMeterFloorDb) {
+    const float py = y(m.peakDb);
+    dl->AddLine(ImVec2(x0, py), ImVec2(x1, py), m.peakDb >= -0.1f ? IM_COL32(255, 80, 70, 255) : IM_COL32(230, 230, 235, 255),
+                2.0f);
+  }
+}
+
+}  // namespace
+
+bool fader(const char* id, float* v, ImVec2 size, ImU32 accent, std::span<const MeterView> meters) {
   ImGui::PushID(id);
   const ImVec2 pos = ImGui::GetCursorScreenPos();
   ImGui::InvisibleButton("##fader", size);
@@ -99,6 +128,14 @@ bool fader(const char* id, float* v, ImVec2 size, ImU32 accent) {
   const ImVec2 c1(cx + capW * 0.5f, capY + capH * 0.5f);
   dl->AddRectFilled(c0, c1, hot ? IM_COL32(205, 205, 215, 255) : IM_COL32(170, 170, 180, 255), 3.0f);
   dl->AddLine(ImVec2(c0.x + 3.0f, capY), ImVec2(c1.x - 3.0f, capY), IM_COL32(30, 30, 30, 255), 2.0f);
+  // meters, right-aligned in the space beside the cap
+  constexpr float kBarW = 5.0f;
+  constexpr float kGap = 2.0f;
+  float x = pos.x + size.x - 1.0f;
+  for (auto it = meters.rbegin(); it != meters.rend(); ++it) {
+    drawMeter(dl, x - kBarW, x, top, bottom, *it);
+    x -= kBarW + kGap;
+  }
   ImGui::PopID();
   return changed;
 }

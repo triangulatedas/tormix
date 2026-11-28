@@ -181,4 +181,23 @@ std::expected<ColorValueMsg, Error> parseColorValue(const Packet& packet) {
   return ColorValueMsg{std::move(r->first), r->second};
 }
 
+std::expected<MeterMsg, Error> parseMeters(std::span<const std::byte> d) {
+  constexpr std::size_t kHeader = 20;  // magic 4, 2, "MS" 2, cbytes 4, "levl" 4, offset 2, count 2
+  auto at = [&](std::size_t i) { return static_cast<char>(d[i]); };
+  if (d.size() < kHeader || at(0) != 'U' || at(1) != 'C' || at(6) != 'M' || at(7) != 'S')
+    return std::unexpected(protocolError("not an MS datagram"));
+  if (at(12) != 'l' || at(13) != 'e' || at(14) != 'v' || at(15) != 'l')
+    return std::unexpected(protocolError("MS datagram without levl block"));
+  auto u16 = [&](std::size_t i) {
+    return static_cast<std::uint16_t>(std::to_integer<unsigned>(d[i]) | (std::to_integer<unsigned>(d[i + 1]) << 8));
+  };
+  MeterMsg msg;
+  msg.offset = u16(16);
+  const std::size_t count = u16(18);
+  if (d.size() < kHeader + count * 2) return std::unexpected(protocolError("MS datagram too short"));
+  msg.levels.reserve(count);
+  for (std::size_t i = 0; i < count; ++i) msg.levels.push_back(u16(kHeader + i * 2));
+  return msg;
+}
+
 }  // namespace oqm::ucnet

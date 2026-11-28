@@ -182,6 +182,13 @@ std::string colorFromDevice(std::uint32_t abgr) {
   return colorText((a << 24) | (r << 16) | (g << 8) | b);
 }
 
+std::string meterId(std::size_t index, std::size_t inputCount) {
+  if (index < inputCount) return std::format("input.{}", index + 1);
+  if (index == inputCount) return "mix.main.l";
+  if (index == inputCount + 1) return "mix.main.r";
+  return std::format("x.meter.{}", index);
+}
+
 std::optional<std::string> canonicalFromNative(std::string_view nativePath) {
   const auto parts = split(nativePath, '/', 3);
   if (parts.size() == 2 && parts[0] == "global") return std::format("device.{}", parts[1]);
@@ -250,7 +257,7 @@ std::expected<DeviceModel, Error> buildModel(const json& sync, DeviceInfo info) 
   DeviceModel model;
   model.info = std::move(info);
   model.caps = Capabilities{.preamps = true, .sends = true, .routing = false, .stereoLink = true,
-                            .meters = false /* UDP meters not decoded yet */, .scenes = false};
+                            .meters = true, .scenes = false};
 
   if (auto g = children.find("global"); g != children.end()) {
     addParams(model, "global", *g);

@@ -34,7 +34,19 @@ struct LogEvent {
   std::string message;
 };
 
-using BackendEvent = std::variant<ConnectedEvent, ValueChangedEvent, DisconnectedEvent, LogEvent>;
+// Peak meter levels since the previous MetersEvent, linear 0..1 of full scale
+// (dBFS = 20*log10(level)). Ids: "input.N" (pre-fader), "mix.main.l"/"mix.main.r";
+// meters whose meaning is not known yet use "x.meter.<index>".
+struct MeterLevel {
+  std::string id;
+  float level = 0.0f;
+};
+struct MetersEvent {
+  std::string deviceId;
+  std::vector<MeterLevel> levels;
+};
+
+using BackendEvent = std::variant<ConnectedEvent, ValueChangedEvent, DisconnectedEvent, LogEvent, MetersEvent>;
 
 struct BackendOptions {
   std::string host = "127.0.0.1";
