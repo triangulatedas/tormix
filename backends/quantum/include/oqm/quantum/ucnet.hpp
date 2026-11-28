@@ -59,4 +59,11 @@ struct ParamValueMsg {
 };
 [[nodiscard]] std::expected<ParamValueMsg, Error> parseParamValue(const Packet& packet);
 
+// "PC": a color parameter. Same layout as PV, but the 4 value bytes are a u32 color.
+struct ColorValueMsg {
+  std::string path;
+  std::uint32_t value = 0;  // as the device stores it (see quantum::colorFromDevice)
+};
+[[nodiscard]] std::expected<ColorValueMsg, Error> parseColorValue(const Packet& packet);
+
 }  // namespace oqm::ucnet

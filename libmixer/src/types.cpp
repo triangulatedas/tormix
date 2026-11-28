@@ -1,6 +1,7 @@
 #include "oqm/mixer/types.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <format>
 
 #include "oqm/mixer/taper.hpp"
@@ -67,9 +68,29 @@ std::string formatValue(const Param& p) {
       }
       break;
     case ParamKind::Text:
+    case ParamKind::Color:
       break;
   }
   return std::format("{:.3f}", *f);
+}
+
+std::string colorText(std::uint32_t argb) {
+  if ((argb >> 24) == 0) return {};
+  return std::format("#{:06X}", argb & 0xFFFFFFu);
+}
+
+std::optional<std::uint32_t> parseColor(std::string_view text) {
+  if (text.size() != 7 || text[0] != '#') return std::nullopt;
+  std::uint32_t v = 0;
+  auto [ptr, ec] = std::from_chars(text.data() + 1, text.data() + text.size(), v, 16);
+  if (ec != std::errc{} || ptr != text.data() + text.size()) return std::nullopt;
+  return v;
+}
+
+std::optional<std::uint32_t> colorOf(const Param* p) {
+  if (!p) return std::nullopt;
+  const auto* s = std::get_if<std::string>(&p->value);
+  return s ? parseColor(*s) : std::nullopt;
 }
 
 }  // namespace oqm

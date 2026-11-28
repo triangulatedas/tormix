@@ -5,6 +5,7 @@
 #include <bit>
 #include <cstring>
 #include <format>
+#include <utility>
 
 #include <zlib.h>
 
@@ -154,18 +155,30 @@ std::expected<std::string, Error> jsonText(const Packet& packet) {
   return std::unexpected(protocolError("packet type " + packet.type + " carries no JSON"));
 }
 
-std::expected<ParamValueMsg, Error> parseParamValue(const Packet& packet) {
-  if (packet.type != "PV") return std::unexpected(protocolError("not a PV packet"));
+namespace {
+// path \0, 2 reserved bytes, 4 value bytes (PV and PC)
+std::expected<std::pair<std::string, std::uint32_t>, Error> parsePathValue(const Packet& packet, std::string_view type) {
+  if (packet.type != type) return std::unexpected(protocolError(std::format("not a {} packet", type)));
   const auto& b = packet.payload;
   auto nul = std::find(b.begin(), b.end(), std::byte{0});
-  if (nul == b.end()) return std::unexpected(protocolError("PV without path terminator"));
+  if (nul == b.end()) return std::unexpected(protocolError(std::format("{} without path terminator", type)));
   const auto pathLen = static_cast<std::size_t>(nul - b.begin());
-  // path \0, 2 reserved bytes, f32 LE
-  if (b.size() < pathLen + 1 + 2 + 4) return std::unexpected(protocolError("PV too short"));
-  ParamValueMsg msg;
-  msg.path.assign(reinterpret_cast<const char*>(b.data()), pathLen);
-  msg.value = std::bit_cast<float>(getU32(std::span(b).subspan(pathLen + 3, 4)));
-  return msg;
+  if (b.size() < pathLen + 1 + 2 + 4) return std::unexpected(protocolError(std::format("{} too short", type)));
+  return std::pair{std::string(reinterpret_cast<const char*>(b.data()), pathLen),
+                   getU32(std::span(b).subspan(pathLen + 3, 4))};
+}
+}  // namespace
+
+std::expected<ParamValueMsg, Error> parseParamValue(const Packet& packet) {
+  auto r = parsePathValue(packet, "PV");
+  if (!r) return std::unexpected(r.error());
+  return ParamValueMsg{std::move(r->first), std::bit_cast<float>(r->second)};
+}
+
+std::expected<ColorValueMsg, Error> parseColorValue(const Packet& packet) {
+  auto r = parsePathValue(packet, "PC");
+  if (!r) return std::unexpected(r.error());
+  return ColorValueMsg{std::move(r->first), r->second};
 }
 
 }  // namespace oqm::ucnet

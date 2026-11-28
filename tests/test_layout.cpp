@@ -68,6 +68,7 @@ TEST_CASE("layout JSON round trip") {
   l.ensureDefaults(model3());
   l.mix = "aux1";
   l.mergeStereo = false;
+  l.colorStrips = true;
   l.channels[2].label = "Room";
   l.setVisible(3, false);
 
@@ -76,6 +77,7 @@ TEST_CASE("layout JSON round trip") {
   auto& r = loaded->forDevice("dev");
   CHECK(r.mix == "aux1");
   CHECK_FALSE(r.mergeStereo);
+  CHECK(r.colorStrips);
   CHECK(r.channels[2].label == "Room");
   CHECK_FALSE(r.isVisible(3));
   CHECK(r.presets == l.presets);

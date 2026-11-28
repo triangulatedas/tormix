@@ -41,6 +41,17 @@ TEST_CASE("encode/decode round trip") {
   CHECK_FALSE(dec.next());
 }
 
+TEST_CASE("PC color payload as observed on the wire") {
+  // "line/ch23/color" \0 00 00 + bytes 38 fc 2a ff: green #38FC2A set in Universal Control
+  Packet p{.type = "PC", .src = 0x66, .dst = 0x6a,
+           .payload = bytesFromHex("6c696e652f636832332f636f6c6f7200000038fc2aff")};
+  auto msg = parseColorValue(p);
+  REQUIRE(msg);
+  CHECK(msg->path == "line/ch23/color");
+  CHECK(msg->value == 0xFF2AFC38u);
+  CHECK_FALSE(parseParamValue(p));  // wrong type
+}
+
 TEST_CASE("PV payload as observed on the wire") {
   // "line/ch8/volume" \0 00 00 + f32 LE 0.852941
   Packet p{.type = "PV", .src = 0x66, .dst = 0x6a,

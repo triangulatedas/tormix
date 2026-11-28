@@ -32,6 +32,7 @@ Observed setup: Universal Control on macOS, Quantum HD 8 firmware v3.03 (build v
 | `ZM` | D→C | `u32 LE` **compressed** length + zlib-compressed **JSON** (`Synchronize`, `UpdateDevices`, `UpdateMidiEndpoints`). The inflated size is not sent. |
 | `KA` | C→D | keep-alive, empty payload. Universal Control sends one about every 1.5 s per endpoint. |
 | `PV` | both | parameter value: `path\0` + `00 00` + `f32 LE` |
+| `PC` | D→C | color value: `path\0` + `00 00` + 4 color bytes (see "Channel colors") |
 | `FR`/`FD` | C→D / D→C | file request and data (scene list, for example `FR` "Listscene" → JSON file list) |
 | `MS` | D→C (UDP) | meter levels (`"levl"`), 171-byte datagrams, about 4/s while idle. Not decoded yet. |
 
@@ -97,6 +98,17 @@ The curve is **piecewise linear** in dB:
 - All readings: 68 +10.00, 64 +7.78, 60 +5.56, 56 +3.34, 52 +1.12, 51 +0.57, 50 +0.01, 48 -1.10, 44 -3.32, 40 -5.54,
   36 -7.76, 32 -9.98, 28 -14.60, 24 -19.24, 20 -23.89, 16 -28.53, 12 -33.17, 8 -37.82, 4 -47.25, 2 -54.08, 1 -57.51, 0 -96.
 - Implemented in `libmixer/src/taper.cpp`. Steps 3 and 5–7 are interpolated, so they may be off by up to about 2 dB.
+
+## Channel colors (`line/chN/color`, `main/ch1/color`, ...)
+- In `Synchronize` the color is an **integer** (for example 4291439359). It doesn't fit a float exactly, so keep it as an integer.
+- Changing a color in Universal Control does **not** send a `PV`. The daemon sends a **`PC`** packet instead:
+  `line/ch23/color\0` + `00 00` + 4 bytes. Read as u32 LE, those bytes are the same integer that `Synchronize` reports.
+- Byte order: the u32 is `0xAABBGGRR` (red in the low byte, alpha in the high byte). On the wire that's the bytes R, G, B, A.
+  A color of 0 (alpha 0) means no color is set. Linked pairs share one color.
+- Captured 2026-11-28 on ADAT 13 (`captures/color-probe/`): `94 2a ff ff`, `ff 2a 2a ff`, `e5 ff 2a ff`, `2a ff b2 ff`,
+  `1e 2d ff ff`, `38 fc 2a ff`. That reads as purple, red, yellow, mint, blue, green, which matches what was picked. Confirmed live afterwards: picking red then blue showed up as #FF2A2A, then #1415B2.
+  The last one, green, read back from `Synchronize` as 0xFF2AFC38.
+- Writing colors (a client sending `PC`) has not been tried.
 
 ## Open questions
 - Decoding the `MS` meter datagram.

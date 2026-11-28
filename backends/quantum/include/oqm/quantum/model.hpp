@@ -11,6 +11,7 @@
 //   global/<key>          <-> device.<key>
 //   anything else         <-> <scope>.x.<key>    (device-specific, kept 1:1)
 
+#include <cstdint>
 #include <expected>
 #include <optional>
 #include <string>
@@ -23,6 +24,10 @@
 namespace oqm::quantum {
 
 [[nodiscard]] std::optional<std::string> canonicalFromNative(std::string_view nativePath);
+
+// A color as the device stores it (u32 0xAABBGGRR; R in the low byte, the same
+// in Synchronize and PC) -> "#RRGGBB", or "" when alpha is 0 (no color).
+[[nodiscard]] std::string colorFromDevice(std::uint32_t abgr);
 [[nodiscard]] std::optional<std::string> nativeFromCanonical(std::string_view canonicalId);
 
 // `synchronize` is the parsed JSON of the ZM "Synchronize" message.

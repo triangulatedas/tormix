@@ -28,6 +28,7 @@ struct ChannelLayout {
 struct DeviceLayout {
   std::string mix = "main";
   bool mergeStereo = true;  // show a linked pair as one strip
+  bool colorStrips = false; // tint the whole strip with the channel color, not just its header
   std::string activePreset;
   bool presetModified = false;
   std::map<int, ChannelLayout> channels;           // by channel number

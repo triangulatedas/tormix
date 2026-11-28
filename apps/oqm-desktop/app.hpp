@@ -3,7 +3,9 @@
 
 #include <chrono>
 #include <filesystem>
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "oqm/mixer/session.hpp"
@@ -35,6 +37,7 @@ class App {
   void drawMixStrip(const DeviceModel& m, const surface::DeviceLayout& layout, float height);
   void drawChannelWindow(const DeviceModel& m, surface::DeviceLayout& layout);
   void drawStatusBar();
+  [[nodiscard]] std::optional<std::uint32_t> channelColor(int channel) const;  // 0xRRGGBB set on the device
 
   // Widget helpers that wire ImGui items to the session with edit ownership.
   void floatControl(const std::string& id, bool changed, float value);

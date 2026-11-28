@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <optional>
 
 #include <imgui.h>
 
@@ -35,6 +36,41 @@ ImU32 kindColor(ChannelKind kind) {
     case ChannelKind::Other: break;
   }
   return IM_COL32(120, 120, 120, 255);
+}
+
+// Colors for a strip: the header (device color, or one per channel kind when
+// no color is set), the text on it, and the body tint when strips are colored.
+struct StripColors {
+  ImU32 header;
+  ImU32 text;
+  ImU32 subText;
+  std::optional<ImU32> body;  // nullopt = default strip background
+};
+
+ImU32 fromRgb(std::uint32_t rgb, float scale = 1.0f) {
+  auto ch = [&](int shift) { return static_cast<int>(static_cast<float>((rgb >> shift) & 0xFF) * scale); };
+  return IM_COL32(ch(16), ch(8), ch(0), 255);
+}
+
+// `rgb` mixed into the strip background; amount 0 = background, 1 = full color.
+ImU32 tint(std::uint32_t rgb, float amount) {
+  const ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+  auto mix = [&](int shift, float b) {
+    const float c = static_cast<float>((rgb >> shift) & 0xFF) / 255.0f;
+    return b + (c - b) * amount;
+  };
+  return ImGui::GetColorU32(ImVec4(mix(16, bg.x), mix(8, bg.y), mix(0, bg.z), 1.0f));
+}
+
+StripColors stripColors(std::optional<std::uint32_t> rgb, ImU32 fallback, bool colorBody) {
+  if (!rgb) return {fallback, IM_COL32(255, 255, 255, 255), IM_COL32(220, 220, 230, 200), std::nullopt};
+  const float luma = (0.2126f * static_cast<float>((*rgb >> 16) & 0xFF) + 0.7152f * static_cast<float>((*rgb >> 8) & 0xFF) +
+                      0.0722f * static_cast<float>(*rgb & 0xFF)) / 255.0f;
+  const bool light = luma > 0.6f;  // dark text on yellow, light green, ...
+  StripColors c{fromRgb(*rgb), light ? IM_COL32(20, 20, 25, 255) : IM_COL32(255, 255, 255, 255),
+                light ? IM_COL32(20, 20, 25, 190) : IM_COL32(240, 240, 245, 210), std::nullopt};
+  if (colorBody) c.body = tint(*rgb, 0.32f);
+  return c;
 }
 
 // "Guitar L" + "Guitar R" -> "Guitar"; otherwise "A / B".
@@ -227,6 +263,9 @@ void App::drawToolbar(const DeviceModel& m, surface::DeviceLayout& layout) {
 
   flow(checkboxWidth("Stereo pairs as one strip"), 24);
   if (ImGui::Checkbox("Stereo pairs as one strip", &layout.mergeStereo)) markLayoutDirty();
+  flow(checkboxWidth("Color strips"));
+  if (ImGui::Checkbox("Color strips", &layout.colorStrips)) markLayoutDirty();
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Tint the whole strip with the channel color (set in Universal Control)");
   flow(checkboxWidth("Channels"));
   ImGui::Checkbox("Channels", &showChannels_);
 
@@ -301,6 +340,10 @@ void App::linkedToggle(const DeviceModel& m, const surface::DeviceLayout& layout
   if (ui::toggle(label, isOn, ImVec2(width, 0), color))
     for (const auto& i : surface::linkedTargets(layout, m, id)) (void)session_.set(i, isOn ? 0.0f : 1.0f);
   ImGui::PopID();
+}
+
+std::optional<std::uint32_t> App::channelColor(int channel) const {
+  return colorOf(session_.param(std::format("input.{}.color", channel)));
 }
 
 void App::drawPreamp(const Channel& ch, float w) {
@@ -429,18 +472,21 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
   const bool merged = layout.mergeStereo && ch.stereoPartner && *ch.stereoPartner > n && layout.isVisible(*ch.stereoPartner);
   const Channel* partner = merged ? m.input(*ch.stereoPartner) : nullptr;
 
+  const auto colors = stripColors(channelColor(n), kindColor(ch.kind), layout.colorStrips);
   ImGui::PushID(n);
+  if (colors.body) ImGui::PushStyleColor(ImGuiCol_ChildBg, *colors.body);
   ImGui::BeginChild("##strip", ImVec2(kStripWidth, height), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
+  if (colors.body) ImGui::PopStyleColor();
   const float w = ImGui::GetContentRegionAvail().x;
 
-  // Header: label, colored by channel kind
+  // Header: label, in the channel color (or by channel kind when none is set)
   const std::string label = partner ? pairLabel(layout.labelFor(ch), layout.labelFor(*partner)) : layout.labelFor(ch);
   const ImVec2 hp = ImGui::GetCursorScreenPos();
-  ImGui::GetWindowDrawList()->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()), kindColor(ch.kind), 3.0f);
+  ImGui::GetWindowDrawList()->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()), colors.header, 3.0f);
   ImGui::Dummy(ImVec2(0, 2));
-  centeredText(label, w, IM_COL32(255, 255, 255, 255));
+  centeredText(label, w, colors.text);
   const auto hw = partner ? pairHardwareLabel(ch.hardwareLabel, partner->hardwareLabel) : ch.hardwareLabel;
-  centeredText(hw, w, IM_COL32(220, 220, 230, 200));
+  centeredText(hw, w, colors.subText);
   ImGui::Dummy(ImVec2(0, 4));
 
   drawPreamp(ch, w);
@@ -462,7 +508,7 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
   const float faderH = std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH);
   if (const auto* lp = session_.param(levelId)) {
     float v = session_.getFloat(levelId).value_or(0.0f);
-    const bool changed = ui::fader("level", &v, ImVec2(w, faderH), kindColor(ch.kind));
+    const bool changed = ui::fader("level", &v, ImVec2(w, faderH), colors.header);
     linkedFloat(m, layout, levelId, changed, v);
     centeredText(formatValue(*lp), w);
   } else {
@@ -477,20 +523,23 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
 void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& a, const Channel& b,
                               float height) {
   const auto& style = ImGui::GetStyle();
+  const auto colors = stripColors(channelColor(a.number), kindColor(a.kind), layout.colorStrips);
   ImGui::PushID(a.number);
+  if (colors.body) ImGui::PushStyleColor(ImGuiCol_ChildBg, *colors.body);
   ImGui::BeginChild("##softstrip", ImVec2(kStripWidth * 2 + style.ItemSpacing.x, height), ImGuiChildFlags_Borders,
                     ImGuiWindowFlags_NoScrollbar);
+  if (colors.body) ImGui::PopStyleColor();
   const float w = ImGui::GetContentRegionAvail().x;
   const float col = (w - style.ItemSpacing.x) * 0.5f;
 
   // Header spans both channels; a dashed outline marks "linked in software".
   const ImVec2 hp = ImGui::GetCursorScreenPos();
   auto* dl = ImGui::GetWindowDrawList();
-  dl->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()), kindColor(a.kind), 3.0f);
+  dl->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()), colors.header, 3.0f);
   dl->AddRect(hp, ImVec2(hp.x + w, hp.y + headerHeight()), kSoftLinkColor, 3.0f, 0, 2.0f);
   ImGui::Dummy(ImVec2(0, 2));
-  centeredText(pairLabel(layout.labelFor(a), layout.labelFor(b)), w, IM_COL32(255, 255, 255, 255));
-  centeredText(pairHardwareLabel(a.hardwareLabel, b.hardwareLabel), w, IM_COL32(220, 220, 230, 200));
+  centeredText(pairLabel(layout.labelFor(a), layout.labelFor(b)), w, colors.text);
+  centeredText(pairHardwareLabel(a.hardwareLabel, b.hardwareLabel), w, colors.subText);
   ImGui::Dummy(ImVec2(0, 4));
 
   // Per channel: preamps
@@ -520,7 +569,7 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   const float faderH = std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH);
   if (const auto* lp = session_.param(levelA)) {
     float v = session_.getFloat(levelA).value_or(0.0f);
-    const bool changed = ui::fader("level", &v, ImVec2(w, faderH), kindColor(a.kind));
+    const bool changed = ui::fader("level", &v, ImVec2(w, faderH), colors.header);
     linkedFloat(m, layout, levelA, changed, v);
     const float vb = session_.getFloat(levelB).value_or(v);
     if (std::abs(vb - v) > 0.002f) {
@@ -535,16 +584,19 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
 }
 
 void App::drawMixStrip(const DeviceModel& m, const surface::DeviceLayout& layout, float height) {
+  const auto colors = stripColors(colorOf(session_.param(std::format("mix.{}.color", layout.mix))),
+                                  IM_COL32(90, 90, 100, 255), layout.colorStrips);
+  if (colors.body) ImGui::PushStyleColor(ImGuiCol_ChildBg, *colors.body);
   ImGui::BeginChild("##mixstrip", ImVec2(kMixStripWidth, height), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
+  if (colors.body) ImGui::PopStyleColor();
   const float w = ImGui::GetContentRegionAvail().x;
   const auto mix = std::ranges::find(m.mixes, layout.mix, &Mix::id);
   const std::string label = mix == m.mixes.end() ? layout.mix : mix->label;
   const ImVec2 hp = ImGui::GetCursorScreenPos();
-  ImGui::GetWindowDrawList()->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()),
-                                            IM_COL32(90, 90, 100, 255), 3.0f);
+  ImGui::GetWindowDrawList()->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()), colors.header, 3.0f);
   ImGui::Dummy(ImVec2(0, 2));
-  centeredText(label, w, IM_COL32(255, 255, 255, 255));
-  centeredText("mix out", w, IM_COL32(220, 220, 230, 200));
+  centeredText(label, w, colors.text);
+  centeredText("mix out", w, colors.subText);
   ImGui::Dummy(ImVec2(0, 4));
 
   const std::string base = "mix." + layout.mix;

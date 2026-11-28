@@ -24,7 +24,9 @@ TEST_CASE("native <-> canonical mapping") {
       {"aux/ch2/volume", "mix.aux2.level"},
       {"aux/ch2/username", "mix.aux2.name"},
       {"main/ch1/volume", "mix.main.level"},
-      {"main/ch1/color", "mix.main.x.color"},
+      {"main/ch1/color", "mix.main.color"},
+      {"line/ch3/color", "input.3.color"},
+      {"main/ch1/chnum", "mix.main.x.chnum"},
       {"global/dim", "device.dim"},
   };
   for (const auto& c : cases) {
@@ -54,7 +56,7 @@ TEST_CASE("buildModel from a minimal Synchronize message") {
         "ch3": {"values": {"chnum": "USB  1", "username": "USB  1", "volume": 0.0}}
       }},
       "aux": {"children": {"ch1": {"values": {"chnum": "Out  3/4", "username": "Out  3/4", "volume": 0.6}}}},
-      "main": {"children": {"ch1": {"values": {"chnum": "Main L/R", "username": "", "volume": 0.65}}}}
+      "main": {"children": {"ch1": {"values": {"chnum": "Main L/R", "username": "", "volume": 0.65, "color": 0}}}}
     }
   })");
 
@@ -97,6 +99,27 @@ TEST_CASE("buildModel from a minimal Synchronize message") {
   CHECK(model->find("mix.aux1.level"));
   CHECK(model->find("mix.main.level"));
   CHECK(model->find("input.1.x.chnum")->info.readOnly);
+}
+
+TEST_CASE("channel colors keep every bit of the device value") {
+  const auto sync = nlohmann::json::parse(R"({
+    "id": "Synchronize",
+    "children": {
+      "line": {"children": {"ch1": {"values": {"chnum": "In 1", "color": 4291439359}}}},
+      "main": {"children": {"ch1": {"values": {"chnum": "Main L/R", "color": 0}}}}
+    }
+  })");
+  auto model = buildModel(sync, DeviceInfo{.id = "quantum-T", .name = "T", .serial = "T", .firmware = "", .backend = "quantum"});
+  REQUIRE(model);
+  const auto* c = model->find("input.1.color");
+  REQUIRE(c);
+  CHECK(c->info.kind == ParamKind::Color);
+  // 0xFFCA2AFF, stored R-low (0xAABBGGRR). As a float it would have become 0xFFCA2B00.
+  CHECK(formatValue(*c) == "#FF2ACA");
+  CHECK(colorOf(c) == 0xFF2ACAu);
+  CHECK(formatValue(*model->find("mix.main.color")).empty());  // 0 = no color
+  CHECK_FALSE(colorOf(model->find("mix.main.color")));
+  CHECK(colorFromDevice(0xFF2AFC38u) == "#38FC2A");  // the green picked in Universal Control
 }
 
 TEST_CASE("buildModel rejects other messages") {

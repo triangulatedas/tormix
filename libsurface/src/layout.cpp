@@ -115,7 +115,7 @@ void DeviceLayout::saveActivePreset() {
 std::string LayoutStore::toJson() const {
   json root{{"version", kVersion}, {"devices", json::object()}};
   for (const auto& [id, d] : devices_) {
-    json dev{{"mix", d.mix}, {"mergeStereo", d.mergeStereo}, {"activePreset", d.activePreset},
+    json dev{{"mix", d.mix}, {"mergeStereo", d.mergeStereo}, {"colorStrips", d.colorStrips}, {"activePreset", d.activePreset},
              {"channels", json::object()}, {"presets", json::object()}, {"softLinks", d.softLinks}};
     for (const auto& [n, c] : d.channels) {
       json ch{{"visible", c.visible}};
@@ -137,6 +137,7 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
       DeviceLayout d;
       d.mix = dev.value("mix", std::string{"main"});
       d.mergeStereo = dev.value("mergeStereo", true);
+      d.colorStrips = dev.value("colorStrips", false);
       d.activePreset = dev.value("activePreset", std::string{});
       d.softLinks = dev.value("softLinks", std::set<int>{});
       for (const auto& [n, ch] : dev.value("channels", json::object()).items()) {

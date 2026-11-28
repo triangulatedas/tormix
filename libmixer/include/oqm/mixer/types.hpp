@@ -18,7 +18,7 @@ struct Error {
   std::string message;
 };
 
-enum class ParamKind : std::uint8_t { Continuous, Toggle, Enum, Text };
+enum class ParamKind : std::uint8_t { Continuous, Toggle, Enum, Text, Color };
 enum class Curve : std::uint8_t { Linear, Fader, Unknown };
 
 // Static description of one parameter.
@@ -35,6 +35,7 @@ struct ParamInfo {
 };
 
 // Continuous/toggle/enum values travel normalized 0..1; text as string.
+// Color values are strings too: "#RRGGBB", or "" when no color is set (see colorText).
 using ParamValue = std::variant<float, std::string>;
 
 struct Param {
@@ -97,5 +98,11 @@ struct DeviceModel {
 [[nodiscard]] std::string toString(const ParamValue& v);
 // Normalized value -> engineering text ("+32.0 dB"), falls back to the normalized value.
 [[nodiscard]] std::string formatValue(const Param& p);
+
+// 0xAARRGGBB -> "#RRGGBB"; "" when alpha is 0 (no color set).
+[[nodiscard]] std::string colorText(std::uint32_t argb);
+// "#RRGGBB" -> 0xRRGGBB; nullopt for "" or anything else.
+[[nodiscard]] std::optional<std::uint32_t> parseColor(std::string_view text);
+[[nodiscard]] std::optional<std::uint32_t> colorOf(const Param* p);
 
 }  // namespace oqm

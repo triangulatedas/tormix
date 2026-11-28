@@ -129,6 +129,16 @@ DeviceModel makeMockModel() {
     addParam(m, std::format("input.{}.phantom", n), ParamKind::Toggle, 0.0f);
     addParam(m, std::format("input.{}.pad", n), ParamKind::Toggle, 0.0f);
     addParam(m, std::format("input.{}.link", n), ParamKind::Toggle, partner ? 1.0f : 0.0f);
+    {
+      // Device-style ARGB colors; In 4 has none. Pairs share a color, as on the Quantum.
+      constexpr std::array<std::uint32_t, 8> kColors{0xFFFF2D1E, 0xFFFF8C1E, 0xFFF2D21E, 0, 0xFF3E914C,
+                                                     0xFF3E914C, 0xFFCA2AFF, 0xFFCA2AFF};
+      Param c;
+      c.info = ParamInfo{.id = std::format("input.{}.color", n), .nativeId = std::format("input.{}.color", n),
+                         .kind = ParamKind::Color};
+      c.value = colorText(kColors[static_cast<std::size_t>(n - 1)]);
+      m.params.insert_or_assign(c.info.id, std::move(c));
+    }
     for (const auto& mix : m.mixes) {
       addParam(m, std::format("mix.{}.input.{}.level", mix.id, n), ParamKind::Continuous, 0.75f, -96, 10, "gain",
                Curve::Fader);

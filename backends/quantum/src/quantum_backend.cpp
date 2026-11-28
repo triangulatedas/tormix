@@ -148,6 +148,14 @@ class QuantumBackend final : public IMixerBackend {
           if (!canonical) continue;
           if (auto* p = model->find(*canonical)) p->value = pv->value;
           events_.push(ValueChangedEvent{model->info.id, *canonical, pv->value});
+        } else if (packet->type == "PC" && model) {
+          auto pc = ucnet::parseColorValue(*packet);
+          if (!pc) continue;
+          auto canonical = canonicalFromNative(pc->path);
+          if (!canonical) continue;
+          ParamValue value = colorFromDevice(pc->value);
+          if (auto* p = model->find(*canonical)) p->value = value;
+          events_.push(ValueChangedEvent{model->info.id, *canonical, value});
         }
       }
 

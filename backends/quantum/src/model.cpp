@@ -21,7 +21,7 @@ using Pair = std::pair<std::string_view, std::string_view>;  // native key, cano
 constexpr std::array kInputKeys{
     Pair{"preampgain", "gain"}, Pair{"trim", "trim"}, Pair{"48v", "phantom"}, Pair{"pad", "pad"},
     Pair{"hpf", "hpf"},         Pair{"link", "link"}, Pair{"username", "name"}, Pair{"autogain", "autogain"},
-    Pair{"select", "select"},   Pair{"clip", "clip"},
+    Pair{"select", "select"},   Pair{"clip", "clip"},     Pair{"color", "color"},
 };
 // line/chN/<native>  <->  mix.main.input.N.<canonical>
 constexpr std::array kMainSendKeys{
@@ -29,7 +29,7 @@ constexpr std::array kMainSendKeys{
 };
 // aux/chM/<native> or main/ch1/<native>  <->  mix.<id>.<canonical>
 constexpr std::array kBusKeys{
-    Pair{"volume", "level"}, Pair{"mute", "mute"}, Pair{"mono", "mono"}, Pair{"username", "name"},
+    Pair{"volume", "level"}, Pair{"mute", "mute"}, Pair{"mono", "mono"}, Pair{"username", "name"}, Pair{"color", "color"},
 };
 
 constexpr auto kToggleKeys = std::to_array<std::string_view>({
@@ -124,7 +124,11 @@ void addParams(DeviceModel& model, std::string_view nativePrefix, const json& no
     p.info.nativeId = nativeId;
     p.info.readOnly = contains(kReadOnlyKeys, key);
 
-    if (raw.is_string()) {
+    if (key == "color" && raw.is_number()) {
+      // A u32 color. Kept as text: a float would drop its low (red) byte.
+      p.info.kind = ParamKind::Color;
+      p.value = colorFromDevice(static_cast<std::uint32_t>(raw.get<double>()));
+    } else if (raw.is_string()) {
       p.info.kind = ParamKind::Text;
       p.value = raw.get<std::string>();
     } else if (raw.is_number() || raw.is_boolean()) {
@@ -172,6 +176,11 @@ ChannelKind kindFromLabel(std::string_view label) {
 }
 
 }  // namespace
+
+std::string colorFromDevice(std::uint32_t abgr) {
+  const std::uint32_t r = abgr & 0xFF, g = (abgr >> 8) & 0xFF, b = (abgr >> 16) & 0xFF, a = abgr >> 24;
+  return colorText((a << 24) | (r << 16) | (g << 8) | b);
+}
 
 std::optional<std::string> canonicalFromNative(std::string_view nativePath) {
   const auto parts = split(nativePath, '/', 3);
