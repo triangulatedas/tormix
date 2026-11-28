@@ -1,0 +1,204 @@
+# MIDI routing plan
+
+Status: **planned, not started** (2026-11-29). Next after this: the X-Touch controller layer, then VST3 instruments.
+
+## Goal
+
+Play the MIDI keyboard(s) through hardware sound modules **without launching a DAW**. Later, VST3 instruments as well.
+The app grows from a Quantum mixer into a small rig host. MIDI gets its own view, beside the mixer.
+
+What the user asked for:
+- DAW-style **MIDI tracks**: MIDI In + channel in, MIDI Out + channel out, volume and so on.
+- A grouped **"All MIDI In"** source. The user picks which input ports belong to it.
+- A **separate MIDI view** in the app.
+
+## What the user sees
+
+### View switch
+A segmented **[Mixer | MIDI]** control at the far left of the toolbar. The rest of the toolbar shows only what fits the current view.
+- In MIDI view the toolbar holds the rig name, **Add track**, **Panic** and Settings.
+- Use the existing toolbar style: captioned groups with `ui::segment`, as in `App::drawToolbar`.
+
+### Inputs panel (left side of the MIDI view)
+- One row per MIDI In port: name, an activity light, and a tick for "in All MIDI In".
+- Ports that are saved but not connected show greyed with "(not connected)".
+- Groups beyond All MIDI In ("Keyboards", "Pads") come later. Model groups as named sets from the start.
+
+### MIDI track strips
+Same look as the mixer strips: coloured header, captions in small caps, inset panels.
+
+| Setting | Values | Notes |
+|---|---|---|
+| Name, colour | text, palette | right-click the header, like the mixer |
+| In | a port, or a group (All MIDI In) | dropdown |
+| In channel | Any, 1–16 | |
+| Out | a port (a VST3 instrument later) | dropdown |
+| Out channel | "Same as in", 1–16 | |
+| Volume | 0–127, sent as CC7 | fader, detent at 100 |
+| Pan | 0–127, sent as CC10 | knob, centre detent at 64 |
+| Program / Bank | program 1–128, bank MSB/LSB | sent on rig load and when changed |
+| Transpose | ±48 semitones (octave buttons) | |
+| Velocity | scale %, offset ± | curve comes later |
+| Key range | low note – high note | for splits |
+| Pass filters | notes, CC, pitch bend, channel/poly aftertouch, program change, sysex, clock/realtime | sysex and clock **off** by default |
+| On / Mute / Solo | toggles | Solo: only soloed tracks play |
+| Activity | in light, out light | |
+
+- **Layers and splits:** two tracks with the same In make a layer. Key ranges on them make a split.
+- **Panic** sends All Notes Off (CC123) and All Sound Off (CC120) on all 16 channels of every output. It also clears the held-note memory.
+
+### Volume (decided: CC7)
+The track volume sends **CC7** to the module (user's choice, 2026-11-29). Later option (step 5): **link the track to a mixer channel**.
+- Example: the Integra track links to the **S/PDIF 1/2** strip.
+- The MIDI strip then shows that channel's meter, and its volume fader can drive the Quantum fader instead of CC7.
+- This answers the user's earlier problem: "the Integra has no external volume control".
+
+## Architecture
+
+### New library: `libmidi` (`oqm_midi`)
+Layout like `libsurface`:
+- `libmidi/include/oqm/midi/`
+- `libmidi/src/`
+- `add_library(oqm_midi STATIC ...)`
+
+**Dependency: [libremidi](https://github.com/celtera/libremidi)** (BSD-2), fetched with FetchContent in `cmake/Dependencies.cmake`.
+- Pin a release tag plus its SHA256, as nlohmann_json does.
+- It's modern C++, uses CoreMIDI on macOS (also ALSA and Windows), and has a port observer for hotplug.
+- Add it to `THIRD_PARTY_NOTICES.md`.
+
+Planned files:
+- `message.hpp`: a small MIDI 1.0 message type (status, data, timestamp) plus helpers (`isNoteOn`, channel, ...).
+- `ports.hpp/.cpp`: port enumeration and the hotplug observer, wrapping libremidi. A `PortRef` is `{name, index}`, where index tells apart duplicate names.
+- `rig.hpp/.cpp`: the data model (tracks, groups) and its JSON (nlohmann, like `libsurface/src/layout.cpp`).
+- `router.hpp/.cpp`: **pure** routing logic (no I/O). See below.
+- `engine.hpp/.cpp`: owns the open ports. It feeds incoming messages to the router on the MIDI thread and sends the results.
+
+### Data model (sketch)
+
+```cpp
+struct PortRef { std::string name; int index = 0; };      // saved by name; the Mac's port ids change between restarts
+struct InputGroup { std::string id, name; std::set<PortRef> members; };   // "all" = All MIDI In
+struct Source { enum Kind { Port, Group } kind; PortRef port; std::string groupId; };
+struct Sink { enum Kind { Port /*, Plugin later */ } kind; PortRef port; };  // VST3 is added here later
+
+struct Track {
+  std::string id, name, color;
+  Source in; int inChannel = 0;            // 0 = any, 1..16
+  Sink out;  int outChannel = 0;           // 0 = same as in
+  int volume = 100, pan = 64;              // CC7 / CC10; -1 = don't send
+  int program = -1, bankMsb = -1, bankLsb = -1;
+  int transpose = 0; int velScale = 100, velOffset = 0;
+  int lowNote = 0, highNote = 127;
+  struct Pass { bool notes = true, cc = true, pitchBend = true, aftertouch = true, program = true,
+                sysex = false, realtime = false; } pass;
+  bool enabled = true, mute = false, solo = false;
+  std::optional<std::string> mixerChannel;  // link to a Quantum strip, e.g. "input.9" (later)
+};
+struct Rig { std::vector<InputGroup> groups; std::vector<Track> tracks; };
+```
+
+### Router: pure, unit-tested
+`route(const Rig&, RouterState&, PortRef from, Message) -> small_vector<{Sink, Message}>`
+
+Rules:
+- **Match:** a track matches when its Source contains `from`, the channel matches, it is enabled and not muted, the solo rule allows it, and the filter passes the message type. Key range applies to note messages only.
+- **Changes:** remap the channel, transpose (drop the note if it lands outside 0–127), velocity scale/offset (clamp to 1–127 for note-on; note-on with velocity 0 counts as note-off).
+- **Held notes (important):** `RouterState` records each active note-on with its exact output (sink, channel, output note), keyed by (input port, input channel, input note).
+  - A note-off is sent to what that note-on produced, **even if transpose, range or routing changed while the key was held**. It ignores the current settings.
+  - When a track is disabled, muted or rerouted, or the rig changes, send note-offs for that track's held notes.
+- **Sustain pedal (CC64):** held per (sink, channel), and released on Panic or when a track is disabled.
+- Realtime and clock pass only when `pass.realtime` is on. Sysex likewise.
+
+### Threading
+- **Routing runs on libremidi's input callback thread**, never in the UI frame loop. Waiting for the UI would add up to 16 ms of delay and jitter.
+- The UI owns the editable `Rig`. On every change it publishes an immutable snapshot (`std::atomic<std::shared_ptr<const Rig>>`), and the callback loads it.
+- `RouterState` belongs to the MIDI thread. Rig changes that need note-offs are queued to that thread (a small lock-free queue, or a mutex the UI holds only briefly).
+- Activity lights: per-port and per-track atomic counters or timestamps, which the UI reads each frame.
+- Output sends are made from the callback thread. libremidi output is fine to call there, with one output object per port.
+
+### Persistence
+- Saved as `rig.json` next to `layout.json` in the app's preferences folder (`prefDir()` in `apps/oqm-desktop/main.cpp`), with a `--rig file.json` flag like `--layout`.
+- Autosave on change with the same 1 s debounce as the layout (`kAutosaveDelay`).
+- Ports are matched by name (plus index). Ports missing at load stay in the rig and reconnect when they appear (hotplug).
+- Program, bank, volume and pan are sent to each track's output when the rig loads and when a port reconnects.
+
+### Desktop app
+- `App` gets `enum class View { Mixer, Midi }`, stored in the LayoutStore top level.
+- `draw()` switches between `drawStrips` and a new `drawMidiView`.
+- Put the MIDI UI in a new `apps/oqm-desktop/midi_view.cpp` so `app.cpp` (≈1300 lines) doesn't grow further.
+- Reuse the widgets: `ui::fader`, `ui::knob` with detents, `ui::segment`, `ui::dropdown`, `ui::toggle`, plus `caption()` and `Inset`. These sit in the anonymous namespace in `app.cpp`; move them to a shared header.
+- New `surface::Command` entries: `midi.panic`, `view.toggle` (Mixer/MIDI). They then appear in the Shortcuts window.
+
+### CLI (`apps/oqm-cli`)
+- `oqm-cli midi ports`: inputs and outputs, live.
+- `oqm-cli midi monitor [--port NAME]`: print incoming messages with timestamps, decoded.
+- `oqm-cli midi route --in NAME|all --out NAME [--ch N] [--transpose N]`: play through without the UI, for testing.
+- `oqm-cli midi panic`
+
+## Implementation steps (each ends with build + tests green; commit only when the user says so)
+
+1. **Ports**
+   - libremidi dependency, `oqm_midi` with `ports` and `message`, and the CLI `midi ports` / `midi monitor`.
+   - Check against the user's real gear: they play, I watch the monitor output. Give the instructions first and start only when they say go.
+2. **Router**
+   - `rig` and `router` with full unit tests (`tests/test_midi_router.cpp`): channel filter and remap, transpose, range, velocity, filters, solo/mute, groups, held-note correctness when settings change, disabling a track releases its notes, sustain.
+   - Then `engine` and the CLI `midi route`. The user plays through the modules from the CLI.
+3. **Rig file**
+   - JSON round trip (tests), name and index matching, hotplug reconnect, sending program/volume/pan on load and on reconnect.
+4. **MIDI view**
+   - The view switch, inputs panel with All MIDI In ticks, track strips, add/duplicate/delete/reorder tracks, activity lights, Panic.
+   - Screenshot-check with `oqm-desktop --screenshot`, then the user tries it.
+5. **Extras**
+   - Mixer-channel link (meter on the MIDI strip, volume to the Quantum fader).
+   - Velocity curve, program/bank names, a mini keyboard showing key ranges and splits, more input groups.
+
+Later, separate projects:
+- the X-Touch controller (see memory `xtouch-plan`)
+- **VST3 hosting**, which needs an audio engine that plays into the Quantum over USB, plugin windows, and `Sink::Plugin`
+- a menu-bar or background mode so routing keeps running without the full window
+
+## The user's MIDI gear (answered 2026-11-29)
+- **Connections:** USB-MIDI, or legacy 5-pin DIN (through MIDI interfaces). To the app, both are just CoreMIDI ports.
+- **Three kinds of instrument:**
+  1. Modules with their own **MIDI implementation charts** (patch lists, bank select scheme, CCs).
+  2. **GM / GS / XG** modules (standard patch maps).
+  3. **Analog gear**, which often has no program change and may not respond to CC7/CC10.
+
+### This adds instrument profiles
+A track's Out gets an optional **instrument profile**, which says what the device understands:
+
+```cpp
+struct InstrumentProfile {
+  std::string id, name;            // "Integra-7", "General MIDI", "Analog (notes only)"
+  bool volumeCc = true, panCc = true, programChange = true;   // analog: often all false
+  enum class Bank { None, Msb, Lsb, MsbLsb } bank = Bank::MsbLsb;
+  std::vector<Patch> patches;      // {bankMsb, bankLsb, program, name, category}
+  std::map<int, std::string> ccNames;   // e.g. 74 = "Cutoff", for later knob mapping
+};
+```
+
+- **Built in:** General MIDI (GM1 128 programs + drum kit), Roland GS and Yamaha XG bank layouts, and "Analog (notes only)" with no program change, CC7 or CC10.
+- **Imported:** device patch charts in two standard formats, so the user doesn't type lists by hand:
+  - **MIDNAM** (`.midnam`, an XML standard Apple and DAWs use)
+  - **Cakewalk `.ins`** instrument definitions (lists exist online for most hardware synths)
+  - plus a simple CSV (`bankMsb,bankLsb,program,name,category`) for anything else
+- Profiles live in their own folder (`<prefDir>/instruments/`), so they can be shared and reused across tracks.
+
+**Effects on the track UI:**
+- The Program field becomes a **patch browser** (search by name, filter by category) when the profile has patches. Otherwise it's a plain number.
+- Volume and Pan are hidden or disabled when the profile says the device ignores them.
+- For analog gear the strip shrinks to In/Out/channel/transpose/range/velocity.
+
+Fits the steps: built-in profiles in step 3 (rig file), the patch browser and analog handling in step 4, and MIDNAM/.ins/CSV import in step 5.
+
+## Open questions to ask the user first
+1. ~~Their MIDI gear~~ (answered above). Optionally ask which modules they want first, to test patch-chart import with a real file.
+2. ~~Volume~~ **Answered: CC7.** The track volume sends CC7 to the module. The mixer-channel link stays a later extra (step 5), as an option.
+
+## Working conventions (from earlier sessions)
+- Commit only when asked. Git identity is `Piano <piano@localhost.invalid>`; never use the user's real email. End commit messages with the Co-Authored-By line.
+- Live tests: explain the steps first, start recording or watching only after the user says "go".
+- Ask before writing to the real Quantum; read-only checks are fine.
+- "show me" = launch the desktop app (mock backend unless asked otherwise).
+- UI must be obvious to someone who hasn't seen the code: plain words, tooltips, and no jargon like "flip".
+- Build: `cmake --build build`. Tests: `ctest --test-dir build` (doctest, `tests/`). C++23 with warnings on (`oqm_warnings`); keep the build free of warnings.
