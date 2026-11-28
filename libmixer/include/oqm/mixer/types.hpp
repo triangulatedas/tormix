@@ -19,7 +19,8 @@ struct Error {
 };
 
 enum class ParamKind : std::uint8_t { Continuous, Toggle, Enum, Text, Color };
-enum class Curve : std::uint8_t { Linear, Fader, Unknown };
+// Fader: channel/mix faders (+10 dB top). Volume: output level knobs (main out, phones; 0 dB top).
+enum class Curve : std::uint8_t { Linear, Fader, Volume, Unknown };
 
 // Static description of one parameter.
 struct ParamInfo {

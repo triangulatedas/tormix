@@ -11,4 +11,8 @@ inline constexpr double kFaderFloorDb = -96.0;
 // dB -> normalized fader position (clamped to 0..1). Inverse of faderToDb.
 [[nodiscard]] double dbToFader(double db);
 
+// Output level knobs (main out, phones): normalized -> dB, -inf (kFaderFloorDb) at 0, 0 dB at 1.
+[[nodiscard]] double volumeToDb(double normalized);
+[[nodiscard]] double dbToVolume(double db);
+
 }  // namespace oqm

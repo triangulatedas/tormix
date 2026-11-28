@@ -248,6 +248,7 @@ std::optional<float> parseValue(const oqm::Param& p, std::string text) {
   if (ec != std::errc{} || ptr != text.data() + text.size()) return std::nullopt;
   if (!db) return v;
   if (p.info.curve == oqm::Curve::Fader) return static_cast<float>(oqm::dbToFader(v));
+  if (p.info.curve == oqm::Curve::Volume) return static_cast<float>(oqm::dbToVolume(v));
   if (p.info.curve != oqm::Curve::Linear || p.info.max <= p.info.min) return std::nullopt;
   return static_cast<float>((v - p.info.min) / (p.info.max - p.info.min));
 }

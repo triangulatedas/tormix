@@ -48,3 +48,12 @@ TEST_CASE("fader levels format as dB") {
   p.value = 0.0f;
   CHECK(formatValue(p) == "-inf dB");
 }
+
+TEST_CASE("volume knob curve matches Universal Control") {
+  CHECK(volumeToDb(0.0) == kFaderFloorDb);
+  CHECK(std::abs(volumeToDb(0.5) - -10.0) < 0.01);
+  CHECK(std::abs(volumeToDb(1.0) - 0.0) < 0.01);
+  CHECK(std::abs(volumeToDb(0.64) - -4.9) < 0.01);  // Phones 1 before the test
+  CHECK(std::abs(volumeToDb(0.43) - -14.0) < 0.01);  // Phones 2
+  CHECK(std::abs(dbToVolume(-25.4) - 0.3) < 0.001);
+}

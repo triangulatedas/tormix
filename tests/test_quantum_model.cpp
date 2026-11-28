@@ -153,3 +153,21 @@ TEST_CASE("aux sends use the channel fader curve") {
   CHECK(send->info.curve == Curve::Fader);
   CHECK(formatValue(*send) == "0.0 dB");
 }
+
+TEST_CASE("global settings get labels and units from Universal Control") {
+  const auto sync = nlohmann::json::parse(R"({
+    "id": "Synchronize",
+    "children": {
+      "global": {"values": {"muteButtonMode": 1.0, "speakerSelectMode": 1.0, "dimLevel": 0.6666667, "ledBrightness": 0.5555556,
+                            "mainOutVolume": 0.5}},
+      "line": {"children": {"ch1": {"values": {"chnum": "In 1"}}}}
+    }
+  })");
+  auto model = buildModel(sync, DeviceInfo{.id = "quantum-T", .name = "T", .serial = "T", .firmware = "", .backend = "quantum"});
+  REQUIRE(model);
+  CHECK(formatValue(*model->find("device.muteButtonMode")) == "Dim");
+  CHECK(formatValue(*model->find("device.speakerSelectMode")) == "A - A + B");
+  CHECK(formatValue(*model->find("device.dimLevel")) == "-10.0 dB");
+  CHECK(formatValue(*model->find("device.ledBrightness")) == "56%");
+  CHECK(formatValue(*model->find("device.mainOutVolume")) == "-10.0 dB");
+}

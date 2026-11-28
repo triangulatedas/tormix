@@ -19,6 +19,9 @@ using namespace std::chrono_literals;
 
 constexpr float kStripWidth = 84.0f;
 constexpr float kMixStripWidth = 96.0f;
+constexpr float kMonitorStripWidth = 112.0f;
+constexpr ImU32 kDimColor = IM_COL32(240, 200, 90, 255);
+constexpr ImU32 kSpeakerColor = IM_COL32(110, 200, 140, 255);
 constexpr auto kAutosaveDelay = 1s;
 
 constexpr ImU32 kPhantomColor = IM_COL32(230, 80, 80, 255);
@@ -230,6 +233,7 @@ void App::draw() {
   handleShortcuts(*model, layout);
   if (showChannels_) drawChannelWindow(*model, layout);
   if (showShortcuts_) drawShortcutsWindow();
+  if (showSettings_) drawSettingsWindow();
 }
 
 void App::drawToolbar(const DeviceModel& m, surface::DeviceLayout& layout) {
@@ -331,7 +335,7 @@ void App::drawToolbar(const DeviceModel& m, surface::DeviceLayout& layout) {
 
 void App::drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float height) {
   hoveredStrip_.reset();
-  const float mixW = kMixStripWidth + ImGui::GetStyle().ItemSpacing.x * 2;
+  const float mixW = kMixStripWidth + kMonitorStripWidth + ImGui::GetStyle().ItemSpacing.x * 3;
   ImGui::BeginChild("##strips", ImVec2(ImGui::GetContentRegionAvail().x - mixW, height), ImGuiChildFlags_None,
                     ImGuiWindowFlags_HorizontalScrollbar);
   const float stripH = ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ScrollbarSize;
@@ -353,6 +357,8 @@ void App::drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float 
 
   ImGui::SameLine();
   drawMixStrip(m, layout, height);
+  ImGui::SameLine();
+  drawMonitorStrip(height);
 }
 
 void App::linkedFloat(const DeviceModel& m, const surface::DeviceLayout& layout, const std::string& id, bool changed,
@@ -833,6 +839,127 @@ void App::drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, floa
     centeredText(formatValue(*lp), w);
   }
   ImGui::EndChild();
+}
+
+void App::enumCombo(const std::string& id, float width) {
+  const auto* p = session_.param(id);
+  if (!p || p->info.enumLabels.empty()) {
+    ImGui::Dummy(ImVec2(width, ImGui::GetFrameHeight()));
+    return;
+  }
+  const auto& labels = p->info.enumLabels;
+  const auto n = labels.size();
+  const float v = session_.getFloat(id).value_or(0.0f);
+  const auto current = std::min(n - 1, static_cast<std::size_t>(v * static_cast<float>(n - 1) + 0.5f));
+  ImGui::SetNextItemWidth(width);
+  if (ImGui::BeginCombo(std::format("##{}", id).c_str(), labels[current].c_str())) {
+    for (std::size_t i = 0; i < n; ++i)
+      if (ImGui::Selectable(labels[i].c_str(), i == current) && n > 1)
+        (void)session_.set(id, static_cast<float>(i) / static_cast<float>(n - 1));
+    ImGui::EndCombo();
+  }
+}
+
+void App::volumeKnob(const std::string& id, const char* label, float w) {
+  const auto* p = session_.param(id);
+  if (!p) return;
+  centeredText(label, w, IM_COL32(200, 200, 210, 255));
+  float v = session_.getFloat(id).value_or(0.0f);
+  const float d = std::min(w, 44.0f);
+  const auto text = formatValue(*p);
+  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (w - d) * 0.5f);
+  const bool changed = ui::knob(id.c_str(), &v, d, text.c_str());
+  floatControl(id, changed, v);
+}
+
+void App::drawMonitorStrip(float height) {
+  ImGui::BeginChild("##monitor", ImVec2(kMonitorStripWidth, height), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
+  const float w = ImGui::GetContentRegionAvail().x;
+  const float half = (w - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+  const ImVec2 hp = ImGui::GetCursorScreenPos();
+  ImGui::GetWindowDrawList()->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()), IM_COL32(60, 60, 70, 255), 3.0f);
+  ImGui::Dummy(ImVec2(0, 2));
+  centeredText("Monitor", w, IM_COL32(255, 255, 255, 255));
+  centeredText("interface", w, IM_COL32(220, 220, 230, 200));
+  ImGui::Dummy(ImVec2(0, 4));
+
+  volumeKnob("device.mainOutVolume", "Main Out", w);
+  toggleControl("device.mute", "MUTE", half, kMuteColor);
+  ImGui::SameLine();
+  toggleControl("device.dim", "DIM", half, kDimColor);
+  ImGui::PushID("spk");
+  toggleControl("device.speakerA", "SPK A", half, kSpeakerColor);
+  ImGui::SameLine();
+  toggleControl("device.speakerB", "SPK B", half, kSpeakerColor);
+  ImGui::PopID();
+
+  for (int ph : {1, 2}) {
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    const auto base = std::format("device.phones{}", ph);
+    volumeKnob(base + "_volume", ph == 1 ? "Phones 1" : "Phones 2", w);
+    enumCombo(base + "_src", w);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("What Phones %d plays", ph);
+  }
+
+  ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - ImGui::GetFrameHeightWithSpacing() -
+                                                          ImGui::GetStyle().WindowPadding.y));
+  if (ImGui::Button("Settings", ImVec2(w, 0))) showSettings_ = !showSettings_;
+  ImGui::EndChild();
+}
+
+void App::drawSettingsWindow() {
+  ImGui::SetNextWindowSize(ImVec2(440, 360), ImGuiCond_FirstUseEver);
+  if (!ImGui::Begin("Device settings", &showSettings_)) {
+    ImGui::End();
+    return;
+  }
+  // device.* params that are not on the monitor strip
+  struct Row {
+    const char* id;
+    const char* label;
+  };
+  constexpr Row rows[] = {
+      {"device.mixerMode", "Mixer mode"},
+      {"device.spdifSource", "S/PDIF output plays"},
+      {"device.mainOutVolumeLink", "Main Out knob controls"},
+      {"device.adatEnable", "ADAT"},
+      {"device.dimLevel", "Dim level"},
+      {"device.muteButtonMode", "Mute button mode"},
+      {"device.speakerSelectMode", "Speaker select mode"},
+      {"device.ledBrightness", "LED brightness"},
+  };
+  if (ImGui::BeginTable("##settings", 2, ImGuiTableFlags_RowBg)) {
+    ImGui::TableSetupColumn("Setting", ImGuiTableColumnFlags_WidthFixed, 170);
+    ImGui::TableSetupColumn("Value");
+    for (const auto& r : rows) {
+      const auto* p = session_.param(r.id);
+      if (!p) continue;
+      ImGui::PushID(r.id);
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted(r.label);
+      ImGui::TableNextColumn();
+      if (p->info.kind == ParamKind::Enum) {
+        enumCombo(r.id, -1);
+      } else if (p->info.kind == ParamKind::Toggle) {
+        bool b = session_.getFloat(r.id).value_or(0.0f) >= 0.5f;
+        if (ImGui::Checkbox("##v", &b)) (void)session_.set(r.id, b ? 1.0f : 0.0f);
+      } else {
+        float v = session_.getFloat(r.id).value_or(0.0f);
+        std::string text = formatValue(*p);  // shown on the slider; '%' must be doubled for ImGui
+        for (std::size_t i = text.find('%'); i != std::string::npos; i = text.find('%', i + 2)) text.insert(i, "%");
+        ImGui::SetNextItemWidth(-1);
+        const bool changed = ImGui::SliderFloat("##v", &v, 0.0f, 1.0f, text.c_str());
+        floatControl(r.id, changed, v);
+      }
+      ImGui::PopID();
+    }
+    ImGui::EndTable();
+  }
+  ImGui::End();
 }
 
 void App::drawChannelWindow(const DeviceModel& m, surface::DeviceLayout& layout) {

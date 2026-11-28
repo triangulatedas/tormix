@@ -43,6 +43,10 @@ class App {
   void drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, float height);
   void drawFlipButton(const DeviceModel& m, const surface::DeviceLayout& layout, int firstChannel, float width);
   void drawShortcutsWindow();
+  void drawMonitorStrip(float height);  // main out, mute/dim, speakers, phones (device.* params)
+  void drawSettingsWindow();
+  void enumCombo(const std::string& id, float width);
+  void volumeKnob(const std::string& id, const char* label, float width);
   void handleShortcuts(const DeviceModel& m, surface::DeviceLayout& layout);
   void run(surface::Command command, const DeviceModel& m, surface::DeviceLayout& layout);
   // Mix a strip's fader controls: the chosen aux while that strip is flipped, else the selected mix.
@@ -76,6 +80,7 @@ class App {
   bool showChannels_ = false;
   bool showSavePreset_ = false;
   bool showShortcuts_ = false;
+  bool showSettings_ = false;
   std::set<int> flipped_;            // strips (by first channel) flipped to the chosen aux
   std::optional<int> hoveredStrip_;  // strip under the mouse this frame (first channel)
   std::string mixBeforeFlipAll_;     // mix to return to when "flip all" is toggled off

@@ -61,10 +61,11 @@ std::string formatValue(const Param& p) {
       if (p.info.curve == Curve::Linear && p.info.max > p.info.min && !p.info.units.empty()) {
         const double eng = p.info.min + static_cast<double>(*f) * (p.info.max - p.info.min);
         const bool db = p.info.units.starts_with("gain");
+        if (p.info.units == "%") return std::format("{:.0f}%", eng);
         return std::format("{:.1f}{}", eng, db ? " dB" : "");
       }
-      if (p.info.curve == Curve::Fader) {
-        double db = faderToDb(*f);
+      if (p.info.curve == Curve::Fader || p.info.curve == Curve::Volume) {
+        double db = p.info.curve == Curve::Fader ? faderToDb(*f) : volumeToDb(*f);
         if (std::abs(db) < 0.05) db = 0.0;  // no "-0.0 dB"
         return db <= kFaderFloorDb ? std::string("-inf dB") : std::format("{:.1f} dB", db);
       }

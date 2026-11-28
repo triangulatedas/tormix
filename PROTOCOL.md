@@ -137,7 +137,35 @@ The curve is **piecewise linear** in dB:
   - headphone icon → `global/phones1_src` = that aux (enum: Main L/R, Out 3/4 … ADAT 15/16, Loopback 1, Loopback 2).
   - link icon → `aux/chN/mono` (toggles mono; nothing changes on screen).
 
+## Monitor section (`global/*`)
+- Seen in `Synchronize`: `mainOutVolume`, `mainOutVolumeLink` (enum: None, All, 1-2, 1-4, 1-6, 1-8, All + ADAT), `mute`, `dim`,
+  `dimLevel`, `muteButtonMode`, `speakerSelectMode`, `speakerA`, `speakerB`, `phones1_src`, `phones1_volume`, `phones2_src`,
+  `phones2_volume`, `spdifSource` (enum: Main L/R, the aux outputs, S/PDIF Out), `mixerMode` (Mixer Bypass / Analog + ADAT /
+  Analog), `ledBrightness`, `adatEnable`, `buildNumber`. `global` has no `ranges`.
+- `mainOutVolume` is the knob on the interface. At the bottom the daemon reports -0.0.
+- Writing `PV global/<key>` works for all of these (tested 2026-11-28: mute, dim, speakerA/B, mainOutVolume, phones volumes;
+  each comes back as a PV). Speaker A off sent no echo while `speakerSelectMode` was 1, although Universal Control showed it.
+- Main out and phones volume share one curve (read from Universal Control's H/W Controls panel):
+
+  | value | 0 | 0.05 | 0.1 | 0.2 | 0.3 | 0.4 | 0.43 | 0.5 | 0.6 | 0.64 | 0.7 | 0.8 | 0.9 | 1.0 |
+  |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+  | dB | -inf | -77.2 | -62.0 | -39.8 | -25.4 | -16.1 | -14.0 | -10.0 | -6.0 | -4.9 | -3.5 | -1.8 | -0.7 | 0.0 |
+
+- Settings without labels in `Synchronize`, read from Universal Control's settings page (2026-11-28):
+  - `speakerSelectMode` ("Speaker Switching"): Off, A - B, A - A + B (0, 0.5, 1).
+  - `muteButtonMode` ("Mute Button"): Mute, Dim (< 0.5 = Mute).
+  - `dimLevel` ("Dim Amount"): linear, 0 = -30 dB … 1 = 0 dB.
+  - `ledBrightness`: shown as 0–100.
+  - Universal Control's "Sends: Analog Out / Analog + ADAT" is `mixerMode`; "Main Encoder" is `mainOutVolumeLink`.
+- Phones sources use the same labels as `spdifSource` without "S/PDIF Out". Universal Control's headphone icon on an aux strip
+  sets `phones1_src` to that aux.
+
+## Scenes
+- At startup Universal Control sends `FR` "Listscene"; the daemon answers with `FD` carrying a JSON file list
+  (`{"files": [{"name": "No sound.scene", "title": ...}]}`). Recalling and saving scenes has not been captured.
+
 ## Open questions
+- Scene recall/save.
 - The `MS` trailer.
 - Paths and values for `global/*` writes, and scene recall (`FR`/`FD`, maybe `JM InvokeMethod`).
 - Which `clientOptions` flags matter (Universal Control sends an empty string).

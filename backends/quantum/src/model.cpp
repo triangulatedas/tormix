@@ -36,6 +36,21 @@ constexpr auto kToggleKeys = std::to_array<std::string_view>({
     "mute", "solo", "48v", "pad", "hpf", "link", "linkmaster", "select", "disabled",
     "autogain", "preampactive", "clip", "mono", "dim", "speakerA", "speakerB", "adatEnable",
 });
+// global/<key>: output level knobs (no ranges in Synchronize; see PROTOCOL.md "Monitor section").
+constexpr auto kVolumeKeys = std::to_array<std::string_view>({"mainOutVolume", "phones1_volume", "phones2_volume"});
+// global/<key> settings whose labels/units Synchronize does not give; read from Universal Control's settings page.
+struct GlobalOverride {
+  std::string_view key;
+  std::array<std::string_view, 3> labels;  // enum labels ("" = unused), or none for a continuous value
+  double min = 0.0, max = 1.0;
+  std::string_view units;
+};
+constexpr std::array kGlobalOverrides{
+    GlobalOverride{"muteButtonMode", {"Mute", "Dim", ""}, 0.0, 1.0, ""},
+    GlobalOverride{"speakerSelectMode", {"Off", "A - B", "A - A + B"}, 0.0, 1.0, ""},
+    GlobalOverride{"dimLevel", {"", "", ""}, -30.0, 0.0, "gain"},
+    GlobalOverride{"ledBrightness", {"", "", ""}, 0.0, 100.0, "%"},
+};
 constexpr auto kReadOnlyKeys = std::to_array<std::string_view>({"clip", "chnum", "autogainStatus", "buildNumber"});
 
 template <std::size_t N>
@@ -143,6 +158,28 @@ void addParams(DeviceModel& model, std::string_view nativePrefix, const json& no
       }
       // Aux sends (auxN) come without a range; they are faders like `volume` (same 69 steps in Universal Control).
       const bool auxSend = auxNumber(key).has_value() && !ranges.contains(key) && ranges.contains("volume");
+      if (nativePrefix == "global") {
+        for (const auto& o : kGlobalOverrides) {
+          if (o.key != key) continue;
+          p.info.enumLabels.clear();
+          for (auto l : o.labels)
+            if (!l.empty()) p.info.enumLabels.emplace_back(l);
+          if (!p.info.enumLabels.empty()) {
+            p.info.kind = ParamKind::Enum;
+          } else {
+            p.info.kind = ParamKind::Continuous;
+            p.info.min = o.min;
+            p.info.max = o.max;
+            p.info.units = o.units;
+          }
+        }
+      }
+      if (nativePrefix == "global" && contains(kVolumeKeys, key)) {
+        p.info.min = -96.0;
+        p.info.max = 0.0;
+        p.info.units = "gain";
+        p.info.curve = Curve::Volume;
+      }
       if (ranges.contains(key) || auxSend) {
         const auto& r = ranges[auxSend ? std::string("volume") : key];
         p.info.min = r.value("min", 0.0);
