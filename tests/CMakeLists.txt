@@ -6,6 +6,7 @@ add_executable(tormix_tests
   test_layout.cpp
   test_taper.cpp
   test_midi_message.cpp
+  test_midi_sysex.cpp
   test_midi_router.cpp
   test_midi_rig.cpp
   test_xtouch.cpp

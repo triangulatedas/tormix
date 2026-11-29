@@ -386,6 +386,7 @@ void App::draw() {
   handleShortcuts(model ? &*model : nullptr, layout);
   if (showShortcuts_) drawShortcutsWindow();
   if (showAbout_) drawAboutWindow(&showAbout_);
+  midi_->drawWindows();
   if (showController_) drawControllerWindow();
   if (model) {
     if (showChannels_) drawChannelWindow(*model, *layout);
@@ -398,6 +399,8 @@ void App::draw() {
                          !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) &&
                          ImGui::GetIO().MousePos.y < Toolbar::lastBottom;
 }
+
+void App::openSysex() { midi_->showSysex(); }
 
 bool App::titleBarAt(float /*x*/, float y) const { return toolbarEmptyHovered_ && y < Toolbar::lastBottom; }
 
@@ -2203,6 +2206,7 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
     if (!settingRows(*m).empty())
       items.push_back({"##settings", ui::Icon::Gear, &showSettings_, std::format("Settings: the {}'s own settings", name)});
   }
+  items.push_back({"##tools", ui::Icon::Tools, &toolsMenu_, "Tools: SysEx (receive and send device dumps)"});
   items.push_back({"##help", ui::Icon::Help, &helpMenu_, "Help: keyboard shortcuts, about Tormix"});
   tb.beginRightGroup(controllerButtonsWidth() + ImGui::GetStyle().ItemSpacing.x +
                      ui::iconSegmentWidth() * static_cast<float>(items.size()) + static_cast<float>(items.size() - 1));
@@ -2211,10 +2215,18 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
   for (std::size_t i = 0; i < items.size(); ++i) {
     auto& it = items[i];
     if (i) ImGui::SameLine(0, 1);
-    const bool lit = it.flag == &helpMenu_ ? (showShortcuts_ || showAbout_) : *it.flag;
+    const bool lit = it.flag == &helpMenu_ ? (showShortcuts_ || showAbout_) : it.flag == &toolsMenu_ ? false : *it.flag;
     if (ui::iconSegment(it.id, it.icon, lit, kNeutralOn, segPos(i, items.size()))) {
       *it.flag = !*it.flag;
       if (it.flag == &showScenes_ && showScenes_) (void)session().requestScenes();
+    }
+    if (it.flag == &toolsMenu_) {
+      if (std::exchange(toolsMenu_, false)) ImGui::OpenPopup("##toolsmenu");
+      Toolbar::popupBelowItem();
+      if (ImGui::BeginPopup("##toolsmenu")) {
+        if (ImGui::MenuItem("SysEx: receive and send...")) midi_->showSysex();
+        ImGui::EndPopup();
+      }
     }
     if (it.flag == &helpMenu_) {
       if (std::exchange(helpMenu_, false)) ImGui::OpenPopup("##helpmenu");

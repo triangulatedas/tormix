@@ -32,6 +32,9 @@ std::span<const Expansion> expansions();
 // The expansion a patch of the INTEGRA-7 profile needs; nullptr for built-in sounds.
 const Expansion* expansionFor(const Patch& p);
 
+// An answer from the catalog (the data at 0F ..: patch and Studio Set names), loaded or not.
+bool isCatalogReply(const Message& m);
+
 // Asks for the name of the expansion's first patch.
 Message probeRequest(const Expansion& e);
 // The patch name if `m` answers the probe for `e` (the expansion is loaded); nullopt otherwise

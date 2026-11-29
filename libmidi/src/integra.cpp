@@ -90,6 +90,12 @@ bool isDt1(const Message& m) {
          b[5] == kModel[2] && b[6] == 0x12 && b.back() == 0xF7;
 }
 
+}  // namespace
+
+bool isCatalogReply(const Message& m) { return isDt1(m) && m.bytes[7] == 0x0F; }
+
+namespace {
+
 std::string trimmed(const std::vector<std::uint8_t>& b, std::size_t from, std::size_t n) {
   std::string s;
   for (std::size_t i = from; i < from + n && i < b.size(); ++i) s += static_cast<char>(b[i] >= 0x20 && b[i] < 0x7F ? b[i] : ' ');

@@ -535,6 +535,16 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col) {
       for (float i : {-1.0f, 0.0f, 1.0f}) dl->AddCircleFilled(ImVec2(c.x + i * s * 0.22f, c.y), s * 0.07f, col, 10);
       break;
     }
+    case Icon::Tools: {
+      // A wrench: an open ring at the top right, the handle down to the bottom left.
+      const ImVec2 head(c.x + s * 0.14f, c.y - s * 0.14f);
+      const float r = s * 0.17f;
+      dl->PathArcTo(head, r, kPi * 0.05f, kPi * 1.45f, 16);  // open towards the top right
+      dl->PathStroke(col, 0, th);
+      const float d = r * 0.70710678f;
+      dl->AddLine(ImVec2(head.x - d, head.y + d), ImVec2(c.x - s * 0.30f, c.y + s * 0.30f), col, th * 1.2f);
+      break;
+    }
     case Icon::Help: {
       dl->AddCircle(c, s * 0.38f, col, 24, th * 0.8f);
       const char* q = "?";

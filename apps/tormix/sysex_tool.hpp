@@ -1,0 +1,70 @@
+#pragma once
+// SysEx utility (Tools > SysEx): get data from a MIDI device and send data to it.
+//   Pick a device (its MIDI in and out, by name). "Who is it?" asks it (Identity Request).
+//   Get: while the window is open, everything the device sends as SysEx is kept; save it
+//   as a .syx file. Send: a .syx file, or what was received, to the device, paced so slow
+//   devices keep up. Details: the messages, a request typed in hex, the pace.
+// The groundwork for sound import: get a device's data in, keep it, send it back.
+
+#include <array>
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "tormix/midi/engine.hpp"
+
+namespace tormix::desktop {
+
+class SysexTool {
+ public:
+  // The name a user sees for a port (their own name for it, else the system's).
+  using PortName = std::function<std::string(midi::Direction, const midi::PortRef&)>;
+
+  // This frame's incoming SysEx (from every input); kept while the window is open.
+  void capture(std::span<const midi::Engine::Received> incoming, bool windowOpen);
+  // Sends what is due of a list being sent. Every frame, window open or not.
+  void pump(midi::Engine& engine);
+  // The window; `open` closes it.
+  void draw(bool* open, midi::Engine& engine, const PortName& portName);
+
+ private:
+  // A MIDI device: an input and/or output port with the same name.
+  struct Device {
+    std::string name;  // as the user sees it
+    std::optional<midi::PortRef> in, out;
+    bool hardware = false;
+  };
+  [[nodiscard]] std::vector<Device> devices(const midi::Engine& engine, const PortName& portName) const;
+  void openFile(const std::string& path);
+  void saveFile(const std::string& path);
+  void send(midi::Engine& engine, std::vector<midi::Message> msgs, std::string what);
+  void setRequest(const std::string& text);
+  void drawDetails(midi::Engine& engine);
+
+  std::string device_;  // the chosen device's port name (PortRef::name)
+  std::optional<midi::PortRef> in_, out_;  // its ports, as of the last frame
+
+  std::vector<midi::Message> received_;  // from the device while the window was open
+  std::string identity_;                 // its answer to "Who is it?"
+  std::vector<midi::Message> file_;      // opened from a .syx file
+  std::string fileName_;
+  int selected_ = -1;                    // in the details list (received)
+  std::array<char, 4096> request_{"F0 7E 7F 06 01 F7"};
+  int delayMs_ = 40;
+  float width_ = 640.0f;
+  std::string status_;
+
+  // Sending a list, paced.
+  std::vector<midi::Message> queue_;
+  std::size_t sent_ = 0;
+  double nextAt_ = 0;
+
+  // File dialogs answer on another thread; their result is picked up in draw().
+  std::mutex dialogMutex_;
+  std::optional<std::string> pendingOpen_, pendingSave_;
+};
+
+}  // namespace tormix::desktop

@@ -1,7 +1,7 @@
 // tormix: Dear ImGui mixer UI.
 //
 //   tormix [--backend mock|quantum] [--host H] [--port P] [--layout file.json]
-//               [--rig file.json] [--view mixer|midi] [--screenshot out.png [--frames N]] [--no-midi] [--about]
+//               [--rig file.json] [--view mixer|midi] [--screenshot out.png [--frames N]] [--no-midi] [--about] [--sysex]
 //   tormix --version
 //   tormix --write-icons Tormix.iconset   (the app icon as PNGs; then: iconutil -c icns Tormix.iconset)
 //   tormix --write-ico Tormix.ico          (the Windows icon)
@@ -57,6 +57,7 @@ struct Options {
   std::filesystem::path icoFile;  // --write-ico: write the Windows icon there and quit
   bool version = false;           // --version: print it and quit
   bool about = false;             // --about: start with About Tormix open
+  bool sysex = false;             // --sysex: start with the SysEx utility open
 };
 
 // The macOS icon set (icon_16x16.png ... icon_512x512@2x.png) from the logo.
@@ -140,6 +141,7 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
     else if (a == "--write-ico" && hasValue) o.icoFile = argv[++i];
     else if (a == "--version") o.version = true;
     else if (a == "--about") o.about = true;
+    else if (a == "--sysex") o.sysex = true;
     else return std::nullopt;
   }
   return o;
@@ -204,7 +206,7 @@ int main(int argc, char** argv) {
   if (!opts) {
     std::println(stderr,
                  "usage: tormix [--backend quantum,scarlett2,mock] [--host H] [--port P] [--layout file.json] [--rig file.json] [--view mixer|midi] "
-                 "[--screenshot out.png [--frames N]] [--no-midi] [--about]\n       tormix --version\n       tormix --write-icons Tormix.iconset\n       tormix --write-ico Tormix.ico");
+                 "[--screenshot out.png [--frames N]] [--no-midi] [--about] [--sysex]\n       tormix --version\n       tormix --write-icons Tormix.iconset\n       tormix --write-ico Tormix.ico");
     return 2;
   }
   if (opts->version) {
@@ -301,6 +303,7 @@ int main(int argc, char** argv) {
     tormix::desktop::App app(opts->backends, opts->backendOptions, layoutFile, rigFile, opts->midi);
     if (!opts->view.empty()) app.setView(opts->view);
     if (opts->about) app.openAbout();
+    if (opts->sysex) app.openSysex();
 #ifdef __APPLE__
     tormix::desktop::routeAboutMenu([&app] { app.openAbout(); });
     // No system title bar: the toolbar is the top of the window. Dragging an empty part of it

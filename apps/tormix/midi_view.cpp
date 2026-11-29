@@ -217,6 +217,20 @@ void MidiView::update() {
   std::vector<std::string> log;
   const bool refsChanged = engine_.poll(log);
   if (!log.empty()) status_ = "MIDI " + log.back();
+  frameSysex_ = engine_.takeSysex();
+  {
+    // The SysEx utility lists what devices send, not the answers to Tormix's own background
+    // questions (the INTEGRA-7's expansions, Studio Set names and parts).
+    std::vector<midi::Engine::Received> forTool;
+    for (const auto& r : frameSysex_) {
+      const bool ours = r.from == integra_.in &&
+                        (midi::integra::isCatalogReply(r.msg) || midi::integra::partReply(r.msg) ||
+                         midi::integra::studioSetCurrentNameReply(r.msg));
+      if (!ours) forTool.push_back(r);
+    }
+    sysex_.capture(forTool, showSysex_);
+  }
+  sysex_.pump(engine_);
   if (!started_) {
     // The ports are open now: apply the saved rig (this sends each track's program and
     // volume), or start one with All MIDI In = every keyboard-like input.
@@ -272,7 +286,7 @@ void MidiView::startIntegraCheck() {
   integra_.state = IntegraCheck::State::Checking;
   integra_.next = 0;
   integra_.found.clear();
-  (void)engine_.takeSysex();  // drop anything older
+  frameSysex_.clear();  // drop anything older
   engine_.sendTo(integra_.out, midi::integra::probeRequest(midi::integra::expansions()[0]));
   integra_.askedAt = ImGui::GetTime();
 }
@@ -305,7 +319,7 @@ void MidiView::runIntegraCheck() {
   }
   if (integra_.state == State::Waiting && ImGui::GetTime() - integra_.askedAt > 1.0) startIntegraCheck();
   if (integra_.state == State::Done) {
-    for (const auto& r : engine_.takeSysex()) {
+    for (const auto& r : frameSysex_) {
       if (r.from != integra_.in) continue;
       if (auto n = midi::integra::studioSetNameReply(r.msg)) {
         integra_.studioSets.resize(midi::integra::kStudioSets);
@@ -329,7 +343,7 @@ void MidiView::runIntegraCheck() {
   const auto all = midi::integra::expansions();
   const auto& current = all[integra_.next];
   bool answered = false;
-  for (const auto& r : engine_.takeSysex())
+  for (const auto& r : frameSysex_)
     if (r.from == integra_.in && midi::integra::probeReply(r.msg, current)) answered = true;
   if (!answered && ImGui::GetTime() - integra_.askedAt < 0.4) return;  // still waiting for this one
   if (answered) integra_.found.insert(std::string(current.id));
@@ -1262,6 +1276,12 @@ void MidiView::drawInspector(float height) {
     drawTrackSettings(*it, kInspectorWidth - 2 * st.WindowPadding.x - st.ScrollbarSize - 2 * st.ChildBorderSize);
   }
   ImGui::EndChild();
+}
+
+void MidiView::drawWindows() {
+  if (showSysex_)
+    sysex_.draw(&showSysex_, engine_,
+                [this](midi::Direction d, const midi::PortRef& r) { return rig_.displayName(d, r); });
 }
 
 void MidiView::drawPortsWindow() {

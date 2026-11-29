@@ -1,0 +1,58 @@
+#pragma once
+// System exclusive (SysEx) helpers, device-independent: .syx files, hex text, and what a
+// message is (manufacturer; for Roland, a data set or request with its address, checked).
+// Pure; the SysEx utility in the app and sound import build on this.
+
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "tormix/midi/message.hpp"
+
+namespace tormix::midi::sysex {
+
+// A .syx file is SysEx messages back to back (F0 ... F7 F0 ... F7). Bytes outside a message
+// are skipped; a message cut off at the end of the file is an error, as is one interrupted
+// by another status byte.
+[[nodiscard]] std::expected<std::vector<Message>, std::string> split(std::span<const std::uint8_t> bytes);
+[[nodiscard]] std::vector<std::uint8_t> join(std::span<const Message> messages);
+
+// "F0 41 10 00 00 64 11 ... F7": hex bytes separated by spaces, commas or nothing; "0x" and
+// "$" prefixes allowed. Errors are readable ("'G1' is not a hex byte").
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, std::string> parseHex(std::string_view text);
+// The bytes as "F0 41 10 ...", at most `maxBytes` of them (then " ... (n bytes)"); 0: all.
+[[nodiscard]] std::string hex(std::span<const std::uint8_t> bytes, std::size_t maxBytes = 0);
+
+// The universal Identity Request (F0 7E <device> 06 01 F7); most devices answer with their
+// manufacturer, family and version. Device 7F = all.
+[[nodiscard]] Message identityRequest(int device = 0x7F);
+
+// What a SysEx message is, for a list.
+struct Info {
+  std::string manufacturer;  // "Roland", "Yamaha", "Universal (non-realtime)", "id 00 20 32"
+  std::string what;          // "Data set (DT1) at 18 00 00 00, 64 bytes", "Identity reply", ...
+};
+[[nodiscard]] Info describe(const Message& m);
+
+// Roland: data set (DT1, 0x12) and data request (RQ1, 0x11), with a 1..4 byte model id and
+// a 4-byte address (most modern Roland gear; older devices use other layouts).
+struct Roland {
+  int device = 0x10;                 // 0x10 = device id 17, the usual default
+  std::vector<std::uint8_t> model;   // INTEGRA-7: 00 00 64
+  std::uint8_t command = 0;          // 0x12 DT1, 0x11 RQ1
+  std::uint32_t address = 0;
+  std::vector<std::uint8_t> data;    // DT1: the data; RQ1: the 4-byte size
+  bool checksumOk = false;
+};
+// Recognises a Roland DT1/RQ1 by finding the model id length whose checksum fits.
+[[nodiscard]] std::optional<Roland> parseRoland(const Message& m);
+// Roland checksum: (128 - sum % 128) % 128 over address and data.
+[[nodiscard]] std::uint8_t rolandChecksum(std::span<const std::uint8_t> addressAndData);
+[[nodiscard]] Message rolandRequest(int device, std::span<const std::uint8_t> model, std::uint32_t address,
+                                    std::uint32_t size);
+
+}  // namespace tormix::midi::sysex

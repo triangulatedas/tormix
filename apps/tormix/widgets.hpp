@@ -47,6 +47,7 @@ enum class Icon {
   Prev, Next,
   Controller,                                         // a hardware control surface
   Interface,                                          // an audio interface (rack unit with jacks)
+  Tools,                                              // utilities (a wrench)
 };
 // An icon as a group's label in a toolbar without captions: dim, not clickable.
 void iconLabel(Icon icon);

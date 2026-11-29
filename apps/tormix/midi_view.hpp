@@ -12,6 +12,7 @@
 #include <string>
 
 #include "tormix/midi/engine.hpp"
+#include "sysex_tool.hpp"
 #include "tormix/midi/integra.hpp"
 #include "tormix/midi/rig.hpp"
 #include "tormix/surface/xtouch.hpp"
@@ -28,6 +29,9 @@ class MidiView {
   MidiView& operator=(const MidiView&) = delete;
 
   void update();  // ports appearing/disappearing, autosave; every frame
+  // Windows that stay open on every page (the SysEx utility).
+  void drawWindows();
+  void showSysex() { showSysex_ = true; }
   void drawToolbar(Toolbar& tb);
   void drawBody(float height);
   void panic();
@@ -122,6 +126,11 @@ class MidiView {
   void loadUiPrefs();
   void saveUiPrefs();
   bool showPorts_ = false;     // the MIDI ports settings window
+  bool showSysex_ = false;     // Tools > SysEx
+  SysexTool sysex_;
+  // This frame's incoming SysEx, taken once from the engine and shared by its users (the
+  // INTEGRA-7 checks, the SysEx utility).
+  std::vector<midi::Engine::Received> frameSysex_;
   std::string selected_;       // id of the track shown in the left panel
   std::set<std::string> sceneMode_;  // tracks switched to "Studio Set" before one is chosen
   std::set<std::string> splitMode_;  // tracks switched to "Split" while still on the whole keyboard

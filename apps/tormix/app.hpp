@@ -45,6 +45,7 @@ class App {
   [[nodiscard]] std::string windowTitle() const;
   void setView(const std::string& view) { layouts_.view = view; }  // "mixer" or "midi"
   void openAbout() { showAbout_ = true; }
+  void openSysex();
   // For a window without a system title bar: is (x, y) (points, window coordinates) on an empty
   // part of the toolbar, where dragging moves the window? From the last frame drawn.
   [[nodiscard]] bool titleBarAt(float x, float y) const;
@@ -173,6 +174,7 @@ class App {
   void liftFloatingWindows();
   bool toolbarEmptyHovered_ = false;  // last frame: mouse over the toolbar band, on no control
   bool helpMenu_ = false;  // the ? button was clicked: open its menu
+  bool toolsMenu_ = false;  // the Tools button was clicked
   bool showSettings_ = false;
   bool showScenes_ = false;
   bool openRoutes_ = false;  // a strip asked to open the "Aux mixes" checklist

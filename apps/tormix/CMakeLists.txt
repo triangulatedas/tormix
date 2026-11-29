@@ -41,6 +41,7 @@ add_executable(tormix MACOSX_BUNDLE
   screenshot.cpp
   logo.cpp
   about.cpp
+  sysex_tool.cpp
   ${TORMIX_EMBED_SOURCES}
   ${CMAKE_CURRENT_BINARY_DIR}/font_ui.cpp)
 target_include_directories(tormix PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
