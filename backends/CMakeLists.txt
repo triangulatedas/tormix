@@ -20,9 +20,11 @@ endif()
 add_library(tormix_backend_scarlett2 STATIC
   scarlett2/src/protocol.cpp
   scarlett2/src/client.cpp
+  scarlett2/src/device_model.cpp
+  scarlett2/src/scarlett2_backend.cpp
   ${TORMIX_SCARLETT2_USB})
 target_include_directories(tormix_backend_scarlett2 PUBLIC scarlett2/include)
-target_link_libraries(tormix_backend_scarlett2 PRIVATE tormix_warnings)
+target_link_libraries(tormix_backend_scarlett2 PUBLIC tormix_mixer PRIVATE tormix_warnings)
 if(APPLE)
   set_source_files_properties(scarlett2/src/usb_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
   target_link_libraries(tormix_backend_scarlett2 PRIVATE

@@ -100,6 +100,11 @@ struct DeviceModel {
 // Odd/even neighbour of a channel: 1<->2, 3<->4, ...
 [[nodiscard]] constexpr int pairNeighbour(int channel) { return channel % 2 == 1 ? channel + 1 : channel - 1; }
 
+// Enum values travel as index / (count - 1).
+[[nodiscard]] float enumValue(std::size_t index, std::size_t count);
+[[nodiscard]] std::optional<std::size_t> enumIndex(const Param& p);  // nullopt if not an enum value
+[[nodiscard]] std::optional<std::size_t> enumIndex(float value, std::size_t count);
+
 [[nodiscard]] std::string toString(const ParamValue& v);
 // Normalized value -> engineering text ("+32.0 dB"), falls back to the normalized value.
 [[nodiscard]] std::string formatValue(const Param& p);

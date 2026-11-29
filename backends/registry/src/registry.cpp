@@ -4,11 +4,30 @@
 
 #include "tormix/mock/mock_backend.hpp"
 #include "tormix/quantum/quantum_backend.hpp"
+#include "tormix/scarlett2/scarlett2_backend.hpp"
 
 namespace tormix::backends {
 
 using platform::ProcessRule;
 using platform::RuleKind;
+
+namespace {
+
+// Focusrite's own apps hold the Scarlett's USB control interface while they run.
+std::vector<ProcessRule> focusriteRules() {
+  return {
+      ProcessRule{.displayName = "Focusrite Control 2",
+                  .patterns = {"Focusrite Control 2"},
+                  .kind = RuleKind::Conflicting,
+                  .reason = "holds the Scarlett's USB control interface; Tormix lets go of it while it runs"},
+      ProcessRule{.displayName = "Focusrite Control (legacy)",
+                  .patterns = {"FocusriteControlServer", "Focusrite Control.app"},
+                  .kind = RuleKind::Conflicting,
+                  .reason = "holds the Scarlett's USB control interface; Tormix lets go of it while it runs"},
+  };
+}
+
+}  // namespace
 
 const std::vector<BackendDescriptor>& builtinBackends() {
   static const std::vector<BackendDescriptor> list{
@@ -30,19 +49,9 @@ const std::vector<BackendDescriptor>& builtinBackends() {
       },
       {
           .id = "scarlett2",
-          .displayName = "Focusrite Scarlett 2nd gen (direct USB) - planned",
-          .processRules =
-              {
-                  ProcessRule{.displayName = "Focusrite Control 2",
-                              .patterns = {"Focusrite Control 2"},
-                              .kind = RuleKind::Conflicting,
-                              .reason = "holds the Scarlett's USB control interface; quit it first"},
-                  ProcessRule{.displayName = "Focusrite Control (legacy)",
-                              .patterns = {"FocusriteControlServer", "Focusrite Control.app"},
-                              .kind = RuleKind::Conflicting,
-                              .reason = "holds the Scarlett's USB control interface; quit it first"},
-              },
-          .create = {},
+          .displayName = "Focusrite Scarlett 2nd gen (direct USB)",
+          .processRules = focusriteRules(),
+          .create = [](BackendOptions o) { return scarlett2::createScarlett2Backend(std::move(o), focusriteRules()); },
       },
       {
           .id = "mock",

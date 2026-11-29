@@ -116,7 +116,7 @@ int main(int argc, char** argv) {
   auto opts = parseArgs(std::span(argv, static_cast<std::size_t>(argc)));
   if (!opts) {
     std::println(stderr,
-                 "usage: tormix [--backend mock|quantum] [--host H] [--port P] [--layout file.json] [--rig file.json] [--view mixer|midi] "
+                 "usage: tormix [--backend quantum|scarlett2|mock] [--host H] [--port P] [--layout file.json] [--rig file.json] [--view mixer|midi] "
                  "[--screenshot out.png [--frames N]] [--no-midi]");
     return 2;
   }

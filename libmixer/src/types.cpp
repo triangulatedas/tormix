@@ -71,6 +71,23 @@ void DeviceModel::refreshLabel(std::string_view paramId) {
   }
 }
 
+float enumValue(std::size_t index, std::size_t count) {
+  if (count <= 1) return 0.0f;
+  return static_cast<float>(std::min(index, count - 1)) / static_cast<float>(count - 1);
+}
+
+std::optional<std::size_t> enumIndex(float value, std::size_t count) {
+  if (count == 0) return std::nullopt;
+  const auto idx = static_cast<std::size_t>(std::clamp(value, 0.0f, 1.0f) * static_cast<float>(count - 1) + 0.5f);
+  return std::min(idx, count - 1);
+}
+
+std::optional<std::size_t> enumIndex(const Param& p) {
+  const auto* f = std::get_if<float>(&p.value);
+  if (!f || p.info.kind != ParamKind::Enum) return std::nullopt;
+  return enumIndex(*f, p.info.enumLabels.size());
+}
+
 std::string toString(const ParamValue& v) {
   if (const auto* f = std::get_if<float>(&v)) return std::format("{:.4f}", *f);
   return std::get<std::string>(v);
