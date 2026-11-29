@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include "tormix/mixer/taper.hpp"
 #include "about.hpp"
@@ -324,7 +325,13 @@ void App::draw() {
   ImGui::SetNextWindowSize(vp->WorkSize);
   constexpr auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                          ImGuiWindowFlags_NoBringToFrontOnFocus;
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, theme::kSurfaceWindow);  // floating windows are a step lighter
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
   ImGui::Begin("##main", nullptr, flags);
+  ImGui::PopStyleVar();
+  ImGui::PopStyleColor();
+  mainDrawList_ = ImGui::GetWindowDrawList();
+  mainWindow_ = ImGui::GetCurrentWindow();
 
   const auto& model = session().model();
   auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
@@ -365,11 +372,40 @@ void App::draw() {
   if (showShortcuts_) drawShortcutsWindow();
   if (showAbout_) drawAboutWindow(&showAbout_);
   if (showController_) drawControllerWindow();
-  if (!model) return;
-  if (showChannels_) drawChannelWindow(*model, *layout);
-  if (showSettings_) drawSettingsWindow();
-  if (showScenes_) drawScenesWindow();
-  if (showRouting_) drawRoutingWindow();
+  if (model) {
+    if (showChannels_) drawChannelWindow(*model, *layout);
+    if (showSettings_) drawSettingsWindow();
+    if (showScenes_) drawScenesWindow();
+    if (showRouting_) drawRoutingWindow();
+  }
+  liftFloatingWindows();
+}
+
+// Floating windows and menus get a soft shadow and an edge on the main window under them,
+// so they stand apart from it (ImGui has no window shadows). Runs after every Begin of the
+// frame; drawn into the main window's list, which is rendered beneath them.
+void App::liftFloatingWindows() {
+  if (!mainDrawList_) return;
+  auto* dl = mainDrawList_;
+  dl->PushClipRectFullScreen();
+  for (ImGuiWindow* w : GImGui->Windows) {
+    // Only real floating windows: not ImGui's invisible fallback ("Debug##Default"), nor one
+    // that drew nothing this frame.
+    if (w == mainWindow_ || !w->Active || w->Hidden || w->ParentWindow || w->IsFallbackWindow ||
+        w->DrawList->VtxBuffer.Size == 0 || (w->Flags & (ImGuiWindowFlags_ChildWindow | ImGuiWindowFlags_Tooltip)))
+      continue;
+    const ImVec2 a = w->Pos, b(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y);
+    const float r = w->WindowRounding;
+    constexpr int kLayers = 10;
+    for (int i = kLayers; i >= 1; --i) {
+      const float spread = static_cast<float>(i) * 2.2f;
+      const float t = 1.0f - static_cast<float>(i) / (kLayers + 1);
+      dl->AddRectFilled(ImVec2(a.x - spread, a.y - spread + 4.0f), ImVec2(b.x + spread, b.y + spread + 6.0f),
+                        ImGui::GetColorU32(theme::kShadowFloating, 0.07f * t), r + spread);
+    }
+    dl->AddRect(ImVec2(a.x - 1.0f, a.y - 1.0f), ImVec2(b.x + 1.0f, b.y + 1.0f), theme::kBorderFloating, r + 1.0f, 0, 1.0f);
+  }
+  dl->PopClipRect();
 }
 
 // ---- X-Touch -----------------------------------------------------------------------

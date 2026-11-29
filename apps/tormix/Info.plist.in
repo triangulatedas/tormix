@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>                <string>Tormix</string>
+  <key>CFBundleDisplayName</key>         <string>Tormix</string>
+  <key>CFBundleExecutable</key>          <string>Tormix</string>
+  <key>CFBundleIdentifier</key>          <string>com.triangulated.tormix</string>
+  <key>CFBundleIconFile</key>            <string>Tormix</string>
+  <key>CFBundlePackageType</key>         <string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <!-- Rewritten after every build from git (cmake/Version.cmake): x.y.z and the build number. -->
+  <key>CFBundleShortVersionString</key>  <string>@PROJECT_VERSION@</string>
+  <key>CFBundleVersion</key>             <string>0</string>
+  <key>LSMinimumSystemVersion</key>      <string>@TORMIX_MIN_MACOS@</string>
+  <key>LSApplicationCategoryType</key>   <string>public.app-category.music</string>
+  <key>NSHighResolutionCapable</key>     <true/>
+  <key>NSHumanReadableCopyright</key>    <string>© 2026 Triangulated AS. All rights reserved.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Tormix talks to your audio interface's mixer over the network.</string>
+</dict>
+</plist>

@@ -148,7 +148,7 @@ std::span<const License> licenses() {
               text(tormix_license_libremidi, tormix_license_libremidi_size)},
       License{"nlohmann/json", "settings files", "MIT", text(tormix_license_json, tormix_license_json_size)},
       License{"Roboto", "the interface font", "Apache 2.0", text(tormix_license_roboto, tormix_license_roboto_size)},
-      License{"zlib", "PNG compression", "zlib", text(tormix_license_zlib, tormix_license_zlib_size)},
+      License{"zlib", "compression (mixer data, PNG files)", "zlib", text(tormix_license_zlib, tormix_license_zlib_size)},
   };
   return kList;
 }

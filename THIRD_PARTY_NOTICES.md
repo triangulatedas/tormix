@@ -11,3 +11,5 @@ Tormix is built with these components:
 | [zlib](https://zlib.net) | UCNET compression, PNG screenshots | zlib |
 | [doctest](https://github.com/doctest/doctest) | unit tests (not shipped) | MIT |
 | **Roboto Medium** font by Christian Robertson (shipped with Dear ImGui), embedded in `tormix` | UI text | Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0 |
+
+The app shows each shipped component's full license text under **? > About Tormix**. The texts come from the fetched sources and `third_party/licenses/`.

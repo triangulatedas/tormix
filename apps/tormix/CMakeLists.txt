@@ -30,7 +30,7 @@ foreach(entry IN LISTS TORMIX_EMBEDS)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${file}")
 endforeach()
 
-add_executable(tormix
+add_executable(tormix MACOSX_BUNDLE
   main.cpp
   app.cpp
   widgets.cpp
@@ -45,3 +45,29 @@ add_executable(tormix
   ${CMAKE_CURRENT_BINARY_DIR}/font_ui.cpp)
 target_include_directories(tormix PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(tormix PRIVATE tormix_backends tormix_surface tormix_midi tormix_version imgui ZLIB::ZLIB tormix_warnings)
+
+# macOS: Tormix.app (name, icon, version from git, signed after every build). The plain
+# `tormix` next to it is a link to the app's executable, for the terminal.
+if(APPLE)
+  set(TORMIX_MIN_MACOS "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+  if(NOT TORMIX_MIN_MACOS)
+    set(TORMIX_MIN_MACOS "13.0")
+  endif()
+  set(TORMIX_ICNS "${PROJECT_SOURCE_DIR}/design/logo/Tormix.icns")
+  target_sources(tormix PRIVATE "${TORMIX_ICNS}" mac_menu.mm)
+  set_source_files_properties(mac_menu.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_link_libraries(tormix PRIVATE "-framework AppKit")
+  set_source_files_properties("${TORMIX_ICNS}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  configure_file(Info.plist.in "${CMAKE_CURRENT_BINARY_DIR}/Info.plist" @ONLY)
+  set_target_properties(tormix PROPERTIES
+    OUTPUT_NAME Tormix
+    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/Info.plist")
+  add_custom_command(TARGET tormix POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DFALLBACK=${PROJECT_VERSION}
+            "-DPLIST=$<TARGET_BUNDLE_CONTENT_DIR:tormix>/Info.plist" -P ${PROJECT_SOURCE_DIR}/cmake/Version.cmake
+    COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:tormix>"
+    COMMAND ${CMAKE_COMMAND} -E create_symlink "Tormix.app/Contents/MacOS/Tormix" "${CMAKE_CURRENT_BINARY_DIR}/tormix"
+    COMMENT "Tormix.app: version, signature"
+    VERBATIM)
+  install(TARGETS tormix BUNDLE DESTINATION .)
+endif()

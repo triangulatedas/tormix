@@ -23,6 +23,8 @@
 #include "ui_common.hpp"
 #include "widgets.hpp"
 
+struct ImGuiWindow;  // imgui_internal.h
+
 namespace tormix::desktop {
 
 class MidiView;
@@ -163,6 +165,10 @@ class App {
   bool showSavePreset_ = false;
   bool showShortcuts_ = false;
   bool showAbout_ = false;
+  // The main window (drawn beneath everything) and its draw list, for liftFloatingWindows().
+  ImDrawList* mainDrawList_ = nullptr;
+  ::ImGuiWindow* mainWindow_ = nullptr;
+  void liftFloatingWindows();
   bool helpMenu_ = false;  // the ? button was clicked: open its menu
   bool showSettings_ = false;
   bool showScenes_ = false;

@@ -26,3 +26,15 @@ git tag -a v0.2.0 -m "Tormix 0.2.0"
 ```
 
 Also update `project(VERSION ...)` in `CMakeLists.txt`, the fallback, to match.
+
+## The Mac app
+
+On macOS the build makes **`build/apps/tormix/Tormix.app`**. After every build:
+- `CFBundleShortVersionString` and `CFBundleVersion` in its `Info.plist` are set from the same x.y.z and build number;
+- the app is signed ad hoc, so macOS accepts it.
+
+Its identifier is `com.triangulated.tormix`, and its icon is `design/logo/Tormix.icns`.
+
+- **Open it** from Finder, or with `open build/apps/tormix/Tormix.app`.
+- **Install it** in your Applications folder: `cmake --install build --prefix ~/Applications`.
+- **From the terminal,** `build/apps/tormix/tormix` is a link to the app's executable. Options like `--version`, `--screenshot` and `--backend` work as before.

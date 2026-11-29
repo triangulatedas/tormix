@@ -24,6 +24,9 @@
 
 #include "app.hpp"
 #include "logo.hpp"
+#ifdef __APPLE__
+#include "mac_menu.hpp"
+#endif
 #include "tormix/version.hpp"
 #include "tormix/backends/registry.hpp"
 #include "screenshot.hpp"
@@ -125,7 +128,7 @@ void applyStyle(float scale) {
   s.ItemSpacing = ImVec2(t::kSpaceItemX, t::kSpaceItemY);
   s.Colors[ImGuiCol_Text] = col(t::kText);
   s.Colors[ImGuiCol_TextDisabled] = col(t::kTextMuted);
-  s.Colors[ImGuiCol_WindowBg] = col(t::kSurfaceWindow);
+  s.Colors[ImGuiCol_WindowBg] = col(t::kSurfaceFloating);  // floating windows; the main window pushes its own
   s.Colors[ImGuiCol_ChildBg] = col(t::kSurfacePanel);
   // Neutral greys for idle controls, so only lit buttons and accents carry color.
   s.Colors[ImGuiCol_FrameBg] = col(t::kControl);
@@ -142,7 +145,9 @@ void applyStyle(float scale) {
   s.Colors[ImGuiCol_CheckMark] = col(t::kStateCheck);
   s.Colors[ImGuiCol_SliderGrab] = col(t::kSliderGrab);
   s.Colors[ImGuiCol_SliderGrabActive] = col(t::kSliderGrabActive);
-  s.Colors[ImGuiCol_TitleBgActive] = col(t::kTitleBar);
+  s.Colors[ImGuiCol_TitleBg] = col(t::kTitleBar);
+  s.Colors[ImGuiCol_TitleBgCollapsed] = col(t::kTitleBar);
+  s.Colors[ImGuiCol_TitleBgActive] = col(t::kTitleBarActive);
   s.ScaleAllSizes(scale);
 }
 
@@ -249,6 +254,9 @@ int main(int argc, char** argv) {
     tormix::desktop::App app(opts->backends, opts->backendOptions, layoutFile, rigFile, opts->midi);
     if (!opts->view.empty()) app.setView(opts->view);
     if (opts->about) app.openAbout();
+#ifdef __APPLE__
+    tormix::desktop::routeAboutMenu([&app] { app.openAbout(); });
+#endif
     std::string title;
     bool running = true;
     int frame = 0;
@@ -291,6 +299,9 @@ int main(int argc, char** argv) {
       }
       SDL_GL_SwapWindow(window);
     }
+#ifdef __APPLE__
+    tormix::desktop::routeAboutMenu({});  // the app goes away with this scope
+#endif
   }
 
   ImGui_ImplOpenGL3_Shutdown();
