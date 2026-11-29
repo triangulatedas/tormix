@@ -25,7 +25,7 @@ namespace {
 
 using namespace std::chrono_literals;
 
-constexpr float kStripWidth = 84.0f;
+constexpr float kStripWidth = 76.0f;
 constexpr float kMixStripWidth = 96.0f;
 constexpr float kMonitorStripWidth = 112.0f;
 constexpr float kReturnStripWidth = 76.0f;
@@ -701,12 +701,11 @@ void App::drawPreamp(const Channel& ch, float w) {
   ImGui::BeginGroup();
   ImGui::PushID(ch.number);
   if (ch.kind == ChannelKind::Analog && session_.param(in + ".gain")) {
-    caption("GAIN", w);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Preamp gain, 0 to +75 dB");
     float g = session_.getFloat(in + ".gain").value_or(0.0f);
     const auto text = formatValue(*session_.param(in + ".gain"));
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (w - d) * 0.5f);
     const bool changed = ui::knob("gain", &g, d, text.c_str());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Preamp gain, 0 to +75 dB");
     floatControl(in + ".gain", changed, g);
     const float half = (w - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
     toggleControl(in + ".phantom", "48V", half, kPhantomColor);
@@ -714,7 +713,6 @@ void App::drawPreamp(const Channel& ch, float w) {
     toggleControl(in + ".pad", "PAD", half, kPadColor);
   } else if (const auto* tp = session_.param(in + ".trim")) {
     // Digital/playback channels: trim, -12..+12 dB around 0 dB.
-    caption("TRIM", w);
     float t = session_.getFloat(in + ".trim").value_or(0.5f);
     const auto text = formatValue(*tp);
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (w - d) * 0.5f);
@@ -727,8 +725,7 @@ void App::drawPreamp(const Channel& ch, float w) {
     floatControl(in + ".trim", changed, t);
     ImGui::Dummy(ImVec2(w, ImGui::GetFrameHeight()));
   } else {
-    ImGui::Dummy(ImVec2(w, captionSize() + ImGui::GetStyle().ItemSpacing.y + d + ImGui::GetTextLineHeight() +
-                               ImGui::GetFrameHeightWithSpacing()));
+    ImGui::Dummy(ImVec2(w, d + ImGui::GetTextLineHeight() + ImGui::GetFrameHeightWithSpacing()));
   }
   ImGui::PopID();
   ImGui::EndGroup();
