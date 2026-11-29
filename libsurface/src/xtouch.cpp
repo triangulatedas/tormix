@@ -68,6 +68,8 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
       handAt_[i].reset();
     }
   }
+  if (e->kind == K::Fader && e->index < mackie::kStrips)
+    faderValueUntil_[static_cast<std::size_t>(e->index)] = now_ + 1.5;  // show the level while it moves
   switch (e->kind) {
     case K::Fader:
       if (e->index == mackie::kMaster) act(SurfaceAction::Kind::Master, {}, e->value);
@@ -91,7 +93,18 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
       stripButton(note::Mute, SurfaceAction::Kind::Mute);
       stripButton(note::Solo, SurfaceAction::Kind::Solo);
       stripButton(note::Select, SurfaceAction::Kind::Select);
+      if (n >= note::EncoderPush && n < note::EncoderPush + mackie::kStrips)
+        if (const auto* st = stripAt(n - note::EncoderPush)) {
+          out.push_back({SurfaceAction::Kind::EncoderPush, pg, st->id});
+          out.back().mode = mode_;
+        }
       switch (n) {
+        case note::AssignPan: mode_ = EncoderMode::Pan; break;
+        case note::AssignTrack: mode_ = EncoderMode::Track; break;
+        case note::AssignSend: mode_ = EncoderMode::Send; break;
+        case note::AssignInst: mode_ = EncoderMode::Inst; break;
+        case note::AssignPlugin: mode_ = EncoderMode::Plugin; break;
+        case note::AssignEq: mode_ = EncoderMode::Eq; break;
         case note::BankLeft: moveBank(-mackie::kStrips); break;
         case note::BankRight: moveBank(mackie::kStrips); break;
         case note::ChannelLeft: moveBank(-1); break;
@@ -112,7 +125,13 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
       break;
     }
     case K::Encoder:
-    case K::Jog: break;  // encoder modes come in the next step
+      if (const auto* st = stripAt(e->index)) {
+        out.push_back({SurfaceAction::Kind::Encoder, pg, st->id});
+        out.back().delta = e->delta;
+        out.back().mode = mode_;
+      }
+      break;
+    case K::Jog: break;  // the master section comes next
   }
   return out;
 }
@@ -177,7 +196,23 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     led(note::Solo + i, st && st->solo);
     led(note::Select + i, st && st->selected);
     text(i, false, st ? st->name : std::string{});
-    text(i, true, st ? (st->fader ? st->value : std::string("no vol")) : std::string{});
+    // Bottom line: the encoder's value, or the level while the fader moves.
+    std::string bottom;
+    if (st) {
+      const bool showLevel = now_ < faderValueUntil_[static_cast<std::size_t>(i)] || !st->knob;
+      bottom = showLevel ? (st->fader ? st->value : std::string("no vol")) : st->knobText;
+      if (!st->knob && !showLevel) bottom = "-";
+    }
+    text(i, true, bottom);
+    // The encoder's ring.
+    {
+      const midi::Message r = st && st->knob ? mackie::ring(i, *st->knob, st->knobCentred) : mackie::ringOff(i);
+      auto& cur = shown_.ring[static_cast<std::size_t>(i)];
+      if (cur != r.data2()) {
+        cur = r.data2();
+        out.push_back(r);
+      }
+    }
     colors[static_cast<std::size_t>(i)] = st ? mackie::nearestColor(st->color) : mackie::Color::Off;
   }
   fader(mackie::kMaster, s.master);
@@ -189,6 +224,13 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
   led(note::Inputs, page() == SurfacePage::Inputs);
   led(note::MidiTracks, page() == SurfacePage::MidiTracks);
   led(note::GlobalView, follow_);
+  // Which encoder mode.
+  led(note::AssignPan, mode_ == EncoderMode::Pan);
+  led(note::AssignTrack, mode_ == EncoderMode::Track);
+  led(note::AssignSend, mode_ == EncoderMode::Send);
+  led(note::AssignInst, mode_ == EncoderMode::Inst);
+  led(note::AssignPlugin, mode_ == EncoderMode::Plugin);
+  led(note::AssignEq, mode_ == EncoderMode::Eq);
   return out;
 }
 

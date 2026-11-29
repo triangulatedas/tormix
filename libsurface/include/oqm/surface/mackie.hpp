@@ -56,6 +56,7 @@ midi::Message led(int note, bool on);           // a button's LED
 midi::Message meter(int strip, float level);    // 0..1 (the unit decays it by itself)
 // The encoder's LED ring: `value` 0..1 shown as a dot, or from the centre when `centred`.
 midi::Message ring(int strip, float value, bool centred);
+midi::Message ringOff(int strip);
 
 // Scribble strips: 7 characters per line, two lines per strip.
 midi::Message scribble(int strip, bool bottomLine, std::string_view text);

@@ -231,7 +231,7 @@ surface::SurfaceSnapshot App::surfaceSnapshot() {
   auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
   if (model) snap.master = session_.getFloat(std::format("mix.{}.level", layout->mix));
   if (snap.page == surface::SurfacePage::MidiTracks) {
-    snap.strips = midi_->surfaceStrips();
+    snap.strips = midi_->surfaceStrips(xtouch_.encoderMode());
     return snap;
   }
   if (!model) return snap;
@@ -257,6 +257,52 @@ surface::SurfaceSnapshot App::surfaceSnapshot() {
     }
     s.mute = on(session_, std::format("mix.main.input.{}.mute", n));
     s.solo = on(session_, std::format("mix.main.input.{}.solo", n));
+    // The encoder, in the current mode.
+    switch (xtouch_.encoderMode()) {
+      case surface::EncoderMode::Pan: {
+        const std::string panA = std::format("mix.main.input.{}.pan", n);
+        if (partner) {
+          const std::string panB = std::format("mix.main.input.{}.pan", partner->number);
+          if (session_.param(panA) && session_.param(panB)) {
+            const bool aFirst = n < partner->number;
+            const float l = session_.getFloat(aFirst ? panA : panB).value_or(0.0f);
+            const float r = session_.getFloat(aFirst ? panB : panA).value_or(1.0f);
+            const float w = surface::widthFromPans(l, r);
+            s.knob = w;
+            s.knobText = std::format("W{:.0f}%", static_cast<double>(w * 100.0f));
+          }
+        } else if (session_.param(panA)) {
+          const float p = session_.getFloat(panA).value_or(0.5f);
+          const int pct = static_cast<int>(std::lround((p - 0.5f) * 200.0f));
+          s.knob = p;
+          s.knobCentred = true;
+          s.knobText = pct == 0 ? "C" : pct < 0 ? std::format("L{}", -pct) : std::format("R{}", pct);
+        }
+        break;
+      }
+      case surface::EncoderMode::Track: {
+        const std::string in = std::format("input.{}", n);
+        if (const auto* gp = session_.param(in + ".gain"); gp && ch->kind == ChannelKind::Analog) {
+          s.knob = session_.getFloat(in + ".gain");
+          s.knobText = formatValue(*gp);
+        } else if (const auto* tp = session_.param(in + ".trim")) {
+          s.knob = session_.getFloat(in + ".trim");
+          s.knobCentred = true;
+          s.knobText = formatValue(*tp);
+        }
+        break;
+      }
+      case surface::EncoderMode::Send:
+        if (const auto* aux = sendAux(m, *layout)) {
+          const std::string id = std::format("mix.{}.input.{}.level", aux->id, n);
+          if (const auto* p = session_.param(id)) {
+            s.knob = session_.getFloat(id);
+            s.knobText = formatValue(*p);
+          }
+        }
+        break;
+      default: break;  // INST, PLUG-IN, EQ: nothing on a mixer channel
+    }
     snap.strips.push_back(std::move(s));
   }
   return snap;
@@ -305,8 +351,86 @@ void App::applySurface(const surface::SurfaceAction& a) {
       edit(id, K::Fader, on(session_, id) ? 0.0f : 1.0f);
       break;
     }
+    case K::Encoder:
+    case K::EncoderPush: {
+      const int ch = std::stoi(n);
+      const auto* channel = m.input(ch);
+      if (!channel) break;
+      const bool push = a.kind == K::EncoderPush;
+      auto nudge = [&](const std::string& id, float step, float pushTo) {
+        if (!session_.param(id)) return;
+        const float v = push ? pushTo : std::clamp(session_.getFloat(id).value_or(0.0f) + step * static_cast<float>(a.delta), 0.0f, 1.0f);
+        for (const auto& i : surface::linkedTargets(*layout, m, id)) (void)session_.set(i, v);
+      };
+      switch (a.mode) {
+        case surface::EncoderMode::Pan: {
+          const Channel* partner = nullptr;
+          if (auto soft = layout->softPartner(m, ch)) partner = m.input(*soft);
+          else if (layout->mergeStereo && channel->stereoPartner && layout->isVisible(*channel->stereoPartner))
+            partner = m.input(*channel->stereoPartner);
+          const std::string panA = std::format("mix.main.input.{}.pan", ch);
+          if (!partner) {
+            if (session_.param(panA)) {
+              const float v = push ? 0.5f : std::clamp(session_.getFloat(panA).value_or(0.5f) + 0.01f * static_cast<float>(a.delta), 0.0f, 1.0f);
+              (void)session_.set(panA, v);
+            }
+            break;
+          }
+          const int first = std::min(ch, partner->number), second = std::max(ch, partner->number);
+          const auto panL = std::format("mix.main.input.{}.pan", first), panR = std::format("mix.main.input.{}.pan", second);
+          if (!session_.param(panL) || !session_.param(panR)) break;
+          const float w0 = surface::widthFromPans(session_.getFloat(panL).value_or(0.0f), session_.getFloat(panR).value_or(1.0f));
+          const float w = push ? 1.0f : std::clamp(w0 + 0.02f * static_cast<float>(a.delta), 0.0f, 1.0f);
+          const auto [l, r] = surface::pansForWidth(w);
+          (void)session_.set(panL, l);
+          (void)session_.set(panR, r);
+          for (const int c : {first, second})
+            if (const auto id = std::format("input.{}.x.stereopan", c); session_.param(id)) (void)session_.set(id, w);
+          break;
+        }
+        case surface::EncoderMode::Track: {
+          const std::string in = std::format("input.{}", ch);
+          if (channel->kind == ChannelKind::Analog && session_.param(in + ".gain")) {
+            if (!push) (void)session_.set(in + ".gain", std::clamp(session_.getFloat(in + ".gain").value_or(0.0f) +
+                                                                       static_cast<float>(a.delta) / 150.0f, 0.0f, 1.0f));
+          } else {
+            nudge(in + ".trim", 1.0f / 96.0f, 0.5f);  // trim: push = 0 dB
+          }
+          break;
+        }
+        case surface::EncoderMode::Send: {
+          const auto routes = activeRoutes(m, *layout);
+          if (push) {  // next aux
+            if (routes.empty()) break;
+            auto it = std::ranges::find_if(routes, [&](const Mix* x) { return x->id == sendAux_; });
+            sendAux_ = (it == routes.end() || it + 1 == routes.end()) ? routes.front()->id : (*(it + 1))->id;
+            status_ = std::format("X-Touch sends to {}", sendAux(m, *layout)->label);
+            break;
+          }
+          if (const auto* aux = sendAux(m, *layout)) nudge(std::format("mix.{}.input.{}.level", aux->id, ch), 0.01f, 0.0f);
+          break;
+        }
+        default: break;
+      }
+      break;
+    }
     default: break;  // Select: nothing on the mixer yet
   }
+}
+
+const Mix* App::sendAux(const DeviceModel& m, const surface::DeviceLayout& layout) {
+  const auto routes = activeRoutes(m, layout);
+  if (routes.empty()) return nullptr;
+  for (const auto* r : routes)
+    if (r->id == sendAux_) return r;
+  // Not chosen yet (or no longer used): the aux last shown on the faders, else the first.
+  for (const auto* r : routes)
+    if (r->id == layout.lastAux) {
+      sendAux_ = r->id;
+      return r;
+    }
+  sendAux_ = routes.front()->id;
+  return routes.front();
 }
 
 void App::updateSurface() {

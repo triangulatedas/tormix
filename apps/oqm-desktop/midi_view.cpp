@@ -374,10 +374,11 @@ void MidiView::loadUiPrefs() {
   float v = 0;
   while (in >> key >> v)
     if (key == "settingsTextScale") settingsScale_ = std::clamp(v, 0.6f, 1.4f);
+    else if (key == "instLoadOnPush") instLoadOnPush_ = v != 0.0f;
 }
 
 void MidiView::saveUiPrefs() {
-  if (const auto f = uiPrefsFile(); !f.empty()) std::ofstream(f) << "settingsTextScale " << settingsScale_ << "\n";
+  if (const auto f = uiPrefsFile(); !f.empty()) std::ofstream(f) << "settingsTextScale " << settingsScale_ << "\n" << "instLoadOnPush " << (instLoadOnPush_ ? 1 : 0) << "\n";
 }
 
 void MidiView::save() {
@@ -703,11 +704,79 @@ void MidiView::drawPerformanceSwitch() {
 
 // ---- X-Touch -----------------------------------------------------------------------
 
-std::vector<surface::SurfaceStrip> MidiView::surfaceStrips() const {
+namespace {
+
+std::string panText(int pan) {
+  if (pan < 0 || pan == 64) return "C";
+  return pan < 64 ? std::format("L{}", 64 - pan) : std::format("R{}", pan - 64);
+}
+
+bool sceneMode(const midi::Track& t, const midi::InstrumentProfile* p) { return p && p->scenes.count > 0 && t.scene >= 0; }
+
+}  // namespace
+
+std::vector<int> MidiView::soundSteps(const midi::Track& t) const {
+  std::vector<int> steps;
+  const auto* p = rig_.profile(t.profile);
+  if (sceneMode(t, p)) {
+    for (int i = 0; i < p->scenes.count; ++i) steps.push_back(i);
+  } else if (p && !p->patches.empty()) {
+    for (std::size_t i = 0; i < p->patches.size(); ++i)
+      if (!patchUnavailable(p, p->patches[i])) steps.push_back(static_cast<int>(i));
+  } else if (!p || p->programChange) {
+    for (int i = 0; i < 128; ++i) steps.push_back(i);  // generic: program numbers
+  }
+  return steps;
+}
+
+int MidiView::soundPosition(const midi::Track& t, const std::vector<int>& steps) const {
+  const auto* p = rig_.profile(t.profile);
+  for (std::size_t i = 0; i < steps.size(); ++i) {
+    const int s = steps[i];
+    if (sceneMode(t, p) ? s == t.scene
+        : p && !p->patches.empty()
+            ? (p->patches[static_cast<std::size_t>(s)].program == t.program &&
+               p->patches[static_cast<std::size_t>(s)].bankMsb == t.bankMsb && p->patches[static_cast<std::size_t>(s)].bankLsb == t.bankLsb)
+            : s == t.program)
+      return static_cast<int>(i);
+  }
+  return -1;
+}
+
+std::string MidiView::soundName(const midi::Track& t, int step) const {
+  const auto* p = rig_.profile(t.profile);
+  if (sceneMode(t, p)) {
+    const auto i = static_cast<std::size_t>(step);
+    return i < integra_.studioSets.size() && !integra_.studioSets[i].empty() ? integra_.studioSets[i]
+                                                                               : std::format("Set {}", step + 1);
+  }
+  if (p && !p->patches.empty()) return p->patches[static_cast<std::size_t>(step)].name;
+  return std::format("Prog {}", step + 1);
+}
+
+void MidiView::setSound(midi::Track& t, int step) {
+  const auto* p = rig_.profile(t.profile);
+  if (sceneMode(t, p)) {
+    t.scene = step;
+    integra_.partsDueAt = ImGui::GetTime() + 1.0;
+  } else if (p && !p->patches.empty()) {
+    const auto& patch = p->patches[static_cast<std::size_t>(step)];
+    t.program = patch.program;
+    t.bankMsb = patch.bankMsb;
+    t.bankLsb = patch.bankLsb;
+  } else {
+    t.program = step;
+  }
+  changed();
+}
+
+std::vector<surface::SurfaceStrip> MidiView::surfaceStrips(surface::EncoderMode mode) const {
+  using M = surface::EncoderMode;
   std::vector<surface::SurfaceStrip> out;
   for (const auto& t : rig_.tracks) {
     const auto* profile = rig_.profile(t.profile);
     const bool volOk = !profile || profile->volumeCc;
+    const bool panOk = !profile || profile->panCc;
     surface::SurfaceStrip s;
     s.id = t.id;
     s.name = t.name.empty() ? t.id : t.name;
@@ -719,6 +788,40 @@ std::vector<surface::SurfaceStrip> MidiView::surfaceStrips() const {
     s.mute = t.mute;
     s.solo = t.solo;
     s.selected = std::ranges::contains(rig_.selected, t.id);
+    switch (mode) {
+      case M::Pan:
+        if (panOk) {
+          s.knob = static_cast<float>(t.pan < 0 ? 64 : t.pan) / 127.0f;
+          s.knobCentred = true;
+          s.knobText = panText(t.pan);
+        }
+        break;
+      case M::Track:
+        s.knob = static_cast<float>(t.transpose + 48) / 96.0f;
+        s.knobCentred = true;
+        s.knobText = t.transpose == 0 ? "0 st" : std::format("{:+} st", t.transpose);
+        break;
+      case M::Inst: {
+        const auto steps = soundSteps(t);
+        if (steps.empty()) break;
+        int pos = soundPosition(t, steps);
+        std::string prefix;
+        if (auto it = instPending_.find(t.id); it != instPending_.end() && it->second != pos) {
+          pos = it->second;
+          prefix = ">";  // turned to, push to load
+        }
+        s.knob = steps.size() > 1 && pos >= 0 ? static_cast<float>(pos) / static_cast<float>(steps.size() - 1) : 0.0f;
+        s.knobText = pos < 0 ? "-" : prefix + soundName(t, steps[static_cast<std::size_t>(pos)]);
+        break;
+      }
+      case M::Plugin:
+        s.knob = static_cast<float>(t.velCurve + 100) / 200.0f;
+        s.knobCentred = true;
+        s.knobText = t.velCurve == 0 ? "Linear" : t.velCurve > 0 ? std::format("Soft{}", t.velCurve) : std::format("Hard{}", -t.velCurve);
+        break;
+      case M::Send:
+      case M::Eq: break;  // nothing on a MIDI track
+    }
     out.push_back(std::move(s));
   }
   return out;
@@ -726,26 +829,85 @@ std::vector<surface::SurfaceStrip> MidiView::surfaceStrips() const {
 
 void MidiView::applySurface(const surface::SurfaceAction& a) {
   using K = surface::SurfaceAction::Kind;
+  using M = surface::EncoderMode;
   auto it = std::ranges::find(rig_.tracks, a.strip, &midi::Track::id);
   if (it == rig_.tracks.end()) return;
+  auto& t = *it;
   switch (a.kind) {
     case K::Fader: {
       const int v = std::clamp(static_cast<int>(std::lround(a.value * 127.0f)), 0, 127);
-      if (v != it->volume) {
-        it->volume = v;
+      if (v != t.volume) {
+        t.volume = v;
         changed();
       }
       break;
     }
     case K::Mute:
-      it->mute = !it->mute;
+      t.mute = !t.mute;
       changed();
       break;
     case K::Solo:
-      it->solo = !it->solo;
+      t.solo = !t.solo;
       changed();
       break;
-    case K::Select: selectTrack(it->id, false); break;
+    case K::Select: selectTrack(t.id, false); break;
+    case K::Encoder:
+      switch (a.mode) {
+        case M::Pan: {
+          const auto* p = rig_.profile(t.profile);
+          if (p && !p->panCc) break;
+          t.pan = std::clamp((t.pan < 0 ? 64 : t.pan) + a.delta, 0, 127);
+          changed();
+          break;
+        }
+        case M::Track:
+          t.transpose = std::clamp(t.transpose + a.delta, -48, 48);
+          changed();
+          break;
+        case M::Plugin:
+          t.velCurve = std::clamp(t.velCurve + a.delta * 2, -100, 100);
+          changed();
+          break;
+        case M::Inst: {
+          const auto steps = soundSteps(t);
+          if (steps.empty()) break;
+          int pos = soundPosition(t, steps);
+          if (auto pit = instPending_.find(t.id); pit != instPending_.end()) pos = pit->second;
+          pos = std::clamp((pos < 0 ? 0 : pos) + a.delta, 0, static_cast<int>(steps.size()) - 1);
+          if (instLoadOnPush_) {
+            instPending_[t.id] = pos;
+          } else {
+            setSound(t, steps[static_cast<std::size_t>(pos)]);
+          }
+          break;
+        }
+        default: break;
+      }
+      break;
+    case K::EncoderPush:
+      switch (a.mode) {
+        case M::Pan:
+          t.pan = 64;
+          changed();
+          break;
+        case M::Track:
+          t.transpose = 0;
+          changed();
+          break;
+        case M::Plugin:
+          t.velCurve = 0;
+          changed();
+          break;
+        case M::Inst:
+          if (auto pit = instPending_.find(t.id); pit != instPending_.end()) {
+            const auto steps = soundSteps(t);
+            if (pit->second >= 0 && pit->second < static_cast<int>(steps.size())) setSound(t, steps[static_cast<std::size_t>(pit->second)]);
+            instPending_.erase(pit);
+          }
+          break;
+        default: break;
+      }
+      break;
     default: break;
   }
 }
@@ -1139,6 +1301,16 @@ void MidiView::drawPortsWindow() {
   if (outs.empty()) ImGui::TextDisabled("No MIDI outputs connected");
 
   drawPerformanceSwitch();
+
+  // X-Touch options.
+  ImGui::Dummy(ImVec2(0, 8));
+  caption("X-TOUCH");
+  if (ImGui::Checkbox("INST encoder: show the name, push to load", &instLoadOnPush_)) {
+    instPending_.clear();
+    saveUiPrefs();
+  }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Off: turning the encoder changes the sound right away.\nOn: turning shows the sound's name (>Name); pushing the encoder loads it.");
 
   // Port names: right-click a port above, or take the names given in Cubase.
   ImGui::Dummy(ImVec2(0, 8));

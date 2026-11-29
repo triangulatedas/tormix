@@ -35,7 +35,7 @@ class MidiView {
 
   // The X-Touch: the tracks as surface strips, what the user did on it, and which tracks it
   // shows (marked on the strips; count 0 = none).
-  [[nodiscard]] std::vector<surface::SurfaceStrip> surfaceStrips() const;
+  [[nodiscard]] std::vector<surface::SurfaceStrip> surfaceStrips(surface::EncoderMode mode) const;
   void applySurface(const surface::SurfaceAction& a);
   void setSurfaceRange(int first, int count) {
     surfaceFirst_ = first;
@@ -97,6 +97,15 @@ class MidiView {
   std::array<char, 32> nameEdit_{};
   std::array<char, 40> portNameEdit_{};
   int surfaceFirst_ = 0, surfaceCount_ = 0;
+  // INST encoder: the sounds a track steps through (patches whose expansion is loaded, or
+  // Studio Sets), where it is, and a sound turned to but not loaded yet (when loading
+  // waits for a push).
+  [[nodiscard]] std::vector<int> soundSteps(const midi::Track& t) const;  // patch indexes or scene numbers
+  [[nodiscard]] int soundPosition(const midi::Track& t, const std::vector<int>& steps) const;
+  [[nodiscard]] std::string soundName(const midi::Track& t, int step) const;
+  void setSound(midi::Track& t, int step);
+  std::map<std::string, int> instPending_;  // track id -> step index waiting for a push
+  bool instLoadOnPush_ = false;             // X-Touch INST: false = change the sound right away
   bool showKeyboard_ = true;
   float settingsScale_ = 0.9f;  // text size of the settings panel
   [[nodiscard]] std::filesystem::path uiPrefsFile() const;

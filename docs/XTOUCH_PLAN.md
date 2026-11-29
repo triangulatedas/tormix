@@ -1,6 +1,6 @@
 # X-Touch controller plan
 
-Status: **step 2–3 done** (2026-11-29): faders (INPUTS / MIDI TRACKS), master, mute/solo/select, banking, Flip, Stop, motor feedback, scribble strips with colours, the desktop bar on strips that are on the unit. Tested live on the user's unit with the mock mixer. Next: encoder modes (step 4), master section (step 5). Behringer X-Touch (full size: 8 strips + master) on USB port "X-Touch INT", Mackie Control mode. Everything here is to be checked against a capture of the real unit (step 1).
+Status: **steps 2–4 done** (2026-11-29): faders (INPUTS / MIDI TRACKS), master, mute/solo/select, banking, Flip, Stop, motor feedback, scribble strips with colours, the desktop bar on strips that are on the unit, **encoder modes** (PAN, TRACK, SEND, INST, PLUG-IN; rings and bottom line; push actions; INST "push to load" option in the MIDI ports window). Tested live on the user's unit with the mock mixer. Next: master section (step 5). Gain push does nothing on purpose (no jumps); SEND push steps to the next aux.
 
 ## Principles
 

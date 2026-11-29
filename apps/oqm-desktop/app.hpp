@@ -124,6 +124,8 @@ class App {
   surface::XTouch xtouch_;
   int surfaceFirst_ = 0, surfaceCount_ = 0;  // mixer strips on the X-Touch
   bool markStrip_ = false;                   // the strip being drawn is on the X-Touch
+  std::string sendAux_;                      // SEND encoder mode: the aux mix it sends to
+  [[nodiscard]] const Mix* sendAux(const DeviceModel& m, const surface::DeviceLayout& layout);
 };
 
 }  // namespace oqm::desktop

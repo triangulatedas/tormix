@@ -21,6 +21,10 @@ namespace oqm::surface {
 
 enum class SurfacePage : std::uint8_t { Inputs, MidiTracks };
 
+// What the 8 encoders do (Encoder Assign buttons). Each page decides what a mode means
+// (docs/XTOUCH_PLAN.md); a strip without that control shows "-" and an empty ring.
+enum class EncoderMode : std::uint8_t { Pan, Track, Send, Inst, Plugin, Eq };
+
 // One strip as the app shows it.
 struct SurfaceStrip {
   std::string id;                  // the app's id: a channel number, a track id
@@ -29,6 +33,11 @@ struct SurfaceStrip {
   std::uint32_t color = 0xFFFFFF;  // 0xRRGGBB
   std::optional<float> fader;      // 0..1; nullopt = no fader (it parks at the bottom)
   bool mute = false, solo = false, selected = false;
+  // The encoder in the current mode: its ring (0..1; from the centre when centred) and the
+  // text for the bottom line. nullopt = this strip has nothing in this mode.
+  std::optional<float> knob;
+  bool knobCentred = false;
+  std::string knobText;
   bool operator==(const SurfaceStrip&) const = default;
 };
 
@@ -46,12 +55,16 @@ struct SurfaceAction {
     FaderRelease, // ... released (end the edit)
     Mute, Solo, Select,  // strip's button pressed (toggle / select)
     Master, MasterTouch, MasterRelease,
+    Encoder,      // strip's encoder turned by `delta` steps (+ = right) in `mode`
+    EncoderPush,  // strip's encoder pushed, in `mode`
     Command,      // a surface::Command (Flip, Stop ...)
   } kind;
   SurfacePage page = SurfacePage::Inputs;
   std::string strip;
   float value = 0.0f;
   Command command = Command::ToggleMainAux;
+  int delta = 0;
+  EncoderMode mode = EncoderMode::Pan;
   bool operator==(const SurfaceAction&) const = default;
 };
 
@@ -61,6 +74,7 @@ class XTouch {
   void setAppPage(SurfacePage page) { appPage_ = page; }
   [[nodiscard]] SurfacePage page() const { return follow_ ? appPage_ : page_; }
   [[nodiscard]] bool followsApp() const { return follow_; }
+  [[nodiscard]] EncoderMode encoderMode() const { return mode_; }
 
   // A message from the unit. `current` is what the app shows now (the last snapshot is
   // used to find a strip by its position). Page and bank buttons are handled here.
@@ -88,6 +102,8 @@ class XTouch {
   SurfacePage page_ = SurfacePage::Inputs;
   SurfacePage appPage_ = SurfacePage::Inputs;
   bool follow_ = true;
+  EncoderMode mode_ = EncoderMode::Pan;
+  std::array<double, mackie::kStrips> faderValueUntil_{};  // bottom line shows the fader value until then
   std::array<int, 2> bank_{0, 0};
   SurfaceSnapshot last_;  // the last snapshot given to update()
   std::array<bool, mackie::kMaster + 1> touched_{};
@@ -102,6 +118,7 @@ class XTouch {
     std::array<std::optional<int>, mackie::kMaster + 1> fader;
     std::map<int, bool> leds;
     std::array<std::optional<std::string>, mackie::kStrips * 2> text;
+    std::array<std::optional<int>, mackie::kStrips> ring;  // CC value sent
     std::optional<std::array<mackie::Color, mackie::kStrips>> colors;
   } shown_;
 };

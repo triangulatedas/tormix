@@ -63,6 +63,8 @@ midi::Message ring(int strip, float value, bool centred) {
   return midi::Message::cc(1, 48 + std::clamp(strip, 0, kStrips - 1), mode | pos);
 }
 
+midi::Message ringOff(int strip) { return midi::Message::cc(1, 48 + std::clamp(strip, 0, kStrips - 1), 0); }
+
 midi::Message scribble(int strip, bool bottomLine, std::string_view text) {
   midi::Message m;
   m.bytes.assign(std::begin(kHeader), std::end(kHeader));

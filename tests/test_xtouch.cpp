@@ -15,8 +15,15 @@ namespace {
 SurfaceSnapshot inputs(int n) {
   SurfaceSnapshot s;
   s.page = SurfacePage::Inputs;
-  for (int i = 1; i <= n; ++i)
-    s.strips.push_back({std::to_string(i), "Ch " + std::to_string(i), "0.0 dB", 0xFF0000, 0.5f});
+  for (int i = 1; i <= n; ++i) {
+    SurfaceStrip st;
+    st.id = std::to_string(i);
+    st.name = "Ch " + std::to_string(i);
+    st.value = "0.0 dB";
+    st.color = 0xFF0000;
+    st.fader = 0.5f;
+    s.strips.push_back(std::move(st));
+  }
   s.master = 0.75f;
   return s;
 }
@@ -173,4 +180,43 @@ TEST_CASE("xtouch: pages, follow the app, commands") {
   REQUIRE(flip.size() == 1);
   CHECK(flip[0].command == Command::ToggleMainAux);
   CHECK(x.handle(Message::noteOn(1, note::Stop, 127))[0].command == Command::MidiPanic);
+}
+
+TEST_CASE("xtouch: encoder modes, rings, turns and pushes") {
+  XTouch x;
+  x.setTime(0.0);
+  auto s = inputs(8);
+  s.strips[0].knob = 0.5f;
+  s.strips[0].knobCentred = true;
+  s.strips[0].knobText = "C";
+  auto first = x.update(s);
+  CHECK(contains(first, mackie::led(note::AssignPan, true)));   // pan is the default mode
+  CHECK(contains(first, mackie::ring(0, 0.5f, true)));
+  CHECK(contains(first, mackie::ringOff(1)));                    // strip 2 has nothing in this mode
+  CHECK(contains(first, mackie::scribble(0, true, "C")));       // bottom line: the encoder's value
+  CHECK(contains(first, mackie::scribble(1, true, "0.0 dB")));  // no knob: the level
+
+  auto turn = x.handle(Message::cc(1, 16, 66));  // encoder 1, two steps left
+  REQUIRE(turn.size() == 1);
+  CHECK(turn[0].kind == SurfaceAction::Kind::Encoder);
+  CHECK(turn[0].strip == "1");
+  CHECK(turn[0].delta == -2);
+  CHECK(turn[0].mode == EncoderMode::Pan);
+
+  x.handle(Message::noteOn(1, note::AssignInst, 127));
+  CHECK(x.encoderMode() == EncoderMode::Inst);
+  const auto leds = x.update(s);
+  CHECK(contains(leds, mackie::led(note::AssignInst, true)));
+  CHECK(contains(leds, mackie::led(note::AssignPan, false)));
+  auto push = x.handle(Message::noteOn(1, note::EncoderPush + 2, 127));
+  REQUIRE(push.size() == 1);
+  CHECK(push[0].kind == SurfaceAction::Kind::EncoderPush);
+  CHECK(push[0].strip == "3");
+  CHECK(push[0].mode == EncoderMode::Inst);
+
+  // Moving a fader shows its level on the bottom line for a moment.
+  x.handle(Message::pitchBend(1, 0));
+  CHECK(contains(x.update(s), mackie::scribble(0, true, "0.0 dB")));
+  x.setTime(2.0);
+  CHECK(contains(x.update(s), mackie::scribble(0, true, "C")));
 }
