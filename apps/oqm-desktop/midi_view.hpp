@@ -14,6 +14,7 @@
 #include "oqm/midi/engine.hpp"
 #include "oqm/midi/integra.hpp"
 #include "oqm/midi/rig.hpp"
+#include "oqm/surface/xtouch.hpp"
 #include "ui_common.hpp"
 
 namespace oqm::desktop {
@@ -31,6 +32,15 @@ class MidiView {
   void drawBody(float height);
   void panic();
   [[nodiscard]] const std::string& status() const { return status_; }
+
+  // The X-Touch: the tracks as surface strips, what the user did on it, and which tracks it
+  // shows (marked on the strips; count 0 = none).
+  [[nodiscard]] std::vector<surface::SurfaceStrip> surfaceStrips() const;
+  void applySurface(const surface::SurfaceAction& a);
+  void setSurfaceRange(int first, int count) {
+    surfaceFirst_ = first;
+    surfaceCount_ = count;
+  }
 
  private:
   void drawInspector(float height);  // the left panel: the selected track's settings
@@ -86,6 +96,7 @@ class MidiView {
   std::array<char, 64> search_{};
   std::array<char, 32> nameEdit_{};
   std::array<char, 40> portNameEdit_{};
+  int surfaceFirst_ = 0, surfaceCount_ = 0;
   bool showKeyboard_ = true;
   float settingsScale_ = 0.9f;  // text size of the settings panel
   [[nodiscard]] std::filesystem::path uiPrefsFile() const;

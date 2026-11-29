@@ -15,6 +15,7 @@
 
 #include "oqm/mixer/taper.hpp"
 #include "midi_view.hpp"
+#include "xtouch_link.hpp"
 #include "oqm/surface/stereo.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
@@ -91,7 +92,9 @@ bool bindable(ImGuiKey k) {
 }  // namespace
 
 App::App(std::unique_ptr<IMixerBackend> backend, std::filesystem::path layoutFile, std::filesystem::path rigFile, bool midi)
-    : session_(std::move(backend)), midi_(std::make_unique<MidiView>(std::move(rigFile), midi)), layoutFile_(std::move(layoutFile)) {
+    : session_(std::move(backend)),
+      midi_(std::make_unique<MidiView>(std::move(rigFile), midi)), layoutFile_(std::move(layoutFile)) {
+  xtouchLink_ = std::make_unique<XTouchLink>(midi);
   if (auto loaded = surface::LayoutStore::load(layoutFile_)) layouts_ = std::move(*loaded);
   else status_ = "layout ignored: " + loaded.error().message;
   if (auto r = session_.start(); !r) status_ = "backend failed to start: " + r.error().message;
@@ -107,6 +110,7 @@ std::string App::windowTitle() const {
 void App::update() {
   session_.update();
   midi_->update();
+  updateSurface();
   if (const auto& m = session_.model(); m && preparedDevice_ != m->info.id) {
     layouts_.forDevice(m->info.id).ensureDefaults(*m);
     preparedDevice_ = m->info.id;
@@ -192,6 +196,138 @@ void App::draw() {
   if (showChannels_) drawChannelWindow(*model, *layout);
   if (showSettings_) drawSettingsWindow();
   if (showScenes_) drawScenesWindow();
+}
+
+// ---- X-Touch -----------------------------------------------------------------------
+
+std::vector<const Channel*> App::shownStrips(const DeviceModel& m, const surface::DeviceLayout& layout) const {
+  std::vector<const Channel*> out;
+  for (const auto& ch : m.inputs) {
+    if (!layout.isVisible(ch.number)) continue;
+    // A pair shown as one strip is drawn by its first visible channel.
+    if (auto soft = layout.softPartner(m, ch.number); soft && *soft < ch.number && layout.isVisible(*soft)) continue;
+    if (layout.mergeStereo && ch.stereoPartner && *ch.stereoPartner < ch.number && layout.isVisible(*ch.stereoPartner))
+      continue;
+    out.push_back(&ch);
+  }
+  return out;
+}
+
+void App::markOnSurface() {
+  if (!markStrip_) return;
+  const ImVec2 wp = ImGui::GetWindowPos();
+  const float w = ImGui::GetWindowWidth();
+  auto* dl = ImGui::GetWindowDrawList();
+  dl->PushClipRect(wp, ImVec2(wp.x + w, wp.y + 4), false);
+  dl->AddRectFilled(wp, ImVec2(wp.x + w, wp.y + 4), IM_COL32(90, 190, 255, 255));
+  dl->PopClipRect();
+  if (ImGui::IsMouseHoveringRect(wp, ImVec2(wp.x + w, wp.y + 6))) ImGui::SetTooltip("On the X-Touch");
+}
+
+surface::SurfaceSnapshot App::surfaceSnapshot() {
+  surface::SurfaceSnapshot snap;
+  snap.page = xtouch_.page();
+  const auto& model = session_.model();
+  auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
+  if (model) snap.master = session_.getFloat(std::format("mix.{}.level", layout->mix));
+  if (snap.page == surface::SurfacePage::MidiTracks) {
+    snap.strips = midi_->surfaceStrips();
+    return snap;
+  }
+  if (!model) return snap;
+  const auto& m = *model;
+  for (const auto* ch : shownStrips(m, *layout)) {
+    const int n = ch->number;
+    surface::SurfaceStrip s;
+    s.id = std::to_string(n);
+    const Channel* partner = nullptr;
+    if (auto soft = layout->softPartner(m, n)) partner = m.input(*soft);
+    else if (layout->mergeStereo && ch->stereoPartner && layout->isVisible(*ch->stereoPartner)) partner = m.input(*ch->stereoPartner);
+    s.name = partner ? pairLabel(layout->labelFor(*ch), layout->labelFor(*partner)) : layout->labelFor(*ch);
+    if (const auto c = channelColor(n)) {
+      s.color = *c;
+    } else {
+      const ImU32 k = kindColor(ch->kind);  // ImGui colours are ABGR
+      s.color = ((k & 0xFF) << 16) | (k & 0xFF00) | ((k >> 16) & 0xFF);
+    }
+    const std::string levelId = std::format("mix.{}.input.{}.level", layout->mix, n);
+    if (const auto* p = session_.param(levelId)) {
+      s.fader = session_.getFloat(levelId);
+      s.value = formatValue(*p);
+    }
+    s.mute = on(session_, std::format("mix.main.input.{}.mute", n));
+    s.solo = on(session_, std::format("mix.main.input.{}.solo", n));
+    snap.strips.push_back(std::move(s));
+  }
+  return snap;
+}
+
+void App::applySurface(const surface::SurfaceAction& a) {
+  using K = surface::SurfaceAction::Kind;
+  const auto& model = session_.model();
+  auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
+  if (a.kind == K::Command) {
+    run(a.command, model ? &*model : nullptr, layout);
+    return;
+  }
+  if (!model) {
+    if (a.page == surface::SurfacePage::MidiTracks) midi_->applySurface(a);
+    return;
+  }
+  const auto& m = *model;
+  // Begin/set/end an edit on these ids (with the software-linked partner).
+  auto edit = [&](const std::string& id, K k, float v) {
+    const auto ids = surface::linkedTargets(*layout, m, id);
+    for (const auto& i : ids) {
+      if (k == K::FaderTouch || k == K::MasterTouch) session_.beginEdit(i);
+      else if (k == K::FaderRelease || k == K::MasterRelease) session_.endEdit(i);
+      else (void)session_.set(i, v);
+    }
+  };
+  switch (a.kind) {
+    case K::Master:
+    case K::MasterTouch:
+    case K::MasterRelease: edit(std::format("mix.{}.level", layout->mix), a.kind, a.value); return;
+    default: break;
+  }
+  if (a.page == surface::SurfacePage::MidiTracks) {
+    midi_->applySurface(a);
+    return;
+  }
+  const std::string n = a.strip;
+  switch (a.kind) {
+    case K::Fader:
+    case K::FaderTouch:
+    case K::FaderRelease: edit(std::format("mix.{}.input.{}.level", layout->mix, n), a.kind, a.value); break;
+    case K::Mute:
+    case K::Solo: {
+      const std::string id = std::format("mix.main.input.{}.{}", n, a.kind == K::Mute ? "mute" : "solo");
+      edit(id, K::Fader, on(session_, id) ? 0.0f : 1.0f);
+      break;
+    }
+    default: break;  // Select: nothing on the mixer yet
+  }
+}
+
+void App::updateSurface() {
+  if (xtouchLink_->poll()) {
+    xtouch_.reset();
+    status_ = "X-Touch connected";
+  }
+  xtouch_.setTime(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+  xtouch_.setAppPage(midiView() ? surface::SurfacePage::MidiTracks : surface::SurfacePage::Inputs);
+  for (const auto& msg : xtouchLink_->take())
+    for (const auto& act : xtouch_.handle(msg)) applySurface(act);
+  if (!xtouchLink_->connected()) {
+    surfaceFirst_ = surfaceCount_ = 0;
+    midi_->setSurfaceRange(0, 0);
+    return;
+  }
+  xtouchLink_->send(xtouch_.update(surfaceSnapshot()));
+  const bool inputs = xtouch_.page() == surface::SurfacePage::Inputs;
+  surfaceFirst_ = inputs ? xtouch_.bankStart() : 0;
+  surfaceCount_ = inputs ? xtouch_.shownCount() : 0;
+  midi_->setSurfaceRange(inputs ? 0 : xtouch_.bankStart(), inputs ? 0 : xtouch_.shownCount());
 }
 
 void App::drawViewSwitch(Toolbar& tb) {
@@ -394,17 +530,12 @@ void App::drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float 
   ImGui::BeginChild("##strips", ImVec2(ImGui::GetContentRegionAvail().x - mixW, height), ImGuiChildFlags_None,
                     ImGuiWindowFlags_HorizontalScrollbar);
   const float stripH = ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ScrollbarSize;
-  bool first = true;
   int shown = 0;
-  for (const auto& ch : m.inputs) {
-    if (!layout.isVisible(ch.number)) continue;
-    // A pair shown as one strip is drawn by its first visible channel.
-    if (auto soft = layout.softPartner(m, ch.number); soft && *soft < ch.number && layout.isVisible(*soft)) continue;
-    if (layout.mergeStereo && ch.stereoPartner && *ch.stereoPartner < ch.number && layout.isVisible(*ch.stereoPartner))
-      continue;
-    if (!first) ImGui::SameLine();
-    first = false;
-    drawInputStrip(m, layout, ch, stripH);
+  for (const auto* ch : shownStrips(m, layout)) {
+    if (shown > 0) ImGui::SameLine();
+    markStrip_ = shown >= surfaceFirst_ && shown < surfaceFirst_ + surfaceCount_;
+    drawInputStrip(m, layout, *ch, stripH);
+    markStrip_ = false;
     ++shown;
   }
   if (shown == 0) ImGui::TextDisabled("No channels visible. Pick a view or open Channels.");
@@ -902,6 +1033,7 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
     centeredText("-", w);
   }
   faderPanel.end();
+  markOnSurface();
 
   ImGui::EndChild();
   ImGui::PopID();
@@ -978,6 +1110,7 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
     }
   }
   faderPanel.end();
+  markOnSurface();
   ImGui::EndChild();
   ImGui::PopID();
 }

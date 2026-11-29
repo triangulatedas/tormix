@@ -28,6 +28,7 @@ constexpr float kTrackWidth = 108.0f;
 constexpr float kInspectorWidth = 250.0f;
 constexpr auto kAutosaveDelay = 1s;
 constexpr ImU32 kTrackFallback = IM_COL32(90, 110, 140, 255);
+constexpr ImU32 kSurfaceMark = IM_COL32(90, 190, 255, 255);  // strips that are on the X-Touch
 constexpr ImU32 kOnColor = IM_COL32(110, 200, 140, 255);
 constexpr ImU32 kPanicColor = IM_COL32(230, 80, 70, 255);
 constexpr ImU32 kLightOn = IM_COL32(120, 230, 120, 255);
@@ -700,6 +701,55 @@ void MidiView::drawPerformanceSwitch() {
     ImGui::TextColored(ImVec4(0.9f, 0.65f, 0.25f, 1.0f), "Every program change from All MIDI In will switch.\nPick the pedal's port or a channel.");
 }
 
+// ---- X-Touch -----------------------------------------------------------------------
+
+std::vector<surface::SurfaceStrip> MidiView::surfaceStrips() const {
+  std::vector<surface::SurfaceStrip> out;
+  for (const auto& t : rig_.tracks) {
+    const auto* profile = rig_.profile(t.profile);
+    const bool volOk = !profile || profile->volumeCc;
+    surface::SurfaceStrip s;
+    s.id = t.id;
+    s.name = t.name.empty() ? t.id : t.name;
+    s.color = parseRgb(t.color).value_or(0x5A6E8C);
+    if (volOk) {
+      s.fader = static_cast<float>(t.volume < 0 ? 100 : t.volume) / 127.0f;
+      s.value = t.volume < 0 ? "-" : std::to_string(t.volume);
+    }
+    s.mute = t.mute;
+    s.solo = t.solo;
+    s.selected = std::ranges::contains(rig_.selected, t.id);
+    out.push_back(std::move(s));
+  }
+  return out;
+}
+
+void MidiView::applySurface(const surface::SurfaceAction& a) {
+  using K = surface::SurfaceAction::Kind;
+  auto it = std::ranges::find(rig_.tracks, a.strip, &midi::Track::id);
+  if (it == rig_.tracks.end()) return;
+  switch (a.kind) {
+    case K::Fader: {
+      const int v = std::clamp(static_cast<int>(std::lround(a.value * 127.0f)), 0, 127);
+      if (v != it->volume) {
+        it->volume = v;
+        changed();
+      }
+      break;
+    }
+    case K::Mute:
+      it->mute = !it->mute;
+      changed();
+      break;
+    case K::Solo:
+      it->solo = !it->solo;
+      changed();
+      break;
+    case K::Select: selectTrack(it->id, false); break;
+    default: break;
+  }
+}
+
 void MidiView::drawBody(float height) {
   // Keep a valid selection: the shown track is one of the selected ones.
   std::erase_if(rig_.selected, [&](const std::string& id) { return !rig_.track(id); });
@@ -1261,6 +1311,15 @@ void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, f
     ImGui::GetWindowDrawList()->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), IM_COL32(18, 18, 22, 150));
     if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && !ImGui::IsAnyItemHovered())
       ImGui::SetTooltip("Not playing: click to play this track, Cmd-click to add it to a layer");
+  }
+  // On the X-Touch: a bar across the top of the strip.
+  if (static_cast<int>(index) >= surfaceFirst_ && static_cast<int>(index) < surfaceFirst_ + surfaceCount_) {
+    const ImVec2 wp = ImGui::GetWindowPos();
+    auto* wdl = ImGui::GetWindowDrawList();
+    wdl->PushClipRect(wp, ImVec2(wp.x + ImGui::GetWindowWidth(), wp.y + 4), false);
+    wdl->AddRectFilled(wp, ImVec2(wp.x + ImGui::GetWindowWidth(), wp.y + 4), kSurfaceMark);
+    wdl->PopClipRect();
+    if (ImGui::IsMouseHoveringRect(wp, ImVec2(wp.x + ImGui::GetWindowWidth(), wp.y + 6))) ImGui::SetTooltip("On the X-Touch");
   }
   // Selection outline, just inside the strip's edge (outside it, the strip area clips it).
   if (std::ranges::contains(rig_.selected, t.id)) {

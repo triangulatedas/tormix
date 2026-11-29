@@ -1,0 +1,195 @@
+#include "oqm/surface/xtouch.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace oqm::surface {
+
+namespace {
+
+namespace note = mackie::note;
+
+// A short label for 7 characters: as is when it fits, else without spaces and vowels
+// after the first letter ("Strings Pad" -> "StrngsP").
+std::string fit7(const std::string& s) {
+  if (s.size() <= 7) return s;
+  std::string out;
+  for (std::size_t i = 0; i < s.size() && out.size() < 7; ++i) {
+    const char c = s[i];
+    if (c == ' ') continue;
+    const bool vowel = std::string_view("aeiouAEIOU").find(c) != std::string_view::npos;
+    if (i > 0 && vowel && s.size() - i > 7 - out.size()) continue;
+    out += c;
+  }
+  return out;
+}
+
+}  // namespace
+
+int XTouch::shownCount() const {
+  const int total = static_cast<int>(last_.page == page() ? last_.strips.size() : 0);
+  return std::clamp(total - bankStart(), 0, mackie::kStrips);
+}
+
+void XTouch::moveBank(int by) {
+  auto& b = bank_[pageIndex()];
+  const int total = last_.page == page() ? static_cast<int>(last_.strips.size()) : 0;
+  b = std::clamp(b + by, 0, std::max(0, total - mackie::kStrips));
+}
+
+std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
+  std::vector<SurfaceAction> out;
+  const auto e = mackie::decode(m);
+  if (!e) return out;
+  using K = mackie::Event::Kind;
+  const SurfacePage pg = page();
+  // The app's strip at fader position i, if the last snapshot is of the current page.
+  auto stripAt = [&](int i) -> const SurfaceStrip* {
+    if (last_.page != pg) return nullptr;
+    const auto idx = static_cast<std::size_t>(bankStart() + i);
+    return i >= 0 && i < mackie::kStrips && idx < last_.strips.size() ? &last_.strips[idx] : nullptr;
+  };
+  auto act = [&](SurfaceAction::Kind k, const std::string& strip = {}, float v = 0.0f) {
+    out.push_back({k, pg, strip, v});
+  };
+
+  if (e->kind == K::Fader || e->kind == K::Touch) {
+    const auto i = static_cast<std::size_t>(std::clamp(e->index, 0, mackie::kMaster));
+    handUntil_[i] = now_ + kHandHold;
+    if (e->kind == K::Fader) handAt_[i] = e->value;
+    // When a touch ends, tell the unit where the hand left the fader at once, or its motor
+    // drives it back to the last position sent. (A fader that reports no touch gets it once
+    // it has been still: sending while it moves makes the motor drag against the hand.)
+    const bool released = e->kind == K::Touch && !e->down;
+    if (released && handAt_[i]) {
+      pending_.push_back(mackie::fader(e->index, *handAt_[i]));
+      shown_.fader[i] = static_cast<int>(std::lround(*handAt_[i] * 1000.0f));
+      handLeft_[i] = true;
+      handAt_[i].reset();
+    }
+  }
+  switch (e->kind) {
+    case K::Fader:
+      if (e->index == mackie::kMaster) act(SurfaceAction::Kind::Master, {}, e->value);
+      else if (const auto* s = stripAt(e->index); s && s->fader) act(SurfaceAction::Kind::Fader, s->id, e->value);
+      break;
+    case K::Touch:
+      if (e->index > mackie::kMaster) break;
+      touched_[static_cast<std::size_t>(e->index)] = e->down;
+      if (e->index == mackie::kMaster) act(e->down ? SurfaceAction::Kind::MasterTouch : SurfaceAction::Kind::MasterRelease);
+      else if (const auto* s = stripAt(e->index); s && s->fader)
+        act(e->down ? SurfaceAction::Kind::FaderTouch : SurfaceAction::Kind::FaderRelease, s->id);
+
+      break;
+    case K::Button: {
+      if (!e->down) break;
+      const int n = e->index;
+      auto stripButton = [&](int base, SurfaceAction::Kind k) {
+        if (n >= base && n < base + mackie::kStrips)
+          if (const auto* s = stripAt(n - base)) act(k, s->id);
+      };
+      stripButton(note::Mute, SurfaceAction::Kind::Mute);
+      stripButton(note::Solo, SurfaceAction::Kind::Solo);
+      stripButton(note::Select, SurfaceAction::Kind::Select);
+      switch (n) {
+        case note::BankLeft: moveBank(-mackie::kStrips); break;
+        case note::BankRight: moveBank(mackie::kStrips); break;
+        case note::ChannelLeft: moveBank(-1); break;
+        case note::ChannelRight: moveBank(1); break;
+        case note::Inputs:
+          follow_ = false;
+          page_ = SurfacePage::Inputs;
+          break;
+        case note::MidiTracks:
+          follow_ = false;
+          page_ = SurfacePage::MidiTracks;
+          break;
+        case note::GlobalView: follow_ = true; break;
+        case note::Flip: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::ToggleMainAux}); break;
+        case note::Stop: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::MidiPanic}); break;
+        default: break;
+      }
+      break;
+    }
+    case K::Encoder:
+    case K::Jog: break;  // encoder modes come in the next step
+  }
+  return out;
+}
+
+void XTouch::reset() {
+  shown_ = {};
+  touched_ = {};
+  handUntil_ = {};
+  handAt_ = {};
+  handLeft_ = {};
+  pending_.clear();
+}
+
+std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
+  std::vector<midi::Message> out = std::exchange(pending_, {});
+  const bool samePage = s.page == page();
+  last_ = s;
+  if (!samePage) last_.strips.clear();  // the app hasn't switched yet: show nothing rather than the wrong page
+  moveBank(0);                          // keep the bank inside the list (tracks may have been deleted)
+
+  auto led = [&](int note, bool on) {
+    auto it = shown_.leds.find(note);
+    if (it != shown_.leds.end() && it->second == on) return;
+    shown_.leds[note] = on;
+    out.push_back(mackie::led(note, on));
+  };
+  auto fader = [&](int index, std::optional<float> v) {
+    const auto i = static_cast<std::size_t>(index);
+    if (touched_[i] || now_ < handUntil_[i]) return;  // a hand is on it: don't fight it
+    if (auto at = std::exchange(handAt_[i], std::nullopt)) {
+      // The hand has just left it (no touch was reported): send where it is, once.
+      const int atPos = static_cast<int>(std::lround(*at * 1000.0f));
+      if (shown_.fader[i] != atPos) {
+        shown_.fader[i] = atPos;
+        out.push_back(mackie::fader(index, *at));
+      }
+      handLeft_[i] = true;
+    }
+    const float target = v.value_or(0.0f);
+    const int pos = static_cast<int>(std::lround(target * 1000.0f));
+    if (shown_.fader[i] == pos) return;
+    // Where the hand left it, give or take a little (the app rounds levels): leave it there.
+    if (handLeft_[i] && shown_.fader[i] && std::abs(*shown_.fader[i] - pos) <= 10) return;
+    handLeft_[i] = false;
+    shown_.fader[i] = pos;
+    out.push_back(mackie::fader(index, v.value_or(0.0f)));
+  };
+  auto text = [&](int strip, bool bottom, const std::string& t) {
+    auto& cur = shown_.text[static_cast<std::size_t>(strip * 2 + (bottom ? 1 : 0))];
+    const std::string fitted = fit7(t);
+    if (cur == fitted) return;
+    cur = fitted;
+    out.push_back(mackie::scribble(strip, bottom, fitted));
+  };
+
+  std::array<mackie::Color, mackie::kStrips> colors{};
+  for (int i = 0; i < mackie::kStrips; ++i) {
+    const auto idx = static_cast<std::size_t>(bankStart() + i);
+    const SurfaceStrip* st = idx < last_.strips.size() ? &last_.strips[idx] : nullptr;
+    fader(i, st ? st->fader : std::nullopt);
+    led(note::Mute + i, st && st->mute);
+    led(note::Solo + i, st && st->solo);
+    led(note::Select + i, st && st->selected);
+    text(i, false, st ? st->name : std::string{});
+    text(i, true, st ? (st->fader ? st->value : std::string("no vol")) : std::string{});
+    colors[static_cast<std::size_t>(i)] = st ? mackie::nearestColor(st->color) : mackie::Color::Off;
+  }
+  fader(mackie::kMaster, s.master);
+  if (shown_.colors != colors) {
+    shown_.colors = colors;
+    out.push_back(mackie::scribbleColors(colors));
+  }
+  // Which page is on the faders.
+  led(note::Inputs, page() == SurfacePage::Inputs);
+  led(note::MidiTracks, page() == SurfacePage::MidiTracks);
+  led(note::GlobalView, follow_);
+  return out;
+}
+
+}  // namespace oqm::surface

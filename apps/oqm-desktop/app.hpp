@@ -15,12 +15,14 @@
 #include "oqm/mixer/session.hpp"
 #include "oqm/surface/commands.hpp"
 #include "oqm/surface/layout.hpp"
+#include "oqm/surface/xtouch.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
 
 namespace oqm::desktop {
 
 class MidiView;
+class XTouchLink;
 
 class App {
  public:
@@ -68,6 +70,13 @@ class App {
   [[nodiscard]] ImU32 mixColor(const std::string& mixId) const;
   [[nodiscard]] std::string keyFor(const surface::CommandInfo& info) const;  // bound key name, "" = none
   void drawChannelWindow(const DeviceModel& m, surface::DeviceLayout& layout);
+  // The mixer strips in the order shown: the first channel of each (a pair is one strip).
+  [[nodiscard]] std::vector<const Channel*> shownStrips(const DeviceModel& m, const surface::DeviceLayout& layout) const;
+  // X-Touch: messages from it, its feedback, and the strips it shows.
+  void updateSurface();
+  void applySurface(const surface::SurfaceAction& a);
+  [[nodiscard]] surface::SurfaceSnapshot surfaceSnapshot();
+  void markOnSurface();  // inside a strip's child window: the "on the X-Touch" bar
   void drawStatusBar();
   [[nodiscard]] std::optional<std::uint32_t> channelColor(int channel) const;  // 0xRRGGBB set on the device
   // Smoothed meter for a device meter id (fast attack, slow fall, peak hold); nullopt if the device has none.
@@ -111,6 +120,10 @@ class App {
     double peakAt = 0.0;  // ImGui time of the last peak
   };
   std::map<std::string, MeterState, std::less<>> meters_;
+  std::unique_ptr<XTouchLink> xtouchLink_;
+  surface::XTouch xtouch_;
+  int surfaceFirst_ = 0, surfaceCount_ = 0;  // mixer strips on the X-Touch
+  bool markStrip_ = false;                   // the strip being drawn is on the X-Touch
 };
 
 }  // namespace oqm::desktop
