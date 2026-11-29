@@ -52,6 +52,15 @@ inline constexpr std::uint32_t SetData = 0x00800001;
 inline constexpr std::uint32_t DataCmd = 0x00800002;  // "activate" a changed setting / save
 }  // namespace cmd
 
+// DATA_CMD values: after SET_DATA, the device applies a setting when told which kind
+// changed. 6 also saves the settings to the device's memory (kept when powered off).
+namespace activate {
+inline constexpr std::uint32_t LineOuts = 1;
+inline constexpr std::uint32_t DimMute = 2;
+inline constexpr std::uint32_t SwHw = 3;
+inline constexpr std::uint32_t Save = 6;  // also the standalone switch
+}  // namespace activate
+
 // True for the commands that only read. Everything else changes the device.
 [[nodiscard]] bool isReadOnly(std::uint32_t command);
 
@@ -107,6 +116,15 @@ struct MeterRange {
   int count = 0;
 };
 
+// One run of destinations in a SET_MUX table, in the order the device expects them.
+// PortType::None = that many empty slots.
+struct MuxRun {
+  PortType type = PortType::None;
+  int start = 0;
+  int count = 0;
+};
+inline constexpr std::size_t kMuxTables = 3;  // 44.1/48 kHz, 88.2/96 kHz, 176.4/192 kHz
+
 struct Model {
   std::string_view name;
   std::uint16_t productId = 0;
@@ -114,6 +132,7 @@ struct Model {
   std::array<std::string_view, 10> lineOutNames{};  // empty = numbered
   ConfigOffsets config;
   std::array<MeterRange, 3> meterMap{};  // meter i -> destination, in this order
+  std::array<std::array<MuxRun, 7>, kMuxTables> muxTables{};  // SET_MUX layout per sample rate
 };
 
 // Known models (only the 18i20 2nd gen for now).
@@ -144,6 +163,20 @@ struct Model {
 // GET_MUX: one u32 per entry; low 12 bits destination id, next 12 the source id.
 // Returns the source flat index for every destination (-1 = not reported).
 [[nodiscard]] std::vector<int> decodeRouting(const Model& m, std::span<const std::uint8_t> data);
+
+// SET_MUX payload for one table (0..2): pad u16, table u16, then one u32 per slot
+// (destination id | source id << 12; 0 for empty slots). The device keeps one routing per
+// sample-rate range; like the Linux driver we write the same routing to all three (the
+// higher rates have fewer ADAT channels, so their tables are shorter).
+// Fails when `routing` (source per destination) is incomplete: a partial table would
+// silently disconnect outputs.
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, std::string> encodeSetMux(const Model& m,
+                                                                                std::span<const int> routing,
+                                                                                int table);
+
+// SET_DATA payload: offset u32, size u32, then `size` bytes of `value` (little endian).
+[[nodiscard]] std::vector<std::uint8_t> encodeSetData(std::uint32_t offset, std::uint32_t size,
+                                                      std::uint32_t value);
 
 // ---------- levels ----------
 

@@ -227,3 +227,82 @@ TEST_CASE("scarlett2: each source is metered at the first destination it feeds")
   CHECK(by[static_cast<std::size_t>(in3)] == 500);
   CHECK(by[0] == 0);  // Off
 }
+
+TEST_CASE("scarlett2: routing tables for all three sample-rate ranges") {
+  const auto& m = m18i20();
+  std::vector<int> routing(56, 0);
+  const int in3 = sourceIndex(m, {PortType::Analogue, 2});
+  const int adat3 = destinationIndex(m, {PortType::Adat, 2});
+  const int adat6 = destinationIndex(m, {PortType::Adat, 5});
+  routing[static_cast<std::size_t>(adat3)] = in3;
+  routing[static_cast<std::size_t>(adat6)] = sourceIndex(m, {PortType::Pcm, 1});
+
+  auto t0 = encodeSetMux(m, routing, 0);
+  REQUIRE(t0);
+  CHECK(t0->size() == 4 + 64 * 4);  // 18 + 10 + 2 + 8 + 18 + 8 empty slots
+  CHECK(readLe16(*t0, 0) == 0);
+  CHECK(readLe16(*t0, 2) == 0);
+  // Slot order: PCM 18, Analogue 10, S/PDIF 2, then ADAT: ADAT out 3 is slot 32.
+  CHECK(readLe32(*t0, 4 + 32 * 4) == ((0x082u << 12) | 0x202u));
+  CHECK(readLe32(*t0, 4 + 35 * 4) == ((0x601u << 12) | 0x205u));
+  CHECK(readLe32(*t0, 4 + 0 * 4) == 0x600u);  // To computer 1 <- Off
+  CHECK(readLe32(*t0, 4 + 63 * 4) == 0u);     // empty slot
+  // What GET_MUX reports in this layout decodes back to the same routing.
+  std::vector<std::uint8_t> entries(t0->begin() + 4, t0->end());
+  CHECK(decodeRouting(m, entries) == routing);
+
+  auto t1 = encodeSetMux(m, routing, 1);
+  REQUIRE(t1);
+  CHECK(t1->size() == 4 + 56 * 4);  // 14 PCM, 4 ADAT at 88.2/96 kHz
+  CHECK(readLe16(*t1, 2) == 1);
+  CHECK(readLe32(*t1, 4 + (14 + 10 + 2 + 2) * 4) == ((0x082u << 12) | 0x202u));
+  auto t2 = encodeSetMux(m, routing, 2);
+  REQUIRE(t2);
+  CHECK(t2->size() == 4 + 46 * 4);  // no ADAT at 176.4/192 kHz
+  CHECK_FALSE(encodeSetMux(m, routing, 3));
+}
+
+TEST_CASE("scarlett2: an incomplete routing is never sent") {
+  const auto& m = m18i20();
+  std::vector<int> routing(56, 0);
+  routing[10] = -1;  // unknown
+  CHECK_FALSE(encodeSetMux(m, routing, 0));
+  CHECK_FALSE(encodeSetMux(m, std::vector<int>(55, 0), 0));
+
+  FakeTransport t;
+  t.answerInitWithSeqZero = false;
+  Client c(t, m);
+  c.allowWrites(true);
+  CHECK_FALSE(c.setRouting(routing));
+  CHECK(t.sent.empty());
+}
+
+TEST_CASE("scarlett2: client writes routing and standalone only when allowed") {
+  const auto& m = m18i20();
+  FakeTransport t;
+  t.answerInitWithSeqZero = false;
+  Client c(t, m);
+  std::vector<int> routing(56, 0);
+  CHECK_FALSE(c.setRouting(routing));
+  CHECK_FALSE(c.setStandalone(true));
+  CHECK(t.sent.empty());
+
+  c.allowWrites(true);
+  REQUIRE(c.setRouting(routing));
+  REQUIRE(t.sent.size() == 3);
+  for (int i = 0; i < 3; ++i) {
+    CHECK(readLe32(t.sent[static_cast<std::size_t>(i)], 0) == cmd::SetMux);
+    CHECK(readLe16(t.sent[static_cast<std::size_t>(i)], 16 + 2) == i);  // table
+  }
+
+  REQUIRE(c.setStandalone(true));
+  REQUIRE(t.sent.size() == 5);
+  const auto& set = t.sent[3];
+  CHECK(readLe32(set, 0) == cmd::SetData);
+  CHECK(readLe16(set, 4) == 9);       // offset, size, 1 byte
+  CHECK(readLe32(set, 16) == 0x8d);   // standalone
+  CHECK(readLe32(set, 20) == 1);
+  CHECK(set[24] == 1);
+  CHECK(readLe32(t.sent[4], 0) == cmd::DataCmd);
+  CHECK(readLe32(t.sent[4], 16) == activate::Save);
+}

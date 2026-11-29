@@ -44,9 +44,29 @@ ScarlettStatus ScarlettLink::status() const {
   return status_;
 }
 
+void ScarlettLink::route(std::vector<std::pair<int, int>> routes) {
+  {
+    std::lock_guard lock(m_);
+    pendingRoutes_.insert(pendingRoutes_.end(), routes.begin(), routes.end());
+    status_.writing = true;
+    status_.writeError.clear();
+  }
+  cv_.notify_all();
+}
+
+void ScarlettLink::setStandalone(bool on) {
+  {
+    std::lock_guard lock(m_);
+    pendingStandalone_ = on;
+    status_.writing = true;
+    status_.writeError.clear();
+  }
+  cv_.notify_all();
+}
+
 bool ScarlettLink::sleepFor(std::chrono::milliseconds d) {
   std::unique_lock lock(m_);
-  cv_.wait_for(lock, d, [&] { return stop_; });
+  cv_.wait_for(lock, d, [&] { return stop_ || !pendingRoutes_.empty() || pendingStandalone_; });
   return !stop_;
 }
 
@@ -73,9 +93,14 @@ void ScarlettLink::run() {
   };
   auto setState = [&](ScarlettStatus::State st, std::string message) {
     std::lock_guard lock(m_);
+    // Changes asked for while the device is away are dropped, not sent later by surprise.
+    const bool dropped = !pendingRoutes_.empty() || pendingStandalone_;
+    pendingRoutes_.clear();
+    pendingStandalone_.reset();
     status_ = ScarlettStatus{};
     status_.state = st;
     status_.message = std::move(message);
+    if (dropped) status_.writeError = "not sent: the Scarlett isn't connected";
   };
 
   auto lastSlow = std::chrono::steady_clock::time_point{};
@@ -136,7 +161,40 @@ void ScarlettLink::run() {
 
     const auto& model = *dev->model;
     std::string error;
-    if (slow) {
+
+    // Changes the user asked for. Routing: re-read first, so only the asked-for
+    // destinations change, then read back.
+    std::vector<std::pair<int, int>> routes;
+    std::optional<bool> wantStandalone;
+    {
+      std::lock_guard lock(m_);
+      routes.swap(pendingRoutes_);
+      wantStandalone = std::exchange(pendingStandalone_, std::nullopt);
+    }
+    if (!routes.empty() || wantStandalone) {
+      std::string writeError;
+      client->allowWrites(true);
+      if (!routes.empty()) {
+        if (auto cur = client->getRouting(); !cur) {
+          error = "routing: " + cur.error();
+        } else {
+          for (auto [dst, src] : routes)
+            if (dst >= 0 && static_cast<std::size_t>(dst) < cur->size()) (*cur)[static_cast<std::size_t>(dst)] = src;
+          if (auto r = client->setRouting(*cur); !r) writeError = r.error();
+        }
+      }
+      if (wantStandalone && error.empty() && writeError.empty())
+        if (auto r = client->setStandalone(*wantStandalone); !r) writeError = r.error();
+      client->allowWrites(false);
+      {
+        std::lock_guard lock(m_);
+        status_.writeError = writeError;
+        status_.writing = !pendingRoutes_.empty() || pendingStandalone_.has_value();
+      }
+      lastSlow = {};  // read the result back right away
+    }
+    const bool slowNow = slow || lastSlow == std::chrono::steady_clock::time_point{};
+    if (error.empty() && slowNow) {
       lastSlow = now;
       auto sync = client->getSync();
       auto routing = client->getRouting();

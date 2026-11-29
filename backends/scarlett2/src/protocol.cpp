@@ -34,6 +34,14 @@ constexpr std::array<Model, 1> kModels{{
                    .standalone = 0x8d},
         // Meters 0..17 are the recording channels (destinations 38..55), then 0..37.
         .meterMap = {{{38, 18}, {0, 38}, {0, 0}}},
+        .muxTables = {{
+            {{{PortType::Pcm, 0, 18}, {PortType::Analogue, 0, 10}, {PortType::Spdif, 0, 2},
+              {PortType::Adat, 0, 8}, {PortType::Mix, 0, 18}, {PortType::None, 0, 8}}},
+            {{{PortType::Pcm, 0, 14}, {PortType::Analogue, 0, 10}, {PortType::Spdif, 0, 2},
+              {PortType::Adat, 0, 4}, {PortType::Mix, 0, 18}, {PortType::None, 0, 8}}},
+            {{{PortType::Pcm, 0, 10}, {PortType::Analogue, 0, 10}, {PortType::Spdif, 0, 2},
+              {PortType::Mix, 0, 18}, {PortType::None, 0, 6}}},
+        }},
     },
 }};
 
@@ -220,6 +228,41 @@ std::vector<int> decodeRouting(const Model& m, std::span<const std::uint8_t> dat
     if (d >= 0) routing[static_cast<std::size_t>(d)] = sourceIndex(m, *src);
   }
   return routing;
+}
+
+std::expected<std::vector<std::uint8_t>, std::string> encodeSetMux(const Model& m, std::span<const int> routing,
+                                                                  int table) {
+  if (table < 0 || static_cast<std::size_t>(table) >= kMuxTables)
+    return std::unexpected(std::format("no routing table {}", table));
+  if (routing.size() != static_cast<std::size_t>(destinationCount(m)))
+    return std::unexpected("routing has the wrong size");
+  std::vector<std::uint8_t> out;
+  appendLe16(out, 0);  // pad
+  appendLe16(out, static_cast<std::uint16_t>(table));
+  for (const auto& run : m.muxTables[static_cast<std::size_t>(table)]) {
+    if (run.count == 0) break;
+    for (int j = 0; j < run.count; ++j) {
+      if (run.type == PortType::None) {
+        appendLe32(out, 0);
+        continue;
+      }
+      const Port dst{run.type, run.start + j};
+      const int d = destinationIndex(m, dst);
+      if (d < 0) return std::unexpected("routing table names an unknown destination");
+      const auto src = sourceAt(m, routing[static_cast<std::size_t>(d)]);
+      if (!src) return std::unexpected(std::format("{}: source unknown", destinationName(m, dst)));
+      appendLe32(out, static_cast<std::uint32_t>(portId(dst)) | (static_cast<std::uint32_t>(portId(*src)) << 12));
+    }
+  }
+  return out;
+}
+
+std::vector<std::uint8_t> encodeSetData(std::uint32_t offset, std::uint32_t size, std::uint32_t value) {
+  std::vector<std::uint8_t> out;
+  appendLe32(out, offset);
+  appendLe32(out, size);
+  for (std::uint32_t i = 0; i < size && i < 4; ++i) out.push_back(static_cast<std::uint8_t>((value >> (8 * i)) & 0xff));
+  return out;
 }
 
 // ---------- levels ----------

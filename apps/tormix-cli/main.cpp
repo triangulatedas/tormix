@@ -14,15 +14,19 @@
 //   tormix-cli midi cubase                    port names set in Cubase (MIDI Port Setup), matched to connected ports
 //   tormix-cli midi integra                   which expansions (SRX, ExSN, ExPCM) are loaded in the INTEGRA-7 (read-only)
 //   tormix-cli scarlett probe [--meters]      the Focusrite Scarlett's settings, routing and mixes over USB (read-only)
+//   tormix-cli scarlett adat <1-8> <source> --write    route a source to one of the Scarlett's ADAT outputs
+//   tormix-cli scarlett standalone on|off --write       the Scarlett's standalone mode
 //
 // Common options: --backend quantum|mock (default quantum), --host H, --port P
 
 #include <algorithm>
 #include <cstdio>
 #include <charconv>
+#include <cctype>
 #include <cmath>
 #include <csignal>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <utility>
 #include <chrono>
@@ -63,6 +67,7 @@ struct Options {
   std::string midiIn;  // midi monitor --in
   bool clock = false;  // midi monitor --clock
   bool meters = false; // scarlett probe --meters
+  bool write = false;  // scarlett adat/standalone: actually change the device
   std::string midiOut;  // midi route/panic --out
   int outChannel = 0;   // midi route --ch
   int transpose = 0;    // midi route --transpose
@@ -101,7 +106,12 @@ void usage() {
                "                                  except control surfaces)\n"
                "       scarlett probe [--meters]    the Focusrite Scarlett's settings, routing and mixes, read over\n"
                "                                  USB (read-only: sends no command that changes the device);\n"
-               "                                  --meters also shows levels for 5 s (or --seconds N)");
+               "                                  --meters also shows levels for 5 s (or --seconds N)\n"
+               "       scarlett adat <1-8> <source> --write\n"
+               "                                  route a source to a Scarlett ADAT output; source: off, in N,\n"
+               "                                  spdif N, adat N, mix A-J, playback N\n"
+               "       scarlett standalone on|off --write\n"
+               "                                  keep the Scarlett's routing without a computer (saved in it)");
 }
 
 std::optional<Options> parseArgs(std::span<char*> argv) {
@@ -158,6 +168,8 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       o.clock = true;
     } else if (a == "--meters") {
       o.meters = true;
+    } else if (a == "--write") {
+      o.write = true;
     } else if (a == "-h" || a == "--help") {
       return std::nullopt;
     } else if (o.command.empty()) {
@@ -1139,9 +1151,128 @@ int cmdScarlettProbe(const Options& o) {
   return 0;
 }
 
+// Opens and inits the Scarlett for a change; prints why not and returns nullopt.
+struct ScarlettSession {
+  tormix::scarlett2::UsbDevice dev;
+  std::unique_ptr<tormix::scarlett2::Client> client;
+};
+std::optional<ScarlettSession> openScarlett() {
+  namespace s2 = tormix::scarlett2;
+  if (const auto* desc = tormix::backends::findBackend("scarlett2")) {
+    for (const auto& r : tormix::platform::checkRules(desc->processRules, tormix::platform::listProcesses())) {
+      if (!r.ok) {
+        std::println(stderr, "{} is running - it {}.", r.rule->displayName, r.rule->reason);
+        return std::nullopt;
+      }
+    }
+  }
+  auto dev = s2::openUsb();
+  if (!dev) {
+    std::println(stderr, "{}", dev.error());
+    return std::nullopt;
+  }
+  ScarlettSession s{std::move(*dev), nullptr};
+  s.client = std::make_unique<s2::Client>(*s.dev.transport, *s.dev.model);
+  if (auto r = s.client->init(); !r) {
+    std::println(stderr, "{}: {}", s.dev.model->name, r.error());
+    return std::nullopt;
+  }
+  return s;
+}
+
+// "off", "in 3", "spdif 1", "adat 2", "mix B", "playback 5" -> source port.
+std::optional<tormix::scarlett2::Port> parseScarlettSource(std::span<const std::string> words) {
+  namespace s2 = tormix::scarlett2;
+  if (words.empty()) return std::nullopt;
+  std::string kind = words[0];
+  std::ranges::transform(kind, kind.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  if (kind == "off" || kind == "nothing") return s2::Port{s2::PortType::None, 0};
+  if (words.size() < 2) return std::nullopt;
+  if (kind == "mix") {
+    const char c = static_cast<char>(std::toupper(static_cast<unsigned char>(words[1].empty() ? '?' : words[1][0])));
+    if (c < 'A' || c > 'Z') return std::nullopt;
+    return s2::Port{s2::PortType::Mix, c - 'A'};
+  }
+  int n = 0;
+  if (std::from_chars(words[1].data(), words[1].data() + words[1].size(), n).ec != std::errc{} || n < 1)
+    return std::nullopt;
+  if (kind == "in" || kind == "analogue" || kind == "analog") return s2::Port{s2::PortType::Analogue, n - 1};
+  if (kind == "spdif") return s2::Port{s2::PortType::Spdif, n - 1};
+  if (kind == "adat") return s2::Port{s2::PortType::Adat, n - 1};
+  if (kind == "playback" || kind == "pcm") return s2::Port{s2::PortType::Pcm, n - 1};
+  return std::nullopt;
+}
+
+int cmdScarlettAdat(const Options& o) {
+  namespace s2 = tormix::scarlett2;
+  if (o.args.size() < 3) return usage(), 2;
+  int out = 0;
+  if (std::from_chars(o.args[1].data(), o.args[1].data() + o.args[1].size(), out).ec != std::errc{} || out < 1 || out > 8) {
+    std::println(stderr, "ADAT output must be 1-8");
+    return 2;
+  }
+  const auto src = parseScarlettSource(std::span(o.args).subspan(2));
+  if (!src) {
+    std::println(stderr, "unknown source (off, in N, spdif N, adat N, mix A-J, playback N)");
+    return 2;
+  }
+  auto s = openScarlett();
+  if (!s) return 1;
+  const auto& m = *s->dev.model;
+  const int srcIdx = s2::sourceIndex(m, *src);
+  if (srcIdx < 0) {
+    std::println(stderr, "the {} has no {}", m.name, s2::sourceName(m, *src));
+    return 2;
+  }
+  auto routing = s->client->getRouting();
+  if (!routing) return std::println(stderr, "routing: {}", routing.error()), 1;
+  const int dst = s2::destinationIndex(m, {s2::PortType::Adat, out - 1});
+  const auto cur = s2::sourceAt(m, (*routing)[static_cast<std::size_t>(dst)]);
+  std::println("ADAT out {}: {} -> {}", out, cur ? s2::sourceName(m, *cur) : "?", s2::sourceName(m, *src));
+  if (!o.write) {
+    std::println("(not changed: add --write to send it to the Scarlett)");
+    return 0;
+  }
+  (*routing)[static_cast<std::size_t>(dst)] = srcIdx;
+  s->client->allowWrites(true);
+  if (auto r = s->client->setRouting(*routing); !r) return std::println(stderr, "{}", r.error()), 1;
+  s->client->allowWrites(false);
+  auto back = s->client->getRouting();
+  if (!back) return std::println(stderr, "read back: {}", back.error()), 1;
+  const bool same = *back == *routing;
+  const auto now = s2::sourceAt(m, (*back)[static_cast<std::size_t>(dst)]);
+  std::println("read back: ADAT out {} <- {}; rest of the routing {}", out, now ? s2::sourceName(m, *now) : "?",
+               same ? "unchanged" : "DIFFERS");
+  return same ? 0 : 1;
+}
+
+int cmdScarlettStandalone(const Options& o) {
+  if (o.args.size() < 2 || (o.args[1] != "on" && o.args[1] != "off")) return usage(), 2;
+  const bool on = o.args[1] == "on";
+  auto s = openScarlett();
+  if (!s) return 1;
+  const auto& m = *s->dev.model;
+  auto cur = s->client->getData(m.config.standalone, 1);
+  if (!cur) return std::println(stderr, "standalone: {}", cur.error()), 1;
+  std::println("Standalone: {} -> {}", (*cur)[0] ? "on" : "off", on ? "on" : "off");
+  if (!o.write) {
+    std::println("(not changed: add --write to send it to the Scarlett)");
+    return 0;
+  }
+  s->client->allowWrites(true);
+  if (auto r = s->client->setStandalone(on); !r) return std::println(stderr, "{}", r.error()), 1;
+  s->client->allowWrites(false);
+  auto back = s->client->getData(m.config.standalone, 1);
+  if (!back) return std::println(stderr, "read back: {}", back.error()), 1;
+  std::println("read back: standalone {}", (*back)[0] ? "on" : "off");
+  return ((*back)[0] != 0) == on ? 0 : 1;
+}
+
 int cmdScarlett(const Options& o) {
   const std::string sub = o.args.empty() ? "" : o.args[0];
   if (sub == "probe") return cmdScarlettProbe(o);
+  if (sub == "adat") return cmdScarlettAdat(o);
+  if (sub == "standalone") return cmdScarlettStandalone(o);
   return usage(), 2;
 }
 

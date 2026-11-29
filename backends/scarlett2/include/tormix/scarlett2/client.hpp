@@ -41,8 +41,9 @@ class Client {
  public:
   Client(Transport& transport, const Model& model) : transport_(transport), model_(model) {}
 
-  // Off by default. Only a later, user-approved step turns this on.
+  // Off by default; turned on only around a write the user asked for.
   void allowWrites(bool on) { writes_ = on; }
+  [[nodiscard]] bool writesAllowed() const { return writes_; }
 
   // The init sequence every host (Focusrite Control, the Linux driver) runs first.
   std::expected<void, std::string> init();
@@ -57,6 +58,12 @@ class Client {
   std::expected<std::vector<int>, std::string> getRouting();                  // source per destination
   std::expected<std::vector<std::uint16_t>, std::string> getMix(int mix);     // gain per mixer input
   std::expected<std::vector<std::uint32_t>, std::string> getMeters();         // in meter order
+
+  // ---- writes (need allowWrites) ----
+  // The whole routing (source per destination, complete), to all sample-rate tables.
+  std::expected<void, std::string> setRouting(std::span<const int> routing);
+  // Standalone: keep the routing when no computer is connected. Saved in the device.
+  std::expected<void, std::string> setStandalone(bool on);
 
   // Notifications other than the ACK seen while waiting (monitor knob turned, ...).
   [[nodiscard]] std::uint32_t seenNotifications() const { return seen_; }

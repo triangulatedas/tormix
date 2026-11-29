@@ -1,7 +1,8 @@
 #pragma once
-// The Focusrite Scarlett as the mixer's ADAT expander, read over USB on a background
-// thread: its levels (about 20 per second) and every 2 s its clock, routing and standalone
-// mode. Read-only. Lets go of the device while Focusrite Control runs.
+// The Focusrite Scarlett as the mixer's ADAT expander, over USB on a background thread:
+// its levels (about 20 per second) and every 2 s its clock, routing and standalone mode.
+// Changes only what the user asks for (routing, standalone), one request at a time.
+// Lets go of the device while Focusrite Control runs.
 
 #include <atomic>
 #include <condition_variable>
@@ -10,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "tormix/scarlett2/protocol.hpp"
@@ -26,6 +28,8 @@ struct ScarlettStatus {
   bool standalone = false;
   std::vector<int> routing;            // source flat index per destination (-1 unknown)
   std::vector<float> sourceLevel;      // linear 0..1 per source flat index
+  std::string writeError;              // the last change that failed, "" if none
+  bool writing = false;                // a change is queued or being sent
 };
 
 class ScarlettLink {
@@ -38,6 +42,11 @@ class ScarlettLink {
   void setEnabled(bool on);
   [[nodiscard]] ScarlettStatus status() const;
 
+  // Changes, sent on the link's thread. `routes`: (destination, source) flat indexes,
+  // applied on top of the routing just read back from the device.
+  void route(std::vector<std::pair<int, int>> routes);
+  void setStandalone(bool on);
+
  private:
   void run();
   bool sleepFor(std::chrono::milliseconds d);  // false when stopping
@@ -47,6 +56,8 @@ class ScarlettLink {
   bool stop_ = false;
   bool enabled_ = false;
   ScarlettStatus status_;
+  std::vector<std::pair<int, int>> pendingRoutes_;
+  std::optional<bool> pendingStandalone_;
   std::thread thread_;
 };
 

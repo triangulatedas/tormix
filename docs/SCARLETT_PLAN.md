@@ -28,7 +28,7 @@ Our own implementation (`backends/scarlett2`), written from the protocol as docu
 
 1. **Read-only probe** (done, worked on the real device) (`tormix-cli scarlett probe [--meters]`): init, clock, monitor section, line outs, routing, mixes, meters. The client refuses any command that changes the device (`Client::allowWrites` off; tested).
 2. **In the app, read-only** (done, tested live 2026-11-29): the Scarlett as the mixer's ADAT expander. Its input levels show on the mixer's ADAT strips (names from the mixer), a toolbar icon and warnings (clock, empty ADAT out, lost), an "ADAT expander" window (feeds ADAT 1-8 or 9-16), steps aside while Focusrite Control runs. Meters: each source is valid only at the first destination it feeds in meter order; the values at later destinations wander 5-30 dB low.
-3. **Writes, with the user's OK**: mix levels/mute/pan, routing, line out levels, dim/mute. 48V never on the controller.
+3. **Writes, with the user's OK** (routing and standalone done, tested live 2026-11-29): a source picker per ADAT output, "Inputs 1-8 to ADAT 1-8", the standalone switch; `tormix-cli scarlett adat|standalone ... --write`. SET_MUX writes all three sample-rate tables (like the Linux driver); standalone is SET_DATA 0x8d + DATA_CMD 6 (also saves). Later, if wanted: mix levels/mute/pan, line out levels, dim/mute. 48V never on the controller.
 4. **Two devices**: device switcher in the toolbar; X-Touch banking across both.
 
 Linux/Windows: not supported (the kernel driver / Focusrite's driver own the interface there).

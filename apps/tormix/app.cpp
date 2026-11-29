@@ -1867,8 +1867,8 @@ void App::drawScarlettWindow() {
   row("Use it");
   ImGui::Checkbox("##en", &ex.enabled);
   if (ImGui::IsItemHovered())
-    ImGui::SetTooltip("Read the Scarlett over USB: its levels on the mixer's ADAT strips, and warnings.\n"
-                      "Read-only: Tormix doesn't change anything on it.");
+    ImGui::SetTooltip("Talk to the Scarlett over USB: its levels on the mixer's ADAT strips, and warnings.\n"
+                      "Tormix changes it only when you do so here.");
   row("Feeds the mixer's");
   ImGui::SetNextItemWidth(160);
   if (ImGui::BeginCombo("##adat", ex.mixerAdatFirst == 9 ? "ADAT 9-16" : "ADAT 1-8")) {
@@ -1896,22 +1896,64 @@ void App::drawScarlettWindow() {
     if (st.locked) ImGui::TextUnformatted("locked");
     else ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "NOT locked");
     row("Standalone");
-    ImGui::TextUnformatted(st.standalone ? "on: keeps its routing without a computer" : "off");
+    bool standalone = st.standalone;
+    if (ImGui::Checkbox("##standalone", &standalone)) scarlett_->setStandalone(standalone);
+    bool hovered = ImGui::IsItemHovered();
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", st.standalone ? "keeps its routing without a computer" : "needs a computer to route");
+    hovered = hovered || ImGui::IsItemHovered();
+    if (hovered)
+      ImGui::SetTooltip("On: the Scarlett keeps feeding ADAT when the computer is off or asleep.\n"
+                        "Saved in the Scarlett.");
     if (!st.routing.empty()) {
       ImGui::Spacing();
       caption("ADAT OUTPUTS");
-      for (int o = 0; o < 8; ++o) {
+      const auto adatSrc = [&](int o) {
         const int dst = scarlett2::destinationIndex(model, {scarlett2::PortType::Adat, o});
-        const int src = st.routing[static_cast<std::size_t>(dst)];
+        return std::pair{dst, st.routing[static_cast<std::size_t>(dst)]};
+      };
+      const float comboW = 150.0f;
+      for (int o = 0; o < 8; ++o) {
+        const auto [dst, src] = adatSrc(o);
         const auto sp = scarlett2::sourceAt(model, src);
         row(std::format("ADAT out {}", o + 1).c_str());
-        const std::string name = sp ? scarlett2::sourceName(model, *sp) : "?";
-        const int mixerCh = ex.mixerAdatFirst + o;
-        if (src == 0)
-          ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "nothing  -> mixer ADAT %d", mixerCh);
-        else
-          ImGui::TextUnformatted(std::format("{}  -> mixer ADAT {}", name, mixerCh).c_str());
+        const std::string name = src == 0 ? "nothing" : sp ? scarlett2::sourceName(model, *sp) : "?";
+        ImGui::SetNextItemWidth(comboW);
+        if (src == 0) ImGui::PushStyleColor(ImGuiCol_Text, theme::kStateWarning);
+        const bool open = ImGui::BeginCombo(std::format("##adatsrc{}", o).c_str(), name.c_str());
+        if (src == 0) ImGui::PopStyleColor();
+        if (open) {
+          for (int i = 0; i < scarlett2::sourceCount(model); ++i) {
+            const auto p = scarlett2::sourceAt(model, i);
+            if (!p) continue;
+            if (i > 0 && p->index == 0) ImGui::Separator();  // a new kind of source
+            const std::string label = i == 0 ? "nothing" : scarlett2::sourceName(model, *p);
+            if (ImGui::Selectable(label.c_str(), i == src) && i != src) scarlett_->route({{dst, i}});
+          }
+          ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("-> mixer ADAT %d", ex.mixerAdatFirst + o);
       }
+      // The usual expander setup: each input to the ADAT output of the same number.
+      std::vector<std::pair<int, int>> straight;
+      for (int o = 0; o < 8; ++o) {
+        const int in = scarlett2::sourceIndex(model, {scarlett2::PortType::Analogue, o});
+        if (const auto [dst, src] = adatSrc(o); src != in) straight.emplace_back(dst, in);
+      }
+      if (!straight.empty()) {
+        ImGui::Dummy(ImVec2(lw - ImGui::GetStyle().ItemSpacing.x, 0));
+        ImGui::SameLine();
+        if (ImGui::Button("Inputs 1-8 to ADAT 1-8")) scarlett_->route(straight);
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("Route Analogue in 1 to ADAT out 1, in 2 to out 2, ... (%zu to change)", straight.size());
+      }
+    }
+    if (st.writing) {
+      ImGui::TextDisabled("sending to the Scarlett...");
+    } else if (!st.writeError.empty()) {
+      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "Change failed: %s",
+                         st.writeError.c_str());
     }
   }
   if (st.state == Paused || st.state == NotFound || st.state == Connected) {

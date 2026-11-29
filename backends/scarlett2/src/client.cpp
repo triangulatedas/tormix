@@ -103,4 +103,23 @@ std::expected<std::vector<std::uint32_t>, std::string> Client::getMeters() {
   return levels;
 }
 
+std::expected<void, std::string> Client::setRouting(std::span<const int> routing) {
+  for (int t = 0; t < static_cast<int>(kMuxTables); ++t) {
+    auto payload = encodeSetMux(model_, routing, t);
+    if (!payload) return std::unexpected(payload.error());
+    if (auto r = request(cmd::SetMux, *payload, 0); !r)
+      return std::unexpected(std::format("routing table {}: {}", t, r.error()));
+  }
+  return {};
+}
+
+std::expected<void, std::string> Client::setStandalone(bool on) {
+  if (auto r = request(cmd::SetData, encodeSetData(model_.config.standalone, 1, on ? 1 : 0), 0); !r)
+    return std::unexpected("standalone: " + r.error());
+  std::vector<std::uint8_t> act;
+  appendLe32(act, activate::Save);
+  if (auto r = request(cmd::DataCmd, act, 0); !r) return std::unexpected("standalone (apply): " + r.error());
+  return {};
+}
+
 }  // namespace tormix::scarlett2
