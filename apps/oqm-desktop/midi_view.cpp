@@ -24,7 +24,7 @@ namespace {
 using namespace std::chrono_literals;
 namespace midi = oqm::midi;
 
-constexpr float kTrackWidth = 136.0f;
+constexpr float kTrackWidth = 108.0f;
 constexpr float kInspectorWidth = 250.0f;
 constexpr auto kAutosaveDelay = 1s;
 constexpr ImU32 kTrackFallback = IM_COL32(90, 110, 140, 255);
@@ -115,12 +115,13 @@ constexpr float kCardPad = 10.0f;
 // one-line summary on the right) folds it, so a folded card still says what is set.
 class Card {
  public:
-  Card(const char* id, const char* title, const std::string& summary, bool defaultOpen = true) {
+  // width: fixed by the caller, so a scrollbar appearing doesn't reflow the panel.
+  Card(const char* id, const char* title, const std::string& summary, float width, bool defaultOpen = true) {
     dl_ = ImGui::GetWindowDrawList();
     dl_->ChannelsSplit(2);
     dl_->ChannelsSetCurrent(1);
     start_ = ImGui::GetCursorScreenPos();
-    w_ = ImGui::GetContentRegionAvail().x;
+    w_ = width;
     ImGui::PushID(id);
     const ImGuiID key = ImGui::GetID("##open");
     auto* st = ImGui::GetStateStorage();
@@ -195,9 +196,70 @@ std::string transposeText(int st) {
 
 std::string curveText(int c) { return c == 0 ? "Linear" : c > 0 ? std::format("Soft {}", c) : std::format("Hard {}", -c); }
 
+
+// ---- Strip icons --------------------------------------------------------------------
+// Drawn with the draw list (no icon font): power, a muted speaker, headphones, a padlock.
+enum class Icon { Power, Mute, Solo, Pin, PinOpen };
+
+void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col) {
+  constexpr float kPi = 3.14159265f;
+  const float th = std::max(1.5f, s * 0.11f);
+  switch (icon) {
+    case Icon::Power: {
+      const float r = s * 0.36f;
+      dl->PathArcTo(c, r, -kPi * 0.5f + 0.75f, kPi * 1.5f - 0.75f, 24);
+      dl->PathStroke(col, ImDrawFlags_None, th);
+      dl->AddLine(ImVec2(c.x, c.y - r - th * 0.5f), ImVec2(c.x, c.y - r * 0.15f), col, th);
+      break;
+    }
+    case Icon::Mute: {
+      const float x0 = c.x - s * 0.42f;
+      const ImVec2 pts[] = {{x0, c.y - s * 0.14f},          {x0 + s * 0.18f, c.y - s * 0.14f}, {x0 + s * 0.42f, c.y - s * 0.38f},
+                            {x0 + s * 0.42f, c.y + s * 0.38f}, {x0 + s * 0.18f, c.y + s * 0.14f}, {x0, c.y + s * 0.14f}};
+      dl->AddConvexPolyFilled(pts, 6, col);
+      const float xc = c.x + s * 0.24f, d = s * 0.15f;
+      dl->AddLine(ImVec2(xc - d, c.y - d), ImVec2(xc + d, c.y + d), col, th);
+      dl->AddLine(ImVec2(xc - d, c.y + d), ImVec2(xc + d, c.y - d), col, th);
+      break;
+    }
+    case Icon::Solo: {
+      const float r = s * 0.36f;
+      const ImVec2 cc(c.x, c.y + s * 0.06f);
+      dl->PathArcTo(cc, r, kPi, kPi * 2.0f, 20);
+      dl->PathStroke(col, ImDrawFlags_None, th);
+      const float cw = s * 0.17f, ch = s * 0.30f;
+      dl->AddRectFilled(ImVec2(cc.x - r - th * 0.5f, cc.y - s * 0.02f), ImVec2(cc.x - r + cw, cc.y + ch), col, 2.0f);
+      dl->AddRectFilled(ImVec2(cc.x + r - cw, cc.y - s * 0.02f), ImVec2(cc.x + r + th * 0.5f, cc.y + ch), col, 2.0f);
+      break;
+    }
+    case Icon::Pin:
+    case Icon::PinOpen: {
+      // A padlock: closed = "locked on"; open = the shackle lifted, its left leg free.
+      const bool open = icon == Icon::PinOpen;
+      const float r = s * 0.17f, bodyTop = c.y - s * 0.02f, top = c.y - s * (open ? 0.22f : 0.12f);
+      dl->PathArcTo(ImVec2(c.x, top), r, kPi, kPi * 2.0f, 16);
+      dl->PathLineTo(ImVec2(c.x + r, bodyTop));
+      dl->PathStroke(col, ImDrawFlags_None, th);
+      dl->AddLine(ImVec2(c.x - r, top), ImVec2(c.x - r, open ? top + s * 0.06f : bodyTop), col, th);
+      dl->AddRectFilled(ImVec2(c.x - s * 0.29f, bodyTop), ImVec2(c.x + s * 0.29f, c.y + s * 0.38f), col, s * 0.06f);
+      break;
+    }
+  }
+}
+
+// A toggle button showing an icon; dark icon on the colour when on.
+bool iconToggle(const char* id, Icon icon, bool on, ImVec2 size, ImU32 onColor) {
+  const bool clicked = ui::toggle(id, on, size, onColor);
+  const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+  const ImU32 col = on ? IM_COL32(20, 20, 20, 255) : ImGui::GetColorU32(ImGuiCol_Text, 0.85f);
+  drawIcon(ImGui::GetWindowDrawList(), icon, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), std::min(b.x - a.x, b.y - a.y) * 0.95f, col);
+  return clicked;
+}
+
 }  // namespace
 
-MidiView::MidiView(std::filesystem::path rigFile) : rigFile_(std::move(rigFile)) {
+MidiView::MidiView(std::filesystem::path rigFile, bool midi) : rigFile_(std::move(rigFile)) {
+  engine_.setEnabled(midi);
   loadUiPrefs();
   if (rigFile_.empty() || !std::filesystem::exists(rigFile_)) return;
   if (auto r = midi::loadRig(rigFile_)) loaded_ = std::move(*r);
@@ -814,7 +876,10 @@ void MidiView::drawInspector(float height) {
     caption("TRACK SETTINGS");
     ImGui::TextDisabled("%s", rig_.tracks.empty() ? "Add a track to start" : "Click a track to edit it");
   } else {
-    drawTrackSettings(*it, ImGui::GetContentRegionAvail().x);
+    // Leave room for the scrollbar whether it shows or not: with a width that changed when
+    // it appears, opening a tall section made the layout flip back and forth every frame.
+    const auto& st = ImGui::GetStyle();
+    drawTrackSettings(*it, kInspectorWidth - 2 * st.WindowPadding.x - st.ScrollbarSize - 2 * st.ChildBorderSize);
   }
   ImGui::EndChild();
 }
@@ -915,7 +980,6 @@ void MidiView::drawCubaseMenu() {
 }
 
 void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, float height) {
-  const auto& style = ImGui::GetStyle();
   const auto colors = stripColors(parseRgb(t.color), kTrackFallback, false);
   const auto* profile = rig_.profile(t.profile);
   ImGui::PushID(t.id.c_str());
@@ -930,39 +994,51 @@ void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, f
   dl->AddCircleFilled(ImVec2(hp.x + w - 7, hp.y + 7), 3.5f, outLit ? kLightOn : IM_COL32(0, 0, 0, 90));
   ImGui::Dummy(ImVec2(0, 2));
   centeredText(t.name.empty() ? t.id : t.name, w, colors.text);
-  centeredText(t.out.port.name.empty()
-                   ? "no output"
-                   : rig_.displayName(midi::Direction::Out, t.out.port) + (t.outChannel ? std::format(" ch {}", t.outChannel) : ""),
-               w, colors.subText);
+  {
+    // "INTEGRA-7 ch 1", or "INTEGRA-7 · 1" when that doesn't fit the strip.
+    std::string out = t.out.port.name.empty() ? "no output" : rig_.displayName(midi::Direction::Out, t.out.port);
+    if (!t.out.port.name.empty() && t.outChannel) {
+      const std::string full = std::format("{} ch {}", out, t.outChannel);
+      out = ImGui::CalcTextSize(full.c_str()).x <= w - 4 ? full : std::format("{} · {}", out, t.outChannel);
+    }
+    centeredText(out, w, colors.subText);
+  }
   drawHeaderMenu(t, index, count);
   ImGui::Dummy(ImVec2(0, 4));
 
-  // On / Mute / Solo
-  const float third = (w - style.ItemSpacing.x * 2) / 3.0f;
-  if (ui::toggle("On", t.enabled, ImVec2(third, 0), kOnColor)) {
-    t.enabled = !t.enabled;
-    changed();
-  }
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Track on/off");
-  ImGui::SameLine();
-  if (ui::toggle("M", t.mute, ImVec2(third, 0), kMuteColor)) {
-    t.mute = !t.mute;
-    changed();
-  }
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Mute");
-  ImGui::SameLine();
-  if (ui::toggle("S", t.solo, ImVec2(third, 0), kSoloColor)) {
-    t.solo = !t.solo;
-    changed();
-  }
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Solo: only soloed tracks play");
-  if (rig_.playMode == midi::Rig::PlayMode::Selected) {
-    if (ui::toggle("Always plays", t.pinned, ImVec2(w, 0), kOnColor)) {
-      t.pinned = !t.pinned;
+  // On / Mute / Solo, and in play mode Selected the pin: small icon buttons.
+  {
+    const bool pinRow = rig_.playMode == midi::Rig::PlayMode::Selected;
+    const int n = pinRow ? 4 : 3;
+    const float gap = 3.0f;
+    const ImVec2 size((w - gap * static_cast<float>(n - 1)) / static_cast<float>(n), ImGui::GetFrameHeight());
+    if (iconToggle("##on", Icon::Power, t.enabled, size, kOnColor)) {
+      t.enabled = !t.enabled;
       changed();
     }
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("Plays even when another track is selected\n(a pad or drums under whatever you switch to)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(t.enabled ? "Track on: click to switch it off" : "Track off: click to switch it on");
+    ImGui::SameLine(0, gap);
+    if (iconToggle("##mute", Icon::Mute, t.mute, size, kMuteColor)) {
+      t.mute = !t.mute;
+      changed();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(t.mute ? "Muted: click to hear it again" : "Mute");
+    ImGui::SameLine(0, gap);
+    if (iconToggle("##solo", Icon::Solo, t.solo, size, kSoloColor)) {
+      t.solo = !t.solo;
+      changed();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Solo: only soloed tracks play");
+    if (pinRow) {
+      ImGui::SameLine(0, gap);
+      if (iconToggle("##pin", t.pinned ? Icon::Pin : Icon::PinOpen, t.pinned, size, kOnColor)) {
+        t.pinned = !t.pinned;
+        changed();
+      }
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(t.pinned ? "Pinned: keeps playing when you select another track.\nClick to unpin."
+                                   : "Pin: keep this track playing when you select another track\n(e.g. a pad or drums under whatever you switch to)");
+    }
   }
 
   // Pan and volume (only when the instrument responds to them)
@@ -1009,18 +1085,23 @@ void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, f
     centeredText(t.volume < 0 ? "not sent" : std::to_string(t.volume), w);
   } else {
     ImGui::Dummy(ImVec2(w, faderH));
-    centeredText("No MIDI volume", w, ImGui::GetColorU32(ImGuiCol_TextDisabled));
+    centeredText("No volume", w, ImGui::GetColorU32(ImGuiCol_TextDisabled));
     if (ImGui::IsItemHovered() && profile)
       ImGui::SetTooltip("The %s doesn't respond to MIDI volume or pan (CC7/CC10).\nSet its level on the device or on its mixer channel.",
                         profile->name.c_str());
   }
   panel.end();
 
-  // Clicking the strip (not one of its controls) selects it; Cmd-click adds it to the
-  // selection. Its settings show in the left panel.
+  // Any click inside the strip (its controls too, like a DAW) selects it; Cmd-click adds it
+  // to the selection. Its settings show in the left panel.
   const auto& io = ImGui::GetIO();
-  if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && !ImGui::IsAnyItemHovered()) {
-    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) selectTrack(t.id, io.KeyCtrl || io.KeySuper);
+  if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+      const bool additive = io.KeyCtrl || io.KeySuper;
+      // A plain click on a strip that is already part of a layer keeps the layer.
+      if (additive || !std::ranges::contains(rig_.selected, t.id)) selectTrack(t.id, additive);
+      else selected_ = t.id;
+    }
     else if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !std::ranges::contains(rig_.selected, t.id)) selectTrack(t.id, false);
   }
   // Play mode Selected: a track that doesn't play now is dimmed.
@@ -1030,14 +1111,18 @@ void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, f
     if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && !ImGui::IsAnyItemHovered())
       ImGui::SetTooltip("Not playing: click to play this track, Cmd-click to add it to a layer");
   }
-  ImGui::EndChild();
+  // Selection outline, just inside the strip's edge (outside it, the strip area clips it).
   if (std::ranges::contains(rig_.selected, t.id)) {
     const bool primary = selected_ == t.id;
-    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-    ImGui::GetWindowDrawList()->AddRect(ImVec2(a.x - 1, a.y - 1), ImVec2(b.x + 1, b.y + 1),
-                                        primary ? IM_COL32(255, 255, 255, 220) : IM_COL32(255, 255, 255, 110), 4.0f, 0,
-                                        primary ? 2.5f : 1.5f);
+    const float th = primary ? 2.5f : 1.5f;
+    const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
+    auto* wdl = ImGui::GetWindowDrawList();
+    wdl->PushClipRect(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), false);
+    wdl->AddRect(ImVec2(wp.x + th * 0.5f, wp.y + th * 0.5f), ImVec2(wp.x + ws.x - th * 0.5f, wp.y + ws.y - th * 0.5f),
+                 primary ? IM_COL32(255, 255, 255, 220) : IM_COL32(255, 255, 255, 110), ImGui::GetStyle().ChildRounding, 0, th);
+    wdl->PopClipRect();
   }
+  ImGui::EndChild();
   ImGui::PopID();
 }
 
@@ -1085,7 +1170,7 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
     const std::string label = sourceLabel(rig_, t.in);
     const bool missing = t.in.kind == midi::Source::Kind::Port && !connected(t.in.port, engine_.inputs());
     Card card("in", "Input", std::format("{}{} · {}", label, missing ? " (off)" : "",
-                                         t.inChannel ? std::format("ch {}", t.inChannel) : "any channel"));
+                                         t.inChannel ? std::format("ch {}", t.inChannel) : "any channel"), w);
     if (card.open()) {
       const float cw = card.width();
       float rw = row("From", cw);
@@ -1122,7 +1207,7 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
     const bool missing = !none && !connected(t.out.port, engine_.outputs());
     const std::string label =
         none ? "(no output)" : rig_.displayName(midi::Direction::Out, t.out.port) + (missing ? " (off)" : "");
-    Card card("out", "Output", std::format("{} · {}", label, t.outChannel ? std::format("ch {}", t.outChannel) : "same ch"));
+    Card card("out", "Output", std::format("{} · {}", label, t.outChannel ? std::format("ch {}", t.outChannel) : "same ch"), w);
     if (card.open()) {
       const float cw = card.width();
       float rw = row("To", cw);
@@ -1163,7 +1248,7 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
     const bool split = !whole || splitMode_.contains(t.id);
     std::string summary = split ? std::format("{}–{}", midi::noteName(t.lowNote), midi::noteName(t.highNote)) : "Whole keyboard";
     if (t.transpose != 0) summary = transposeText(t.transpose) + " · " + summary;
-    Card card("keys", "Keys", summary);
+    Card card("keys", "Keys", summary, w);
     if (card.open()) {
       const float cw = card.width();
       float rw = row("Transpose", cw);
@@ -1228,12 +1313,12 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
     const bool linear = t.velCurve == 0 && t.velMin <= 1 && t.velMax >= 127;
     std::string summary = linear ? "As played" : curveText(t.velCurve);
     if (t.velMin > 1 || t.velMax < 127) summary += std::format(" · {}–{}", t.velMin, t.velMax);
-    Card card("vel", "Velocity", summary, false);
+    Card card("vel", "Velocity", summary, w, false);
     if (card.open()) {
       const float cw = card.width();
       // The curve: across = how hard you play, up = what is sent.
       const ImVec2 p0 = ImGui::GetCursorScreenPos();
-      const float gh = std::round(cw * 0.32f);
+      const float gh = std::round(ImGui::GetFrameHeight() * 3.2f);  // fixed: never tied to the width
       const ImVec2 p1(p0.x + cw, p0.y + gh);
       auto* dl = ImGui::GetWindowDrawList();
       dl->AddRectFilled(p0, p1, IM_COL32(0, 0, 0, 70), 5.0f);
@@ -1289,14 +1374,13 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
   // MESSAGES: what the track passes on
   {
     const midi::PassFilter standard;
-    Card card("msg", "Messages", t.pass == standard ? "Standard" : "Custom", false);
+    Card card("msg", "Messages", t.pass == standard ? "Standard" : "Custom", w, false);
     if (card.open()) drawFilterList(t);
   }
   ImGui::PopID();
 }
 
 void MidiView::drawSoundSection(midi::Track& t, float w) {
-  (void)w;
   const auto* profile = rig_.profile(t.profile);
   const bool hasScenes = profile && profile->scenes.count > 0;
   const bool sceneMode = hasScenes && (t.scene >= 0 || sceneMode_.contains(t.id));
@@ -1310,7 +1394,7 @@ void MidiView::drawSoundSection(midi::Track& t, float w) {
   } else {
     summary = patchText(profile, t);
   }
-  Card card("sound", "Sound", summary);
+  Card card("sound", "Sound", summary, w);
   if (!card.open()) {
     drawPatchPopup(t);
     return;
@@ -1415,8 +1499,10 @@ void MidiView::drawStudioSet(midi::Track& t, const midi::InstrumentProfile& prof
     for (const auto& o : rig_.tracks)
       if (o.id != t.id && o.enabled && o.out == t.out && o.scene >= 0 && o.scene != t.scene) {
         ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(230, 160, 60, 255));
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
         ImGui::TextWrapped("%s loads another %s. Only one is loaded at a time: the last one sent wins.",
                            o.name.c_str(), sc.name.c_str());
+        ImGui::PopTextWrapPos();
         ImGui::PopStyleColor();
         break;
       }
@@ -1471,7 +1557,9 @@ void MidiView::drawStudioSet(midi::Track& t, const midi::InstrumentProfile& prof
     ImGui::TextDisabled("Reading parts...");
   } else if (!heard) {
     ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(230, 160, 60, 255));
-    ImGui::TextWrapped("No part plays channel %d: this track won't be heard. Pick a part below to use its channel.", ch);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
+        ImGui::TextWrapped("No part plays channel %d: this track won't be heard. Pick a part below to use its channel.", ch);
+        ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();
   }
   if (others > 0) {

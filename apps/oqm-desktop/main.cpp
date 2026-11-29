@@ -1,7 +1,7 @@
 // oqm-desktop: Dear ImGui mixer UI.
 //
 //   oqm-desktop [--backend mock|quantum] [--host H] [--port P] [--layout file.json]
-//               [--rig file.json] [--view mixer|midi] [--screenshot out.png [--frames N]]
+//               [--rig file.json] [--view mixer|midi] [--screenshot out.png [--frames N]] [--no-midi]
 //
 // Defaults to the mock backend. Layout is stored in the user's app-data folder.
 
@@ -36,6 +36,7 @@ struct Options {
   std::string view;  // "mixer" / "midi"; empty = as saved
   std::filesystem::path screenshot;
   int frames = 30;
+  bool midi = true;  // --no-midi: open no MIDI ports
 };
 
 std::optional<Options> parseArgs(std::span<char*> argv) {
@@ -51,6 +52,7 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
     else if (a == "--view" && hasValue) o.view = argv[++i];
     else if (a == "--screenshot" && hasValue) o.screenshot = argv[++i];
     else if (a == "--frames" && hasValue) o.frames = std::stoi(argv[++i]);
+    else if (a == "--no-midi") o.midi = false;
     else return std::nullopt;
   }
   return o;
@@ -102,7 +104,7 @@ int main(int argc, char** argv) {
   if (!opts) {
     std::println(stderr,
                  "usage: oqm-desktop [--backend mock|quantum] [--host H] [--port P] [--layout file.json] [--rig file.json] [--view mixer|midi] "
-                 "[--screenshot out.png [--frames N]]");
+                 "[--screenshot out.png [--frames N]] [--no-midi]");
     return 2;
   }
   const auto* desc = oqm::backends::findBackend(opts->backend);
@@ -179,7 +181,7 @@ int main(int argc, char** argv) {
   {
     const auto layoutFile = opts->layoutFile.empty() ? dir / "layout.json" : opts->layoutFile;
     const auto rigFile = opts->rigFile.empty() ? dir / "rig.json" : opts->rigFile;
-    oqm::desktop::App app(desc->create(opts->backendOptions), layoutFile, rigFile);
+    oqm::desktop::App app(desc->create(opts->backendOptions), layoutFile, rigFile, opts->midi);
     if (!opts->view.empty()) app.setView(opts->view);
     std::string title;
     bool running = true;

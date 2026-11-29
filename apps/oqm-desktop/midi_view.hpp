@@ -20,7 +20,8 @@ namespace oqm::desktop {
 
 class MidiView {
  public:
-  explicit MidiView(std::filesystem::path rigFile);
+  // midi = false: no MIDI ports are opened (screenshots while the real app plays).
+  explicit MidiView(std::filesystem::path rigFile, bool midi = true);
   ~MidiView();
   MidiView(const MidiView&) = delete;
   MidiView& operator=(const MidiView&) = delete;

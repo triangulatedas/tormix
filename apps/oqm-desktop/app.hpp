@@ -24,7 +24,7 @@ class MidiView;
 
 class App {
  public:
-  App(std::unique_ptr<IMixerBackend> backend, std::filesystem::path layoutFile, std::filesystem::path rigFile);
+  App(std::unique_ptr<IMixerBackend> backend, std::filesystem::path layoutFile, std::filesystem::path rigFile, bool midi = true);
   ~App();
 
   void update();  // apply backend events, autosave layout

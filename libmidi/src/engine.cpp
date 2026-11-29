@@ -19,6 +19,7 @@ Engine::~Engine() {
 }
 
 bool Engine::poll(std::vector<std::string>& log) {
+  if (!enabled_) return false;
   std::vector<PortEvent> events;
   const auto now = std::chrono::steady_clock::now();
   if (!inputList_.empty() || !outputList_.empty()) {

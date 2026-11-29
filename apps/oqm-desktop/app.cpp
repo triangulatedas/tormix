@@ -90,8 +90,8 @@ bool bindable(ImGuiKey k) {
 
 }  // namespace
 
-App::App(std::unique_ptr<IMixerBackend> backend, std::filesystem::path layoutFile, std::filesystem::path rigFile)
-    : session_(std::move(backend)), midi_(std::make_unique<MidiView>(std::move(rigFile))), layoutFile_(std::move(layoutFile)) {
+App::App(std::unique_ptr<IMixerBackend> backend, std::filesystem::path layoutFile, std::filesystem::path rigFile, bool midi)
+    : session_(std::move(backend)), midi_(std::make_unique<MidiView>(std::move(rigFile), midi)), layoutFile_(std::move(layoutFile)) {
   if (auto loaded = surface::LayoutStore::load(layoutFile_)) layouts_ = std::move(*loaded);
   else status_ = "layout ignored: " + loaded.error().message;
   if (auto r = session_.start(); !r) status_ = "backend failed to start: " + r.error().message;

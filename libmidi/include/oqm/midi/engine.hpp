@@ -31,6 +31,8 @@ class Engine {
   // Returns true when the rig's port references were updated (see resolvePorts), so a
   // UI holding a copy of the rig should take rig() again.
   bool poll(std::vector<std::string>& log);
+  // Disabled: poll() opens no ports at all (e.g. a screenshot run next to the real app).
+  void setEnabled(bool on) { enabled_ = on; }
 
   // Replaces the rig (call on the same thread as poll). Points its ports at the connected
   // ones, releases what no longer plays and sends changed program/volume/pan.
@@ -80,6 +82,7 @@ class Engine {
   // Main thread only. Replaced when no port at all is seen for a while: if macOS's MIDI
   // server stopped (it quits when idle) as we connected, the old client sees nothing ever again.
   std::unique_ptr<Ports> ports_ = std::make_unique<Ports>();
+  bool enabled_ = true;
   std::chrono::steady_clock::time_point reconnectAt_ = std::chrono::steady_clock::now() + std::chrono::seconds(3);
   std::map<PortRef, std::unique_ptr<Input>> inputs_;  // main thread only
   // Per-input message counters; the MIDI callback holds its own reference.
