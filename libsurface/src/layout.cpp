@@ -139,7 +139,12 @@ std::string LayoutStore::toJson() const {
                         {"enabled", controller.enabled},
                         {"releaseForDaw", controller.releaseForDaw},
                         {"pauseMidiForDaw", controller.pauseMidiForDaw}};
-  root["expander"] = {{"enabled", expander.enabled}, {"mixerAdatFirst", expander.mixerAdatFirst}};
+  root["inUse"] = devices;
+  root["focus"] = focus;
+  root["links"] = json::array();
+  for (const auto& l : links)
+    root["links"].push_back({{"from", l.from}, {"fromPrefix", l.fromPrefix}, {"count", l.count}, {"to", l.to},
+                             {"toFirst", l.toFirst}});
   return root.dump(2);
 }
 
@@ -179,10 +184,24 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
       store.controller.releaseForDaw = c->value("releaseForDaw", d.releaseForDaw);
       store.controller.pauseMidiForDaw = c->value("pauseMidiForDaw", d.pauseMidiForDaw);
     }
-    if (auto e = root.find("expander"); e != root.end() && e->is_object()) {
-      const ExpanderSettings d;
-      store.expander.enabled = e->value("enabled", d.enabled);
-      store.expander.mixerAdatFirst = e->value("mixerAdatFirst", d.mixerAdatFirst);
+    if (auto d = root.find("inUse"); d != root.end() && d->is_array())
+      store.devices = d->get<std::vector<std::string>>();
+    store.focus = root.value("focus", std::string{});
+    if (auto ls = root.find("links"); ls != root.end() && ls->is_array()) {
+      for (const auto& l : *ls) {
+        DeviceLink link;
+        link.from = l.value("from", std::string{});
+        link.fromPrefix = l.value("fromPrefix", link.fromPrefix);
+        link.count = l.value("count", link.count);
+        link.to = l.value("to", std::string{});
+        link.toFirst = l.value("toFirst", link.toFirst);
+        if (!link.from.empty() && !link.to.empty() && link.count > 0) store.links.push_back(std::move(link));
+      }
+    } else if (auto e = root.find("expander"); e != root.end() && e->is_object() && e->value("enabled", true)) {
+      // Older layouts: "the Scarlett is the mixer's ADAT expander" (its ADAT out 1 on the mixer's ADAT n).
+      DeviceLink link{.from = "scarlett2", .fromPrefix = "route.adat.", .count = 8, .to = "quantum",
+                      .toFirst = std::format("ADAT {}", e->value("mixerAdatFirst", 1))};
+      store.links.push_back(std::move(link));
     }
   } catch (const std::exception& e) {
     return std::unexpected(Error{Error::Code::InvalidArgument, std::format("layout: {}", e.what())});

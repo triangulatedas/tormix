@@ -206,3 +206,36 @@ TEST_CASE("layout store: controller settings round trip, off by default") {
   REQUIRE(back);
   CHECK(back->controller == store.controller);
 }
+
+TEST_CASE("layout: devices in use, focus and links round-trip") {
+  LayoutStore s;
+  CHECK(s.devices == std::vector<std::string>{"quantum", "scarlett2"});  // default
+  s.devices = {"scarlett2"};
+  s.focus = "scarlett2";
+  s.links.push_back(DeviceLink{.from = "scarlett2", .fromPrefix = "route.adat.", .count = 8, .to = "quantum",
+                               .toFirst = "ADAT 9"});
+  auto back = LayoutStore::fromJson(s.toJson());
+  REQUIRE(back);
+  CHECK(back->devices == s.devices);
+  CHECK(back->focus == "scarlett2");
+  REQUIRE(back->links.size() == 1);
+  CHECK(back->links[0] == s.links[0]);
+}
+
+TEST_CASE("layout: the older ADAT expander setting becomes a device link") {
+  auto s = LayoutStore::fromJson(R"({"expander": {"enabled": true, "mixerAdatFirst": 9}})");
+  REQUIRE(s);
+  REQUIRE(s->links.size() == 1);
+  CHECK(s->links[0].from == "scarlett2");
+  CHECK(s->links[0].fromPrefix == "route.adat.");
+  CHECK(s->links[0].to == "quantum");
+  CHECK(s->links[0].toFirst == "ADAT 9");
+
+  auto off = LayoutStore::fromJson(R"({"expander": {"enabled": false}})");
+  REQUIRE(off);
+  CHECK(off->links.empty());
+  // Once links are saved, the old setting no longer counts (removing the link sticks).
+  auto saved = LayoutStore::fromJson(R"({"expander": {"enabled": true}, "links": []})");
+  REQUIRE(saved);
+  CHECK(saved->links.empty());
+}

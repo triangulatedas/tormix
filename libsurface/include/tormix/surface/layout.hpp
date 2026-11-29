@@ -78,11 +78,17 @@ struct ControllerSettings {
   bool operator==(const ControllerSettings&) const = default;
 };
 
-// A Focusrite Scarlett used as an ADAT expander for the mixer (read over USB).
-struct ExpanderSettings {
-  bool enabled = true;    // look for it and show its levels
-  int mixerAdatFirst = 1;  // the mixer's ADAT channel its ADAT out 1 arrives on (1 or 9)
-  bool operator==(const ExpanderSettings&) const = default;
+// One device's outputs feeding another device's inputs, e.g. a Scarlett's ADAT out 1-8
+// arriving on the Quantum's ADAT 1-8. The receiving strips show the sending device's level
+// and source, and the toolbar warns when a linked output gets nothing.
+struct DeviceLink {
+  std::string from;                       // backend id of the sending device ("scarlett2")
+  std::string fromPrefix = "route.adat.";  // its routing params, numbered from 1
+  int count = 8;
+  std::string to;                         // backend id of the receiving device ("quantum")
+  std::string toFirst = "ADAT 1";         // hardware label of the first receiving input;
+                                          // the next ones follow in device order
+  bool operator==(const DeviceLink&) const = default;
 };
 
 class LayoutStore {
@@ -94,7 +100,10 @@ class LayoutStore {
   // Which view the desktop app shows: "mixer" or "midi".
   std::string view = "mixer";
   ControllerSettings controller;
-  ExpanderSettings expander;
+  // Devices in use, by backend id, in toolbar order; and the one the mixer view shows.
+  std::vector<std::string> devices{"quantum", "scarlett2"};
+  std::string focus;
+  std::vector<DeviceLink> links;
 
   [[nodiscard]] std::string toJson() const;
   static std::expected<LayoutStore, Error> fromJson(std::string_view text);

@@ -18,7 +18,6 @@ add_executable(tormix
   ui_common.cpp
   midi_view.cpp
   xtouch_link.cpp
-  scarlett_link.cpp
   daw_watch.cpp
   screenshot.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/font_ui.cpp)

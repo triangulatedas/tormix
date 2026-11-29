@@ -34,6 +34,7 @@ const std::vector<BackendDescriptor>& builtinBackends() {
       {
           .id = "quantum",
           .displayName = "PreSonus/Fender Quantum (via Universal Control)",
+          .shortName = "Quantum",
           .processRules =
               {
                   ProcessRule{.displayName = "ucdaemon (Universal Control service)",
@@ -50,12 +51,14 @@ const std::vector<BackendDescriptor>& builtinBackends() {
       {
           .id = "scarlett2",
           .displayName = "Focusrite Scarlett 2nd gen (direct USB)",
+          .shortName = "Scarlett",
           .processRules = focusriteRules(),
           .create = [](BackendOptions o) { return scarlett2::createScarlett2Backend(std::move(o), focusriteRules()); },
       },
       {
           .id = "mock",
           .displayName = "Mock mixer (no hardware)",
+          .shortName = "Mock",
           .processRules = {},
           .create = [](BackendOptions o) { return mock::createMockBackend(std::move(o)); },
       },

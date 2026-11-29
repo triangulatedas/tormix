@@ -11,6 +11,7 @@
 #include <print>
 #include <span>
 #include <string>
+#include <vector>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_opengl.h>
@@ -31,7 +32,7 @@ extern const std::size_t tormix_font_ui_size;
 namespace {
 
 struct Options {
-  std::string backend = "mock";
+  std::vector<std::string> backends;  // --backend a,b: only these, this run; empty = as chosen in the app
   tormix::BackendOptions backendOptions;
   std::filesystem::path layoutFile;
   std::filesystem::path rigFile;
@@ -46,7 +47,14 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
   for (std::size_t i = 1; i < argv.size(); ++i) {
     const std::string a = argv[i];
     const bool hasValue = i + 1 < argv.size();
-    if (a == "--backend" && hasValue) o.backend = argv[++i];
+    if (a == "--backend" && hasValue) {
+      std::string list = argv[++i];
+      for (std::size_t pos = 0; pos <= list.size();) {
+        const auto comma = std::min(list.find(',', pos), list.size());
+        if (comma > pos) o.backends.push_back(list.substr(pos, comma - pos));
+        pos = comma + 1;
+      }
+    }
     else if (a == "--host" && hasValue) o.backendOptions.host = argv[++i];
     else if (a == "--port" && hasValue) o.backendOptions.port = static_cast<std::uint16_t>(std::stoi(argv[++i]));
     else if (a == "--layout" && hasValue) o.layoutFile = argv[++i];
@@ -116,14 +124,16 @@ int main(int argc, char** argv) {
   auto opts = parseArgs(std::span(argv, static_cast<std::size_t>(argc)));
   if (!opts) {
     std::println(stderr,
-                 "usage: tormix [--backend quantum|scarlett2|mock] [--host H] [--port P] [--layout file.json] [--rig file.json] [--view mixer|midi] "
+                 "usage: tormix [--backend quantum,scarlett2,mock] [--host H] [--port P] [--layout file.json] [--rig file.json] [--view mixer|midi] "
                  "[--screenshot out.png [--frames N]] [--no-midi]");
     return 2;
   }
-  const auto* desc = tormix::backends::findBackend(opts->backend);
-  if (!desc || !desc->create) {
-    std::println(stderr, "backend '{}' is not available", opts->backend);
-    return 2;
+  for (const auto& id : opts->backends) {
+    const auto* desc = tormix::backends::findBackend(id);
+    if (!desc || !desc->create) {
+      std::println(stderr, "backend '{}' is not available", id);
+      return 2;
+    }
   }
 
   if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -194,7 +204,7 @@ int main(int argc, char** argv) {
   {
     const auto layoutFile = opts->layoutFile.empty() ? dir / "layout.json" : opts->layoutFile;
     const auto rigFile = opts->rigFile.empty() ? dir / "rig.json" : opts->rigFile;
-    tormix::desktop::App app(desc->create(opts->backendOptions), layoutFile, rigFile, opts->midi);
+    tormix::desktop::App app(opts->backends, opts->backendOptions, layoutFile, rigFile, opts->midi);
     if (!opts->view.empty()) app.setView(opts->view);
     std::string title;
     bool running = true;

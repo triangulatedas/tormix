@@ -1,5 +1,6 @@
 #pragma once
-// The desktop mixer surface: draws the focused device with Dear ImGui.
+// The desktop mixer surface: every device in use has its own session; the mixer view, the
+// X-Touch and the keyboard shortcuts work on the focused one. Drawn with Dear ImGui.
 
 #include <chrono>
 #include <filesystem>
@@ -10,6 +11,8 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
+#include <string_view>
 #include <string>
 
 #include "tormix/mixer/session.hpp"
@@ -17,7 +20,6 @@
 #include "tormix/surface/layout.hpp"
 #include "tormix/surface/xtouch.hpp"
 #include "daw_watch.hpp"
-#include "scarlett_link.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
 
@@ -25,11 +27,13 @@ namespace tormix::desktop {
 
 class MidiView;
 class XTouchLink;
-class ScarlettLink;
 
 class App {
  public:
-  App(std::unique_ptr<IMixerBackend> backend, std::filesystem::path layoutFile, std::filesystem::path rigFile, bool midi = true);
+  // `backends`: backend ids to use; empty = the devices chosen in the layout (and the
+  // switcher can change them). Given ones are fixed for this run (tests, screenshots).
+  App(std::vector<std::string> backends, BackendOptions options, std::filesystem::path layoutFile,
+      std::filesystem::path rigFile, bool midi = true);
   ~App();
 
   void update();  // apply backend events, autosave layout
@@ -49,8 +53,8 @@ class App {
                            float height);
   // `partner`: the other channel of a hardware-linked pair shown in the same strip.
   void drawPreamp(const Channel& ch, float width, const Channel* partner = nullptr);
-  // ADAT channels fed by the Scarlett: its level for the source on that ADAT output.
-  void drawSourceMeters(const Channel& ch, const Channel* partner, float width);
+  // Channels fed by another device's outputs (a DeviceLink): that output's level and source.
+  void drawLinkMeters(const Channel& ch, const Channel* partner, float width);
   void drawPan(const Channel& ch, float width, bool enabled);
   void drawWidth(const Channel& ch, float width, bool enabled);  // hardware-linked pair
   void drawLinkButton(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& ch, float size);
@@ -63,6 +67,7 @@ class App {
   void drawShortcutsWindow();
   void drawMonitorStrip(float height);  // main out, mute/dim, speakers, phones (device.* params)
   void drawSettingsWindow();
+  void drawRoutingWindow();
   void drawScenesWindow();
   // Right-click on a strip header: rename on the device and pick its color.
   // `nameIds` are the name params to edit (two for a stereo pair), `colorIds` get the same color.
@@ -102,11 +107,37 @@ class App {
                     float width, unsigned int color, std::optional<ui::Icon> icon = std::nullopt);
   void markLayoutDirty();
 
-  MixerSession session_;
+  // ---- devices ----
+  struct Device {
+    std::string backend;  // registry id
+    std::unique_ptr<MixerSession> session;
+    bool wasConnected = false;  // lost = was connected, isn't now
+  };
+  std::vector<Device> devices_;
+  std::size_t focus_ = 0;
+  BackendOptions backendOptions_;
+  bool fixedDevices_ = false;
+  std::set<std::string> prepared_;  // device ids whose layout defaults were ensured
+  [[nodiscard]] MixerSession& session() { return *devices_[focus_].session; }
+  [[nodiscard]] const MixerSession& session() const { return *devices_[focus_].session; }
+  [[nodiscard]] const MixerSession* sessionFor(std::string_view backend) const;
+  [[nodiscard]] std::string deviceName(const Device& d) const;  // model name, else the backend's short name
+  void syncDevices();  // sessions for layouts_.devices
+  void focusDevice(std::size_t i);
+  void drawDeviceSwitcher(Toolbar& tb);
+  void drawDevicesPopup();
+  void drawRightGroup(Toolbar& tb, const DeviceModel* m);
+  // Problems worth a glance (lost device, clock, a linked output fed nothing); first = shown.
+  [[nodiscard]] std::vector<std::string> deviceProblems() const;
+  struct LinkedSource {
+    const MixerSession* session = nullptr;
+    std::string paramId;  // the sending device's routing param ("route.adat.3")
+    std::string device;   // its name
+  };
+  [[nodiscard]] std::optional<LinkedSource> linkedSource(const Channel& ch) const;
   std::unique_ptr<MidiView> midi_;
   surface::LayoutStore layouts_;
   std::filesystem::path layoutFile_;
-  std::string preparedDevice_;  // device whose layout defaults were ensured
   bool layoutDirty_ = false;
   std::chrono::steady_clock::time_point layoutChanged_{};
   bool showChannels_ = false;
@@ -114,6 +145,7 @@ class App {
   bool showShortcuts_ = false;
   bool showSettings_ = false;
   bool showScenes_ = false;
+  bool showRouting_ = false;
   bool openRoutes_ = false;  // a strip asked to open the "Aux mixes" checklist
   void showMix(surface::DeviceLayout& layout, const std::string& mixId);  // what the faders control
   std::string selectedScene_;
@@ -142,12 +174,6 @@ class App {
   void drawControllerButtons();             // toolbar: "Paused for ..." and the controller icon
   [[nodiscard]] float controllerButtonsWidth() const;
   [[nodiscard]] const Mix* sendAux(const DeviceModel& m, const surface::DeviceLayout& layout);
-  // The Scarlett as ADAT expander.
-  std::unique_ptr<ScarlettLink> scarlett_;
-  ScarlettStatus scarlettStatus_;  // this frame's copy
-  bool showScarlett_ = false;
-  void drawScarlettWindow();
-  [[nodiscard]] std::string scarlettProblem() const;  // short warning for the toolbar, "" = fine
 };
 
 }  // namespace tormix::desktop

@@ -17,8 +17,7 @@
 #include "tormix/mixer/taper.hpp"
 #include "midi_view.hpp"
 #include "xtouch_link.hpp"
-#include "scarlett_link.hpp"
-#include "tormix/scarlett2/protocol.hpp"
+#include "tormix/backends/registry.hpp"
 #include "tormix/surface/stereo.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
@@ -92,27 +91,154 @@ bool bindable(ImGuiKey k) {
   return k != ImGuiKey_Escape;
 }
 
+// Horizontal level bar on the -60..0 dBFS scale, in the meter zone colours.
+void hMeter(ImDrawList* dl, ImVec2 a, ImVec2 b, const ui::MeterView& v) {
+  dl->AddRectFilled(a, b, theme::kSurfaceWell, 1.5f);
+  const float w = b.x - a.x;
+  auto x = [&](float db) { return a.x + w * std::clamp((db - ui::kMeterFloorDb) / -ui::kMeterFloorDb, 0.0f, 1.0f); };
+  const float level = x(v.db);
+  struct Zone {
+    float from, to;
+    ImU32 color;
+  };
+  for (const Zone z : {Zone{ui::kMeterFloorDb, -18.0f, theme::kMeterGreen}, Zone{-18.0f, -6.0f, theme::kMeterYellow},
+                       Zone{-6.0f, 0.0f, theme::kMeterRed}}) {
+    const float x0 = x(z.from), x1 = std::min(level, x(z.to));
+    if (x1 > x0) dl->AddRectFilled(ImVec2(x0, a.y), ImVec2(x1, b.y), z.color);
+  }
+  if (v.peakDb > ui::kMeterFloorDb) {
+    const float px = x(v.peakDb);
+    dl->AddLine(ImVec2(px, a.y), ImVec2(px, b.y), theme::kMeterPeak, 1.5f);
+  }
+}
+
+// The same, standing up (bottom = -60 dBFS).
+void vMeter(ImDrawList* dl, ImVec2 a, ImVec2 b, const ui::MeterView& v) {
+  dl->AddRectFilled(a, b, theme::kSurfaceWell, 1.5f);
+  const float h = b.y - a.y;
+  auto y = [&](float db) { return b.y - h * std::clamp((db - ui::kMeterFloorDb) / -ui::kMeterFloorDb, 0.0f, 1.0f); };
+  const float level = y(v.db);
+  struct Zone {
+    float from, to;
+    ImU32 color;
+  };
+  for (const Zone z : {Zone{ui::kMeterFloorDb, -18.0f, theme::kMeterGreen}, Zone{-18.0f, -6.0f, theme::kMeterYellow},
+                       Zone{-6.0f, 0.0f, theme::kMeterRed}}) {
+    const float y0 = y(z.from), y1 = std::max(level, y(z.to));
+    if (y1 < y0) dl->AddRectFilled(ImVec2(a.x, y1), ImVec2(b.x, y0), z.color);
+  }
+  if (v.peakDb > ui::kMeterFloorDb) {
+    const float py = y(v.peakDb);
+    dl->AddLine(ImVec2(a.x, py), ImVec2(b.x, py), theme::kMeterPeak, 1.5f);
+  }
+}
+
+// "route.adat.10" -> 10, for ordering numbered params; 0 when there is no number.
+int trailingNumber(std::string_view id) {
+  const auto dot = id.find_last_of('.');
+  int n = 0;
+  if (dot != std::string_view::npos) std::from_chars(id.data() + dot + 1, id.data() + id.size(), n);
+  return n;
+}
+
+// Settings shown in the device settings window: known ones first, then any parameter the
+// backend files under "Device" with a label.
+std::vector<std::pair<std::string, std::string>> settingRows(const DeviceModel& m) {
+  static constexpr std::pair<const char*, const char*> kKnown[] = {
+      {"device.mixerMode", "Mixer mode"},
+      {"device.spdifSource", "S/PDIF output plays"},
+      {"device.mainOutVolumeLink", "Main Out knob controls"},
+      {"device.adatEnable", "ADAT"},
+      {"device.dimLevel", "Dim level"},
+      {"device.muteButtonMode", "Mute button mode"},
+      {"device.speakerSelectMode", "Speaker select mode"},
+      {"device.ledBrightness", "LED brightness"},
+  };
+  std::vector<std::pair<std::string, std::string>> rows;
+  for (const auto& [id, label] : kKnown)
+    if (m.find(id)) rows.emplace_back(id, label);
+  for (const auto& [id, p] : m.params)
+    if (p.info.group == "Device" && !p.info.label.empty()) rows.emplace_back(id, p.info.label);
+  return rows;
+}
+
 }  // namespace
 
-App::App(std::unique_ptr<IMixerBackend> backend, std::filesystem::path layoutFile, std::filesystem::path rigFile, bool midi)
-    : session_(std::move(backend)),
+App::App(std::vector<std::string> backends, BackendOptions options, std::filesystem::path layoutFile,
+         std::filesystem::path rigFile, bool midi)
+    : backendOptions_(std::move(options)), fixedDevices_(!backends.empty()),
       midi_(std::make_unique<MidiView>(std::move(rigFile), midi)), layoutFile_(std::move(layoutFile)) {
   xtouchLink_ = std::make_unique<XTouchLink>(midi);
-  scarlett_ = std::make_unique<ScarlettLink>();
   if (auto loaded = surface::LayoutStore::load(layoutFile_)) layouts_ = std::move(*loaded);
   else status_ = "layout ignored: " + loaded.error().message;
-  if (auto r = session_.start(); !r) status_ = "backend failed to start: " + r.error().message;
+  if (fixedDevices_) {
+    layouts_.devices = std::move(backends);
+    layoutFile_.clear();  // a fixed run (screenshots, tests) doesn't rewrite the user's layout
+  }
+  syncDevices();
 }
 
 App::~App() { saveLayout(); }  // midi_ saves its rig in its destructor
 
+// ---- Devices -----------------------------------------------------------------------------
+
+void App::syncDevices() {
+  auto& wanted = layouts_.devices;
+  std::erase_if(wanted, [](const std::string& id) {
+    const auto* d = backends::findBackend(id);
+    return !d || !d->create;
+  });
+  if (wanted.empty()) wanted.emplace_back("quantum");
+  const std::string focused = devices_.empty() ? layouts_.focus : devices_[focus_].backend;
+  std::vector<Device> next;
+  for (const auto& id : wanted) {
+    auto it = std::ranges::find(devices_, id, &Device::backend);
+    if (it != devices_.end()) {
+      next.push_back(std::move(*it));
+      continue;
+    }
+    Device d{id, std::make_unique<MixerSession>(backends::findBackend(id)->create(backendOptions_)), false};
+    if (auto r = d.session->start(); !r) status_ = std::format("{} failed to start: {}", id, r.error().message);
+    next.push_back(std::move(d));
+  }
+  devices_ = std::move(next);  // sessions no longer wanted stop with their destructor
+  auto f = std::ranges::find(devices_, focused, &Device::backend);
+  focus_ = f == devices_.end() ? 0 : static_cast<std::size_t>(f - devices_.begin());
+  layouts_.focus = devices_[focus_].backend;
+}
+
+void App::focusDevice(std::size_t i) {
+  if (i >= devices_.size() || i == focus_) return;
+  focus_ = i;
+  layouts_.focus = devices_[i].backend;
+  sendAux_.clear();
+  markLayoutDirty();
+}
+
+const MixerSession* App::sessionFor(std::string_view backend) const {
+  auto it = std::ranges::find(devices_, backend, &Device::backend);
+  return it == devices_.end() ? nullptr : it->session.get();
+}
+
+std::string App::deviceName(const Device& d) const {
+  if (const auto& m = d.session->model()) return m->info.name;
+  const auto* desc = backends::findBackend(d.backend);
+  return desc && !desc->shortName.empty() ? desc->shortName : d.backend;
+}
+
 std::string App::windowTitle() const {
-  if (const auto& m = session_.model()) return std::format("Tormix - {}", m->info.name);
+  if (const auto& m = session().model()) return std::format("Tormix - {}", m->info.name);
   return "Tormix";
 }
 
 void App::update() {
-  session_.update();
+  for (auto& d : devices_) {
+    d.session->update();
+    if (const auto& m = d.session->model()) {
+      d.wasConnected = true;
+      if (prepared_.insert(m->info.id).second) layouts_.forDevice(m->info.id).ensureDefaults(*m);
+    }
+  }
   midi_->update();
   // Who has the devices: a running DAW takes the controller and the MIDI routing (unless
   // the user switched that off, or took over).
@@ -127,15 +253,7 @@ void App::update() {
     midi_->setPaused(pause);
     status_ = pause ? std::format("{} is running: MIDI routing paused", dawWatch_.running()) : "MIDI routing resumed";
   }
-  scarlett_->setEnabled(layouts_.expander.enabled);
-  scarlettStatus_ = scarlett_->status();
   updateSurface();
-  if (const auto& m = session_.model(); m && preparedDevice_ != m->info.id) {
-    layouts_.forDevice(m->info.id).ensureDefaults(*m);
-    preparedDevice_ = m->info.id;
-  } else if (!m) {
-    preparedDevice_.clear();
-  }
   if (layoutDirty_ && std::chrono::steady_clock::now() - layoutChanged_ > kAutosaveDelay) saveLayout();
 }
 
@@ -151,22 +269,22 @@ void App::markLayoutDirty() {
 }
 
 void App::floatControl(const std::string& id, bool changed, float value) {
-  if (ImGui::IsItemActivated()) session_.beginEdit(id);
-  if (changed) (void)session_.set(id, value);
-  if (ImGui::IsItemDeactivated()) session_.endEdit(id);
+  if (ImGui::IsItemActivated()) session().beginEdit(id);
+  if (changed) (void)session().set(id, value);
+  if (ImGui::IsItemDeactivated()) session().endEdit(id);
 }
 
 void App::toggleControl(const std::string& id, const char* label, float width, unsigned int color,
                         std::optional<ui::Icon> icon) {
-  if (!session_.param(id)) {
+  if (!session().param(id)) {
     ImGui::Dummy(ImVec2(width, ImGui::GetFrameHeight()));
     return;
   }
-  const bool isOn = on(session_, id);
+  const bool isOn = on(session(), id);
   ImGui::PushID(id.c_str());
   const ImVec2 size(width, ImGui::GetFrameHeight());
   if (icon ? ui::iconToggle("##t", *icon, isOn, size, color) : ui::toggle(label, isOn, size, color))
-    (void)session_.set(id, isOn ? 0.0f : 1.0f);
+    (void)session().set(id, isOn ? 0.0f : 1.0f);
   if (icon && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", label);
   ImGui::PopID();
 }
@@ -179,7 +297,7 @@ void App::draw() {
                          ImGuiWindowFlags_NoBringToFrontOnFocus;
   ImGui::Begin("##main", nullptr, flags);
 
-  const auto& model = session_.model();
+  const auto& model = session().model();
   auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
   const float statusH = ImGui::GetFrameHeightWithSpacing();
   {
@@ -187,14 +305,11 @@ void App::draw() {
     drawViewSwitch(tb);
     if (midiView()) {
       midi_->drawToolbar(tb);
-      tb.beginRightGroup(controllerButtonsWidth() + ImGui::GetStyle().ItemSpacing.x + ui::iconSegmentWidth());
-      drawControllerButtons();
-      ImGui::SameLine();
-      if (ui::iconSegment("##help", ui::Icon::Help, showShortcuts_, kNeutralOn, ui::Seg::Only)) showShortcuts_ = !showShortcuts_;
-      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keyboard shortcuts");
-      tb.endGroup();
-    } else if (model) {
-      drawToolbar(tb, *model, *layout);
+      drawRightGroup(tb, nullptr);
+    } else {
+      drawDeviceSwitcher(tb);
+      if (model) drawToolbar(tb, *model, *layout);
+      drawRightGroup(tb, model ? &*model : nullptr);
     }
     tb.finish();
   }
@@ -203,9 +318,13 @@ void App::draw() {
   } else if (model) {
     drawStrips(*model, *layout, ImGui::GetContentRegionAvail().y - statusH);
   } else {
-    ImGui::TextUnformatted(std::format("Connecting to the {} backend...", session_.backendName()).c_str());
-    if (!session_.log().empty()) ImGui::TextDisabled("%s", session_.log().back().text.c_str());
-    ImGui::TextDisabled("The MIDI view works without the mixer: switch to MIDI above.");
+    const auto& d = devices_[focus_];
+    const auto* desc = backends::findBackend(d.backend);
+    ImGui::TextUnformatted(std::format("{}: {}", deviceName(d), d.wasConnected ? "lost, looking for it again..."
+                                                                               : "connecting...").c_str());
+    if (desc) ImGui::TextDisabled("%s", desc->displayName.c_str());
+    if (!session().log().empty()) ImGui::TextDisabled("%s", session().log().back().text.c_str());
+    ImGui::TextDisabled("Other devices are in the switcher above; the MIDI view works without any.");
     ImGui::SetCursorPosY(ImGui::GetWindowHeight() - statusH - ImGui::GetStyle().WindowPadding.y);
   }
   drawStatusBar();
@@ -214,11 +333,11 @@ void App::draw() {
   handleShortcuts(model ? &*model : nullptr, layout);
   if (showShortcuts_) drawShortcutsWindow();
   if (showController_) drawControllerWindow();
-  if (showScarlett_) drawScarlettWindow();
   if (!model) return;
   if (showChannels_) drawChannelWindow(*model, *layout);
   if (showSettings_) drawSettingsWindow();
   if (showScenes_) drawScenesWindow();
+  if (showRouting_) drawRoutingWindow();
 }
 
 // ---- X-Touch -----------------------------------------------------------------------
@@ -253,9 +372,9 @@ surface::SurfaceSnapshot App::surfaceSnapshot() {
   snap.performances = midi_->performanceNames();
   snap.currentPerformance = midi_->currentPerformance();
   snap.performanceModified = midi_->performanceModified();
-  const auto& model = session_.model();
+  const auto& model = session().model();
   auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
-  if (model) snap.master = session_.getFloat(std::format("mix.{}.level", layout->mix));
+  if (model) snap.master = session().getFloat(std::format("mix.{}.level", layout->mix));
   if (snap.page == surface::SurfacePage::MidiTracks) {
     snap.strips = midi_->surfaceStrips(xtouch_.encoderMode());
     return snap;
@@ -277,12 +396,12 @@ surface::SurfaceSnapshot App::surfaceSnapshot() {
       s.color = ((k & 0xFF) << 16) | (k & 0xFF00) | ((k >> 16) & 0xFF);
     }
     const std::string levelId = std::format("mix.{}.input.{}.level", layout->mix, n);
-    if (const auto* p = session_.param(levelId)) {
-      s.fader = session_.getFloat(levelId);
+    if (const auto* p = session().param(levelId)) {
+      s.fader = session().getFloat(levelId);
       s.value = formatValue(*p);
     }
-    s.mute = on(session_, std::format("mix.main.input.{}.mute", n));
-    s.solo = on(session_, std::format("mix.main.input.{}.solo", n));
+    s.mute = on(session(), std::format("mix.main.input.{}.mute", n));
+    s.solo = on(session(), std::format("mix.main.input.{}.solo", n));
     s.detail = partner ? pairHardwareLabel(ch->hardwareLabel, partner->hardwareLabel) : ch->hardwareLabel;  // "In 5/6"
     // The encoder, in the current mode.
     switch (xtouch_.encoderMode()) {
@@ -290,16 +409,16 @@ surface::SurfaceSnapshot App::surfaceSnapshot() {
         const std::string panA = std::format("mix.main.input.{}.pan", n);
         if (partner) {
           const std::string panB = std::format("mix.main.input.{}.pan", partner->number);
-          if (session_.param(panA) && session_.param(panB)) {
+          if (session().param(panA) && session().param(panB)) {
             const bool aFirst = n < partner->number;
-            const float l = session_.getFloat(aFirst ? panA : panB).value_or(0.0f);
-            const float r = session_.getFloat(aFirst ? panB : panA).value_or(1.0f);
+            const float l = session().getFloat(aFirst ? panA : panB).value_or(0.0f);
+            const float r = session().getFloat(aFirst ? panB : panA).value_or(1.0f);
             const float w = surface::widthFromPans(l, r);
             s.knob = w;
             s.knobText = std::format("W{:.0f}%", static_cast<double>(w * 100.0f));
           }
-        } else if (session_.param(panA)) {
-          const float p = session_.getFloat(panA).value_or(0.5f);
+        } else if (session().param(panA)) {
+          const float p = session().getFloat(panA).value_or(0.5f);
           const int pct = static_cast<int>(std::lround((p - 0.5f) * 200.0f));
           s.knob = p;
           s.knobCentred = true;
@@ -309,11 +428,11 @@ surface::SurfaceSnapshot App::surfaceSnapshot() {
       }
       case surface::EncoderMode::Track: {
         const std::string in = std::format("input.{}", n);
-        if (const auto* gp = session_.param(in + ".gain"); gp && ch->kind == ChannelKind::Analog) {
-          s.knob = session_.getFloat(in + ".gain");
+        if (const auto* gp = session().param(in + ".gain"); gp && ch->kind == ChannelKind::Analog) {
+          s.knob = session().getFloat(in + ".gain");
           s.knobText = formatValue(*gp);
-        } else if (const auto* tp = session_.param(in + ".trim")) {
-          s.knob = session_.getFloat(in + ".trim");
+        } else if (const auto* tp = session().param(in + ".trim")) {
+          s.knob = session().getFloat(in + ".trim");
           s.knobCentred = true;
           s.knobText = formatValue(*tp);
         }
@@ -322,8 +441,8 @@ surface::SurfaceSnapshot App::surfaceSnapshot() {
       case surface::EncoderMode::Send:
         if (const auto* aux = sendAux(m, *layout)) {
           const std::string id = std::format("mix.{}.input.{}.level", aux->id, n);
-          if (const auto* p = session_.param(id)) {
-            s.knob = session_.getFloat(id);
+          if (const auto* p = session().param(id)) {
+            s.knob = session().getFloat(id);
             s.knobText = formatValue(*p);
           }
         }
@@ -337,7 +456,7 @@ surface::SurfaceSnapshot App::surfaceSnapshot() {
 
 void App::applySurface(const surface::SurfaceAction& a) {
   using K = surface::SurfaceAction::Kind;
-  const auto& model = session_.model();
+  const auto& model = session().model();
   auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
   if (a.kind == K::Command) {
     run(a.command, model ? &*model : nullptr, layout);
@@ -348,15 +467,15 @@ void App::applySurface(const surface::SurfaceAction& a) {
     return;
   }
   if (a.kind == K::RecallScene) {
-    const auto& scenes = session_.scenes();
+    const auto& scenes = session().scenes();
     if (!model || !model->caps.scenes) {
       status_ = std::format("Shift+F{}: {} has no scenes", a.delta + 1, model ? model->info.name : std::string("no mixer connected"));
     } else if (scenes.empty()) {
-      (void)session_.requestScenes();
+      (void)session().requestScenes();
       status_ = "Reading the mixer's scenes ... press again";
     } else if (a.delta < static_cast<int>(scenes.size())) {
       const auto& name = scenes[static_cast<std::size_t>(a.delta)];
-      if (auto r = session_.recallScene(name); r) status_ = std::format("Scene {}: {}", a.delta + 1, name);
+      if (auto r = session().recallScene(name); r) status_ = std::format("Scene {}: {}", a.delta + 1, name);
       else status_ = "Scene recall failed: " + r.error().message;
     }
     return;
@@ -370,9 +489,9 @@ void App::applySurface(const surface::SurfaceAction& a) {
   auto edit = [&](const std::string& id, K k, float v) {
     const auto ids = surface::linkedTargets(*layout, m, id);
     for (const auto& i : ids) {
-      if (k == K::FaderTouch || k == K::MasterTouch) session_.beginEdit(i);
-      else if (k == K::FaderRelease || k == K::MasterRelease) session_.endEdit(i);
-      else (void)session_.set(i, v);
+      if (k == K::FaderTouch || k == K::MasterTouch) session().beginEdit(i);
+      else if (k == K::FaderRelease || k == K::MasterRelease) session().endEdit(i);
+      else (void)session().set(i, v);
     }
   };
   switch (a.kind) {
@@ -393,7 +512,7 @@ void App::applySurface(const surface::SurfaceAction& a) {
     case K::Mute:
     case K::Solo: {
       const std::string id = std::format("mix.main.input.{}.{}", n, a.kind == K::Mute ? "mute" : "solo");
-      edit(id, K::Fader, on(session_, id) ? 0.0f : 1.0f);
+      edit(id, K::Fader, on(session(), id) ? 0.0f : 1.0f);
       break;
     }
     case K::Encoder:
@@ -403,9 +522,9 @@ void App::applySurface(const surface::SurfaceAction& a) {
       if (!channel) break;
       const bool push = a.kind == K::EncoderPush;
       auto nudge = [&](const std::string& id, float step, float pushTo) {
-        if (!session_.param(id)) return;
-        const float v = push ? pushTo : std::clamp(session_.getFloat(id).value_or(0.0f) + step * static_cast<float>(a.delta), 0.0f, 1.0f);
-        for (const auto& i : surface::linkedTargets(*layout, m, id)) (void)session_.set(i, v);
+        if (!session().param(id)) return;
+        const float v = push ? pushTo : std::clamp(session().getFloat(id).value_or(0.0f) + step * static_cast<float>(a.delta), 0.0f, 1.0f);
+        for (const auto& i : surface::linkedTargets(*layout, m, id)) (void)session().set(i, v);
       };
       switch (a.mode) {
         case surface::EncoderMode::Pan: {
@@ -415,28 +534,28 @@ void App::applySurface(const surface::SurfaceAction& a) {
             partner = m.input(*channel->stereoPartner);
           const std::string panA = std::format("mix.main.input.{}.pan", ch);
           if (!partner) {
-            if (session_.param(panA)) {
-              const float v = push ? 0.5f : std::clamp(session_.getFloat(panA).value_or(0.5f) + 0.01f * static_cast<float>(a.delta), 0.0f, 1.0f);
-              (void)session_.set(panA, v);
+            if (session().param(panA)) {
+              const float v = push ? 0.5f : std::clamp(session().getFloat(panA).value_or(0.5f) + 0.01f * static_cast<float>(a.delta), 0.0f, 1.0f);
+              (void)session().set(panA, v);
             }
             break;
           }
           const int first = std::min(ch, partner->number), second = std::max(ch, partner->number);
           const auto panL = std::format("mix.main.input.{}.pan", first), panR = std::format("mix.main.input.{}.pan", second);
-          if (!session_.param(panL) || !session_.param(panR)) break;
-          const float w0 = surface::widthFromPans(session_.getFloat(panL).value_or(0.0f), session_.getFloat(panR).value_or(1.0f));
+          if (!session().param(panL) || !session().param(panR)) break;
+          const float w0 = surface::widthFromPans(session().getFloat(panL).value_or(0.0f), session().getFloat(panR).value_or(1.0f));
           const float w = push ? 1.0f : std::clamp(w0 + 0.02f * static_cast<float>(a.delta), 0.0f, 1.0f);
           const auto [l, r] = surface::pansForWidth(w);
-          (void)session_.set(panL, l);
-          (void)session_.set(panR, r);
+          (void)session().set(panL, l);
+          (void)session().set(panR, r);
           for (const int c : {first, second})
-            if (const auto id = std::format("input.{}.x.stereopan", c); session_.param(id)) (void)session_.set(id, w);
+            if (const auto id = std::format("input.{}.x.stereopan", c); session().param(id)) (void)session().set(id, w);
           break;
         }
         case surface::EncoderMode::Track: {
           const std::string in = std::format("input.{}", ch);
-          if (channel->kind == ChannelKind::Analog && session_.param(in + ".gain")) {
-            if (!push) (void)session_.set(in + ".gain", std::clamp(session_.getFloat(in + ".gain").value_or(0.0f) +
+          if (channel->kind == ChannelKind::Analog && session().param(in + ".gain")) {
+            if (!push) (void)session().set(in + ".gain", std::clamp(session().getFloat(in + ".gain").value_or(0.0f) +
                                                                        static_cast<float>(a.delta) / 150.0f, 0.0f, 1.0f));
           } else {
             nudge(in + ".trim", 1.0f / 96.0f, 0.5f);  // trim: push = 0 dB
@@ -506,9 +625,9 @@ constexpr ImU32 kControllerOn = theme::kStateOn;  // controller connected / swit
 bool App::dawHolds() const { return !dawWatch_.running().empty() && dawOverride_ != dawWatch_.running(); }
 
 float App::controllerButtonsWidth() const {
-  float w = ui::iconSegmentWidth() * 2 + ImGui::GetStyle().ItemSpacing.x;  // Scarlett, controller
-  if (const auto p = scarlettProblem(); !p.empty())
-    w += ImGui::CalcTextSize(p.c_str()).x + ImGui::GetStyle().ItemSpacing.x;
+  float w = ui::iconSegmentWidth();  // the controller
+  if (const auto p = deviceProblems(); !p.empty())
+    w += ImGui::CalcTextSize(p.front().c_str()).x + ImGui::GetStyle().ItemSpacing.x;
   const auto& cs = layouts_.controller;
   if (dawHolds() && ((cs.enabled && cs.releaseForDaw) || cs.pauseMidiForDaw))
     w += ImGui::CalcTextSize(std::format("Paused for {}", dawWatch_.running()).c_str()).x +
@@ -533,25 +652,13 @@ void App::drawControllerButtons() {
                         dawWatch_.running().c_str());
     ImGui::SameLine();
   }
-  {
-    using enum ScarlettStatus::State;
-    const auto& st = scarlettStatus_;
-    if (const auto p = scarlettProblem(); !p.empty()) {
-      ImGui::AlignTextToFramePadding();
-      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", p.c_str());
-      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", st.message.empty() ? "Click the interface icon for details." : st.message.c_str());
-      ImGui::SameLine();
-    }
-    if (ui::iconSegment("##scarlett", ui::Icon::Interface, showScarlett_, st.state == Connected ? kControllerOn : kNeutralOn,
-                        ui::Seg::Only))
-      showScarlett_ = !showScarlett_;
+  if (const auto problems = deviceProblems(); !problems.empty()) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", problems.front().c_str());
     if (ImGui::IsItemHovered()) {
-      const std::string state = st.state == Off        ? "off"
-                                : st.state == Connected ? std::format("connected, clock {}", st.locked ? "locked" : "NOT locked")
-                                : st.state == Paused    ? std::format("let go while {} runs", st.message)
-                                : st.state == NotFound  ? "not connected"
-                                                        : "lost: " + st.message;
-      ImGui::SetTooltip("ADAT expander (Focusrite Scarlett): %s", state.c_str());
+      std::string all;
+      for (const auto& p : problems) all += (all.empty() ? "" : "\n") + p;
+      ImGui::SetTooltip("%s", all.c_str());
     }
     ImGui::SameLine();
   }
@@ -636,7 +743,7 @@ void App::drawViewSwitch(Toolbar& tb) {
       markLayoutDirty();
     }
     if (ImGui::IsItemHovered())
-      ImGui::SetTooltip(i == 0 ? "Mixer\nThe Quantum's mixer (V switches)" : "MIDI\nMIDI tracks: keyboards to sound modules (V switches)");
+      ImGui::SetTooltip(i == 0 ? "Mixer\nYour devices: mixer, routing, levels (V switches)" : "MIDI\nMIDI tracks: keyboards to sound modules (V switches)");
   }
   tb.endGroup();
 }
@@ -646,29 +753,16 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
   auto beginGroup = [&](const char* title, float width) { tb.beginGroup(title, width); };
   auto popupBelowItem = [] { Toolbar::popupBelowItem(); };
 
-  // Device
-  {
-    beginGroup("", 0);
-    const float h = ImGui::GetFrameHeight();
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::Dummy(ImVec2(h * 0.5f, h));
-    ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + h * 0.22f, p.y + h * 0.5f), h * 0.16f, theme::kStateOn);
-    ImGui::SameLine(0, 2);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(m.info.name.c_str());
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Connected: %s (%s)", m.info.name.c_str(), m.info.backend.c_str());
-    ImGui::EndGroup();
-  }
-
   // FADERS: what the faders control, Main L/R or one of the chosen aux mixes.
   auto mixTitle = [](const Mix& mix) {
     return mix.label == mix.hardwareLabel || mix.hardwareLabel.empty() ? mix.label
                                                                        : std::format("{} ({})", mix.label, mix.hardwareLabel);
   };
   std::vector<const Mix*> faderMixes;
+  const bool hasMixes = !m.mixes.empty();  // a device without a mixer (an interface's routing only)
   for (const auto& mix : m.mixes)  // main, the chosen aux mixes, and whatever is shown right now
     if (mix.id == "main" || layout.activeRoutes.contains(mix.id) || mix.id == layout.mix) faderMixes.push_back(&mix);
-  {
+  if (hasMixes) {
     std::vector<std::string> labels;
     for (const auto* mix : faderMixes) labels.push_back(mix->label);
     const float lead = ImGui::GetFrameHeight() * 0.9f + style.ItemSpacing.x;
@@ -760,8 +854,8 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
   }
 
   // SHOW: optional strip sections.
-  beginGroup("", segmentsWidth({"Sends", "Returns"}));
-  {
+  if (hasMixes) {
+    beginGroup("", segmentsWidth({"Sends", "Returns"}));
     const std::array items{std::tuple{"Sends##show", &layout.showSends, "Send knobs on every channel strip"},
                            std::tuple{"Returns##show", &layout.showReturns, "A master strip per aux mix, beside Main"}};
     for (std::size_t i = 0; i < items.size(); ++i) {
@@ -770,26 +864,6 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
       if (ui::segment(label, *flag, kNeutralOn, segPos(i, items.size()))) {
         *flag = !*flag;
         markLayoutDirty();
-      }
-      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
-    }
-  }
-  ImGui::EndGroup();
-
-  // Windows, right-aligned.
-  {
-    tb.beginRightGroup(controllerButtonsWidth() + ImGui::GetStyle().ItemSpacing.x + ui::iconSegmentWidth() * 3 + 2);
-    drawControllerButtons();
-    ImGui::SameLine();
-    const std::array items{std::tuple{"##scenes", ui::Icon::Scenes, &showScenes_, "Scenes: store and recall the Quantum's mixes"},
-                           std::tuple{"##settings", ui::Icon::Gear, &showSettings_, "Settings: the interface's own settings"},
-                           std::tuple{"##shortcuts", ui::Icon::Help, &showShortcuts_, "Keyboard shortcuts"}};
-    for (std::size_t i = 0; i < items.size(); ++i) {
-      auto [id, icon, flag, tip] = items[i];
-      if (i) ImGui::SameLine(0, 1);
-      if (ui::iconSegment(id, icon, *flag, kNeutralOn, segPos(i, items.size()))) {
-        *flag = !*flag;
-        if (flag == &showScenes_ && showScenes_) (void)session_.requestScenes();
       }
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
     }
@@ -822,8 +896,12 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
 
 void App::drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float height) {
   const auto returns = layout.showReturns ? activeRoutes(m, layout) : std::vector<const Mix*>{};
-  const float mixW = kMixStripWidth + kMonitorStripWidth + ImGui::GetStyle().ItemSpacing.x * 3 +
-                     static_cast<float>(returns.size()) * (kReturnStripWidth + ImGui::GetStyle().ItemSpacing.x);
+  // A device without a mixer (an interface's routing) has no mix strip; no monitor section, no monitor strip.
+  const bool hasMix = !m.mixes.empty();
+  const bool hasMonitor = m.find("device.mainOutVolume") || m.find("device.phones1_volume");
+  const float sp = ImGui::GetStyle().ItemSpacing.x;
+  const float mixW = sp + (hasMix ? kMixStripWidth + sp : 0.0f) + (hasMonitor ? kMonitorStripWidth + sp : 0.0f) +
+                     static_cast<float>(returns.size()) * (kReturnStripWidth + sp);
   ImGui::BeginChild("##strips", ImVec2(ImGui::GetContentRegionAvail().x - mixW, height), ImGuiChildFlags_None,
                     ImGuiWindowFlags_HorizontalScrollbar);
   const float stripH = ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ScrollbarSize;
@@ -842,44 +920,48 @@ void App::drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float 
     ImGui::SameLine();
     drawReturnStrip(layout, *mix, height);
   }
-  ImGui::SameLine();
-  drawMixStrip(m, layout, height);
-  ImGui::SameLine();
-  drawMonitorStrip(height);
+  if (hasMix) {
+    ImGui::SameLine();
+    drawMixStrip(m, layout, height);
+  }
+  if (hasMonitor) {
+    ImGui::SameLine();
+    drawMonitorStrip(height);
+  }
 }
 
 void App::linkedFloat(const DeviceModel& m, const surface::DeviceLayout& layout, const std::string& id, bool changed,
                       float value) {
   const auto ids = surface::linkedTargets(layout, m, id);
   if (ImGui::IsItemActivated())
-    for (const auto& i : ids) session_.beginEdit(i);
+    for (const auto& i : ids) session().beginEdit(i);
   if (changed)
-    for (const auto& i : ids) (void)session_.set(i, value);
+    for (const auto& i : ids) (void)session().set(i, value);
   if (ImGui::IsItemDeactivated())
-    for (const auto& i : ids) session_.endEdit(i);
+    for (const auto& i : ids) session().endEdit(i);
 }
 
 void App::linkedToggle(const DeviceModel& m, const surface::DeviceLayout& layout, const std::string& id,
                        const char* label, float width, unsigned int color, std::optional<ui::Icon> icon) {
-  if (!session_.param(id)) {
+  if (!session().param(id)) {
     ImGui::Dummy(ImVec2(width, ImGui::GetFrameHeight()));
     return;
   }
-  const bool isOn = on(session_, id);
+  const bool isOn = on(session(), id);
   ImGui::PushID(id.c_str());
   const ImVec2 size(width, ImGui::GetFrameHeight());
   if (icon ? ui::iconToggle("##t", *icon, isOn, size, color) : ui::toggle(label, isOn, size, color))
-    for (const auto& i : surface::linkedTargets(layout, m, id)) (void)session_.set(i, isOn ? 0.0f : 1.0f);
+    for (const auto& i : surface::linkedTargets(layout, m, id)) (void)session().set(i, isOn ? 0.0f : 1.0f);
   if (icon && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", label);
   ImGui::PopID();
 }
 
 std::optional<std::uint32_t> App::channelColor(int channel) const {
-  return colorOf(session_.param(std::format("input.{}.color", channel)));
+  return colorOf(session().param(std::format("input.{}.color", channel)));
 }
 
 ImU32 App::mixColor(const std::string& mixId) const {
-  if (auto c = colorOf(session_.param(std::format("mix.{}.color", mixId)))) return fromRgb(*c);
+  if (auto c = colorOf(session().param(std::format("mix.{}.color", mixId)))) return fromRgb(*c);
   return theme::kMixDefault;  // green, like Universal Control's flipped faders
 }
 
@@ -913,8 +995,8 @@ void App::drawSends(const DeviceModel& m, const surface::DeviceLayout& layout, i
     if (i % 2) ImGui::SameLine();
     ImGui::BeginGroup();
     ImGui::PushID(mix.id.c_str());
-    if (const auto* p = session_.param(id)) {
-      float v = session_.getFloat(id).value_or(0.0f);
+    if (const auto* p = session().param(id)) {
+      float v = session().getFloat(id).value_or(0.0f);
       const float x0 = ImGui::GetCursorPosX();
       ImGui::SetCursorPosX(x0 + (col - d) * 0.5f);
       const ImVec2 kp = ImGui::GetCursorScreenPos();
@@ -948,7 +1030,7 @@ void App::drawSends(const DeviceModel& m, const surface::DeviceLayout& layout, i
 }
 
 void App::drawReturnStrip(surface::DeviceLayout& layout, const Mix& mix, float height) {
-  const auto colors = stripColors(colorOf(session_.param(std::format("mix.{}.color", mix.id))), theme::kHeaderMix,
+  const auto colors = stripColors(colorOf(session().param(std::format("mix.{}.color", mix.id))), theme::kHeaderMix,
                                   layout.colorStrips);
   ImGui::PushID(mix.id.c_str());
   if (colors.body) ImGui::PushStyleColor(ImGuiCol_ChildBg, *colors.body);
@@ -974,8 +1056,8 @@ void App::drawReturnStrip(surface::DeviceLayout& layout, const Mix& mix, float h
   toggleControl(base + ".mono", "MONO", w, kLinkColor);
   const float valueH = ImGui::GetTextLineHeightWithSpacing();
   const float faderH = std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH);
-  if (const auto* lp = session_.param(base + ".level")) {
-    float v = session_.getFloat(base + ".level").value_or(0.0f);
+  if (const auto* lp = session().param(base + ".level")) {
+    float v = session().getFloat(base + ".level").value_or(0.0f);
     const auto meters = meterViews({base + ".l", base + ".r"});
     const bool changed = ui::fader("retlevel", &v, ImVec2(w, faderH), colors.header, meters, unityDetent(lp));
     floatControl(base + ".level", changed, v);
@@ -1100,9 +1182,10 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
 }
 
 std::optional<ui::MeterView> App::meterView(const std::string& id) {
-  const auto level = session_.meter(id);
+  const auto level = session().meter(id);
   if (!level) return std::nullopt;
-  return smoothMeter(id, *level);
+  const auto& m = session().model();
+  return smoothMeter((m ? m->info.id : std::string{}) + "/" + id, *level);  // per device
 }
 
 ui::MeterView App::smoothMeter(const std::string& id, float level) {
@@ -1135,9 +1218,9 @@ void App::drawPreamp(const Channel& ch, float w, const Channel* partner) {
   const float d = std::min(w, 46.0f);
   ImGui::BeginGroup();
   ImGui::PushID(ch.number);
-  if (ch.kind == ChannelKind::Analog && session_.param(in + ".gain")) {
-    float g = session_.getFloat(in + ".gain").value_or(0.0f);
-    const auto text = formatValue(*session_.param(in + ".gain"));
+  if (ch.kind == ChannelKind::Analog && session().param(in + ".gain")) {
+    float g = session().getFloat(in + ".gain").value_or(0.0f);
+    const auto text = formatValue(*session().param(in + ".gain"));
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (w - d) * 0.5f);
     const bool changed = ui::knob("gain", &g, d, text.c_str());
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Preamp gain, 0 to +75 dB");
@@ -1146,9 +1229,9 @@ void App::drawPreamp(const Channel& ch, float w, const Channel* partner) {
     toggleControl(in + ".phantom", "48V", half, kPhantomColor);
     ImGui::SameLine();
     toggleControl(in + ".pad", "PAD", half, kPadColor);
-  } else if (const auto* tp = session_.param(in + ".trim")) {
+  } else if (const auto* tp = session().param(in + ".trim")) {
     // Digital/playback channels: trim, -12..+12 dB around 0 dB.
-    float t = session_.getFloat(in + ".trim").value_or(0.5f);
+    float t = session().getFloat(in + ".trim").value_or(0.5f);
     const auto text = formatValue(*tp);
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (w - d) * 0.5f);
     bool changed = ui::knob("trim", &t, d, text.c_str(), 0, true, 0.5f);
@@ -1158,7 +1241,7 @@ void App::drawPreamp(const Channel& ch, float w, const Channel* partner) {
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Trim, -12 to +12 dB  (double-click = 0 dB)");
     floatControl(in + ".trim", changed, t);
-    drawSourceMeters(ch, partner, w);
+    drawLinkMeters(ch, partner, w);
   } else {
     ImGui::Dummy(ImVec2(w, d + ImGui::GetTextLineHeight() + ImGui::GetFrameHeightWithSpacing()));
   }
@@ -1170,8 +1253,8 @@ void App::drawPan(const Channel& ch, float w, bool enabled) {
   // One pan per channel on the Quantum; it applies to every mix (PROTOCOL.md "Aux mixes").
   const std::string id = std::format("mix.main.input.{}.pan", ch.number);
   ImGui::PushID(ch.number);
-  if (enabled && session_.param(id)) {
-    float p = session_.getFloat(id).value_or(0.5f);
+  if (enabled && session().param(id)) {
+    float p = session().getFloat(id).value_or(0.5f);
     const bool changed = ui::pan("pan", &p, w);
     floatControl(id, changed, p);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pan %s: %.0f%%  (double-click = centre)", ch.hardwareLabel.c_str(),
@@ -1188,24 +1271,24 @@ void App::drawWidth(const Channel& ch, float w, bool enabled) {
   const auto panL = std::format("mix.main.input.{}.pan", first);
   const auto panR = std::format("mix.main.input.{}.pan", second);
   ImGui::PushID("width");
-  if (enabled && session_.param(panL) && session_.param(panR)) {
-    float width = surface::widthFromPans(session_.getFloat(panL).value_or(0.0f), session_.getFloat(panR).value_or(1.0f));
+  if (enabled && session().param(panL) && session().param(panR)) {
+    float width = surface::widthFromPans(session().getFloat(panL).value_or(0.0f), session().getFloat(panR).value_or(1.0f));
     const bool changed = ui::stereoWidth("w", &width, w);
     if (ImGui::IsItemActivated()) {
-      session_.beginEdit(panL);
-      session_.beginEdit(panR);
+      session().beginEdit(panL);
+      session().beginEdit(panR);
     }
     if (changed) {
       const auto [l, r] = surface::pansForWidth(width);
-      (void)session_.set(panL, l);
-      (void)session_.set(panR, r);
+      (void)session().set(panL, l);
+      (void)session().set(panR, r);
       // Universal Control also sends the width itself, as stereopan on both channels.
       for (const int n : {first, second})
-        if (const auto id = std::format("input.{}.x.stereopan", n); session_.param(id)) (void)session_.set(id, width);
+        if (const auto id = std::format("input.{}.x.stereopan", n); session().param(id)) (void)session().set(id, width);
     }
     if (ImGui::IsItemDeactivated()) {
-      session_.endEdit(panL);
-      session_.endEdit(panR);
+      session().endEdit(panL);
+      session().endEdit(panR);
     }
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("Stereo width %.0f%%  (0 = mono, double-click = full)", static_cast<double>(width * 100.0f));
@@ -1220,7 +1303,7 @@ void App::drawLinkButton(const DeviceModel& m, surface::DeviceLayout& layout, co
   const int second = first + 1;
   const bool pairExists = m.input(first) && m.input(second);
   const std::string linkId = std::format("input.{}.link", first);
-  const bool canHardware = pairExists && session_.param(linkId);
+  const bool canHardware = pairExists && session().param(linkId);
   const bool hw = ch.stereoPartner.has_value();
   const bool sw = layout.softPartner(m, ch.number).has_value();
 
@@ -1238,22 +1321,22 @@ void App::drawLinkButton(const DeviceModel& m, surface::DeviceLayout& layout, co
     ImGui::Separator();
     if (ImGui::MenuItem("Hardware link", "device", hw, canHardware && !hw)) {
       layout.setSoftLink(first, false);
-      (void)session_.set(linkId, 1.0f);
+      (void)session().set(linkId, 1.0f);
       markLayoutDirty();
     }
     if (ImGui::MenuItem("Software link", "this app", sw, !sw)) {
-      if (hw) (void)session_.set(linkId, 0.0f);  // device unlinks; pans become free
+      if (hw) (void)session().set(linkId, 0.0f);  // device unlinks; pans become free
       layout.setSoftLink(first, true);
       // Start from a normal stereo image; each pan can then be moved freely.
       const auto panA = std::format("mix.main.input.{}.pan", first);
       const auto panB = std::format("mix.main.input.{}.pan", second);
-      if (session_.param(panA)) (void)session_.set(panA, 0.0f);
-      if (session_.param(panB)) (void)session_.set(panB, 1.0f);
+      if (session().param(panA)) (void)session().set(panA, 0.0f);
+      if (session().param(panB)) (void)session().set(panB, 1.0f);
       markLayoutDirty();
     }
     if (ImGui::MenuItem("Unlink", nullptr, false, hw || sw)) {
       layout.setSoftLink(first, false);
-      if (hw) (void)session_.set(linkId, 0.0f);
+      if (hw) (void)session().set(linkId, 0.0f);
       markLayoutDirty();
     }
     ImGui::EndPopup();
@@ -1287,7 +1370,7 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
   ImGui::Dummy(ImVec2(0, 2));
   centeredText(label, w, colors.text);
   const auto hw = partner ? pairHardwareLabel(ch.hardwareLabel, partner->hardwareLabel) : ch.hardwareLabel;
-  centeredText(hw, w, colors.subText);
+  centeredText(hw == label ? std::string{} : hw, w, colors.subText);  // no name of its own: once is enough
   {
     std::vector<std::string> ids{ch.id};
     if (const int pn = partner ? partner->number : ch.stereoPartner.value_or(0); pn > 0) ids.push_back(std::format("input.{}", pn));
@@ -1299,6 +1382,26 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
     headerMenu("##hdrmenu", hp, w, hw, names, cols);
   }
   ImGui::Dummy(ImVec2(0, 4));
+
+  if (m.mixes.empty()) {
+    // No mixer on this device: the input's level, standing up.
+    Inset panel(w);
+    const float valueH = ImGui::GetTextLineHeightWithSpacing() + 4.0f;
+    const float meterH = std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH);
+    const auto v = meterView(ch.id);
+    const float barW = 10.0f;
+    const ImVec2 a = ImGui::GetCursorScreenPos();
+    const float x = a.x + (w - barW) * 0.5f;
+    vMeter(ImGui::GetWindowDrawList(), ImVec2(x, a.y), ImVec2(x + barW, a.y + meterH), v.value_or(ui::MeterView{}));
+    ImGui::Dummy(ImVec2(w, meterH));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Level at %s (peak, dBFS)", ch.hardwareLabel.c_str());
+    centeredText(v && v->peakDb > ui::kMeterFloorDb ? std::format("{:.0f}", v->peakDb) : std::string("-"), w);
+    panel.end();
+    markOnSurface();
+    ImGui::EndChild();
+    ImGui::PopID();
+    return;
+  }
 
   drawPreamp(ch, w, partner);
   // Link icon + pan; a hardware-linked pair has a stereo width instead (its two pans move symmetrically).
@@ -1324,8 +1427,8 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
   const std::string levelId = std::format("mix.{}.input.{}.level", layout.mix, n);
   const float valueH = ImGui::GetTextLineHeightWithSpacing() + 4.0f;
   const float faderH = std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH);
-  if (const auto* lp = session_.param(levelId)) {
-    float v = session_.getFloat(levelId).value_or(0.0f);
+  if (const auto* lp = session().param(levelId)) {
+    float v = session().getFloat(levelId).value_or(0.0f);
     const auto meters = partner ? meterViews({std::format("input.{}", n), std::format("input.{}", partner->number)})
                                 : meterViews({std::format("input.{}", n)});
     const bool changed =
@@ -1399,13 +1502,13 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   const std::string levelB = std::format("mix.{}.input.{}.level", layout.mix, b.number);
   const float valueH = ImGui::GetTextLineHeightWithSpacing() + 4.0f;
   const float faderH = std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH);
-  if (const auto* lp = session_.param(levelA)) {
-    float v = session_.getFloat(levelA).value_or(0.0f);
+  if (const auto* lp = session().param(levelA)) {
+    float v = session().getFloat(levelA).value_or(0.0f);
     const auto meters = meterViews({std::format("input.{}", a.number), std::format("input.{}", b.number)});
     const bool changed =
         ui::fader("level", &v, ImVec2(w, faderH), colors.header, meters, unityDetent(lp));
     linkedFloat(m, layout, levelA, changed, v);
-    const float vb = session_.getFloat(levelB).value_or(v);
+    const float vb = session().getFloat(levelB).value_or(v);
     if (std::abs(vb - v) > 0.002f) {
       centeredText(std::format("{} | {:.3f}", formatValue(*lp), vb), w, theme::kValueMismatch);
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("L and R levels differ; moving the fader sets both");
@@ -1420,7 +1523,7 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
 }
 
 void App::drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, float height) {
-  const auto colors = stripColors(colorOf(session_.param(std::format("mix.{}.color", layout.mix))),
+  const auto colors = stripColors(colorOf(session().param(std::format("mix.{}.color", layout.mix))),
                                   theme::kHeaderMix, layout.colorStrips);
   if (colors.body) ImGui::PushStyleColor(ImGuiCol_ChildBg, *colors.body);
   ImGui::BeginChild("##mixstrip", ImVec2(kMixStripWidth, height), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
@@ -1448,8 +1551,8 @@ void App::drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, floa
   const std::string levelId = base + ".level";
   const float valueH = ImGui::GetTextLineHeightWithSpacing();
   const float faderH = std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH);
-  if (const auto* lp = session_.param(levelId)) {
-    float v = session_.getFloat(levelId).value_or(0.0f);
+  if (const auto* lp = session().param(levelId)) {
+    float v = session().getFloat(levelId).value_or(0.0f);
     const auto meters = meterViews({base + ".l", base + ".r"});
     const bool changed = ui::fader("mixlevel", &v, ImVec2(w, faderH), theme::kMasterText, meters, unityDetent(lp));
     floatControl(levelId, changed, v);
@@ -1459,29 +1562,29 @@ void App::drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, floa
 }
 
 void App::enumCombo(const std::string& id, float width) {
-  const auto* p = session_.param(id);
+  const auto* p = session().param(id);
   if (!p || p->info.enumLabels.empty()) {
     ImGui::Dummy(ImVec2(width, ImGui::GetFrameHeight()));
     return;
   }
   const auto& labels = p->info.enumLabels;
   const auto n = labels.size();
-  const float v = session_.getFloat(id).value_or(0.0f);
+  const float v = session().getFloat(id).value_or(0.0f);
   const auto current = std::min(n - 1, static_cast<std::size_t>(v * static_cast<float>(n - 1) + 0.5f));
   ImGui::SetNextItemWidth(width);
   if (ImGui::BeginCombo(std::format("##{}", id).c_str(), labels[current].c_str())) {
     for (std::size_t i = 0; i < n; ++i)
-      if (ImGui::Selectable(labels[i].c_str(), i == current) && n > 1)
-        (void)session_.set(id, static_cast<float>(i) / static_cast<float>(n - 1));
+      if (ImGui::Selectable(labels[i].c_str(), i == current) && i != current && n > 1)
+        (void)session().set(id, enumValue(i, n));
     ImGui::EndCombo();
   }
 }
 
 void App::volumeKnob(const std::string& id, const char* label, float w) {
-  const auto* p = session_.param(id);
+  const auto* p = session().param(id);
   if (!p) return;
   centeredText(label, w, theme::kMasterText);
-  float v = session_.getFloat(id).value_or(0.0f);
+  float v = session().getFloat(id).value_or(0.0f);
   const float d = std::min(w, 44.0f);
   const auto text = formatValue(*p);
   ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (w - d) * 0.5f);
@@ -1527,50 +1630,40 @@ void App::drawMonitorStrip(float height) {
 }
 
 void App::drawSettingsWindow() {
+  const auto& model = session().model();
+  if (!model) return;
   ImGui::SetNextWindowSize(ImVec2(440, 360), ImGuiCond_FirstUseEver);
-  if (!ImGui::Begin("Device settings", &showSettings_)) {
+  if (!ImGui::Begin(std::format("Settings - {}###devsettings", model->info.name).c_str(), &showSettings_)) {
     ImGui::End();
     return;
   }
-  // device.* params that are not on the monitor strip
-  struct Row {
-    const char* id;
-    const char* label;
-  };
-  constexpr Row rows[] = {
-      {"device.mixerMode", "Mixer mode"},
-      {"device.spdifSource", "S/PDIF output plays"},
-      {"device.mainOutVolumeLink", "Main Out knob controls"},
-      {"device.adatEnable", "ADAT"},
-      {"device.dimLevel", "Dim level"},
-      {"device.muteButtonMode", "Mute button mode"},
-      {"device.speakerSelectMode", "Speaker select mode"},
-      {"device.ledBrightness", "LED brightness"},
-  };
   if (ImGui::BeginTable("##settings", 2, ImGuiTableFlags_RowBg)) {
-    ImGui::TableSetupColumn("Setting", ImGuiTableColumnFlags_WidthFixed, 170);
+    ImGui::TableSetupColumn("Setting", ImGuiTableColumnFlags_WidthFixed, 200);
     ImGui::TableSetupColumn("Value");
-    for (const auto& r : rows) {
-      const auto* p = session_.param(r.id);
+    for (const auto& [id, label] : settingRows(*model)) {
+      const auto* p = session().param(id);
       if (!p) continue;
-      ImGui::PushID(r.id);
+      ImGui::PushID(id.c_str());
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
       ImGui::AlignTextToFramePadding();
-      ImGui::TextUnformatted(r.label);
+      ImGui::TextUnformatted(label.c_str());
       ImGui::TableNextColumn();
-      if (p->info.kind == ParamKind::Enum) {
-        enumCombo(r.id, -1);
+      if (p->info.readOnly) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(formatValue(*p).c_str());
+      } else if (p->info.kind == ParamKind::Enum) {
+        enumCombo(id, -1);
       } else if (p->info.kind == ParamKind::Toggle) {
-        bool b = session_.getFloat(r.id).value_or(0.0f) >= 0.5f;
-        if (ImGui::Checkbox("##v", &b)) (void)session_.set(r.id, b ? 1.0f : 0.0f);
+        bool b = session().getFloat(id).value_or(0.0f) >= 0.5f;
+        if (ImGui::Checkbox("##v", &b)) (void)session().set(id, b ? 1.0f : 0.0f);
       } else {
-        float v = session_.getFloat(r.id).value_or(0.0f);
+        float v = session().getFloat(id).value_or(0.0f);
         std::string text = formatValue(*p);  // shown on the slider; '%' must be doubled for ImGui
         for (std::size_t i = text.find('%'); i != std::string::npos; i = text.find('%', i + 2)) text.insert(i, "%");
         ImGui::SetNextItemWidth(-1);
         const bool changed = ImGui::SliderFloat("##v", &v, 0.0f, 1.0f, text.c_str());
-        floatControl(r.id, changed, v);
+        floatControl(id, changed, v);
       }
       ImGui::PopID();
     }
@@ -1585,7 +1678,7 @@ void App::headerMenu(const char* popupId, ImVec2 hp, float w, const std::string&
       ImGui::IsMouseHoveringRect(hp, ImVec2(hp.x + w, hp.y + headerHeight())) && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
     for (std::size_t i = 0; i < nameEdit_.size(); ++i) {
       nameEdit_[i].fill('\0');
-      const auto* p = i < nameIds.size() ? session_.param(nameIds[i]) : nullptr;
+      const auto* p = i < nameIds.size() ? session().param(nameIds[i]) : nullptr;
       if (const auto* s = p ? std::get_if<std::string>(&p->value) : nullptr) {
         std::string clean;
         for (char c : *s)
@@ -1598,22 +1691,22 @@ void App::headerMenu(const char* popupId, ImVec2 hp, float w, const std::string&
   if (!ImGui::BeginPopup(popupId)) return;
   ImGui::TextDisabled("%s  (stored on the device)", title.c_str());
   for (std::size_t i = 0; i < nameIds.size() && i < nameEdit_.size(); ++i) {
-    if (!session_.param(nameIds[i])) continue;
+    if (!session().param(nameIds[i])) continue;
     ImGui::PushID(static_cast<int>(i));
     ImGui::SetNextItemWidth(200);
     const bool enter = ImGui::InputText(nameIds.size() > 1 ? (i == 0 ? "L name" : "R name") : "Name", nameEdit_[i].data(),
                                         nameEdit_[i].size(), ImGuiInputTextFlags_EnterReturnsTrue);
-    if (enter || ImGui::IsItemDeactivatedAfterEdit()) (void)session_.set(nameIds[i], std::string(nameEdit_[i].data()));
+    if (enter || ImGui::IsItemDeactivatedAfterEdit()) (void)session().set(nameIds[i], std::string(nameEdit_[i].data()));
     ImGui::PopID();
   }
-  if (!colorIds.empty() && session_.param(colorIds.front())) {
+  if (!colorIds.empty() && session().param(colorIds.front())) {
     ImGui::Separator();
     ImGui::TextUnformatted("Color");
     std::uint32_t rgb = 0;
-    if (colorPalette(colorOf(session_.param(colorIds.front())), &rgb))
-      for (const auto& id : colorIds) (void)session_.set(id, std::format("#{:06X}", rgb));
+    if (colorPalette(colorOf(session().param(colorIds.front())), &rgb))
+      for (const auto& id : colorIds) (void)session().set(id, std::format("#{:06X}", rgb));
     if (ImGui::Button("No color"))
-      for (const auto& id : colorIds) (void)session_.set(id, std::string{});
+      for (const auto& id : colorIds) (void)session().set(id, std::string{});
   }
   ImGui::EndPopup();
 }
@@ -1624,10 +1717,10 @@ void App::drawScenesWindow() {
     ImGui::End();
     return;
   }
-  const auto& scenes = session_.scenes();
+  const auto& scenes = session().scenes();
   if (std::ranges::find(scenes, selectedScene_) == scenes.end()) selectedScene_.clear();
   ImGui::TextDisabled("Stored on the device. Recall changes the whole mixer.");
-  if (!session_.lastScene().empty()) ImGui::Text("Last: %s", session_.lastScene().c_str());
+  if (!session().lastScene().empty()) ImGui::Text("Last: %s", session().lastScene().c_str());
 
   const float buttonsH = ImGui::GetFrameHeightWithSpacing() * 3 + ImGui::GetStyle().ItemSpacing.y * 2;
   if (ImGui::BeginListBox("##scenes", ImVec2(-1, ImGui::GetContentRegionAvail().y - buttonsH))) {
@@ -1659,12 +1752,12 @@ void App::drawScenesWindow() {
     if (std::ranges::find(scenes, newName) != scenes.end()) {
       ImGui::OpenPopup("Overwrite scene?");
     } else {
-      (void)session_.storeScene(newName);
+      (void)session().storeScene(newName);
       sceneName_.fill('\0');
     }
   }
   ImGui::EndDisabled();
-  if (ImGui::Button("Refresh", ImVec2(-1, 0))) (void)session_.requestScenes();
+  if (ImGui::Button("Refresh", ImVec2(-1, 0))) (void)session().requestScenes();
 
   auto confirm = [&](const char* title, const std::string& text, const char* ok, auto&& action) {
     if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
@@ -1678,11 +1771,11 @@ void App::drawScenesWindow() {
     ImGui::EndPopup();
   };
   confirm("Recall scene?", std::format("Recall \"{}\"?\nThis changes every setting on the device.", selectedScene_), "Recall",
-          [&] { (void)session_.recallScene(selectedScene_); });
+          [&] { (void)session().recallScene(selectedScene_); });
   confirm("Delete scene?", std::format("Delete \"{}\" from the device?", selectedScene_), "Delete",
-          [&] { (void)session_.deleteScene(selectedScene_); });
+          [&] { (void)session().deleteScene(selectedScene_); });
   confirm("Overwrite scene?", std::format("\"{}\" exists. Replace it with the current mix?", newName), "Overwrite", [&] {
-    (void)session_.storeScene(newName);
+    (void)session().storeScene(newName);
     sceneName_.fill('\0');
   });
   ImGui::End();
@@ -1745,7 +1838,7 @@ void App::drawChannelWindow(const DeviceModel& m, surface::DeviceLayout& layout)
 }
 
 void App::drawStatusBar() {
-  const auto& log = session_.log();
+  const auto& log = session().log();
   std::string text = status_;
   if (midiView()) text = midi_->status();
   else if (text.empty() && !log.empty()) text = log.back().text;
@@ -1755,214 +1848,314 @@ void App::drawStatusBar() {
   ImGui::TextDisabled("%s", hint.c_str());
 }
 
-// ---- The Scarlett as ADAT expander -----------------------------------------------------
+// ---- Devices: switcher, links, problems ----------------------------------------------------
 
-namespace {
-
-// "ADAT 3" -> 3
-std::optional<int> adatNumber(const Channel& ch) {
-  constexpr std::string_view prefix = "ADAT ";
-  if (!ch.hardwareLabel.starts_with(prefix)) return std::nullopt;
-  int n = 0;
-  const auto* first = ch.hardwareLabel.data() + prefix.size();
-  const auto* last = ch.hardwareLabel.data() + ch.hardwareLabel.size();
-  if (std::from_chars(first, last, n).ec != std::errc{}) return std::nullopt;
-  return n;
+void App::drawDeviceSwitcher(Toolbar& tb) {
+  constexpr const char* kPad = "    ";  // room for the status dot
+  std::vector<std::string> labels;
+  for (const auto& d : devices_) labels.push_back(kPad + deviceName(d));
+  tb.beginGroup("", segmentsWidth(labels) + 1 + ui::iconSegmentWidth());
+  for (std::size_t i = 0; i < devices_.size(); ++i) {
+    const auto& d = devices_[i];
+    if (i) ImGui::SameLine(0, 1);
+    if (ui::segment(std::format("{}##dev{}", labels[i], i).c_str(), i == focus_, kNeutralOn,
+                    i == 0 ? ui::Seg::First : ui::Seg::Middle))
+      focusDevice(i);
+    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    const bool connected = d.session->connected();
+    const ImU32 dot = connected ? theme::kStateOn : d.wasConnected ? theme::kStateWarning : theme::kStateDim;
+    ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(a.x + ImGui::GetStyle().FramePadding.x + 4.0f, (a.y + b.y) * 0.5f),
+                                                (b.y - a.y) * 0.15f, dot);
+    if (ImGui::IsItemHovered()) {
+      const auto* desc = backends::findBackend(d.backend);
+      std::string tip = desc ? desc->displayName : d.backend;
+      tip += connected ? "\nconnected" : d.wasConnected ? "\nlost: looking for it again" : "\nnot connected (yet)";
+      if (!d.session->log().empty()) tip += "\n" + d.session->log().back().text;
+      ImGui::SetTooltip("%s", tip.c_str());
+    }
+  }
+  ImGui::SameLine(0, 1);
+  if (ui::iconSegment("##devices", ui::Icon::More, false, kNeutralOn, ui::Seg::Last)) ImGui::OpenPopup("##devicespopup");
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Devices: which ones to use, and how they are connected to each other");
+  Toolbar::popupBelowItem();
+  if (ImGui::BeginPopup("##devicespopup")) {
+    drawDevicesPopup();
+    ImGui::EndPopup();
+  }
+  tb.endGroup();
 }
 
-// Horizontal level bar on the -60..0 dBFS scale, in the meter zone colours.
-void hMeter(ImDrawList* dl, ImVec2 a, ImVec2 b, const ui::MeterView& v) {
-  dl->AddRectFilled(a, b, theme::kSurfaceWell, 1.5f);
-  const float w = b.x - a.x;
-  auto x = [&](float db) {
-    return a.x + w * std::clamp((db - ui::kMeterFloorDb) / -ui::kMeterFloorDb, 0.0f, 1.0f);
-  };
-  const float level = x(v.db);
-  struct Zone {
-    float from, to;
-    ImU32 color;
-  };
-  for (const Zone z : {Zone{ui::kMeterFloorDb, -18.0f, theme::kMeterGreen}, Zone{-18.0f, -6.0f, theme::kMeterYellow},
-                       Zone{-6.0f, 0.0f, theme::kMeterRed}}) {
-    const float x0 = x(z.from), x1 = std::min(level, x(z.to));
-    if (x1 > x0) dl->AddRectFilled(ImVec2(x0, a.y), ImVec2(x1, b.y), z.color);
+void App::drawDevicesPopup() {
+  caption("DEVICES");
+  ImGui::BeginDisabled(fixedDevices_);
+  for (const auto& desc : backends::builtinBackends()) {
+    if (!desc.create) continue;
+    bool use = std::ranges::contains(layouts_.devices, desc.id);
+    const bool last = use && layouts_.devices.size() == 1;
+    ImGui::BeginDisabled(last);
+    if (ImGui::Checkbox(std::format("{}##use{}", desc.displayName, desc.id).c_str(), &use)) {
+      if (use) layouts_.devices.push_back(desc.id);
+      else std::erase(layouts_.devices, desc.id);
+      syncDevices();
+      markLayoutDirty();
+    }
+    ImGui::EndDisabled();
   }
-  if (v.peakDb > ui::kMeterFloorDb) {
-    const float px = x(v.peakDb);
-    dl->AddLine(ImVec2(px, a.y), ImVec2(px, b.y), theme::kMeterPeak, 1.5f);
+  ImGui::EndDisabled();
+  if (fixedDevices_) ImGui::TextDisabled("Chosen on the command line (--backend) for this run.");
+
+  ImGui::Spacing();
+  caption("CONNECTED TO EACH OTHER");
+  ImGui::TextDisabled("One device's outputs plugged into another's inputs (e.g. ADAT):\n"
+                      "the receiving strips show the sender's level and source.");
+  auto shortName = [](const std::string& id) {
+    const auto* d = backends::findBackend(id);
+    return d && !d->shortName.empty() ? d->shortName : id;
+  };
+  for (std::size_t i = 0; i < layouts_.links.size(); ++i) {
+    const auto& l = layouts_.links[i];
+    ImGui::PushID(static_cast<int>(i));
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(std::format("{} {}1-{}  ->  {} from {}", shortName(l.from), l.fromPrefix, l.count,
+                                       shortName(l.to), l.toFirst).c_str());
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Remove")) {
+      layouts_.links.erase(layouts_.links.begin() + static_cast<std::ptrdiff_t>(i));
+      markLayoutDirty();
+      ImGui::PopID();
+      break;
+    }
+    ImGui::PopID();
   }
+
+  // Add a link: from a connected device's group of numbered routing outputs, to another
+  // connected device's inputs.
+  static std::string from, group, to, first;
+  std::vector<const Device*> connected;
+  for (const auto& d : devices_)
+    if (d.session->connected()) connected.push_back(&d);
+  if (connected.size() < 2) {
+    ImGui::TextDisabled("Connect two devices to link them.");
+    return;
+  }
+  auto deviceCombo = [&](const char* id, std::string& value) {
+    ImGui::SetNextItemWidth(130);
+    if (ImGui::BeginCombo(id, value.empty() ? "device" : shortName(value).c_str())) {
+      for (const auto* d : connected)
+        if (ImGui::Selectable(deviceName(*d).c_str(), d->backend == value)) value = d->backend;
+      ImGui::EndCombo();
+    }
+  };
+  ImGui::Separator();
+  deviceCombo("##from", from);
+  ImGui::SameLine();
+  const auto* src = sessionFor(from);
+  std::map<std::string, std::vector<std::string>> groups;  // group -> numbered param ids
+  if (src && src->model())
+    for (const auto& [id, p] : src->model()->params)
+      if (!p.info.group.empty() && p.info.group != "Device" && trailingNumber(id) > 0) groups[p.info.group].push_back(id);
+  ImGui::SetNextItemWidth(140);
+  if (ImGui::BeginCombo("##group", group.empty() ? "outputs" : group.c_str())) {
+    for (const auto& [g, ids] : groups)
+      if (ImGui::Selectable(g.c_str(), g == group)) group = g;
+    ImGui::EndCombo();
+  }
+  ImGui::TextUnformatted("feed");
+  ImGui::SameLine();
+  deviceCombo("##to", to);
+  ImGui::SameLine();
+  const auto* dst = sessionFor(to);
+  ImGui::SetNextItemWidth(140);
+  if (ImGui::BeginCombo("##first", first.empty() ? "from input" : first.c_str())) {
+    if (dst && dst->model())
+      for (const auto& ch : dst->model()->inputs)
+        if (ImGui::Selectable(ch.hardwareLabel.c_str(), ch.hardwareLabel == first)) first = ch.hardwareLabel;
+    ImGui::EndCombo();
+  }
+  ImGui::SameLine();
+  const auto g = groups.find(group);
+  const bool ready = g != groups.end() && dst && !first.empty() && from != to;
+  ImGui::BeginDisabled(!ready);
+  if (ImGui::Button("Add") && ready) {
+    const auto& id = g->second.front();
+    surface::DeviceLink link{.from = from, .fromPrefix = id.substr(0, id.find_last_of('.') + 1),
+                             .count = static_cast<int>(g->second.size()), .to = to, .toFirst = first};
+    layouts_.links.push_back(std::move(link));
+    markLayoutDirty();
+  }
+  ImGui::EndDisabled();
 }
 
-}  // namespace
+void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
+  struct Item {
+    const char* id;
+    ui::Icon icon;
+    bool* flag;
+    std::string tip;
+  };
+  std::vector<Item> items;
+  if (m && !midiView()) {
+    const std::string name = m->info.name;
+    if (m->caps.routing)
+      items.push_back({"##routing", ui::Icon::Interface, &showRouting_, std::format("Routing: what feeds each output of the {}", name)});
+    if (m->caps.scenes)
+      items.push_back({"##scenes", ui::Icon::Scenes, &showScenes_, std::format("Scenes: store and recall the {}'s mixes", name)});
+    if (!settingRows(*m).empty())
+      items.push_back({"##settings", ui::Icon::Gear, &showSettings_, std::format("Settings: the {}'s own settings", name)});
+  }
+  items.push_back({"##shortcuts", ui::Icon::Help, &showShortcuts_, "Keyboard shortcuts"});
+  tb.beginRightGroup(controllerButtonsWidth() + ImGui::GetStyle().ItemSpacing.x +
+                     ui::iconSegmentWidth() * static_cast<float>(items.size()) + static_cast<float>(items.size() - 1));
+  drawControllerButtons();
+  ImGui::SameLine();
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    auto& it = items[i];
+    if (i) ImGui::SameLine(0, 1);
+    if (ui::iconSegment(it.id, it.icon, *it.flag, kNeutralOn, segPos(i, items.size()))) {
+      *it.flag = !*it.flag;
+      if (it.flag == &showScenes_ && showScenes_) (void)session().requestScenes();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", it.tip.c_str());
+  }
+  tb.endGroup();
+}
 
-void App::drawSourceMeters(const Channel& ch, const Channel* partner, float w) {
+std::vector<std::string> App::deviceProblems() const {
+  std::vector<std::string> out;
+  for (const auto& d : devices_) {
+    const auto& m = d.session->model();
+    if (!m) {
+      if (d.wasConnected) out.push_back(std::format("{} lost", deviceName(d)));
+      continue;
+    }
+    if (const auto* p = m->find("device.clock.locked"); p && std::get<float>(p->value) < 0.5f)
+      out.push_back(std::format("{}: clock not locked", m->info.name));
+  }
+  // A linked output with nothing routed to it cuts the receiving channel off.
+  for (const auto& l : layouts_.links) {
+    const auto* src = sessionFor(l.from);
+    if (!src || !src->model() || !sessionFor(l.to)) continue;
+    for (int k = 1; k <= l.count; ++k) {
+      const auto* p = src->param(l.fromPrefix + std::to_string(k));
+      if (p && enumIndex(*p) == 0)
+        out.push_back(std::format("{}: {} gets nothing", src->model()->info.name, p->info.label.empty() ? p->info.id : p->info.label));
+    }
+  }
+  return out;
+}
+
+std::optional<App::LinkedSource> App::linkedSource(const Channel& ch) const {
+  const auto& model = session().model();
+  if (!model) return std::nullopt;
+  const auto& ins = model->inputs;
+  for (const auto& l : layouts_.links) {
+    if (l.to != devices_[focus_].backend) continue;
+    const auto first = std::ranges::find(ins, l.toFirst, &Channel::hardwareLabel);
+    const auto self = std::ranges::find(ins, ch.number, &Channel::number);
+    if (first == ins.end() || self == ins.end()) continue;
+    const auto k = self - first;
+    if (k < 0 || k >= l.count) continue;
+    const auto* src = sessionFor(l.from);
+    if (!src || !src->model()) continue;
+    return LinkedSource{src, l.fromPrefix + std::to_string(k + 1), src->model()->info.name};
+  }
+  return std::nullopt;
+}
+
+void App::drawLinkMeters(const Channel& ch, const Channel* partner, float w) {
   const float h = ImGui::GetFrameHeight();
-  const auto& st = scarlettStatus_;
-  const auto adat = adatNumber(ch);
-  const auto out = adat ? scarlettAdatOut(*adat, layouts_.expander.mixerAdatFirst) : std::nullopt;
-  if (!out || st.state != ScarlettStatus::State::Connected || !st.model || st.routing.empty()) {
+  std::vector<LinkedSource> sources;
+  for (const Channel* c : {&ch, partner})
+    if (c)
+      if (auto l = linkedSource(*c)) sources.push_back(std::move(*l));
+  if (sources.empty()) {
     ImGui::Dummy(ImVec2(w, h));
     return;
   }
-  const auto& model = *st.model;
-  std::vector<const Channel*> chans{&ch};
-  if (partner) chans.push_back(partner);
-
   const ImVec2 p = ImGui::GetCursorScreenPos();
   auto* dl = ImGui::GetWindowDrawList();
   const float barH = 5.0f, gap = 2.0f;
-  const float total = static_cast<float>(chans.size()) * barH + static_cast<float>(chans.size() - 1) * gap;
-  float y = p.y + (h - total) * 0.5f;
-  std::string tip = "Level at the Scarlett (the ADAT expander), before ADAT:";
-  for (const Channel* c : chans) {
-    const auto o = scarlettAdatOut(adatNumber(*c).value_or(0), layouts_.expander.mixerAdatFirst);
-    if (!o) continue;
-    const int dst = scarlett2::destinationIndex(model, {scarlett2::PortType::Adat, *o});
-    const int src = dst >= 0 && static_cast<std::size_t>(dst) < st.routing.size() ? st.routing[static_cast<std::size_t>(dst)] : -1;
-    const auto srcPort = scarlett2::sourceAt(model, src);
-    const bool off = !srcPort || srcPort->type == scarlett2::PortType::None;
-    const float lin = !off && static_cast<std::size_t>(src) < st.sourceLevel.size() ? st.sourceLevel[static_cast<std::size_t>(src)] : 0.0f;
-    const auto v = smoothMeter(std::format("scarlett.{}", src), lin);
+  const auto n = static_cast<float>(sources.size());
+  float y = p.y + (h - (n * barH + (n - 1) * gap)) * 0.5f;
+  std::string tip = std::format("Level at the {}, before it arrives here:", sources.front().device);
+  for (const auto& l : sources) {
+    const auto* param = l.session->param(l.paramId);
+    const bool off = !param || enumIndex(*param) == 0;
+    const auto v = smoothMeter(l.session->model()->info.id + "/" + l.paramId, l.session->meter(l.paramId).value_or(0.0f));
     hMeter(dl, ImVec2(p.x + 2, y), ImVec2(p.x + w - 2, y + barH), off ? ui::MeterView{} : v);
     y += barH + gap;
-    tip += off ? std::format("\n  ADAT out {}: nothing routed to it", *o + 1)
-               : std::format("\n  {} -> ADAT out {}: {}", scarlett2::sourceName(model, *srcPort), *o + 1,
+    const std::string out = param && !param->info.label.empty() ? param->info.label : l.paramId;
+    tip += off ? std::format("\n  {}: nothing routed to it", out)
+               : std::format("\n  {} -> {}: {}", formatValue(*param), out,
                              v.db <= ui::kMeterFloorDb ? std::string("silent") : std::format("{:.0f} dBFS", v.db));
   }
-  ImGui::InvisibleButton("##srcmeter", ImVec2(w, h));
+  ImGui::InvisibleButton("##linkmeter", ImVec2(w, h));
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip.c_str());
 }
 
-std::string App::scarlettProblem() const {
-  using enum ScarlettStatus::State;
-  const auto& st = scarlettStatus_;
-  if (st.state == Failed) return "Scarlett lost";
-  if (st.state != Connected || !st.model) return {};
-  if (!st.locked) return "Scarlett: clock not locked";
-  // An ADAT output with nothing routed to it cuts a mixer channel off.
-  for (int o = 0; o < 8 && !st.routing.empty(); ++o) {
-    const int dst = scarlett2::destinationIndex(*st.model, {scarlett2::PortType::Adat, o});
-    const int src = st.routing[static_cast<std::size_t>(dst)];
-    if (src == 0) return std::format("Scarlett: ADAT out {} gets nothing", o + 1);
-  }
-  return {};
-}
-
-void App::drawScarlettWindow() {
-  if (!ImGui::Begin("ADAT expander", &showScarlett_, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
+void App::drawRoutingWindow() {
+  const auto& model = session().model();
+  if (!model) return;
+  ImGui::SetNextWindowSize(ImVec2(520, 560), ImGuiCond_FirstUseEver);
+  if (!ImGui::Begin(std::format("Routing - {}###routing", model->info.name).c_str(), &showRouting_)) {
     ImGui::End();
     return;
   }
-  using enum ScarlettStatus::State;
-  auto& ex = layouts_.expander;
-  const auto before = ex;
-  const auto& st = scarlettStatus_;
-  const float lw = 130.0f;
-  auto row = [&](const char* label) {
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("%s", label);
-    ImGui::SameLine(lw);
-  };
-  caption("FOCUSRITE SCARLETT");
-  row("Use it");
-  ImGui::Checkbox("##en", &ex.enabled);
-  if (ImGui::IsItemHovered())
-    ImGui::SetTooltip("Talk to the Scarlett over USB: its levels on the mixer's ADAT strips, and warnings.\n"
-                      "Tormix changes it only when you do so here.");
-  row("Feeds the mixer's");
-  ImGui::SetNextItemWidth(160);
-  if (ImGui::BeginCombo("##adat", ex.mixerAdatFirst == 9 ? "ADAT 9-16" : "ADAT 1-8")) {
-    if (ImGui::Selectable("ADAT 1-8", ex.mixerAdatFirst == 1)) ex.mixerAdatFirst = 1;
-    if (ImGui::Selectable("ADAT 9-16", ex.mixerAdatFirst == 9)) ex.mixerAdatFirst = 9;
-    ImGui::EndCombo();
-  }
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Which ADAT input of the mixer the Scarlett's ADAT output is plugged into");
+  ImGui::TextDisabled("What feeds each output. Changes go to the device right away.");
+  // Group -> params, numbered order.
+  std::map<std::string, std::vector<const Param*>> groups;
+  for (const auto& [id, p] : model->params)
+    if (p.info.kind == ParamKind::Enum && !p.info.group.empty() && p.info.group != "Device") groups[p.info.group].push_back(&p);
+  for (auto& [g, ps] : groups)
+    std::ranges::sort(ps, {}, [](const Param* p) { return trailingNumber(p->info.id); });
 
-  row("Status");
-  switch (st.state) {
-    case Off: ImGui::TextUnformatted("off"); break;
-    case NotFound: ImGui::TextUnformatted("not connected"); break;
-    case Paused: ImGui::TextUnformatted(std::format("let go while {} runs", st.message).c_str()); break;
-    case Failed:
-      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "lost: %s", st.message.c_str());
-      break;
-    case Connected:
-      ImGui::TextUnformatted(std::format("{}, firmware {}", st.model ? st.model->name : "?", st.firmware).c_str());
-      break;
-  }
-  if (st.state == Connected && st.model) {
-    const auto& model = *st.model;
-    row("Clock");
-    if (st.locked) ImGui::TextUnformatted("locked");
-    else ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "NOT locked");
-    row("Standalone");
-    bool standalone = st.standalone;
-    if (ImGui::Checkbox("##standalone", &standalone)) scarlett_->setStandalone(standalone);
-    bool hovered = ImGui::IsItemHovered();
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", st.standalone ? "keeps its routing without a computer" : "needs a computer to route");
-    hovered = hovered || ImGui::IsItemHovered();
-    if (hovered)
-      ImGui::SetTooltip("On: the Scarlett keeps feeding ADAT when the computer is off or asleep.\n"
-                        "Saved in the Scarlett.");
-    if (!st.routing.empty()) {
-      ImGui::Spacing();
-      caption("ADAT OUTPUTS");
-      const auto adatSrc = [&](int o) {
-        const int dst = scarlett2::destinationIndex(model, {scarlett2::PortType::Adat, o});
-        return std::pair{dst, st.routing[static_cast<std::size_t>(dst)]};
-      };
-      const float comboW = 150.0f;
-      for (int o = 0; o < 8; ++o) {
-        const auto [dst, src] = adatSrc(o);
-        const auto sp = scarlett2::sourceAt(model, src);
-        row(std::format("ADAT out {}", o + 1).c_str());
-        const std::string name = src == 0 ? "nothing" : sp ? scarlett2::sourceName(model, *sp) : "?";
-        ImGui::SetNextItemWidth(comboW);
-        if (src == 0) ImGui::PushStyleColor(ImGuiCol_Text, theme::kStateWarning);
-        const bool open = ImGui::BeginCombo(std::format("##adatsrc{}", o).c_str(), name.c_str());
-        if (src == 0) ImGui::PopStyleColor();
-        if (open) {
-          for (int i = 0; i < scarlett2::sourceCount(model); ++i) {
-            const auto p = scarlett2::sourceAt(model, i);
-            if (!p) continue;
-            if (i > 0 && p->index == 0) ImGui::Separator();  // a new kind of source
-            const std::string label = i == 0 ? "nothing" : scarlett2::sourceName(model, *p);
-            if (ImGui::Selectable(label.c_str(), i == src) && i != src) scarlett_->route({{dst, i}});
-          }
-          ImGui::EndCombo();
-        }
-        ImGui::SameLine();
-        ImGui::TextDisabled("-> mixer ADAT %d", ex.mixerAdatFirst + o);
-      }
-      // The usual expander setup: each input to the ADAT output of the same number.
-      std::vector<std::pair<int, int>> straight;
-      for (int o = 0; o < 8; ++o) {
-        const int in = scarlett2::sourceIndex(model, {scarlett2::PortType::Analogue, o});
-        if (const auto [dst, src] = adatSrc(o); src != in) straight.emplace_back(dst, in);
-      }
-      if (!straight.empty()) {
-        ImGui::Dummy(ImVec2(lw - ImGui::GetStyle().ItemSpacing.x, 0));
-        ImGui::SameLine();
-        if (ImGui::Button("Inputs 1-8 to ADAT 1-8")) scarlett_->route(straight);
-        if (ImGui::IsItemHovered())
-          ImGui::SetTooltip("Route Analogue in 1 to ADAT out 1, in 2 to out 2, ... (%zu to change)", straight.size());
-      }
+  const std::string self = devices_[focus_].backend;
+  // Where a linked output arrives: "-> Quantum: TD-25 (ADAT 3)".
+  auto arrival = [&](const std::string& id) -> std::string {
+    for (const auto& l : layouts_.links) {
+      if (l.from != self || !id.starts_with(l.fromPrefix)) continue;
+      const int k = trailingNumber(id);
+      if (k < 1 || k > l.count) continue;
+      const auto* dst = sessionFor(l.to);
+      if (!dst || !dst->model()) return {};
+      const auto& ins = dst->model()->inputs;
+      const auto first = std::ranges::find(ins, l.toFirst, &Channel::hardwareLabel);
+      if (first == ins.end() || std::distance(first, ins.end()) < k) return {};
+      const Channel& ch = *(first + (k - 1));
+      const auto label = layouts_.forDevice(dst->model()->info.id).labelFor(ch);
+      const auto* desc = backends::findBackend(l.to);
+      const std::string dev = desc && !desc->shortName.empty() ? desc->shortName : l.to;
+      return label == ch.hardwareLabel ? std::format("-> {}: {}", dev, label)
+                                       : std::format("-> {}: {} ({})", dev, label, ch.hardwareLabel);
     }
-    if (st.writing) {
-      ImGui::TextDisabled("sending to the Scarlett...");
-    } else if (!st.writeError.empty()) {
-      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "Change failed: %s",
-                         st.writeError.c_str());
+    return {};
+  };
+  for (const auto& [g, ps] : groups) {
+    bool linked = false;
+    for (const auto* p : ps) linked = linked || !arrival(p->info.id).empty();
+    if (!ImGui::CollapsingHeader(g.c_str(), linked ? ImGuiTreeNodeFlags_DefaultOpen : 0)) continue;
+    if (!ImGui::BeginTable(g.c_str(), 3, ImGuiTableFlags_RowBg)) continue;
+    ImGui::TableSetupColumn("out", ImGuiTableColumnFlags_WidthFixed, 120);
+    ImGui::TableSetupColumn("src", ImGuiTableColumnFlags_WidthFixed, 160);
+    ImGui::TableSetupColumn("to");
+    for (const auto* p : ps) {
+      ImGui::PushID(p->info.id.c_str());
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::AlignTextToFramePadding();
+      const bool off = enumIndex(*p) == 0;
+      const auto to = arrival(p->info.id);
+      if (off && !to.empty()) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", p->info.label.c_str());
+      else ImGui::TextUnformatted(p->info.label.c_str());
+      ImGui::TableNextColumn();
+      enumCombo(p->info.id, -1);
+      ImGui::TableNextColumn();
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextDisabled("%s", to.c_str());
+      ImGui::PopID();
     }
+    ImGui::EndTable();
   }
-  if (st.state == Paused || st.state == NotFound || st.state == Connected) {
-    ImGui::Spacing();
-    ImGui::TextDisabled("Focusrite Control 2 and Tormix can't use the Scarlett at the same time;\n"
-                        "Tormix lets go while it runs.");
-  }
-  if (!(ex == before)) markLayoutDirty();
   ImGui::End();
 }
-
 }  // namespace tormix::desktop

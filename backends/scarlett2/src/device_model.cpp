@@ -37,6 +37,18 @@ std::string inputLabel(Port p) {
   }
 }
 
+std::string groupName(PortType t) {
+  switch (t) {
+    case PortType::Analogue: return "Line outputs";
+    case PortType::Spdif: return "S/PDIF outputs";
+    case PortType::Adat: return "ADAT outputs";
+    case PortType::Mix: return "Mixer inputs";
+    case PortType::Pcm: return "To the computer";
+    case PortType::None: break;
+  }
+  return {};
+}
+
 std::vector<std::string> sourceLabels(const Model& m) {
   std::vector<std::string> labels;
   for (int i = 0; i < sourceCount(m); ++i) labels.push_back(sourceName(m, *sourceAt(m, i)));
@@ -116,19 +128,22 @@ DeviceModel makeDeviceModel(const Model& m, std::string_view serial, std::uint32
     Param p;
     p.info = ParamInfo{.id = routeParamId(m, d), .nativeId = std::format("mux/{:#05x}", portId(dst)),
                        .kind = ParamKind::Enum, .min = 0, .max = static_cast<double>(labels.size() - 1),
-                       .units = {}, .curve = Curve::Linear, .enumLabels = labels, .readOnly = false};
+                       .units = {}, .curve = Curve::Linear, .enumLabels = labels, .readOnly = false,
+                       .label = destinationName(m, dst), .group = groupName(dst.type)};
     p.value = 0.0f;
     dm.params.insert_or_assign(p.info.id, std::move(p));
   }
-  auto toggle = [&](std::string_view id, std::string nativeId, bool readOnly) {
+  auto toggle = [&](std::string_view id, std::string nativeId, bool readOnly, std::string label) {
     Param p;
     p.info = ParamInfo{.id = std::string(id), .nativeId = std::move(nativeId), .kind = ParamKind::Toggle,
-                       .min = 0, .max = 1, .units = {}, .curve = Curve::Linear, .enumLabels = {}, .readOnly = readOnly};
+                       .min = 0, .max = 1, .units = {}, .curve = Curve::Linear, .enumLabels = {}, .readOnly = readOnly,
+                       .label = std::move(label), .group = "Device"};
     p.value = 0.0f;
     dm.params.insert_or_assign(p.info.id, std::move(p));
   };
-  toggle(kStandalone, std::format("data/{:#x}", m.config.standalone), false);
-  toggle(kLocked, "sync", true);
+  toggle(kStandalone, std::format("data/{:#x}", m.config.standalone), false,
+         "Standalone (keeps routing without a computer)");
+  toggle(kLocked, "sync", true, "Clock locked");
 
   for (auto& [id, v] : stateValues(m, state))
     if (auto* p = dm.find(id)) p->value = v;

@@ -15,6 +15,7 @@ namespace tormix::backends {
 struct BackendDescriptor {
   std::string id;           // "quantum"
   std::string displayName;  // "PreSonus/Fender Quantum (via Universal Control)"
+  std::string shortName;    // "Quantum": a device switcher button before the device answers
   std::vector<platform::ProcessRule> processRules;
   // Empty when the backend is planned but not implemented yet.
   std::function<std::unique_ptr<IMixerBackend>(BackendOptions)> create;

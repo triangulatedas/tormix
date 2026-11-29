@@ -33,6 +33,8 @@ struct ParamInfo {
   Curve curve = Curve::Linear;
   std::vector<std::string> enumLabels;
   bool readOnly = false;
+  std::string label;     // for generic lists (routing, settings): "ADAT out 3"; "" = not listed
+  std::string group;     // the list it belongs in: "ADAT outputs"
 };
 
 // Continuous/toggle/enum values travel normalized 0..1; text as string.
