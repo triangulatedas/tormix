@@ -1085,7 +1085,7 @@ int cmdScarlettProbe(const Options& o) {
   auto s16 = [](const std::vector<std::uint8_t>& b, std::size_t at) {
     return static_cast<std::int16_t>(s2::readLe16(b, at));
   };
-  std::println("Monitor knob: {} dB   Dim: {}   Mute: {}   Standalone: {}", s16(*master, 0),
+  std::println("Monitor knob: {} dB   Mute: {}   Dim: {}   Standalone: {}", s16(*master, 0),
                (*dimMute)[0] ? "on" : "off", (*dimMute)[1] ? "on" : "off", (*standalone)[0] ? "on" : "off");
   std::println("\nLine outputs");
   for (int i = 0; i < outs; ++i) {

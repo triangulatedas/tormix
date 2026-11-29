@@ -49,6 +49,8 @@ class App {
  private:
   [[nodiscard]] bool midiView() const { return layouts_.view == "midi"; }
   void drawViewSwitch(Toolbar& tb);
+  void drawOutputsSection(float width);
+  void drawPageSwitch(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& layout);
   void drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& layout);
   void drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float height);
   void drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& ch, float height);
@@ -70,7 +72,6 @@ class App {
   void drawShortcutsWindow();
   void drawMonitorStrip(float height);  // main out, mute/dim, speakers, phones (device.* params)
   void drawSettingsWindow();
-  void drawRoutingWindow();
   void drawScenesWindow();
   // Right-click on a strip header: rename on the device and pick its color.
   // `nameIds` are the name params to edit (two for a stereo pair), `colorIds` get the same color.
@@ -154,8 +155,6 @@ class App {
   void drawRouterView(const DeviceModel& m, float height);
   std::set<std::string> matrixShown_;        // source groups shown besides inputs ("Playback", "Mix")
   std::pair<int, int> matrixHover_{-1, -1};  // row, source of the cell under the mouse last frame
-  // The outputs, grouped ("ADAT outputs"...): source picker, level, where it arrives.
-  void drawRouteTables(const DeviceModel& m);
   std::unique_ptr<MidiView> midi_;
   surface::LayoutStore layouts_;
   std::filesystem::path layoutFile_;
@@ -172,7 +171,6 @@ class App {
   bool helpMenu_ = false;  // the ? button was clicked: open its menu
   bool showSettings_ = false;
   bool showScenes_ = false;
-  bool showRouting_ = false;
   bool openRoutes_ = false;  // a strip asked to open the "Aux mixes" checklist
   void showMix(surface::DeviceLayout& layout, const std::string& mixId);  // what the faders control
   std::string selectedScene_;

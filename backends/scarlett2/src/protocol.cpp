@@ -257,6 +257,13 @@ std::expected<std::vector<std::uint8_t>, std::string> encodeSetMux(const Model& 
   return out;
 }
 
+std::vector<std::uint8_t> encodeSetMix(int mix, std::span<const std::uint16_t> gains) {
+  std::vector<std::uint8_t> out;
+  appendLe16(out, static_cast<std::uint16_t>(mix));
+  for (auto g : gains) appendLe16(out, g);
+  return out;
+}
+
 std::vector<std::uint8_t> encodeSetData(std::uint32_t offset, std::uint32_t size, std::uint32_t value) {
   std::vector<std::uint8_t> out;
   appendLe32(out, offset);
@@ -270,6 +277,12 @@ std::vector<std::uint8_t> encodeSetData(std::uint32_t offset, std::uint32_t size
 double mixValueToDb(std::uint16_t value) {
   if (value == 0) return -std::numeric_limits<double>::infinity();
   return 20.0 * std::log10(value / 8192.0);
+}
+
+std::uint16_t mixDbToValue(double db) {
+  if (!(db > kMixMinDb)) return 0;  // also NaN
+  const double step = std::round(std::min(db, kMixMaxDb) * 2.0) / 2.0;
+  return static_cast<std::uint16_t>(8192.0 * std::pow(10.0, step / 20.0));  // truncated, like the device's table
 }
 
 double meterToDbfs(std::uint32_t value) {

@@ -122,4 +122,30 @@ std::expected<void, std::string> Client::setStandalone(bool on) {
   return {};
 }
 
+std::expected<void, std::string> Client::setMix(int mix, std::span<const std::uint16_t> gains) {
+  if (mix < 0 || mix >= mixCount(model_)) return std::unexpected(std::format("no mix {}", mix));
+  if (gains.size() != static_cast<std::size_t>(mixInputCount(model_)))
+    return std::unexpected("mix gains have the wrong size");
+  if (auto r = request(cmd::SetMix, encodeSetMix(mix, gains), 0); !r) return std::unexpected("mix: " + r.error());
+  return {};
+}
+
+std::expected<void, std::string> Client::setConfig(std::uint32_t offset, std::uint32_t size, std::uint32_t value,
+                                                   std::uint32_t activateValue) {
+  if (auto r = request(cmd::SetData, encodeSetData(offset, size, value), 0); !r)
+    return std::unexpected(std::format("setting {:#x}: {}", offset, r.error()));
+  std::vector<std::uint8_t> act;
+  appendLe32(act, activateValue);
+  if (auto r = request(cmd::DataCmd, act, 0); !r)
+    return std::unexpected(std::format("setting {:#x} (apply): {}", offset, r.error()));
+  return {};
+}
+
+std::expected<void, std::string> Client::saveConfig() {
+  std::vector<std::uint8_t> act;
+  appendLe32(act, activate::Save);
+  if (auto r = request(cmd::DataCmd, act, 0); !r) return std::unexpected("save: " + r.error());
+  return {};
+}
+
 }  // namespace tormix::scarlett2

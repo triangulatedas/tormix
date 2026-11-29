@@ -121,7 +121,7 @@ void DeviceLayout::saveActivePreset() {
 std::string LayoutStore::toJson() const {
   json root{{"version", kVersion}, {"devices", json::object()}};
   for (const auto& [id, d] : devices_) {
-    json dev{{"mix", d.mix}, {"mergeStereo", d.mergeStereo}, {"colorStrips", d.colorStrips}, {"lastAux", d.lastAux}, {"activeRoutes", d.activeRoutes}, {"showSends", d.showSends},
+    json dev{{"mix", d.mix}, {"page", d.page}, {"mergeStereo", d.mergeStereo}, {"colorStrips", d.colorStrips}, {"lastAux", d.lastAux}, {"activeRoutes", d.activeRoutes}, {"showSends", d.showSends},
              {"showReturns", d.showReturns}, {"activePreset", d.activePreset},
              {"channels", json::object()}, {"presets", json::object()}, {"softLinks", d.softLinks}};
     for (const auto& [n, c] : d.channels) {
@@ -156,6 +156,7 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
     for (const auto& [id, dev] : root.value("devices", json::object()).items()) {
       DeviceLayout d;
       d.mix = dev.value("mix", std::string{"main"});
+      d.page = dev.value("page", std::string{});
       d.mergeStereo = dev.value("mergeStereo", true);
       d.colorStrips = dev.value("colorStrips", false);
       d.lastAux = dev.value("lastAux", dev.value("chosenAux", std::string{}));  // "chosenAux": older layouts

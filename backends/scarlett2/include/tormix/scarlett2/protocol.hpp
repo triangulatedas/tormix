@@ -103,7 +103,7 @@ struct Port {
 
 // Byte offsets of settings in the device's parameter memory (GET_DATA).
 struct ConfigOffsets {
-  std::uint32_t dimMute = 0;        // 2 bytes: dim, mute (monitor)
+  std::uint32_t dimMute = 0;        // 2 bytes: mute (+0), dim (+1) of the monitor outputs
   std::uint32_t lineOutVolume = 0;  // s16 per line out, dB (-127..0)
   std::uint32_t muteSwitch = 0;     // 1 byte per line out
   std::uint32_t swHwSwitch = 0;     // 1 byte per line out: 1 = follows the front-panel knob
@@ -174,6 +174,10 @@ struct Model {
                                                                                 std::span<const int> routing,
                                                                                 int table);
 
+// SET_MIX payload: mix number u16, then one gain u16 per mixer input (mixInputCount).
+// No answer payload; the device doesn't need an "activate" after it.
+[[nodiscard]] std::vector<std::uint8_t> encodeSetMix(int mix, std::span<const std::uint16_t> gains);
+
 // SET_DATA payload: offset u32, size u32, then `size` bytes of `value` (little endian).
 [[nodiscard]] std::vector<std::uint8_t> encodeSetData(std::uint32_t offset, std::uint32_t size,
                                                       std::uint32_t value);
@@ -182,6 +186,13 @@ struct Model {
 
 // Mixer gain: 8192 = 0 dB, linear. 0 = off (-inf).
 [[nodiscard]] double mixValueToDb(std::uint16_t value);
+// dB -> mixer gain, on the device's grid: -80 .. +12 dB in 0.5 dB steps
+// (int(8192 * 10^(dB/20))); at or below -80 dB: 0 (off).
+inline constexpr double kMixMinDb = -80.0;
+inline constexpr double kMixMaxDb = 12.0;
+[[nodiscard]] std::uint16_t mixDbToValue(double db);
+// Line out volume: dB, -127 (quietest) .. 0, as the device stores it.
+inline constexpr int kLineOutMinDb = -127;
 // Meter: 0..4095 linear peak. 0 = -inf.
 [[nodiscard]] double meterToDbfs(std::uint32_t value);
 // Meter i measures this destination (flat index), from the model's meter map; -1 if none.

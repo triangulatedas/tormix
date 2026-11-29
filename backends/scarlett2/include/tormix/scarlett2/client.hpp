@@ -64,6 +64,15 @@ class Client {
   std::expected<void, std::string> setRouting(std::span<const int> routing);
   // Standalone: keep the routing when no computer is connected. Saved in the device.
   std::expected<void, std::string> setStandalone(bool on);
+  // One mix's gains (one per mixer input, complete).
+  std::expected<void, std::string> setMix(int mix, std::span<const std::uint16_t> gains);
+  // One setting: SET_DATA (`size` bytes of `value` at `offset`), then DATA_CMD `activate` so
+  // the device applies it. Not yet kept over power-off: see saveConfig().
+  std::expected<void, std::string> setConfig(std::uint32_t offset, std::uint32_t size, std::uint32_t value,
+                                             std::uint32_t activateValue);
+  // Keeps the current settings over power-off (DATA_CMD 6). The Linux driver does this
+  // 2 s after the last settings change; so does the backend.
+  std::expected<void, std::string> saveConfig();
 
   // Notifications other than the ACK seen while waiting (monitor knob turned, ...).
   [[nodiscard]] std::uint32_t seenNotifications() const { return seen_; }

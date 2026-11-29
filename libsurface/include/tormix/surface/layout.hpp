@@ -27,6 +27,10 @@ struct ChannelLayout {
 
 struct DeviceLayout {
   std::string mix = "main";
+  // What the device's view shows when it has both a mixer and routing: "mixer" (strips) or
+  // "routing" (the matrix). Empty = the device's default (routing for an interface without
+  // preamps, like the Scarlett 2nd gen; mixer otherwise).
+  std::string page;
   bool mergeStereo = true;  // show a linked pair as one strip
   bool colorStrips = false; // tint the whole strip with the channel color, not just its header
   std::string lastAux;      // last aux mix shown on the faders; the "Main/aux" toggle key returns to it
