@@ -40,6 +40,9 @@ struct Message {
   Message() = default;
   Message(std::initializer_list<std::uint8_t> b, std::int64_t t = 0) : bytes(b), time(t) {}
 
+  // Same bytes; the timestamp is not compared.
+  bool operator==(const Message& o) const { return bytes == o.bytes; }
+
   [[nodiscard]] std::uint8_t status() const { return bytes.empty() ? 0 : bytes[0]; }
   [[nodiscard]] std::uint8_t data1() const { return bytes.size() > 1 ? bytes[1] : 0; }
   [[nodiscard]] std::uint8_t data2() const { return bytes.size() > 2 ? bytes[2] : 0; }

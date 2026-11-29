@@ -7,6 +7,8 @@
 //   oqm-cli watch  [--seconds N]           print changes as they happen
 //   oqm-cli midi ports                     MIDI inputs and outputs (live: shows plugging in/out)
 //   oqm-cli midi monitor [--in NAME] [--clock] [--seconds N]   print incoming MIDI
+//   oqm-cli midi route --in NAME|all --out NAME [--ch N] [--transpose N]   play through
+//   oqm-cli midi panic [--out NAME]        all notes and sound off
 //
 // Common options: --backend quantum|mock (default quantum), --host H, --port P
 
@@ -14,6 +16,7 @@
 #include <cstdio>
 #include <charconv>
 #include <cmath>
+#include <csignal>
 #include <map>
 #include <mutex>
 #include <utility>
@@ -27,6 +30,7 @@
 #include <vector>
 
 #include "oqm/backends/registry.hpp"
+#include "oqm/midi/engine.hpp"
 #include "oqm/midi/ports.hpp"
 #include "oqm/mixer/taper.hpp"
 #include "oqm/platform/processes.hpp"
@@ -47,6 +51,9 @@ struct Options {
   int seconds = 0;
   std::string midiIn;  // midi monitor --in
   bool clock = false;  // midi monitor --clock
+  std::string midiOut;  // midi route/panic --out
+  int outChannel = 0;   // midi route --ch
+  int transpose = 0;    // midi route --transpose
 };
 
 void usage() {
@@ -62,7 +69,11 @@ void usage() {
                "       midi ports [--seconds N]     MIDI inputs and outputs; keeps watching for plugged/unplugged\n"
                "       midi monitor [--in NAME] [--clock] [--seconds N]\n"
                "                                  print incoming MIDI from every input (or those whose name\n"
-               "                                  contains NAME); --clock also shows clock and active sensing");
+               "                                  contains NAME); --clock also shows clock and active sensing\n"
+               "       midi route --in NAME|all --out NAME [--ch N] [--transpose N] [--seconds N]\n"
+               "                                  play an input (or All MIDI In) through an output\n"
+               "       midi panic [--out NAME]      all notes/sound off on the output (default: every output\n"
+               "                                  except control surfaces)");
 }
 
 std::optional<Options> parseArgs(std::span<char*> argv) {
@@ -99,6 +110,18 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       auto v = value();
       if (!v) return std::nullopt;
       o.midiIn = *v;
+    } else if (a == "--out") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.midiOut = *v;
+    } else if (a == "--ch") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.outChannel = std::stoi(*v);
+    } else if (a == "--transpose") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.transpose = std::stoi(*v);
     } else if (a == "--clock") {
       o.clock = true;
     } else if (a == "-h" || a == "--help") {
@@ -557,10 +580,113 @@ int cmdMidiMonitor(const Options& o) {
   return 0;
 }
 
+// The one port whose name matches: the exact name (any case) or, failing that, the only
+// port whose name contains the text.
+std::optional<oqm::midi::PortRef> findPort(const std::vector<oqm::midi::PortInfo>& ports, const std::string& text,
+                                           std::string_view what) {
+  const auto want = lower(text);
+  for (const auto& p : ports)
+    if (lower(p.ref.label()) == want) return p.ref;
+  std::vector<oqm::midi::PortRef> found;
+  for (const auto& p : ports)
+    if (lower(p.ref.label()).contains(want)) found.push_back(p.ref);
+  if (found.size() == 1) return found.front();
+  if (found.empty()) {
+    std::println(stderr, "no MIDI {} matches '{}'", what, text);
+  } else {
+    std::println(stderr, "'{}' matches several MIDI {}s:", text, what);
+    for (const auto& r : found) std::println(stderr, "  {}", r.label());
+  }
+  return std::nullopt;
+}
+
+volatile std::sig_atomic_t gStop = 0;
+
+int cmdMidiRoute(const Options& o) {
+  using namespace oqm::midi;
+  if (o.midiIn.empty() || o.midiOut.empty() || o.outChannel < 0 || o.outChannel > 16) return usage(), 2;
+  Engine engine;
+  std::vector<std::string> log;
+  engine.poll(log);  // opens every port
+
+  Rig rig;
+  rig.groups.push_back(defaultAllGroup(engine.inputs()));
+  Track t;
+  t.id = "cli";
+  t.name = "CLI";
+  if (lower(o.midiIn) == "all") {
+    t.in = Source{};
+    std::println("in:  All MIDI In");
+    for (const auto& p : rig.groups.front().members) std::println("       {}", p.label());
+  } else {
+    auto in = findPort(engine.inputs(), o.midiIn, "input");
+    if (!in) return 1;
+    t.in = Source{Source::Kind::Port, *in, {}};
+    std::println("in:  {}", in->label());
+  }
+  auto out = findPort(engine.outputs(), o.midiOut, "output");
+  if (!out) return 1;
+  t.out = Sink{*out};
+  t.outChannel = o.outChannel;
+  t.transpose = o.transpose;
+  t.volume = t.pan = -1;  // don't touch the module's volume or pan
+  std::println("out: {}{}{}", out->label(), o.outChannel ? std::format(", channel {}", o.outChannel) : "",
+               o.transpose ? std::format(", transpose {:+}", o.transpose) : "");
+  rig.tracks.push_back(t);
+  engine.setRig(std::move(rig));
+
+  std::signal(SIGINT, [](int) { gStop = 1; });
+  std::println("playing through, Ctrl-C to stop");
+  std::fflush(stdout);
+  const auto start = std::chrono::steady_clock::now();
+  while (!gStop && (o.seconds <= 0 || std::chrono::steady_clock::now() - start < std::chrono::seconds(o.seconds))) {
+    std::this_thread::sleep_for(250ms);
+    log.clear();
+    engine.poll(log);
+    for (const auto& line : log) std::println("{}", line);
+    if (!log.empty()) std::fflush(stdout);
+  }
+  std::signal(SIGINT, SIG_DFL);
+  const auto st = engine.stats();
+  std::println("\n{} messages in, {} out; {} notes still held (released now)", st.received, st.sent, st.heldNotes);
+  return 0;
+}
+
+int cmdMidiPanic(const Options& o) {
+  using namespace oqm::midi;
+  Ports ports;
+  std::vector<PortRef> targets;
+  if (!o.midiOut.empty()) {
+    auto ref = findPort(ports.outputs(), o.midiOut, "output");
+    if (!ref) return 1;
+    targets.push_back(*ref);
+  } else {
+    for (const auto& p : ports.outputs())
+      if (!isControlSurfacePort(p.ref.name)) targets.push_back(p.ref);
+  }
+  int rc = 0;
+  for (const auto& ref : targets) {
+    auto out = ports.openOutput(ref);
+    if (!out) {
+      std::println(stderr, "cannot open {}", out.error());
+      rc = 1;
+      continue;
+    }
+    Router router;
+    std::vector<Routed> msgs;
+    router.panic({Sink{ref}}, msgs);
+    for (const auto& r : msgs) (*out)->send(r.msg);
+    std::println("panic sent to {}", ref.label());
+  }
+  return rc;
+}
+
 int cmdMidi(const Options& o) {
   const std::string sub = o.args.empty() ? "" : o.args[0];
   if (sub == "ports") return cmdMidiPorts(o);
   if (sub == "monitor") return cmdMidiMonitor(o);
+  if (sub == "route") return cmdMidiRoute(o);
+  if (sub == "panic") return cmdMidiPanic(o);
   return usage(), 2;
 }
 

@@ -1,0 +1,73 @@
+#pragma once
+// Runs a rig on real ports: opens every MIDI input and output, routes incoming messages
+// on the MIDI thread (never the UI frame loop), and follows ports being plugged in and out.
+
+#include <atomic>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "oqm/midi/ports.hpp"
+#include "oqm/midi/rig.hpp"
+#include "oqm/midi/router.hpp"
+
+namespace oqm::midi {
+
+class Engine {
+ public:
+  Engine();
+  // Releases held notes, pedal and bend, then closes the ports.
+  ~Engine();
+  Engine(const Engine&) = delete;
+  Engine& operator=(const Engine&) = delete;
+
+  // Call regularly on the thread that created the engine (the main thread on macOS):
+  // opens ports that appeared, closes ports that went away. When an output comes back,
+  // its tracks' program/bank/volume/pan are sent again. Appends what happened to `log`.
+  void poll(std::vector<std::string>& log);
+
+  // Replaces the rig. Releases what no longer plays and sends changed program/volume/pan.
+  void setRig(Rig rig);
+  [[nodiscard]] Rig rig() const;
+
+  // Program/bank/volume/pan of every enabled track, e.g. right after loading a rig.
+  void sendSetup();
+
+  // All Notes Off, All Sound Off, pedal up and pitch bend centred on all channels of the
+  // outputs the rig's tracks use (not every port: a control surface such as the X-Touch
+  // would move its faders on pitch bend).
+  void panic();
+
+  // Ports as of the last poll().
+  [[nodiscard]] const std::vector<PortInfo>& inputs() const { return inputList_; }
+  [[nodiscard]] const std::vector<PortInfo>& outputs() const { return outputList_; }
+
+  struct Stats {
+    std::uint64_t received = 0;  // messages from all inputs
+    std::uint64_t sent = 0;      // messages to all outputs
+    std::size_t heldNotes = 0;
+  };
+  [[nodiscard]] Stats stats() const;
+
+ private:
+  void onMessage(const PortRef& from, const Message& m);
+  void sendLocked(const std::vector<Routed>& out);  // mutex_ held
+
+  Ports ports_;                                       // main thread only
+  std::map<PortRef, std::unique_ptr<Input>> inputs_;  // main thread only
+  std::vector<PortInfo> inputList_, outputList_;      // main thread only
+
+  mutable std::mutex mutex_;  // guards everything below; held only while routing/sending
+  Rig rig_;
+  Router router_;
+  std::map<PortRef, std::unique_ptr<Output>> outputs_;
+  std::vector<Routed> scratch_;
+
+  std::atomic<std::uint64_t> received_{0};
+  std::atomic<std::uint64_t> sent_{0};
+};
+
+}  // namespace oqm::midi

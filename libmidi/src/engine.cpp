@@ -1,0 +1,117 @@
+#include "oqm/midi/engine.hpp"
+
+#include <algorithm>
+#include <format>
+#include <set>
+
+namespace oqm::midi {
+
+Engine::Engine() = default;
+
+Engine::~Engine() {
+  inputs_.clear();  // no more callbacks
+  std::lock_guard lock(mutex_);
+  scratch_.clear();
+  router_.releaseAll(scratch_);
+  sendLocked(scratch_);
+  outputs_.clear();
+}
+
+void Engine::poll(std::vector<std::string>& log) {
+  std::vector<PortEvent> events;
+  ports_.poll(events);
+  for (auto& e : events) {
+    const auto& ref = e.port.ref;
+    const bool in = e.port.direction == Direction::In;
+    auto& list = in ? inputList_ : outputList_;
+    if (e.kind == PortEvent::Kind::Removed) {
+      std::erase_if(list, [&](const PortInfo& p) { return p.ref == ref; });
+      if (in) {
+        // Not under mutex_: closing waits for a callback in progress, which takes mutex_.
+        if (inputs_.erase(ref) > 0) log.push_back(std::format("input gone: {}", ref.label()));
+      } else {
+        std::lock_guard lock(mutex_);
+        router_.forgetSink(Sink{ref});
+        if (outputs_.erase(ref) > 0) log.push_back(std::format("output gone: {}", ref.label()));
+      }
+      continue;
+    }
+    list.push_back(e.port);
+    if (in) {
+      // Clock and sysex are let in here; each track's filter decides what passes.
+      auto opened = ports_.openInput(ref, {.sysex = true, .clock = true, .activeSensing = false},
+                                     [this, ref](const Message& m) { onMessage(ref, m); });
+      if (!opened) {
+        log.push_back(std::format("cannot open input {}", opened.error()));
+        continue;
+      }
+      inputs_[ref] = std::move(*opened);
+      log.push_back(std::format("input: {}", ref.label()));
+    } else {
+      auto opened = ports_.openOutput(ref);
+      if (!opened) {
+        log.push_back(std::format("cannot open output {}", opened.error()));
+        continue;
+      }
+      std::lock_guard lock(mutex_);
+      outputs_[ref] = std::move(*opened);
+      log.push_back(std::format("output: {}", ref.label()));
+      // A module that was switched off has forgotten its program and volume.
+      scratch_.clear();
+      for (const auto& t : rig_.tracks)
+        if (t.out.port == ref) Router::setup(t, scratch_);
+      sendLocked(scratch_);
+    }
+  }
+}
+
+void Engine::onMessage(const PortRef& from, const Message& m) {
+  received_.fetch_add(1, std::memory_order_relaxed);
+  std::lock_guard lock(mutex_);
+  scratch_.clear();
+  router_.route(rig_, from, m, scratch_);
+  sendLocked(scratch_);
+}
+
+void Engine::sendLocked(const std::vector<Routed>& out) {
+  for (const auto& r : out) {
+    auto it = outputs_.find(r.sink.port);
+    if (it != outputs_.end() && it->second->send(r.msg)) sent_.fetch_add(1, std::memory_order_relaxed);
+  }
+}
+
+void Engine::setRig(Rig rig) {
+  std::lock_guard lock(mutex_);
+  scratch_.clear();
+  router_.rigChanged(rig_, rig, scratch_);
+  rig_ = std::move(rig);
+  sendLocked(scratch_);
+}
+
+Rig Engine::rig() const {
+  std::lock_guard lock(mutex_);
+  return rig_;
+}
+
+void Engine::sendSetup() {
+  std::lock_guard lock(mutex_);
+  scratch_.clear();
+  for (const auto& t : rig_.tracks) Router::setup(t, scratch_);
+  sendLocked(scratch_);
+}
+
+void Engine::panic() {
+  std::lock_guard lock(mutex_);
+  std::set<Sink> used;
+  for (const auto& t : rig_.tracks) used.insert(t.out);
+  scratch_.clear();
+  router_.panic({used.begin(), used.end()}, scratch_);
+  sendLocked(scratch_);
+}
+
+Engine::Stats Engine::stats() const {
+  std::lock_guard lock(mutex_);
+  return {received_.load(std::memory_order_relaxed), sent_.load(std::memory_order_relaxed), router_.heldNotes()};
+}
+
+}  // namespace oqm::midi

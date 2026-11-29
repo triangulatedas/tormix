@@ -1,6 +1,6 @@
 # MIDI routing plan
 
-Status: **step 1 done** (2026-11-29): libremidi, `oqm_midi` (message, ports), `oqm-cli midi ports|monitor`. Next: step 2 (router). Next after this: the X-Touch controller layer, then VST3 instruments.
+Status: **steps 1–2 done** (2026-11-29): libremidi, `oqm_midi` (message, ports, rig, router, engine), `oqm-cli midi ports|monitor|route|panic`. Next: step 3 (rig file). Next after this: the X-Touch controller layer, then VST3 instruments.
 
 ## Goal
 
@@ -200,6 +200,18 @@ Fits the steps: built-in profiles in step 3 (rig file), the patch browser and an
 - **KeyLab "MIDI" port:** keys on ch 1, pads on **ch 10** (notes + poly aftertouch), mod wheel CC1, sustain CC64, channel aftertouch.
 - No port sends clock or active sensing on its own.
 - **Hotplug works** (`oqm-cli midi ports`): unplugging and replugging the KeyLab removed and re-added all four of its ports with the same names; unplugging the X-Touch removed its ports. Reopening an input on replug (the monitor does this) is still to be seen live; step 2 needs it.
+
+## Step 2 notes (2026-11-29)
+- **Played live:** KeyLab → INTEGRA-7 through `oqm-cli midi route` (straight, `--transpose 12`, `--in all`, Ctrl-C with held chord + pedal). The user: "worked like a charm".
+- **Added beyond the plan:**
+  - Loop protection: a track never sends to the device a message came from (input and output with the same name and index).
+  - Identical outputs within one incoming message are sent once (layers on one module/channel don't double clock or CCs). A shared output note is released only when its last key is.
+  - Pitch bend is reset along with the pedal when a track stops playing.
+- **Panic goes only to outputs that tracks use,** never to every port: pitch bend moves X-Touch faders (Mackie), and the Quantum has a Control port. `oqm-cli midi panic` without `--out` skips control-surface ports.
+- **Threading:** the engine uses one mutex around rig + router + outputs, held only while routing or sending. That was simpler than an atomic snapshot plus a queue, and fast enough.
+- **Setup channel:** program/volume/pan go out on the out channel, else the in channel, else 1.
+- **Setup on new outputs:** `midi route` sets volume and pan to "don't send", so it never changes a module's levels.
+- **Scarlett 18i20 USB MIDI In receives MIDI clock** (~120 BPM) and active sensing from whatever is on its DIN input. Tracks block clock by default.
 
 ## Open questions to ask the user first
 1. ~~Their MIDI gear~~ (answered above). Optionally ask which modules they want first, to test patch-chart import with a real file.
