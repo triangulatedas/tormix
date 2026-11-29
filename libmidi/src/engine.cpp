@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <format>
 #include <set>
+#include <utility>
 
 namespace oqm::midi {
 
@@ -40,8 +41,13 @@ bool Engine::poll(std::vector<std::string>& log) {
     list.push_back(e.port);
     if (in) {
       // Clock and sysex are let in here; each track's filter decides what passes.
+      auto& count = inputCounts_[ref];
+      if (!count) count = std::make_shared<std::atomic<std::uint32_t>>(0);
       auto opened = ports_.openInput(ref, {.sysex = true, .clock = true, .activeSensing = false},
-                                     [this, ref](const Message& m) { onMessage(ref, m); });
+                                     [this, ref, count](const Message& m) {
+                                       if (!m.isRealtime()) count->fetch_add(1, std::memory_order_relaxed);
+                                       onMessage(ref, m);
+                                     });
       if (!opened) {
         log.push_back(std::format("cannot open input {}", opened.error()));
         continue;
@@ -86,6 +92,10 @@ bool Engine::poll(std::vector<std::string>& log) {
 void Engine::onMessage(const PortRef& from, const Message& m) {
   received_.fetch_add(1, std::memory_order_relaxed);
   std::lock_guard lock(mutex_);
+  if (m.type() == Type::SysEx) {
+    if (sysex_.size() >= 256) sysex_.erase(sysex_.begin());
+    sysex_.push_back({from, m});
+  }
   scratch_.clear();
   router_.route(rig_, from, m, scratch_);
   sendLocked(scratch_);
@@ -95,7 +105,30 @@ void Engine::sendLocked(const std::vector<Routed>& out) {
   for (const auto& r : out) {
     auto it = outputs_.find(r.sink.port);
     if (it != outputs_.end() && it->second->send(r.msg)) sent_.fetch_add(1, std::memory_order_relaxed);
+    if (!r.track.empty() && !r.msg.isRealtime()) ++trackCounts_[r.track];  // lights: clock would keep them on
   }
+}
+
+bool Engine::sendTo(const PortRef& output, const Message& m) {
+  std::lock_guard lock(mutex_);
+  auto it = outputs_.find(output);
+  return it != outputs_.end() && it->second->send(m);
+}
+
+std::vector<Engine::Received> Engine::takeSysex() {
+  std::lock_guard lock(mutex_);
+  return std::exchange(sysex_, {});
+}
+
+std::uint32_t Engine::inputActivity(const PortRef& port) const {
+  auto it = inputCounts_.find(port);
+  return it == inputCounts_.end() ? 0 : it->second->load(std::memory_order_relaxed);
+}
+
+std::uint32_t Engine::trackActivity(const std::string& trackId) const {
+  std::lock_guard lock(mutex_);
+  auto it = trackCounts_.find(trackId);
+  return it == trackCounts_.end() ? 0 : it->second;
 }
 
 void Engine::setRig(Rig rig) {

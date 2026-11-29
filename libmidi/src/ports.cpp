@@ -48,6 +48,8 @@ std::vector<std::pair<PortInfo, Port>> number(std::vector<Port> ports, Direction
     info.manufacturer = p.manufacturer;
     info.device = p.device_name;
     info.hardware = (p.type & libremidi::transport_type::hardware) != 0;
+    // libremidi stores CoreMIDI's signed 32-bit kMIDIPropertyUniqueID bit-cast to unsigned.
+    if (p.api == libremidi::API::COREMIDI) info.uniqueId = static_cast<std::int32_t>(static_cast<std::uint32_t>(p.port));
     byName[info.ref.name].push_back(out.size());
     out.emplace_back(std::move(info), std::move(p));
   }

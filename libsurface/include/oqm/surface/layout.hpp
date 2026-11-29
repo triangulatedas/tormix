@@ -74,6 +74,8 @@ class LayoutStore {
 
   // Keyboard shortcuts: command id -> key name (as the surface spells it). Missing = default.
   std::map<std::string, std::string> shortcuts;
+  // Which view the desktop app shows: "mixer" or "midi".
+  std::string view = "mixer";
 
   [[nodiscard]] std::string toJson() const;
   static std::expected<LayoutStore, Error> fromJson(std::string_view text);

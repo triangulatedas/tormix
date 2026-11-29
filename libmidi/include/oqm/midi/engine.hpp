@@ -44,6 +44,15 @@ class Engine {
   // would move its faders on pitch bend).
   void panic();
 
+  // Sends one message straight to an output (e.g. a sysex request). False if it isn't open.
+  bool sendTo(const PortRef& output, const Message& m);
+  // Sysex that arrived on any input since the last call (oldest first, at most 256 kept).
+  struct Received {
+    PortRef from;
+    Message msg;
+  };
+  std::vector<Received> takeSysex();
+
   // Ports as of the last poll().
   [[nodiscard]] const std::vector<PortInfo>& inputs() const { return inputList_; }
   [[nodiscard]] const std::vector<PortInfo>& outputs() const { return outputList_; }
@@ -55,12 +64,19 @@ class Engine {
   };
   [[nodiscard]] Stats stats() const;
 
+  // Activity counters for the lights: they go up by one per message. Compare with the
+  // value from the last frame. Main thread.
+  [[nodiscard]] std::uint32_t inputActivity(const PortRef& port) const;
+  [[nodiscard]] std::uint32_t trackActivity(const std::string& trackId) const;  // messages the track sent
+
  private:
   void onMessage(const PortRef& from, const Message& m);
   void sendLocked(const std::vector<Routed>& out);  // mutex_ held
 
   Ports ports_;                                       // main thread only
   std::map<PortRef, std::unique_ptr<Input>> inputs_;  // main thread only
+  // Per-input message counters; the MIDI callback holds its own reference.
+  std::map<PortRef, std::shared_ptr<std::atomic<std::uint32_t>>> inputCounts_;  // map: main thread only
   std::vector<PortInfo> inputList_, outputList_;      // main thread only
 
   mutable std::mutex mutex_;  // guards everything below; held only while routing/sending
@@ -68,6 +84,8 @@ class Engine {
   Router router_;
   std::map<PortRef, std::unique_ptr<Output>> outputs_;
   std::vector<Routed> scratch_;
+  std::map<std::string, std::uint32_t, std::less<>> trackCounts_;
+  std::vector<Received> sysex_;
 
   std::atomic<std::uint64_t> received_{0};
   std::atomic<std::uint64_t> sent_{0};

@@ -17,6 +17,22 @@ const Track* Rig::track(std::string_view id) const {
   return it == tracks.end() ? nullptr : &*it;
 }
 
+std::string Rig::portName(Direction d, const PortRef& port) const {
+  for (const auto& n : portNames)
+    if (n.direction == d && n.port == port) return n.name;
+  return {};
+}
+
+void Rig::setPortName(Direction d, const PortRef& port, std::string name) {
+  std::erase_if(portNames, [&](const PortName& n) { return n.direction == d && n.port == port; });
+  if (!name.empty()) portNames.push_back({d, port, std::move(name)});
+}
+
+std::string Rig::displayName(Direction d, const PortRef& port) const {
+  auto n = portName(d, port);
+  return n.empty() ? port.label() : n;
+}
+
 const InstrumentProfile* Rig::profile(std::string_view id) const {
   if (id.empty()) return nullptr;
   if (auto it = std::ranges::find(profiles, id, &InstrumentProfile::id); it != profiles.end()) return &*it;
@@ -93,6 +109,7 @@ bool resolvePorts(Rig& rig, const std::vector<PortInfo>& inputs, const std::vect
     if (t.in.kind == Source::Kind::Port) inNames[t.in.port.name].insert(t.in.port);
     outNames[t.out.port.name].insert(t.out.port);
   }
+  for (const auto& n : rig.portNames) (n.direction == Direction::In ? inNames : outNames)[n.port.name].insert(n.port);
   bool changed = false;
   auto fix = [&](PortRef& ref, const std::vector<PortInfo>& live, const std::map<std::string, std::set<PortRef>>& names) {
     const auto it = names.find(ref.name);
@@ -115,6 +132,8 @@ bool resolvePorts(Rig& rig, const std::vector<PortInfo>& inputs, const std::vect
     if (t.in.kind == Source::Kind::Port) fix(t.in.port, inputs, inNames);
     fix(t.out.port, outputs, outNames);
   }
+  for (auto& n : rig.portNames)
+    fix(n.port, n.direction == Direction::In ? inputs : outputs, n.direction == Direction::In ? inNames : outNames);
   return changed;
 }
 

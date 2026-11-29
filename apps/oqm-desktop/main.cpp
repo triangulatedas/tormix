@@ -1,7 +1,7 @@
 // oqm-desktop: Dear ImGui mixer UI.
 //
 //   oqm-desktop [--backend mock|quantum] [--host H] [--port P] [--layout file.json]
-//               [--screenshot out.png [--frames N]]
+//               [--rig file.json] [--view mixer|midi] [--screenshot out.png [--frames N]]
 //
 // Defaults to the mock backend. Layout is stored in the user's app-data folder.
 
@@ -32,6 +32,8 @@ struct Options {
   std::string backend = "mock";
   oqm::BackendOptions backendOptions;
   std::filesystem::path layoutFile;
+  std::filesystem::path rigFile;
+  std::string view;  // "mixer" / "midi"; empty = as saved
   std::filesystem::path screenshot;
   int frames = 30;
 };
@@ -45,6 +47,8 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
     else if (a == "--host" && hasValue) o.backendOptions.host = argv[++i];
     else if (a == "--port" && hasValue) o.backendOptions.port = static_cast<std::uint16_t>(std::stoi(argv[++i]));
     else if (a == "--layout" && hasValue) o.layoutFile = argv[++i];
+    else if (a == "--rig" && hasValue) o.rigFile = argv[++i];
+    else if (a == "--view" && hasValue) o.view = argv[++i];
     else if (a == "--screenshot" && hasValue) o.screenshot = argv[++i];
     else if (a == "--frames" && hasValue) o.frames = std::stoi(argv[++i]);
     else return std::nullopt;
@@ -97,7 +101,7 @@ int main(int argc, char** argv) {
   auto opts = parseArgs(std::span(argv, static_cast<std::size_t>(argc)));
   if (!opts) {
     std::println(stderr,
-                 "usage: oqm-desktop [--backend mock|quantum] [--host H] [--port P] [--layout file.json] "
+                 "usage: oqm-desktop [--backend mock|quantum] [--host H] [--port P] [--layout file.json] [--rig file.json] [--view mixer|midi] "
                  "[--screenshot out.png [--frames N]]");
     return 2;
   }
@@ -174,7 +178,9 @@ int main(int argc, char** argv) {
 
   {
     const auto layoutFile = opts->layoutFile.empty() ? dir / "layout.json" : opts->layoutFile;
-    oqm::desktop::App app(desc->create(opts->backendOptions), layoutFile);
+    const auto rigFile = opts->rigFile.empty() ? dir / "rig.json" : opts->rigFile;
+    oqm::desktop::App app(desc->create(opts->backendOptions), layoutFile, rigFile);
+    if (!opts->view.empty()) app.setView(opts->view);
     std::string title;
     bool running = true;
     int frame = 0;

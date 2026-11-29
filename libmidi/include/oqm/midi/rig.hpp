@@ -82,14 +82,30 @@ struct Track {
   bool operator==(const Track&) const = default;
 };
 
+// A name the user gives a port, e.g. "U-110" for "MIDISPORT 1 A". Inputs and outputs are
+// named separately: one MIDI interface socket pair often has different gear on In and Out.
+struct PortName {
+  Direction direction = Direction::Out;
+  PortRef port;
+  std::string name;
+};
+
 struct Rig {
   std::vector<InputGroup> groups;
   std::vector<Track> tracks;
+  std::vector<PortName> portNames;
   // Imported instrument profiles (step 5). Not saved in rig.json; the built-ins are always there.
   std::vector<InstrumentProfile> profiles;
 
   // An imported profile, else a built-in one; nullptr for "" or an unknown id.
   [[nodiscard]] const InstrumentProfile* profile(std::string_view id) const;
+
+  // The user's name for a port, or "" when it has none.
+  [[nodiscard]] std::string portName(Direction d, const PortRef& port) const;
+  // Sets (or with "" removes) the user's name for a port.
+  void setPortName(Direction d, const PortRef& port, std::string name);
+  // What to show: the user's name, else the system's ("MIDISPORT 1 A #2").
+  [[nodiscard]] std::string displayName(Direction d, const PortRef& port) const;
 
   [[nodiscard]] const InputGroup* group(std::string_view id) const;
   [[nodiscard]] const Track* track(std::string_view id) const;

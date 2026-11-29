@@ -117,6 +117,12 @@ std::string rigToJson(const Rig& rig) {
     root["groups"].push_back({{"id", g.id}, {"name", g.name}, {"members", members}});
   }
   for (const auto& t : rig.tracks) root["tracks"].push_back(trackToJson(t));
+  if (!rig.portNames.empty()) {
+    json names = json::array();
+    for (const auto& n : rig.portNames)
+      names.push_back({{"direction", n.direction == Direction::In ? "in" : "out"}, {"port", portToJson(n.port)}, {"name", n.name}});
+    root["portNames"] = std::move(names);
+  }
   return root.dump(2) + "\n";
 }
 
@@ -133,6 +139,13 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
         if (auto ms = g.find("members"); ms != g.end() && ms->is_array())
           for (const auto& m : *ms) group.members.insert(portFromJson(m));
         if (!group.id.empty()) rig.groups.push_back(std::move(group));
+      }
+    }
+    if (auto ns = root.find("portNames"); ns != root.end() && ns->is_array()) {
+      for (const auto& n : *ns) {
+        if (!n.is_object() || !n.contains("port")) continue;
+        const auto dir = n.value("direction", "out") == "in" ? Direction::In : Direction::Out;
+        rig.setPortName(dir, portFromJson(n.at("port")), n.value("name", ""));
       }
     }
     if (auto ts = root.find("tracks"); ts != root.end() && ts->is_array()) {

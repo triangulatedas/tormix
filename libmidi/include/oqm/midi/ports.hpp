@@ -42,6 +42,7 @@ struct PortInfo {
   std::string manufacturer;
   std::string device;     // model / device name, when the system knows it
   bool hardware = false;  // a real device (USB, DIN interface) rather than a virtual port
+  std::int64_t uniqueId = 0;  // CoreMIDI endpoint unique id (stable on this Mac); 0 = unknown
 };
 
 struct PortEvent {

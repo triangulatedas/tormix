@@ -15,13 +15,16 @@
 #include "oqm/mixer/session.hpp"
 #include "oqm/surface/commands.hpp"
 #include "oqm/surface/layout.hpp"
+#include "ui_common.hpp"
 #include "widgets.hpp"
 
 namespace oqm::desktop {
 
+class MidiView;
+
 class App {
  public:
-  App(std::unique_ptr<IMixerBackend> backend, std::filesystem::path layoutFile);
+  App(std::unique_ptr<IMixerBackend> backend, std::filesystem::path layoutFile, std::filesystem::path rigFile);
   ~App();
 
   void update();  // apply backend events, autosave layout
@@ -29,9 +32,12 @@ class App {
   void saveLayout();
 
   [[nodiscard]] std::string windowTitle() const;
+  void setView(const std::string& view) { layouts_.view = view; }  // "mixer" or "midi"
 
  private:
-  void drawToolbar(const DeviceModel& m, surface::DeviceLayout& layout);
+  [[nodiscard]] bool midiView() const { return layouts_.view == "midi"; }
+  void drawViewSwitch(Toolbar& tb);
+  void drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& layout);
   void drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float height);
   void drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& ch, float height);
   void drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& a, const Channel& b,
@@ -56,8 +62,9 @@ class App {
                   const std::vector<std::string>& nameIds, const std::vector<std::string>& colorIds);
   void enumCombo(const std::string& id, float width);
   void volumeKnob(const std::string& id, const char* label, float width);
-  void handleShortcuts(const DeviceModel& m, surface::DeviceLayout& layout);
-  void run(surface::Command command, const DeviceModel& m, surface::DeviceLayout& layout);
+  // `m`/`layout` are null when no mixer is connected (mixer commands are skipped then).
+  void handleShortcuts(const DeviceModel* m, surface::DeviceLayout* layout);
+  void run(surface::Command command, const DeviceModel* m, surface::DeviceLayout* layout);
   [[nodiscard]] ImU32 mixColor(const std::string& mixId) const;
   [[nodiscard]] std::string keyFor(const surface::CommandInfo& info) const;  // bound key name, "" = none
   void drawChannelWindow(const DeviceModel& m, surface::DeviceLayout& layout);
@@ -78,6 +85,7 @@ class App {
   void markLayoutDirty();
 
   MixerSession session_;
+  std::unique_ptr<MidiView> midi_;
   surface::LayoutStore layouts_;
   std::filesystem::path layoutFile_;
   std::string preparedDevice_;  // device whose layout defaults were ensured

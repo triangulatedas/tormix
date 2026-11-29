@@ -14,7 +14,9 @@
 #include <imgui.h>
 
 #include "oqm/mixer/taper.hpp"
+#include "midi_view.hpp"
 #include "oqm/surface/stereo.hpp"
+#include "ui_common.hpp"
 #include "widgets.hpp"
 
 namespace oqm::desktop {
@@ -33,8 +35,6 @@ constexpr auto kAutosaveDelay = 1s;
 
 constexpr ImU32 kPhantomColor = IM_COL32(230, 80, 80, 255);
 constexpr ImU32 kPadColor = IM_COL32(230, 180, 70, 255);
-constexpr ImU32 kMuteColor = IM_COL32(235, 90, 70, 255);
-constexpr ImU32 kSoloColor = IM_COL32(240, 210, 60, 255);
 constexpr ImU32 kLinkColor = IM_COL32(110, 170, 240, 255);
 constexpr ImU32 kSoftLinkColor = IM_COL32(240, 160, 70, 255);
 
@@ -46,41 +46,6 @@ ImU32 kindColor(ChannelKind kind) {
     case ChannelKind::Other: break;
   }
   return IM_COL32(120, 120, 120, 255);
-}
-
-// Colors for a strip: the header (device color, or one per channel kind when
-// no color is set), the text on it, and the body tint when strips are colored.
-struct StripColors {
-  ImU32 header;
-  ImU32 text;
-  ImU32 subText;
-  std::optional<ImU32> body;  // nullopt = default strip background
-};
-
-ImU32 fromRgb(std::uint32_t rgb, float scale = 1.0f) {
-  auto ch = [&](int shift) { return static_cast<int>(static_cast<float>((rgb >> shift) & 0xFF) * scale); };
-  return IM_COL32(ch(16), ch(8), ch(0), 255);
-}
-
-// `rgb` mixed into the strip background; amount 0 = background, 1 = full color.
-ImU32 tint(std::uint32_t rgb, float amount) {
-  const ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
-  auto mix = [&](int shift, float b) {
-    const float c = static_cast<float>((rgb >> shift) & 0xFF) / 255.0f;
-    return b + (c - b) * amount;
-  };
-  return ImGui::GetColorU32(ImVec4(mix(16, bg.x), mix(8, bg.y), mix(0, bg.z), 1.0f));
-}
-
-StripColors stripColors(std::optional<std::uint32_t> rgb, ImU32 fallback, bool colorBody) {
-  if (!rgb) return {fallback, IM_COL32(255, 255, 255, 255), IM_COL32(220, 220, 230, 200), std::nullopt};
-  const float luma = (0.2126f * static_cast<float>((*rgb >> 16) & 0xFF) + 0.7152f * static_cast<float>((*rgb >> 8) & 0xFF) +
-                      0.0722f * static_cast<float>(*rgb & 0xFF)) / 255.0f;
-  const bool light = luma > 0.6f;  // dark text on yellow, light green, ...
-  StripColors c{fromRgb(*rgb), light ? IM_COL32(20, 20, 25, 255) : IM_COL32(255, 255, 255, 255),
-                light ? IM_COL32(20, 20, 25, 190) : IM_COL32(240, 240, 245, 210), std::nullopt};
-  if (colorBody) c.body = tint(*rgb, 0.32f);
-  return c;
 }
 
 // "Guitar L" + "Guitar R" -> "Guitar"; otherwise "A / B".
@@ -100,72 +65,12 @@ std::string pairHardwareLabel(const std::string& a, const std::string& b) {
   return a + " + " + b;
 }
 
-// Shorten text with ".." so it fits `width` pixels.
-std::string fitText(const std::string& text, float width) {
-  if (ImGui::CalcTextSize(text.c_str()).x <= width) return text;
-  std::string s = text;
-  while (!s.empty() && ImGui::CalcTextSize((s + "..").c_str()).x > width) s.pop_back();
-  return s + "..";
-}
-
-float buttonWidth(const std::string& label) {
-  return ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().FramePadding.x * 2;
-}
-
-float headerHeight() {
-  return ImGui::GetTextLineHeight() * 2 + ImGui::GetStyle().ItemSpacing.y * 2 + 6;
-}
-
-// Small dim caption ("SENDS", "FADERS"), drawn at a smaller size.
-float captionSize() { return ImGui::GetFontSize() * 0.72f; }
-float captionWidth(const char* text) { return ImGui::GetFont()->CalcTextSizeA(captionSize(), FLT_MAX, 0, text).x; }
-void caption(const char* text, float width = 0) {
-  const ImVec2 p = ImGui::GetCursorScreenPos();
-  const float x = width > 0 ? p.x + (width - captionWidth(text)) * 0.5f : p.x;
-  ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), captionSize(), ImVec2(x, p.y), IM_COL32(150, 150, 165, 255), text);
-  ImGui::Dummy(ImVec2(width > 0 ? width : captionWidth(text), captionSize()));
-}
-
-// A recessed panel behind the items emitted between construction and end().
-class Inset {
- public:
-  explicit Inset(float width) : dl_(ImGui::GetWindowDrawList()), width_(width) {
-    dl_->ChannelsSplit(2);
-    dl_->ChannelsSetCurrent(1);
-    ImGui::BeginGroup();
-  }
-  void end() {
-    ImGui::EndGroup();
-    const ImVec2 a = ImGui::GetItemRectMin();
-    const ImVec2 b = ImGui::GetItemRectMax();
-    constexpr float pad = 3.0f;
-    dl_->ChannelsSetCurrent(0);
-    dl_->AddRectFilled(ImVec2(a.x - pad, a.y - pad), ImVec2(a.x + width_ + pad, b.y + pad), IM_COL32(0, 0, 0, 70), 5.0f);
-    dl_->ChannelsMerge();
-  }
-
- private:
-  ImDrawList* dl_;
-  float width_;
-};
-
 // Fader position of 0 dB, for the detent on fader-curve params; -1 (none) for other params.
 float unityDetent(const Param* p) {
   return p && p->info.curve == Curve::Fader ? static_cast<float>(dbToFader(0.0)) : -1.0f;
 }
 
 bool on(const MixerSession& s, const std::string& id) { return s.getFloat(id).value_or(0.0f) >= 0.5f; }
-
-void centeredText(const std::string& text, float width, ImU32 color = 0) {
-  const std::string fitted = fitText(text, width - 4.0f);
-  const float w = ImGui::CalcTextSize(fitted.c_str()).x;
-  const ImVec2 pos = ImGui::GetCursorPos();
-  ImGui::SetCursorPosX(pos.x + std::max(0.0f, (width - w) * 0.5f));
-  if (color) ImGui::PushStyleColor(ImGuiCol_Text, color);
-  ImGui::TextUnformatted(fitted.c_str());
-  if (fitted != text && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", text.c_str());
-  if (color) ImGui::PopStyleColor();
-}
 
 ImGuiKey keyFromName(std::string_view name) {
   if (name.empty()) return ImGuiKey_None;
@@ -185,14 +90,14 @@ bool bindable(ImGuiKey k) {
 
 }  // namespace
 
-App::App(std::unique_ptr<IMixerBackend> backend, std::filesystem::path layoutFile)
-    : session_(std::move(backend)), layoutFile_(std::move(layoutFile)) {
+App::App(std::unique_ptr<IMixerBackend> backend, std::filesystem::path layoutFile, std::filesystem::path rigFile)
+    : session_(std::move(backend)), midi_(std::make_unique<MidiView>(std::move(rigFile))), layoutFile_(std::move(layoutFile)) {
   if (auto loaded = surface::LayoutStore::load(layoutFile_)) layouts_ = std::move(*loaded);
   else status_ = "layout ignored: " + loaded.error().message;
   if (auto r = session_.start(); !r) status_ = "backend failed to start: " + r.error().message;
 }
 
-App::~App() { saveLayout(); }
+App::~App() { saveLayout(); }  // midi_ saves its rig in its destructor
 
 std::string App::windowTitle() const {
   if (const auto& m = session_.model()) return std::format("Open Quantum Mixer - {}", m->info.name);
@@ -201,6 +106,7 @@ std::string App::windowTitle() const {
 
 void App::update() {
   session_.update();
+  midi_->update();
   if (const auto& m = session_.model(); m && preparedDevice_ != m->info.id) {
     layouts_.forDevice(m->info.id).ensureDefaults(*m);
     preparedDevice_ = m->info.id;
@@ -247,72 +153,62 @@ void App::draw() {
   ImGui::Begin("##main", nullptr, flags);
 
   const auto& model = session_.model();
-  if (!model) {
+  auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
+  const float statusH = ImGui::GetFrameHeightWithSpacing();
+  {
+    Toolbar tb;
+    drawViewSwitch(tb);
+    if (midiView()) {
+      midi_->drawToolbar(tb);
+      tb.beginRightGroup(segmentsWidth({"Shortcuts"}));
+      if (ui::segment("Shortcuts", showShortcuts_, kNeutralOn, ui::Seg::Only)) showShortcuts_ = !showShortcuts_;
+      tb.endGroup();
+    } else if (model) {
+      drawToolbar(tb, *model, *layout);
+    }
+    tb.finish();
+  }
+  if (midiView()) {
+    midi_->drawBody(ImGui::GetContentRegionAvail().y - statusH);
+  } else if (model) {
+    drawStrips(*model, *layout, ImGui::GetContentRegionAvail().y - statusH);
+  } else {
     ImGui::TextUnformatted(std::format("Connecting to the {} backend...", session_.backendName()).c_str());
     if (!session_.log().empty()) ImGui::TextDisabled("%s", session_.log().back().text.c_str());
-    ImGui::End();
-    return;
+    ImGui::TextDisabled("The MIDI view works without the mixer: switch to MIDI above.");
+    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - statusH - ImGui::GetStyle().WindowPadding.y);
   }
-  auto& layout = layouts_.forDevice(model->info.id);
-
-  drawToolbar(*model, layout);
-  const float statusH = ImGui::GetFrameHeightWithSpacing();
-  const float stripsH = ImGui::GetContentRegionAvail().y - statusH;
-  drawStrips(*model, layout, stripsH);
   drawStatusBar();
   ImGui::End();
 
-  handleShortcuts(*model, layout);
-  if (showChannels_) drawChannelWindow(*model, layout);
+  handleShortcuts(model ? &*model : nullptr, layout);
   if (showShortcuts_) drawShortcutsWindow();
+  if (!model) return;
+  if (showChannels_) drawChannelWindow(*model, *layout);
   if (showSettings_) drawSettingsWindow();
   if (showScenes_) drawScenesWindow();
 }
 
-void App::drawToolbar(const DeviceModel& m, surface::DeviceLayout& layout) {
-  using ui::Seg;
-  const auto& style = ImGui::GetStyle();
-  auto* dl = ImGui::GetWindowDrawList();
-  const ImVec2 winPos = ImGui::GetWindowPos();
-  const float winW = ImGui::GetWindowWidth();
-  const float right = winPos.x + winW - style.WindowPadding.x;
-  const float groupH = captionSize() + style.ItemSpacing.y + ImGui::GetFrameHeight();
-  constexpr float kGroupGap = 28.0f;
-  constexpr ImU32 kNeutralOn = IM_COL32(205, 205, 215, 255);
-  const ImU32 kDivider = IM_COL32(60, 60, 70, 255);
-
-  // Toolbar background band (drawn behind, once its height is known).
-  const float top = ImGui::GetCursorScreenPos().y;
-  dl->ChannelsSplit(2);
-  dl->ChannelsSetCurrent(1);
-
-  auto segPos = [](std::size_t i, std::size_t n) {
-    return n == 1 ? Seg::Only : i == 0 ? Seg::First : i + 1 == n ? Seg::Last : Seg::Middle;
-  };
-  // Start a captioned group of `width` px: same row with a divider when it fits, else a new row.
-  bool firstGroup = true;
-  auto beginGroup = [&](const char* title, float width) {
-    if (!firstGroup) {
-      if (ImGui::GetItemRectMax().x + kGroupGap + width <= right) {
-        ImGui::SameLine(0, kGroupGap);
-        const ImVec2 c = ImGui::GetCursorScreenPos();
-        dl->AddLine(ImVec2(c.x - kGroupGap * 0.5f, c.y + 2), ImVec2(c.x - kGroupGap * 0.5f, c.y + groupH - 2), kDivider);
-      } else {
-        ImGui::Dummy(ImVec2(0, 2));
-      }
+void App::drawViewSwitch(Toolbar& tb) {
+  tb.beginGroup("PAGE", segmentsWidth({"Mixer", "MIDI"}));
+  const std::array items{std::pair{"Mixer", "mixer"}, std::pair{"MIDI", "midi"}};
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    auto [label, id] = items[i];
+    if (i) ImGui::SameLine(0, 1);
+    if (ui::segment(label, layouts_.view == id, kNeutralOn, segPos(i, items.size())) && layouts_.view != id) {
+      layouts_.view = id;
+      markLayoutDirty();
     }
-    firstGroup = false;
-    ImGui::BeginGroup();
-    caption(title);
-  };
-  auto segmentsWidth = [](const std::vector<std::string>& labels) {
-    float w = 0;
-    for (const auto& l : labels) w += ui::segmentWidth(l.c_str()) + 1.0f;
-    return w;
-  };
-  auto popupBelowItem = [] {
-    ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + 4));
-  };
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip(i == 0 ? "The Quantum's mixer (V switches)" : "MIDI tracks: keyboards to sound modules (V switches)");
+  }
+  tb.endGroup();
+}
+
+void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& layout) {
+  const auto& style = ImGui::GetStyle();
+  auto beginGroup = [&](const char* title, float width) { tb.beginGroup(title, width); };
+  auto popupBelowItem = [] { Toolbar::popupBelowItem(); };
 
   // Device
   {
@@ -432,10 +328,7 @@ void App::drawToolbar(const DeviceModel& m, surface::DeviceLayout& layout) {
 
   // Windows, right-aligned.
   {
-    const float w = segmentsWidth({"Scenes", "Settings", "Shortcuts"});
-    if (ImGui::GetItemRectMax().x + kGroupGap + w <= right) ImGui::SameLine(right - winPos.x - w);
-    ImGui::BeginGroup();
-    caption("");
+    tb.beginRightGroup(segmentsWidth({"Scenes", "Settings", "Shortcuts"}));
     const std::array items{std::pair{"Scenes", &showScenes_}, std::pair{"Settings", &showSettings_},
                            std::pair{"Shortcuts", &showShortcuts_}};
     for (std::size_t i = 0; i < items.size(); ++i) {
@@ -448,14 +341,6 @@ void App::drawToolbar(const DeviceModel& m, surface::DeviceLayout& layout) {
     }
     ImGui::EndGroup();
   }
-
-  const float bottom = ImGui::GetItemRectMax().y + style.WindowPadding.y * 0.75f;
-  dl->ChannelsSetCurrent(0);
-  dl->AddRectFilled(ImVec2(winPos.x, winPos.y), ImVec2(winPos.x + winW, bottom), IM_COL32(28, 28, 33, 255));
-  dl->AddLine(ImVec2(winPos.x, bottom), ImVec2(winPos.x + winW, bottom), IM_COL32(0, 0, 0, 160));
-  dl->ChannelsMerge();
-  (void)top;
-  ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, bottom + style.WindowPadding.y * 0.75f));
 
   if (showSavePreset_) {
     ImGui::OpenPopup("Save view");
@@ -654,7 +539,7 @@ std::string App::keyFor(const surface::CommandInfo& info) const {
   return std::string(info.defaultKey);
 }
 
-void App::handleShortcuts(const DeviceModel& m, surface::DeviceLayout& layout) {
+void App::handleShortcuts(const DeviceModel* m, surface::DeviceLayout* layout) {
   const auto& io = ImGui::GetIO();
   if (!capturingCommand_.empty() || io.WantTextInput || io.KeyCtrl || io.KeySuper || io.KeyAlt) return;
   for (const auto& info : surface::kCommands) {
@@ -731,9 +616,17 @@ void App::showMix(surface::DeviceLayout& layout, const std::string& mixId) {
   markLayoutDirty();
 }
 
-void App::run(surface::Command command, const DeviceModel& m, surface::DeviceLayout& layout) {
+void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLayout* lp) {
   switch (command) {
+    case surface::Command::ToggleView:
+      layouts_.view = midiView() ? "mixer" : "midi";
+      markLayoutDirty();
+      break;
+    case surface::Command::MidiPanic: midi_->panic(); break;
     case surface::Command::ToggleMainAux: {
+      if (!mp || !lp || midiView()) break;
+      const auto& m = *mp;
+      auto& layout = *lp;
       if (layout.mix != "main") {
         showMix(layout, "main");
         break;
@@ -1259,22 +1152,9 @@ void App::headerMenu(const char* popupId, ImVec2 hp, float w, const std::string&
   if (!colorIds.empty() && session_.param(colorIds.front())) {
     ImGui::Separator();
     ImGui::TextUnformatted("Color");
-    // A palette like Universal Control's.
-    constexpr std::array<std::uint32_t, 16> kPalette{0xFF2D1E, 0xFF8C1E, 0xF2D21E, 0xB2FF2A, 0x38FC2A, 0x2AFFB2, 0x2AE5FF, 0x1E8CFF,
-                                                    0x1415B2, 0x942AFF, 0xD21CF0, 0xFF2ACA, 0xFF2A94, 0x8C5A3C, 0x9696A0, 0xF0F0F0};
-    const auto current = colorOf(session_.param(colorIds.front()));
-    for (std::size_t i = 0; i < kPalette.size(); ++i) {
-      const auto rgb = kPalette[i];
-      const ImVec4 col(static_cast<float>((rgb >> 16) & 0xFF) / 255.0f, static_cast<float>((rgb >> 8) & 0xFF) / 255.0f,
-                       static_cast<float>(rgb & 0xFF) / 255.0f, 1.0f);
-      if (i % 8) ImGui::SameLine();
-      ImGui::PushID(static_cast<int>(i));
-      if (current == rgb) ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
-      if (ImGui::ColorButton("##c", col, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoAlpha, ImVec2(22, 22)))
-        for (const auto& id : colorIds) (void)session_.set(id, std::format("#{:06X}", rgb));
-      if (current == rgb) ImGui::PopStyleVar();
-      ImGui::PopID();
-    }
+    std::uint32_t rgb = 0;
+    if (colorPalette(colorOf(session_.param(colorIds.front())), &rgb))
+      for (const auto& id : colorIds) (void)session_.set(id, std::format("#{:06X}", rgb));
     if (ImGui::Button("No color"))
       for (const auto& id : colorIds) (void)session_.set(id, std::string{});
   }
@@ -1410,7 +1290,8 @@ void App::drawChannelWindow(const DeviceModel& m, surface::DeviceLayout& layout)
 void App::drawStatusBar() {
   const auto& log = session_.log();
   std::string text = status_;
-  if (text.empty() && !log.empty()) text = log.back().text;
+  if (midiView()) text = midi_->status();
+  else if (text.empty() && !log.empty()) text = log.back().text;
   ImGui::TextDisabled("%s", text.c_str());
   const auto hint = std::format("Shift = fine  |  wheel adjusts  |  {:.0f} fps", ImGui::GetIO().Framerate);
   ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - ImGui::CalcTextSize(hint.c_str()).x);

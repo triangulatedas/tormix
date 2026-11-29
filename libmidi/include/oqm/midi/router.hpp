@@ -12,6 +12,7 @@
 //    notes are released and its pedal and pitch bend are reset.
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "oqm/midi/message.hpp"
@@ -22,7 +23,10 @@ namespace oqm::midi {
 struct Routed {
   Sink sink;
   Message msg;
-  bool operator==(const Routed&) const = default;
+  std::string track;  // id of the track that produced it ("" for releases and setup); not compared
+
+  Routed(Sink s, Message m, std::string t = {}) : sink(std::move(s)), msg(std::move(m)), track(std::move(t)) {}
+  bool operator==(const Routed& o) const { return sink == o.sink && msg == o.msg; }
 };
 
 class Router {

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <filesystem>
 
+#include "oqm/midi/cubase.hpp"
+#include "oqm/midi/integra.hpp"
 #include "oqm/midi/rig_file.hpp"
 #include "oqm/midi/router.hpp"
 
@@ -306,4 +308,123 @@ TEST_CASE("every embedded device profile loads") {
   REQUIRE(mc101);
   CHECK(mc101->patches.size() == 16);
   CHECK(mc101->bank == InstrumentProfile::Bank::None);
+}
+
+TEST_CASE("port names: per direction, saved, and used for display") {
+  Rig rig;
+  const PortRef a{"MIDISPORT 1 A", 0, 0x123000};
+  rig.setPortName(Direction::Out, a, "U-110");
+  rig.setPortName(Direction::In, a, "TD-25 pads");
+  CHECK(rig.displayName(Direction::Out, a) == "U-110");
+  CHECK(rig.displayName(Direction::In, a) == "TD-25 pads");
+  CHECK(rig.displayName(Direction::Out, {"INTEGRA-7", 0, 0}) == "INTEGRA-7");
+  rig.setPortName(Direction::Out, a, "JV-1080");  // rename replaces
+  CHECK(rig.portNames.size() == 2);
+  auto back = rigFromJson(rigToJson(rig));
+  REQUIRE(back);
+  CHECK(back->portName(Direction::Out, a) == "JV-1080");
+  CHECK(back->portName(Direction::In, a) == "TD-25 pads");
+  rig.setPortName(Direction::In, a, "");  // "" removes
+  CHECK(rig.portName(Direction::In, a).empty());
+  CHECK(rig.portNames.size() == 1);
+}
+
+TEST_CASE("Cubase Port Setup.xml") {
+  // Shaped like Cubase 15's file (macOS), including an audio port to skip.
+  const char* xml = R"(<?xml version="1.0" encoding="utf-8"?><PortSetup>   <list name="PortDescriptors" type="list">
+      <item>         <string name="ID" value="O|626C746E|Built-in Audio 1"/>         <string name="Type" value="audio"/>
+         <string name="UserName" value="1" wide="true"/>      </item>
+      <item>         <string name="ID" value="I|MIDI System|837604492"/>         <string name="Type" value="midi"/>
+         <string name="Subtype" value="system"/>         <string name="SysName" value="MIDISPORT 2x2 Anniv A " wide="true"/>
+         <string name="UserName" value="U110" wide="true"/>      </item>
+      <item>         <string name="ID" value="O|MIDI System|-1881898466"/>         <string name="Type" value="midi"/>
+         <string name="SysName" value="Quantum HD 8 MIDI" wide="true"/>
+         <string name="UserName" value="SE-02 &amp; friends" wide="true"/>         <int name="Hidden" value="1"/>      </item>
+      <item>         <string name="ID" value="I|MIDI System|-238293546"/>         <string name="Type" value="midi"/>
+         <string name="SysName" value="INTEGRA-7" wide="true"/>         <string name="UserName" value="" wide="true"/>      </item>
+   </list></PortSetup>)";
+  const auto names = parseCubasePortSetup(xml);
+  REQUIRE(names.size() == 3);
+  CHECK(names[0].direction == Direction::In);
+  CHECK(names[0].uniqueId == 837604492);
+  CHECK(names[0].systemName == "MIDISPORT 2x2 Anniv A");
+  CHECK(names[0].userName == "U110");
+  CHECK(names[1].direction == Direction::Out);
+  CHECK(names[1].uniqueId == -1881898466);
+  CHECK(names[1].userName == "SE-02 & friends");
+  CHECK(names[1].hidden);
+  CHECK(names[2].userName.empty());
+
+  // Matched by unique id, whatever the port is called now (renamed in Audio MIDI Setup).
+  std::vector<PortInfo> ins{{{"MIDISPORT 1 A", 0, 5}, Direction::In, {}, {}, true, 837604492},
+                            {{"INTEGRA-7", 0, 6}, Direction::In, {}, {}, true, -238293546}};
+  std::vector<PortInfo> outs{{{"Quantum HD 8 MIDI", 0, 7}, Direction::Out, {}, {}, true, -1881898466}};
+  Rig rig;
+  CHECK(importCubaseNames(rig, names, ins, outs, false) == 2);
+  CHECK(rig.portName(Direction::In, ins[0].ref) == "U110");
+  CHECK(rig.portName(Direction::Out, outs[0].ref) == "SE-02 & friends");
+  CHECK(rig.portName(Direction::In, ins[1].ref).empty());
+  // Names the user set are kept unless replace is asked for.
+  rig.setPortName(Direction::In, ins[0].ref, "My U-110");
+  CHECK(importCubaseNames(rig, names, ins, outs, false) == 0);
+  CHECK(rig.portName(Direction::In, ins[0].ref) == "My U-110");
+  CHECK(importCubaseNames(rig, names, ins, outs, true) == 1);
+  CHECK(rig.portName(Direction::In, ins[0].ref) == "U110");
+}
+
+TEST_CASE("Cubase names: fallback by system name when the port got a new id") {
+  std::vector<CubasePortName> names{
+      {Direction::In, 111, "Quantum HD 8 MIDI", "SE-02", false},  // old id
+      {Direction::In, 222, "Quantum HD 8 MIDI", "", false},       // the port's id now, unnamed
+      {Direction::In, 333, "MIDISPORT A", "U110", false},         // twin: never by name
+  };
+  std::vector<PortInfo> ins{{{"Quantum HD 8 MIDI", 0, 1}, Direction::In, {}, {}, true, 222},
+                            {{"MIDISPORT A", 0, 2}, Direction::In, {}, {}, true, 444},
+                            {{"MIDISPORT A", 1, 3}, Direction::In, {}, {}, true, 555}};
+  Rig rig;
+  CHECK(importCubaseNames(rig, names, ins, {}, false) == 1);
+  CHECK(rig.portName(Direction::In, ins[0].ref) == "SE-02");
+  CHECK(rig.portName(Direction::In, ins[1].ref).empty());
+  CHECK(rig.portName(Direction::In, ins[2].ref).empty());
+  // When Cubase does name the current id, the old name is not used.
+  names[1].userName = "Quantum";
+  Rig rig2;
+  importCubaseNames(rig2, names, ins, {}, false);
+  CHECK(rig2.portName(Direction::In, ins[0].ref) == "Quantum");
+}
+
+TEST_CASE("INTEGRA-7 expansions: every patch maps to its expansion") {
+  Rig rig;
+  const auto* p = rig.profile(kProfileIntegra7);
+  REQUIRE(p);
+  int expansionPatches = 0;
+  for (const auto& patch : p->patches) {
+    const auto* e = integra::expansionFor(patch);
+    const bool fromExpansion = patch.group.starts_with("SRX") || patch.group.find("Expansion") != std::string::npos;
+    CAPTURE(patch.group);
+    CAPTURE(patch.name);
+    CHECK(fromExpansion == (e != nullptr));
+    if (e && patch.group.starts_with("SRX")) CHECK(patch.group.find(e->id) != std::string::npos);
+    if (e) ++expansionPatches;
+  }
+  CHECK(expansionPatches > 3000);
+  CHECK(integra::expansions().size() == 19);
+}
+
+TEST_CASE("INTEGRA-7 expansion probe request and reply") {
+  const auto& srx05 = integra::expansions()[4];
+  REQUIRE(srx05.id == "SRX-05");
+  CHECK(integra::probeRequest(srx05).bytes ==
+        std::vector<std::uint8_t>{0xF0, 0x41, 0x10, 0x00, 0x00, 0x64, 0x11, 0x0F, 0x00, 0x04, 0x02, 93, 4, 0, 1, 0x7F, 0xF7});
+  // Loaded: the reply carries the bank and the first patch's name.
+  Message reply{0xF0, 0x41, 0x10, 0x00, 0x00, 0x64, 0x12, 0x0F, 0x00, 0x04, 0x02, 93, 4, 0, 0x1B, 0x00};
+  for (char c : std::string("SecretDancer    ")) reply.bytes.push_back(static_cast<std::uint8_t>(c));
+  reply.bytes.push_back(0x00);
+  reply.bytes.push_back(0xF7);
+  CHECK(integra::probeReply(reply, srx05) == "SecretDancer");
+  // Not loaded: zeros instead of the bank.
+  reply.bytes[11] = 0;
+  reply.bytes[12] = 0;
+  CHECK_FALSE(integra::probeReply(reply, srx05));
+  CHECK_FALSE(integra::probeReply(Message::noteOn(1, 60, 100), srx05));
 }

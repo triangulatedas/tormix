@@ -9,6 +9,8 @@ namespace oqm::surface {
 
 enum class Command {
   ToggleMainAux,  // faders switch between Main L/R and the last aux mix shown
+  ToggleView,     // desktop: switch between the mixer and the MIDI view
+  MidiPanic,      // all notes and sound off on the MIDI tracks' outputs
 };
 
 struct CommandInfo {
@@ -20,6 +22,8 @@ struct CommandInfo {
 
 inline constexpr std::array kCommands{
     CommandInfo{Command::ToggleMainAux, "faders.toggle", "Switch faders between Main L/R and the last aux mix", "G"},
+    CommandInfo{Command::ToggleView, "view.toggle", "Switch between the Mixer and the MIDI view", "V"},
+    CommandInfo{Command::MidiPanic, "midi.panic", "MIDI panic: all notes and sound off on the MIDI tracks' outputs", ""},
 };
 
 }  // namespace oqm::surface

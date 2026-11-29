@@ -73,6 +73,7 @@ TEST_CASE("layout JSON round trip") {
   l.activeRoutes = {"aux1"};
   l.showSends = true;
   store.shortcuts["faders.toggle"] = "F";
+  store.view = "midi";
   l.channels[2].label = "Room";
   l.setVisible(3, false);
 
@@ -87,6 +88,7 @@ TEST_CASE("layout JSON round trip") {
   CHECK(r.showSends);
   CHECK_FALSE(r.showReturns);
   CHECK(loaded->shortcuts.at("faders.toggle") == "F");
+  CHECK(loaded->view == "midi");
   CHECK(r.channels[2].label == "Room");
   CHECK_FALSE(r.isVisible(3));
   CHECK(r.presets == l.presets);

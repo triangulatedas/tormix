@@ -133,6 +133,7 @@ std::string LayoutStore::toJson() const {
     root["devices"][id] = std::move(dev);
   }
   if (!shortcuts.empty()) root["shortcuts"] = shortcuts;
+  root["view"] = view;
   return root.dump(2);
 }
 
@@ -163,6 +164,7 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
       store.devices_[id] = std::move(d);
     }
     store.shortcuts = root.value("shortcuts", std::map<std::string, std::string>{});
+    store.view = root.value("view", std::string{"mixer"});
   } catch (const std::exception& e) {
     return std::unexpected(Error{Error::Code::InvalidArgument, std::format("layout: {}", e.what())});
   }

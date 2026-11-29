@@ -28,6 +28,8 @@ add_library(oqm_midi STATIC
   src/ports.cpp
   src/rig.cpp
   src/rig_file.cpp
+  src/cubase.cpp
+  src/integra.cpp
   src/profiles.cpp
   src/profile_file.cpp
   src/router.cpp

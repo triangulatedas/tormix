@@ -11,6 +11,8 @@
 //   oqm-cli midi run [--rig FILE]          play a saved rig (default: rig.json in the settings folder)
 //   oqm-cli midi patches [--profile ID | --out NAME] [TEXT]   search an instrument's patch list
 //   oqm-cli midi panic [--out NAME]        all notes and sound off
+//   oqm-cli midi cubase                    port names set in Cubase (MIDI Port Setup), matched to connected ports
+//   oqm-cli midi integra                   which expansions (SRX, ExSN, ExPCM) are loaded in the INTEGRA-7 (read-only)
 //
 // Common options: --backend quantum|mock (default quantum), --host H, --port P
 
@@ -33,7 +35,9 @@
 #include <vector>
 
 #include "oqm/backends/registry.hpp"
+#include "oqm/midi/cubase.hpp"
 #include "oqm/midi/engine.hpp"
+#include "oqm/midi/integra.hpp"
 #include "oqm/midi/ports.hpp"
 #include "oqm/midi/rig_file.hpp"
 #include "oqm/platform/paths.hpp"
@@ -87,6 +91,8 @@ void usage() {
                "       midi run [--rig FILE]        play a saved rig (default: rig.json in the settings folder)\n"
                "       midi patches [--profile ID | --out NAME] [TEXT]\n"
                "                                  list instrument profiles, or search one's patches\n"
+               "       midi cubase                  port names from Cubase's MIDI Port Setup, matched to connected ports\n"
+               "       midi integra                 which expansions are loaded in the INTEGRA-7 (asks it; read-only)\n"
                "       midi panic [--out NAME]      all notes/sound off on the output (default: every output\n"
                "                                  except control surfaces)");
 }
@@ -832,6 +838,84 @@ int cmdMidiPanic(const Options& o) {
   return rc;
 }
 
+int cmdMidiCubase() {
+  using namespace oqm::midi;
+  const auto setups = findCubaseSetups();
+  if (setups.empty()) {
+    std::println("no Cubase or Nuendo port setup found");
+    return 1;
+  }
+  Ports ports;
+  const auto ins = ports.inputs(), outs = ports.outputs();
+  for (const auto& s : setups) {
+    auto names = loadCubasePortSetup(s.file);
+    if (!names) {
+      std::println(stderr, "{}", names.error());
+      continue;
+    }
+    std::println("{}  ({})", s.app, s.file.string());
+    int shown = 0;
+    for (const auto& n : *names) {
+      if (n.userName.empty()) continue;
+      // What an import would do: run it on an empty rig for this one name.
+      Rig rig;
+      std::string where = "(not connected)";
+      if (importCubaseNames(rig, {n}, ins, outs, true) == 1) where = rig.portNames.front().port.label();
+      else if (std::ranges::contains(n.direction == Direction::In ? ins : outs, n.uniqueId, &PortInfo::uniqueId))
+        where = "(same as its own name)";
+      std::println("  {:<3} {:<22} {:<26} {}", n.direction == Direction::In ? "in" : "out", n.userName, where,
+                   n.hidden ? "  hidden in Cubase" : "");
+      ++shown;
+    }
+    if (shown == 0) std::println("  no renamed MIDI ports");
+  }
+  return 0;
+}
+
+// Asks the INTEGRA-7 which expansions are loaded (see oqm/midi/integra.hpp). Read-only.
+int cmdMidiIntegra(const Options& o) {
+  using namespace oqm::midi;
+  Ports ports;
+  const std::string name = o.midiOut.empty() ? "INTEGRA-7" : o.midiOut;
+  auto inRef = findPort(ports.inputs(), name, "input");
+  auto outRef = findPort(ports.outputs(), name, "output");
+  if (!inRef || !outRef) return 1;
+  std::mutex mutex;
+  std::vector<Message> replies;
+  auto in = ports.openInput(*inRef, {.sysex = true}, [&](const Message& m) {
+    if (m.type() != Type::SysEx) return;
+    std::lock_guard lock(mutex);
+    replies.push_back(m);
+  });
+  auto out = ports.openOutput(*outRef);
+  if (!in || !out) {
+    std::println(stderr, "cannot open {}", !in ? in.error() : out.error());
+    return 1;
+  }
+  std::println("asking {} which expansions are loaded (read-only)...", outRef->label());
+  int loaded = 0;
+  for (const auto& e : integra::expansions()) {
+    {
+      std::lock_guard lock(mutex);
+      replies.clear();
+    }
+    (*out)->send(integra::probeRequest(e));
+    std::optional<std::string> patch;
+    const auto deadline = std::chrono::steady_clock::now() + 400ms;
+    while (!patch && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(10ms);
+      std::lock_guard lock(mutex);
+      for (const auto& r : replies)
+        if (auto p = integra::probeReply(r, e)) patch = p;
+    }
+    if (patch) ++loaded;
+    std::println("  {:<40} {}", e.name, patch ? std::format("LOADED   (first patch: {})", *patch) : "-");
+    std::fflush(stdout);
+  }
+  std::println("{} loaded (the INTEGRA-7 holds up to 4 at a time)", loaded);
+  return 0;
+}
+
 int cmdMidi(const Options& o) {
   const std::string sub = o.args.empty() ? "" : o.args[0];
   if (sub == "ports") return cmdMidiPorts(o);
@@ -840,6 +924,8 @@ int cmdMidi(const Options& o) {
   if (sub == "run") return cmdMidiRun(o);
   if (sub == "patches") return cmdMidiPatches(o);
   if (sub == "panic") return cmdMidiPanic(o);
+  if (sub == "cubase") return cmdMidiCubase();
+  if (sub == "integra") return cmdMidiIntegra(o);
   return usage(), 2;
 }
 

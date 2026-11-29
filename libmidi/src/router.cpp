@@ -31,10 +31,10 @@ int scaleVelocity(const Track& t, int v) {
 
 // Appends unless the same message to the same sink was already produced by this call
 // (two layered tracks on one module and channel must not double clock or CCs).
-void emit(std::vector<Routed>& out, std::size_t from, Sink sink, Message m) {
+void emit(std::vector<Routed>& out, std::size_t from, Sink sink, Message m, const std::string& track = {}) {
   for (auto i = from; i < out.size(); ++i)
     if (out[i].sink == sink && out[i].msg.bytes == m.bytes) return;
-  out.push_back({std::move(sink), std::move(m)});
+  out.push_back({std::move(sink), std::move(m), track});
 }
 
 }  // namespace
@@ -68,7 +68,7 @@ void Router::route(const Rig& rig, const PortRef& from, const Message& m, std::v
     if (m.isChannel() && t.inChannel > 0 && t.inChannel != m.channel()) continue;
 
     if (!m.isChannel()) {  // sysex, clock, transport: no channel to change
-      emit(out, start, t.out, m);
+      emit(out, start, t.out, m, t.id);
       continue;
     }
     const int ch = outChannel(t, m.channel());
@@ -97,7 +97,7 @@ void Router::route(const Rig& rig, const PortRef& from, const Message& m, std::v
       default: break;
     }
     o.time = m.time;
-    emit(out, start, t.out, std::move(o));
+    emit(out, start, t.out, std::move(o), t.id);
   }
 }
 
@@ -109,7 +109,7 @@ void Router::noteOff(const PortRef& from, int ch, int note, int velocity, std::v
     const Held h = held_[i];
     held_.erase(held_.begin() + static_cast<std::ptrdiff_t>(i));
     if (sounding(h.sink, h.outChannel, h.outNote) == 0)
-      out.push_back({h.sink, Message::noteOff(h.outChannel, h.outNote, velocity)});
+      out.push_back({h.sink, Message::noteOff(h.outChannel, h.outNote, velocity), h.track});
   }
 }
 

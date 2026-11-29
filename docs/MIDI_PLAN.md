@@ -1,6 +1,6 @@
 # MIDI routing plan
 
-Status: **steps 1–3 done** (2026-11-29): libremidi, `oqm_midi` (message, ports, rig, rig file, profiles, router, engine), `oqm-cli midi ports|monitor|route|run|patches|panic`. Next: step 4 (MIDI view). Next after this: the X-Touch controller layer, then VST3 instruments.
+Status: **steps 1–4 done** (2026-11-29): libremidi, `oqm_midi`, `oqm-cli midi ports|monitor|route|run|patches|panic|cubase|integra`, and the MIDI page in the desktop app. Next: step 5 extras, more device profiles, or the X-Touch. Next after this: the X-Touch controller layer, then VST3 instruments.
 
 ## Goal
 
@@ -246,6 +246,27 @@ Roland documents are downloaded to `vendor-docs/`, which git ignores (copyrighte
     - U-110: `U-110_OM.pdf` is a scan; sysex is around p. 92–104.
     - GX-700: `GX-700_MI.pdf` is a scan.
   - **MidiVerb 4:** needs the manual (program table p. 58); only third-party copies exist online.
+
+## Step 4 notes (2026-11-29)
+- **Desktop:** `PAGE: Mixer | MIDI` switch (saved as `view` in layout.json, shortcut V; `--view` and `--rig` flags). The MIDI page works without a mixer connection.
+  - Shared drawing helpers moved to `apps/oqm-desktop/ui_common.*` (strip colors, captions, Inset, palette, `Toolbar`).
+  - `midi_view.*` owns the `Engine`, edits a copy of the rig, commits once per frame after drawing, and autosaves after 1 s.
+- **MIDI page:**
+  - Toolbar: Add track, Panic, Port names (import from Cubase), rig file.
+  - Left panel: inputs (light + All MIDI In tick) and outputs; right-click a port to name it.
+  - Track strip: header (right-click: name, color, duplicate, move, delete), On/M/S, PLAYED FROM + channel, PLAYS + channel, SOUND (profile + patch browser), KEYS (transpose, range), VELOCITY, message filter, pan knob + volume fader ("not sent" until touched).
+- **Port names** (`Rig::portNames`, per direction):
+  - Import from Cubase/Nuendo `Port Setup.xml` (macOS `~/Library/Preferences/Cubase N/`, Windows `%APPDATA%\Steinberg\Cubase N_64\`).
+  - Matched by CoreMIDI unique id (`PortInfo::uniqueId`).
+  - Fallback by system name when the id changed, but only for a port with no twin and no Cubase name for its current id.
+  - Cubase 15 here gave: U110 / MidiVerb 4, TD-25 / GR-55 (the two MIDISPORTs), D-05 (Scarlett), SE-02 (Quantum MIDI, via the fallback).
+- **INTEGRA-7 expansions** (`oqm/midi/integra.hpp`):
+  - Catalog request (RQ1 `0F 00 04 02`, from cubase_patchnames) for the first patch of each of the 19 expansions; only loaded ones answer with a name.
+  - The app checks in the background 1 s after the INTEGRA-7 connects. The patch browser hides or greys patches of expansions that aren't loaded ("Loaded only", "Check again").
+  - Bank ranges per expansion are tested against all 6023 presets.
+  - The user's unit (2026-11-29): SRX-05, ExSN1, ExSN2, ExSN3.
+- **Engine additions:** activity counters (lights), `sendTo`, `takeSysex`; `Routed::track`.
+- **The user's verdict:** "this was cool. I think it has potential for ... well me!"
 
 ## Open questions to ask the user first
 
