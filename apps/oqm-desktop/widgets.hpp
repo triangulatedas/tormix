@@ -38,6 +38,20 @@ enum class Seg { Only, First, Middle, Last };
 bool segment(const char* label, bool on, ImU32 onColor, Seg pos);
 float segmentWidth(const char* label);
 
+// Small line icons drawn with the draw list (no icon font), for buttons.
+enum class Icon {
+  Power, Mute, Solo, Lock, LockOpen,                  // track strip
+  Mixer, Midi, Plus, AllTracks, OneTrack, Keyboard,   // toolbar
+  Gear, Panic, Help,
+};
+// Draws `icon` centred on `c` within about `size` px.
+void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 color);
+// A segment (see below) showing an icon; dark icon on the colour when on.
+bool iconSegment(const char* id, Icon icon, bool on, ImU32 onColor, Seg pos);
+float iconSegmentWidth();
+// A toggle (see above) showing an icon.
+bool iconToggle(const char* id, Icon icon, bool on, ImVec2 size, ImU32 onColor);
+
 // Button with a down caret, for opening a popup menu. Returns true when clicked.
 bool dropdown(const char* label);
 float dropdownWidth(const char* label);

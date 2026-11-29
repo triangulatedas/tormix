@@ -72,7 +72,8 @@ float segmentsWidth(const std::vector<std::string>& labels);
 //   Toolbar tb;  tb.beginGroup("FADERS", w); ...; tb.endGroup();  ...  tb.finish();
 class Toolbar {
  public:
-  Toolbar();
+  // captions = false: groups have no caption row (an icon toolbar); titles are ignored.
+  explicit Toolbar(bool captions = true);
   // Starts a captioned group of about `width` px: same row with a divider when it fits, else a new row.
   void beginGroup(const char* title, float width);
   void endGroup() { ImGui::EndGroup(); }
@@ -90,6 +91,7 @@ class Toolbar {
   float right_;
   float groupH_;
   bool first_ = true;
+  bool captions_ = true;
 };
 
 }  // namespace oqm::desktop

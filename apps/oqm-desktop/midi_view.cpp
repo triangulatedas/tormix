@@ -197,64 +197,6 @@ std::string transposeText(int st) {
 std::string curveText(int c) { return c == 0 ? "Linear" : c > 0 ? std::format("Soft {}", c) : std::format("Hard {}", -c); }
 
 
-// ---- Strip icons --------------------------------------------------------------------
-// Drawn with the draw list (no icon font): power, a muted speaker, headphones, a padlock.
-enum class Icon { Power, Mute, Solo, Pin, PinOpen };
-
-void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col) {
-  constexpr float kPi = 3.14159265f;
-  const float th = std::max(1.5f, s * 0.11f);
-  switch (icon) {
-    case Icon::Power: {
-      const float r = s * 0.36f;
-      dl->PathArcTo(c, r, -kPi * 0.5f + 0.75f, kPi * 1.5f - 0.75f, 24);
-      dl->PathStroke(col, ImDrawFlags_None, th);
-      dl->AddLine(ImVec2(c.x, c.y - r - th * 0.5f), ImVec2(c.x, c.y - r * 0.15f), col, th);
-      break;
-    }
-    case Icon::Mute: {
-      const float x0 = c.x - s * 0.42f;
-      const ImVec2 pts[] = {{x0, c.y - s * 0.14f},          {x0 + s * 0.18f, c.y - s * 0.14f}, {x0 + s * 0.42f, c.y - s * 0.38f},
-                            {x0 + s * 0.42f, c.y + s * 0.38f}, {x0 + s * 0.18f, c.y + s * 0.14f}, {x0, c.y + s * 0.14f}};
-      dl->AddConvexPolyFilled(pts, 6, col);
-      const float xc = c.x + s * 0.24f, d = s * 0.15f;
-      dl->AddLine(ImVec2(xc - d, c.y - d), ImVec2(xc + d, c.y + d), col, th);
-      dl->AddLine(ImVec2(xc - d, c.y + d), ImVec2(xc + d, c.y - d), col, th);
-      break;
-    }
-    case Icon::Solo: {
-      const float r = s * 0.36f;
-      const ImVec2 cc(c.x, c.y + s * 0.06f);
-      dl->PathArcTo(cc, r, kPi, kPi * 2.0f, 20);
-      dl->PathStroke(col, ImDrawFlags_None, th);
-      const float cw = s * 0.17f, ch = s * 0.30f;
-      dl->AddRectFilled(ImVec2(cc.x - r - th * 0.5f, cc.y - s * 0.02f), ImVec2(cc.x - r + cw, cc.y + ch), col, 2.0f);
-      dl->AddRectFilled(ImVec2(cc.x + r - cw, cc.y - s * 0.02f), ImVec2(cc.x + r + th * 0.5f, cc.y + ch), col, 2.0f);
-      break;
-    }
-    case Icon::Pin:
-    case Icon::PinOpen: {
-      // A padlock: closed = "locked on"; open = the shackle lifted, its left leg free.
-      const bool open = icon == Icon::PinOpen;
-      const float r = s * 0.17f, bodyTop = c.y - s * 0.02f, top = c.y - s * (open ? 0.22f : 0.12f);
-      dl->PathArcTo(ImVec2(c.x, top), r, kPi, kPi * 2.0f, 16);
-      dl->PathLineTo(ImVec2(c.x + r, bodyTop));
-      dl->PathStroke(col, ImDrawFlags_None, th);
-      dl->AddLine(ImVec2(c.x - r, top), ImVec2(c.x - r, open ? top + s * 0.06f : bodyTop), col, th);
-      dl->AddRectFilled(ImVec2(c.x - s * 0.29f, bodyTop), ImVec2(c.x + s * 0.29f, c.y + s * 0.38f), col, s * 0.06f);
-      break;
-    }
-  }
-}
-
-// A toggle button showing an icon; dark icon on the colour when on.
-bool iconToggle(const char* id, Icon icon, bool on, ImVec2 size, ImU32 onColor) {
-  const bool clicked = ui::toggle(id, on, size, onColor);
-  const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-  const ImU32 col = on ? IM_COL32(20, 20, 20, 255) : ImGui::GetColorU32(ImGuiCol_Text, 0.85f);
-  drawIcon(ImGui::GetWindowDrawList(), icon, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), std::min(b.x - a.x, b.y - a.y) * 0.95f, col);
-  return clicked;
-}
 
 }  // namespace
 
@@ -503,62 +445,52 @@ void MidiView::selectTrack(const std::string& id, bool additive) {
 }
 
 void MidiView::drawToolbar(Toolbar& tb) {
-  tb.beginGroup("TRACKS", ui::segmentWidth("Add track"));
-  if (ui::segment("Add track", false, kNeutralOn, ui::Seg::Only)) addTrack();
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("A new MIDI track: from All MIDI In to a sound module");
+  const float iw = ui::iconSegmentWidth();
+  tb.beginGroup("", iw);
+  if (ui::iconSegment("##add", ui::Icon::Plus, false, kNeutralOn, ui::Seg::Only)) addTrack();
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Add track\nA new MIDI track: from All MIDI In to a sound module");
   tb.endGroup();
 
-  tb.beginGroup("PLAY", ui::segmentWidth("All tracks") + ui::segmentWidth("Selected") + 1);
+  tb.beginGroup("", iw * 2 + 1);
   {
     using Mode = midi::Rig::PlayMode;
-    if (ui::segment("All tracks", rig_.playMode == Mode::All, kNeutralOn, ui::Seg::First) && rig_.playMode != Mode::All) {
+    if (ui::iconSegment("##all", ui::Icon::AllTracks, rig_.playMode == Mode::All, kNeutralOn, ui::Seg::First) &&
+        rig_.playMode != Mode::All) {
       rig_.playMode = Mode::All;
       changed();
     }
     if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("Every track that hears a note plays it: your splits and layers as set up");
+      ImGui::SetTooltip("Play: all tracks\nEvery track that hears a note plays it: your splits and layers as set up");
     ImGui::SameLine(0, 1);
-    if (ui::segment("Selected", rig_.playMode == Mode::Selected, kNeutralOn, ui::Seg::Last) &&
+    if (ui::iconSegment("##sel", ui::Icon::OneTrack, rig_.playMode == Mode::Selected, kNeutralOn, ui::Seg::Last) &&
         rig_.playMode != Mode::Selected) {
       rig_.playMode = Mode::Selected;
       changed();
     }
     if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("Only the selected track plays (click a strip to switch).\nCmd-click strips to layer several; \"Always plays\" keeps one on.");
+      ImGui::SetTooltip("Play: selected track\nOnly the selected track plays (click a strip to switch).\nCmd-click strips to layer several; the lock keeps one playing.");
   }
   tb.endGroup();
 
-  tb.beginGroup("VIEW", ui::segmentWidth("Keyboard"));
-  if (ui::segment("Keyboard", showKeyboard_, kNeutralOn, ui::Seg::Only)) showKeyboard_ = !showKeyboard_;
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Show or hide the keyboard with each track's key range");
-  tb.endGroup();
-
-  tb.beginGroup("SETTINGS", ui::segmentWidth("MIDI ports..."));
-  if (ui::segment("MIDI ports...", showPorts_, kNeutralOn, ui::Seg::Only)) showPorts_ = !showPorts_;
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("MIDI inputs and outputs: which inputs make up All MIDI In, and port names");
-  tb.endGroup();
-
-  tb.beginGroup("ALL NOTES OFF", ui::segmentWidth("Panic"));
-  ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(120, 40, 35, 255));
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kPanicColor);
-  if (ImGui::Button("Panic")) panic();
-  ImGui::PopStyleColor(2);
+  tb.beginGroup("", iw * 2 + 1);
+  if (ui::iconSegment("##kbd", ui::Icon::Keyboard, showKeyboard_, kNeutralOn, ui::Seg::First)) showKeyboard_ = !showKeyboard_;
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keyboard\nShow or hide the keyboard with each track's key range");
+  ImGui::SameLine(0, 1);
+  if (ui::iconSegment("##ports", ui::Icon::Gear, showPorts_, kNeutralOn, ui::Seg::Last)) showPorts_ = !showPorts_;
   if (ImGui::IsItemHovered())
-    ImGui::SetTooltip("Stuck notes? Sends All Notes Off and All Sound Off on every channel\nof the outputs your tracks use");
+    ImGui::SetTooltip("MIDI ports\nWhich inputs make up All MIDI In, and the names of your ports");
   tb.endGroup();
 
-  tb.beginGroup("PORT NAMES", ui::dropdownWidth("Import from Cubase"));
-  if (ui::dropdown("Import from Cubase")) ImGui::OpenPopup("##cubase");
+  tb.beginGroup("", iw);
+  if (ui::iconSegment("##panic", ui::Icon::Panic, true, kPanicColor, ui::Seg::Only)) panic();
   if (ImGui::IsItemHovered())
-    ImGui::SetTooltip("Use the names you gave your MIDI ports in Cubase.\nYou can also right-click any port on the left to name it.");
-  Toolbar::popupBelowItem();
-  drawCubaseMenu();
+    ImGui::SetTooltip("Panic: all notes off\nStuck notes? Sends All Notes Off and All Sound Off on every channel\nof the outputs your tracks use");
   tb.endGroup();
 
-  tb.beginGroup("RIG", 0);
+  tb.beginGroup("", 0);
   ImGui::AlignTextToFramePadding();
-  ImGui::TextDisabled("%s", rigFile_.filename().string().c_str());
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Saved automatically to\n%s", rigFile_.string().c_str());
+  ImGui::TextDisabled("%s", rigFile_.stem().string().c_str());
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Rig, saved automatically to\n%s", rigFile_.string().c_str());
   tb.endGroup();
 }
 
@@ -949,6 +881,17 @@ void MidiView::drawPortsWindow() {
     ImGui::PopID();
   }
   if (outs.empty()) ImGui::TextDisabled("No MIDI outputs connected");
+
+  // Port names: right-click a port above, or take the names given in Cubase.
+  ImGui::Dummy(ImVec2(0, 8));
+  caption("PORT NAMES");
+  ImGui::PushTextWrapPos(0.0f);
+  ImGui::TextDisabled("Name each port after the instrument on it: right-click it above, or use the names you gave them in Cubase.");
+  ImGui::PopTextWrapPos();
+  if (ImGui::Button("Import from Cubase...", ImVec2(-FLT_MIN, 0))) ImGui::OpenPopup("##cubase");
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cubase: Studio > MIDI Port Setup, the \"Show As\" names");
+  Toolbar::popupBelowItem();
+  drawCubaseMenu();
   ImGui::End();
 }
 
@@ -1012,26 +955,26 @@ void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, f
     const int n = pinRow ? 4 : 3;
     const float gap = 3.0f;
     const ImVec2 size((w - gap * static_cast<float>(n - 1)) / static_cast<float>(n), ImGui::GetFrameHeight());
-    if (iconToggle("##on", Icon::Power, t.enabled, size, kOnColor)) {
+    if (ui::iconToggle("##on", ui::Icon::Power, t.enabled, size, kOnColor)) {
       t.enabled = !t.enabled;
       changed();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(t.enabled ? "Track on: click to switch it off" : "Track off: click to switch it on");
     ImGui::SameLine(0, gap);
-    if (iconToggle("##mute", Icon::Mute, t.mute, size, kMuteColor)) {
+    if (ui::iconToggle("##mute", ui::Icon::Mute, t.mute, size, kMuteColor)) {
       t.mute = !t.mute;
       changed();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(t.mute ? "Muted: click to hear it again" : "Mute");
     ImGui::SameLine(0, gap);
-    if (iconToggle("##solo", Icon::Solo, t.solo, size, kSoloColor)) {
+    if (ui::iconToggle("##solo", ui::Icon::Solo, t.solo, size, kSoloColor)) {
       t.solo = !t.solo;
       changed();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Solo: only soloed tracks play");
     if (pinRow) {
       ImGui::SameLine(0, gap);
-      if (iconToggle("##pin", t.pinned ? Icon::Pin : Icon::PinOpen, t.pinned, size, kOnColor)) {
+      if (ui::iconToggle("##pin", t.pinned ? ui::Icon::Lock : ui::Icon::LockOpen, t.pinned, size, kOnColor)) {
         t.pinned = !t.pinned;
         changed();
       }

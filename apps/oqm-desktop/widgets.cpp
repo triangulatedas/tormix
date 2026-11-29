@@ -354,4 +354,157 @@ bool stereoWidth(const char* id, float* v, float width) {
   return changed;
 }
 
+
+void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col) {
+  const float th = std::max(1.5f, s * 0.10f);
+  switch (icon) {
+    case Icon::Power: {
+      const float r = s * 0.36f;
+      dl->PathArcTo(c, r, -kPi * 0.5f + 0.75f, kPi * 1.5f - 0.75f, 24);
+      dl->PathStroke(col, ImDrawFlags_None, th);
+      dl->AddLine(ImVec2(c.x, c.y - r - th * 0.5f), ImVec2(c.x, c.y - r * 0.15f), col, th);
+      break;
+    }
+    case Icon::Mute: {
+      const float x0 = c.x - s * 0.42f;
+      const ImVec2 pts[] = {{x0, c.y - s * 0.14f},          {x0 + s * 0.18f, c.y - s * 0.14f}, {x0 + s * 0.42f, c.y - s * 0.38f},
+                            {x0 + s * 0.42f, c.y + s * 0.38f}, {x0 + s * 0.18f, c.y + s * 0.14f}, {x0, c.y + s * 0.14f}};
+      dl->AddConvexPolyFilled(pts, 6, col);
+      const float xc = c.x + s * 0.24f, d = s * 0.15f;
+      dl->AddLine(ImVec2(xc - d, c.y - d), ImVec2(xc + d, c.y + d), col, th);
+      dl->AddLine(ImVec2(xc - d, c.y + d), ImVec2(xc + d, c.y - d), col, th);
+      break;
+    }
+    case Icon::Solo: {
+      const float r = s * 0.36f;
+      const ImVec2 cc(c.x, c.y + s * 0.06f);
+      dl->PathArcTo(cc, r, kPi, kPi * 2.0f, 20);
+      dl->PathStroke(col, ImDrawFlags_None, th);
+      const float cw = s * 0.17f, ch = s * 0.30f;
+      dl->AddRectFilled(ImVec2(cc.x - r - th * 0.5f, cc.y - s * 0.02f), ImVec2(cc.x - r + cw, cc.y + ch), col, 2.0f);
+      dl->AddRectFilled(ImVec2(cc.x + r - cw, cc.y - s * 0.02f), ImVec2(cc.x + r + th * 0.5f, cc.y + ch), col, 2.0f);
+      break;
+    }
+    case Icon::Lock:
+    case Icon::LockOpen: {
+      // Closed = "locked on"; open = the shackle lifted, its left leg free.
+      const bool open = icon == Icon::LockOpen;
+      const float r = s * 0.17f, bodyTop = c.y - s * 0.02f, top = c.y - s * (open ? 0.22f : 0.12f);
+      dl->PathArcTo(ImVec2(c.x, top), r, kPi, kPi * 2.0f, 16);
+      dl->PathLineTo(ImVec2(c.x + r, bodyTop));
+      dl->PathStroke(col, ImDrawFlags_None, th);
+      dl->AddLine(ImVec2(c.x - r, top), ImVec2(c.x - r, open ? top + s * 0.06f : bodyTop), col, th);
+      dl->AddRectFilled(ImVec2(c.x - s * 0.29f, bodyTop), ImVec2(c.x + s * 0.29f, c.y + s * 0.38f), col, s * 0.06f);
+      break;
+    }
+    case Icon::Mixer: {
+      // Three fader slots with their caps at different heights.
+      const float caps[] = {-0.12f, 0.16f, -0.02f};
+      for (int i = 0; i < 3; ++i) {
+        const float x = c.x + (static_cast<float>(i) - 1.0f) * s * 0.27f;
+        dl->AddLine(ImVec2(x, c.y - s * 0.36f), ImVec2(x, c.y + s * 0.36f), col, th * 0.7f);
+        const float y = c.y + caps[i] * s;
+        dl->AddRectFilled(ImVec2(x - s * 0.1f, y - s * 0.07f), ImVec2(x + s * 0.1f, y + s * 0.07f), col, 1.5f);
+      }
+      break;
+    }
+    case Icon::Midi: {
+      // A 5-pin DIN socket: ring, five pins on the upper arc, the key notch at the bottom.
+      const float r = s * 0.38f;
+      dl->AddCircle(c, r, col, 28, th);
+      for (int i = 0; i < 5; ++i) {
+        const float a = kPi + static_cast<float>(i) * kPi / 4.0f;
+        dl->AddCircleFilled(ImVec2(c.x + std::cos(a) * r * 0.55f, c.y + std::sin(a) * r * 0.55f + s * 0.04f), s * 0.05f, col, 8);
+      }
+      dl->AddRectFilled(ImVec2(c.x - s * 0.06f, c.y + r - s * 0.12f), ImVec2(c.x + s * 0.06f, c.y + r), col);
+      break;
+    }
+    case Icon::Plus: {
+      const float d = s * 0.30f;
+      dl->AddLine(ImVec2(c.x - d, c.y), ImVec2(c.x + d, c.y), col, th * 1.2f);
+      dl->AddLine(ImVec2(c.x, c.y - d), ImVec2(c.x, c.y + d), col, th * 1.2f);
+      break;
+    }
+    case Icon::AllTracks:
+    case Icon::OneTrack: {
+      // Three track strips: all solid, or only the middle (selected) one.
+      for (int i = 0; i < 3; ++i) {
+        const float x = c.x + (static_cast<float>(i) - 1.0f) * s * 0.27f;
+        const ImVec2 a(x - s * 0.09f, c.y - s * 0.32f), b(x + s * 0.09f, c.y + s * 0.32f);
+        if (icon == Icon::AllTracks || i == 1) dl->AddRectFilled(a, b, col, 2.0f);
+        else dl->AddRect(a, b, col, 2.0f, 0, th * 0.6f);
+      }
+      break;
+    }
+    case Icon::Keyboard: {
+      const ImVec2 a(c.x - s * 0.42f, c.y - s * 0.28f), b(c.x + s * 0.42f, c.y + s * 0.28f);
+      dl->AddRect(a, b, col, 2.0f, 0, th * 0.7f);
+      const float kw = (b.x - a.x) / 4.0f;
+      for (float i : {1.0f, 2.0f, 3.0f}) {
+        dl->AddLine(ImVec2(a.x + kw * i, a.y), ImVec2(a.x + kw * i, b.y), col, th * 0.6f);
+        dl->AddRectFilled(ImVec2(a.x + kw * i - kw * 0.28f, a.y), ImVec2(a.x + kw * i + kw * 0.28f, c.y + s * 0.04f), col);
+      }
+      break;
+    }
+    case Icon::Gear: {
+      const int teeth = 8;
+      const float ro = s * 0.40f, ri = s * 0.30f;
+      for (int i = 0; i < teeth * 4; ++i) {
+        const float a = static_cast<float>(i) * kPi * 2.0f / static_cast<float>(teeth * 4);
+        const float r = (i % 4 == 1 || i % 4 == 2) ? ro : ri;
+        dl->PathLineTo(ImVec2(c.x + std::cos(a) * r, c.y + std::sin(a) * r));
+      }
+      dl->PathStroke(col, ImDrawFlags_Closed, th * 0.8f);
+      dl->AddCircle(c, s * 0.12f, col, 16, th * 0.8f);
+      break;
+    }
+    case Icon::Panic: {
+      // A stop-sign octagon with an exclamation mark.
+      const float r = s * 0.40f;
+      for (int i = 0; i < 8; ++i) {
+        const float a = kPi / 8.0f + static_cast<float>(i) * kPi / 4.0f;
+        dl->PathLineTo(ImVec2(c.x + std::cos(a) * r, c.y + std::sin(a) * r));
+      }
+      dl->PathStroke(col, ImDrawFlags_Closed, th);
+      dl->AddLine(ImVec2(c.x, c.y - s * 0.20f), ImVec2(c.x, c.y + s * 0.06f), col, th * 1.1f);
+      dl->AddCircleFilled(ImVec2(c.x, c.y + s * 0.17f), th * 0.65f, col, 8);
+      break;
+    }
+    case Icon::Help: {
+      dl->AddCircle(c, s * 0.38f, col, 24, th * 0.8f);
+      const char* q = "?";
+      const ImVec2 ts = ImGui::CalcTextSize(q);
+      dl->AddText(ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), col, q);
+      break;
+    }
+  }
+}
+
+float iconSegmentWidth() { return std::round(ImGui::GetFrameHeight() * 1.45f); }
+
+bool iconSegment(const char* id, Icon icon, bool on, ImU32 onColor, Seg pos) {
+  const ImVec2 size(iconSegmentWidth(), ImGui::GetFrameHeight());
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  const bool clicked = ImGui::InvisibleButton(id, size);
+  ImDrawFlags corners = ImDrawFlags_RoundCornersAll;
+  if (pos == Seg::First) corners = ImDrawFlags_RoundCornersLeft;
+  else if (pos == Seg::Last) corners = ImDrawFlags_RoundCornersRight;
+  else if (pos == Seg::Middle) corners = ImDrawFlags_RoundCornersNone;
+  auto* dl = ImGui::GetWindowDrawList();
+  ImU32 bg = frameColor(on, onColor);
+  if (ImGui::IsItemHovered()) bg = on ? (bg & 0x00FFFFFF) | (0xE0u << 24) : ImGui::GetColorU32(ImGuiCol_ButtonHovered);
+  dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), bg, ImGui::GetStyle().FrameRounding + 1.0f, corners);
+  drawIcon(dl, icon, ImVec2(p.x + size.x * 0.5f, p.y + size.y * 0.5f), size.y * 0.9f,
+           on ? IM_COL32(20, 20, 24, 255) : ImGui::GetColorU32(ImGuiCol_Text));
+  return clicked;
+}
+
+bool iconToggle(const char* id, Icon icon, bool on, ImVec2 size, ImU32 onColor) {
+  const bool clicked = toggle(id, on, size, onColor);
+  const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+  const ImU32 col = on ? IM_COL32(20, 20, 20, 255) : ImGui::GetColorU32(ImGuiCol_Text, 0.85f);
+  drawIcon(ImGui::GetWindowDrawList(), icon, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), std::min(b.x - a.x, b.y - a.y) * 0.95f, col);
+  return clicked;
+}
+
 }  // namespace oqm::ui

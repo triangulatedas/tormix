@@ -124,10 +124,11 @@ float segmentsWidth(const std::vector<std::string>& labels) {
   return w;
 }
 
-Toolbar::Toolbar() : dl_(ImGui::GetWindowDrawList()), winPos_(ImGui::GetWindowPos()), winW_(ImGui::GetWindowWidth()) {
+Toolbar::Toolbar(bool captions)
+    : dl_(ImGui::GetWindowDrawList()), winPos_(ImGui::GetWindowPos()), winW_(ImGui::GetWindowWidth()), captions_(captions) {
   const auto& style = ImGui::GetStyle();
   right_ = winPos_.x + winW_ - style.WindowPadding.x;
-  groupH_ = captionSize() + style.ItemSpacing.y + ImGui::GetFrameHeight();
+  groupH_ = (captions_ ? captionSize() + style.ItemSpacing.y : 0.0f) + ImGui::GetFrameHeight();
   dl_->ChannelsSplit(2);
   dl_->ChannelsSetCurrent(1);
 }
@@ -144,14 +145,14 @@ void Toolbar::beginGroup(const char* title, float width) {
   }
   first_ = false;
   ImGui::BeginGroup();
-  caption(title);
+  if (captions_) caption(title);
 }
 
 void Toolbar::beginRightGroup(float width) {
   if (ImGui::GetItemRectMax().x + kGroupGap + width <= right_) ImGui::SameLine(right_ - winPos_.x - width);
   first_ = false;
   ImGui::BeginGroup();
-  caption("");
+  if (captions_) caption("");
 }
 
 void Toolbar::finish() {

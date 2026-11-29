@@ -156,12 +156,13 @@ void App::draw() {
   auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
   const float statusH = ImGui::GetFrameHeightWithSpacing();
   {
-    Toolbar tb;
+    Toolbar tb(!midiView());  // the MIDI page has an icon toolbar without captions
     drawViewSwitch(tb);
     if (midiView()) {
       midi_->drawToolbar(tb);
-      tb.beginRightGroup(segmentsWidth({"Shortcuts"}));
-      if (ui::segment("Shortcuts", showShortcuts_, kNeutralOn, ui::Seg::Only)) showShortcuts_ = !showShortcuts_;
+      tb.beginRightGroup(ui::iconSegmentWidth());
+      if (ui::iconSegment("##help", ui::Icon::Help, showShortcuts_, kNeutralOn, ui::Seg::Only)) showShortcuts_ = !showShortcuts_;
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keyboard shortcuts");
       tb.endGroup();
     } else if (model) {
       drawToolbar(tb, *model, *layout);
@@ -190,17 +191,17 @@ void App::draw() {
 }
 
 void App::drawViewSwitch(Toolbar& tb) {
-  tb.beginGroup("PAGE", segmentsWidth({"Mixer", "MIDI"}));
-  const std::array items{std::pair{"Mixer", "mixer"}, std::pair{"MIDI", "midi"}};
+  tb.beginGroup("PAGE", ui::iconSegmentWidth() * 2 + 1);
+  const std::array items{std::tuple{"##mixer", "mixer", ui::Icon::Mixer}, std::tuple{"##midi", "midi", ui::Icon::Midi}};
   for (std::size_t i = 0; i < items.size(); ++i) {
-    auto [label, id] = items[i];
+    auto [label, id, icon] = items[i];
     if (i) ImGui::SameLine(0, 1);
-    if (ui::segment(label, layouts_.view == id, kNeutralOn, segPos(i, items.size())) && layouts_.view != id) {
+    if (ui::iconSegment(label, icon, layouts_.view == id, kNeutralOn, segPos(i, items.size())) && layouts_.view != id) {
       layouts_.view = id;
       markLayoutDirty();
     }
     if (ImGui::IsItemHovered())
-      ImGui::SetTooltip(i == 0 ? "The Quantum's mixer (V switches)" : "MIDI tracks: keyboards to sound modules (V switches)");
+      ImGui::SetTooltip(i == 0 ? "Mixer\nThe Quantum's mixer (V switches)" : "MIDI\nMIDI tracks: keyboards to sound modules (V switches)");
   }
   tb.endGroup();
 }
