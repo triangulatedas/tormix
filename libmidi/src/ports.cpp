@@ -1,4 +1,4 @@
-#include "oqm/midi/ports.hpp"
+#include "tormix/midi/ports.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -8,13 +8,13 @@
 
 #include <libremidi/libremidi.hpp>
 
-namespace oqm::midi {
+namespace tormix::midi {
 
 std::string PortRef::label() const { return index == 0 ? name : std::format("{} #{}", name, index + 1); }
 
 namespace {
 
-constexpr std::string_view kClientName = "Open Quantum Mixer";
+constexpr std::string_view kClientName = "Tormix";
 
 // Display name, with stray spaces trimmed (the MIDISPORT 2x2 reports "MIDISPORT 2x2 Anniv A ").
 std::string portName(const libremidi::port_information& p) {
@@ -177,4 +177,4 @@ std::expected<std::unique_ptr<Output>, std::string> Ports::openOutput(const Port
   return std::unexpected(std::format("{}: not connected", port.label()));
 }
 
-}  // namespace oqm::midi
+}  // namespace tormix::midi

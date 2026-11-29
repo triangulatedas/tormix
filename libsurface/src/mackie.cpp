@@ -1,11 +1,11 @@
-#include "oqm/surface/mackie.hpp"
+#include "tormix/surface/mackie.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <limits>
 
-namespace oqm::surface::mackie {
+namespace tormix::surface::mackie {
 
 namespace {
 
@@ -127,4 +127,4 @@ Color nearestColor(std::uint32_t rgb) {
   return Color::Red;
 }
 
-}  // namespace oqm::surface::mackie
+}  // namespace tormix::surface::mackie

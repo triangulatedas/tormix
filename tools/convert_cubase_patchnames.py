@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Convert the INTEGRA-7 patch cache from cubase_patchnames (integra-7.json) into an
-Open Quantum Mixer instrument profile (libmidi/profiles/integra-7.json).
+Tormix instrument profile (libmidi/profiles/integra-7.json).
 
 The source lists every preset the INTEGRA-7 reported over sysex, with its program
 change sequence as six hex digits: bank MSB, bank LSB, program (0-based).
@@ -14,7 +14,7 @@ the control channel, not a part's channel. Only preset (factory) sets are taken.
 import argparse
 import json
 
-from oqm_profile import write_profile
+from tormix_profile import write_profile
 
 # Roland's own spelling of the categories (the source uses enum names).
 CATEGORY_NAMES = {
@@ -76,7 +76,7 @@ def convert(src):
                     "patches": patches,
                 })
     return {
-        "format": "oqm-instrument",
+        "format": "tormix-instrument",
         "version": 1,
         "id": "integra-7",
         "name": "Roland INTEGRA-7",

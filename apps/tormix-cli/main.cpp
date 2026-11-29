@@ -1,0 +1,1023 @@
+// tormix-cli: command-line front end for Tormix backends.
+//
+//   tormix-cli check                          which vendor apps are running / in the way
+//   tormix-cli list   [--params] [--filter s] device, channels and mixes (or all parameters)
+//   tormix-cli get    <param>...              current values
+//   tormix-cli set    <param> <value>         value: 0..1, on/off, or "<n>dB" for linear dB params
+//   tormix-cli watch  [--seconds N]           print changes as they happen
+//   tormix-cli midi ports                     MIDI inputs and outputs (live: shows plugging in/out)
+//   tormix-cli midi monitor [--in NAME] [--clock] [--seconds N]   print incoming MIDI
+//   tormix-cli midi route --in NAME|all --out NAME [--ch N] [--transpose N] [--patch TEXT] [--save FILE]
+//   tormix-cli midi run [--rig FILE]          play a saved rig (default: rig.json in the settings folder)
+//   tormix-cli midi patches [--profile ID | --out NAME] [TEXT]   search an instrument's patch list
+//   tormix-cli midi panic [--out NAME]        all notes and sound off
+//   tormix-cli midi cubase                    port names set in Cubase (MIDI Port Setup), matched to connected ports
+//   tormix-cli midi integra                   which expansions (SRX, ExSN, ExPCM) are loaded in the INTEGRA-7 (read-only)
+//
+// Common options: --backend quantum|mock (default quantum), --host H, --port P
+
+#include <algorithm>
+#include <cstdio>
+#include <charconv>
+#include <cmath>
+#include <csignal>
+#include <map>
+#include <mutex>
+#include <utility>
+#include <chrono>
+#include <filesystem>
+#include <format>
+#include <optional>
+#include <print>
+#include <span>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "tormix/backends/registry.hpp"
+#include "tormix/midi/cubase.hpp"
+#include "tormix/midi/engine.hpp"
+#include "tormix/midi/integra.hpp"
+#include "tormix/midi/ports.hpp"
+#include "tormix/midi/rig_file.hpp"
+#include "tormix/platform/paths.hpp"
+#include "tormix/mixer/taper.hpp"
+#include "tormix/platform/processes.hpp"
+
+namespace {
+
+using namespace std::chrono_literals;
+using tormix::BackendEvent;
+using tormix::DeviceModel;
+
+struct Options {
+  std::string command;
+  std::vector<std::string> args;
+  std::string backend = "quantum";
+  tormix::BackendOptions backendOptions;
+  bool params = false;
+  std::string filter;
+  int seconds = 0;
+  std::string midiIn;  // midi monitor --in
+  bool clock = false;  // midi monitor --clock
+  std::string midiOut;  // midi route/panic --out
+  int outChannel = 0;   // midi route --ch
+  int transpose = 0;    // midi route --transpose
+  std::string patch;    // midi route --patch
+  std::string profile;  // midi route/patches --profile
+  std::string saveFile; // midi route --save
+  std::string rigFile;  // midi run --rig
+};
+
+void usage() {
+  std::println(stderr,
+               "usage: tormix-cli <check|list|get|set|watch|meters|scenes|scene|midi> [args] [--backend quantum|mock] [--host H] [--port P]\n"
+               "       list  [--params] [--filter text]\n"
+               "       get   <param>...\n"
+               "       set   <param> <value>     value: 0..1, on/off, or dB (e.g. 30dB, -6dB)\n"
+               "       watch [--seconds N]\n"
+               "       meters [--seconds N]       live peak levels in dBFS\n"
+               "       scenes                     list scenes on the device\n"
+               "       scene store|recall|delete NAME\n"
+               "       midi ports [--seconds N]     MIDI inputs and outputs; keeps watching for plugged/unplugged\n"
+               "       midi monitor [--in NAME] [--clock] [--seconds N]\n"
+               "                                  print incoming MIDI from every input (or those whose name\n"
+               "                                  contains NAME); --clock also shows clock and active sensing\n"
+               "       midi route --in NAME|all --out NAME [--ch N] [--transpose N] [--seconds N]\n"
+               "                  [--profile ID] [--patch TEXT] [--save FILE]\n"
+               "                                  play an input (or All MIDI In) through an output;\n"
+               "                                  --patch selects a patch from the instrument's list,\n"
+               "                                  --save writes the setup as a rig file\n"
+               "       midi run [--rig FILE]        play a saved rig (default: rig.json in the settings folder)\n"
+               "       midi patches [--profile ID | --out NAME] [TEXT]\n"
+               "                                  list instrument profiles, or search one's patches\n"
+               "       midi cubase                  port names from Cubase's MIDI Port Setup, matched to connected ports\n"
+               "       midi integra                 which expansions are loaded in the INTEGRA-7 (asks it; read-only)\n"
+               "       midi integra sets            its Studio Set names and the loaded one's parts (read-only)\n"
+               "       midi panic [--out NAME]      all notes/sound off on the output (default: every output\n"
+               "                                  except control surfaces)");
+}
+
+std::optional<Options> parseArgs(std::span<char*> argv) {
+  Options o;
+  for (std::size_t i = 1; i < argv.size(); ++i) {
+    std::string a = argv[i];
+    auto value = [&]() -> std::optional<std::string> {
+      if (i + 1 >= argv.size()) return std::nullopt;
+      return std::string(argv[++i]);
+    };
+    if (a == "--backend") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.backend = *v;
+    } else if (a == "--host") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.backendOptions.host = *v;
+    } else if (a == "--port") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.backendOptions.port = static_cast<std::uint16_t>(std::stoi(*v));
+    } else if (a == "--params") {
+      o.params = true;
+    } else if (a == "--filter") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.filter = *v;
+    } else if (a == "--seconds") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.seconds = std::stoi(*v);
+    } else if (a == "--in") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.midiIn = *v;
+    } else if (a == "--out") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.midiOut = *v;
+    } else if (a == "--ch") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.outChannel = std::stoi(*v);
+    } else if (a == "--transpose") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.transpose = std::stoi(*v);
+    } else if (a == "--patch" || a == "--profile" || a == "--save" || a == "--rig") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      (a == "--patch" ? o.patch : a == "--profile" ? o.profile : a == "--save" ? o.saveFile : o.rigFile) = *v;
+    } else if (a == "--clock") {
+      o.clock = true;
+    } else if (a == "-h" || a == "--help") {
+      return std::nullopt;
+    } else if (o.command.empty()) {
+      o.command = a;
+    } else {
+      o.args.push_back(a);
+    }
+  }
+  if (o.command.empty()) return std::nullopt;
+  return o;
+}
+
+// ---------- check ----------
+int cmdCheck() {
+  const auto processes = tormix::platform::listProcesses();
+  bool allOk = true;
+  for (const auto& backend : tormix::backends::builtinBackends()) {
+    if (backend.processRules.empty()) continue;
+    std::println("{}{}", backend.displayName, backend.create ? "" : "  [not implemented yet]");
+    for (const auto& r : tormix::platform::checkRules(backend.processRules, processes)) {
+      using enum tormix::platform::RuleKind;
+      const bool running = !r.matches.empty();
+      std::string_view mark = r.rule->kind == Info ? "i" : (r.ok ? "ok" : "!!");
+      std::string state = running ? std::format("running (pid {})", r.matches.front().pid) : "not running";
+      std::string_view role = r.rule->kind == Required ? "required" : r.rule->kind == Conflicting ? "must be closed" : "info";
+      std::println("  [{:>2}] {:<40} {:<22} {} - {}", mark, r.rule->displayName, state, role, r.rule->reason);
+      if (!r.ok && backend.create) allOk = false;
+    }
+  }
+  return allOk ? 0 : 1;
+}
+
+// ---------- backend helpers ----------
+struct Session {
+  std::unique_ptr<tormix::IMixerBackend> backend;
+  std::optional<DeviceModel> model;
+};
+
+void printLog(const BackendEvent& e) {
+  if (const auto* l = std::get_if<tormix::LogEvent>(&e); l && l->level >= tormix::LogEvent::Level::Warn)
+    std::println(stderr, "{}", l->message);
+}
+
+std::optional<Session> connect(const Options& o) {
+  const auto* desc = tormix::backends::findBackend(o.backend);
+  if (!desc) {
+    std::println(stderr, "unknown backend '{}'", o.backend);
+    return std::nullopt;
+  }
+  if (!desc->create) {
+    std::println(stderr, "backend '{}' is not implemented yet", o.backend);
+    return std::nullopt;
+  }
+  // Fail fast with a helpful message if a required process is missing.
+  const auto processes = tormix::platform::listProcesses();
+  for (const auto& r : tormix::platform::checkRules(desc->processRules, processes)) {
+    if (!r.ok) {
+      std::println(stderr, "{} {}: {}", r.rule->displayName,
+                   r.rule->kind == tormix::platform::RuleKind::Required ? "is not running" : "is running", r.rule->reason);
+      return std::nullopt;
+    }
+  }
+
+  Session s{desc->create(o.backendOptions), std::nullopt};
+  if (auto r = s.backend->start(); !r) {
+    std::println(stderr, "start failed: {}", r.error().message);
+    return std::nullopt;
+  }
+  std::vector<BackendEvent> events;
+  const auto deadline = std::chrono::steady_clock::now() + 6s;
+  while (!s.model && std::chrono::steady_clock::now() < deadline) {
+    s.backend->poll(events);
+    for (auto& e : events) {
+      printLog(e);
+      if (auto* c = std::get_if<tormix::ConnectedEvent>(&e)) s.model = std::move(c->model);
+    }
+    events.clear();
+    std::this_thread::sleep_for(20ms);
+  }
+  if (!s.model) {
+    std::println(stderr, "no device reported within 6 s");
+    return std::nullopt;
+  }
+  return s;
+}
+
+std::string_view kindName(tormix::ChannelKind k) {
+  switch (k) {
+    case tormix::ChannelKind::Analog: return "analog";
+    case tormix::ChannelKind::Digital: return "digital";
+    case tormix::ChannelKind::Playback: return "playback";
+    case tormix::ChannelKind::Other: break;
+  }
+  return "other";
+}
+
+std::string valueOf(const DeviceModel& m, const std::string& id) {
+  const auto* p = m.find(id);
+  return p ? tormix::formatValue(*p) : "-";
+}
+
+// ---------- list ----------
+int cmdList(const Options& o) {
+  auto s = connect(o);
+  if (!s) return 1;
+  const auto& m = *s->model;
+  std::println("{}  id={}  serial={}  firmware={}", m.info.name, m.info.id, m.info.serial, m.info.firmware);
+  std::println("{} inputs, {} mixes, {} parameters\n", m.inputs.size(), m.mixes.size(), m.params.size());
+
+  if (o.params) {
+    for (const auto& [id, p] : m.params) {
+      if (!o.filter.empty() && id.find(o.filter) == std::string::npos && p.info.nativeId.find(o.filter) == std::string::npos)
+        continue;
+      std::println("{:<34} {:<14} {:<28}{}", id, tormix::formatValue(p), p.info.nativeId, p.info.readOnly ? " (ro)" : "");
+    }
+    return 0;
+  }
+
+  std::println("{:>3}  {:<10} {:<9} {:<18} {:>5}  {:>9} {:>4} {:>4} {:>8} {:>5}", "#", "hw", "kind", "label", "link",
+               "gain", "48V", "pad", "main lvl", "mute");
+  for (const auto& ch : m.inputs) {
+    const auto base = std::format("input.{}", ch.number);
+    const auto send = std::format("mix.main.input.{}", ch.number);
+    std::println("{:>3}  {:<10} {:<9} {:<18} {:>5}  {:>9} {:>4} {:>4} {:>8} {:>5}", ch.number, ch.hardwareLabel,
+                 kindName(ch.kind), ch.userLabel, ch.stereoPartner ? std::format("+{}", *ch.stereoPartner) : "",
+                 valueOf(m, base + ".gain"), valueOf(m, base + ".phantom"), valueOf(m, base + ".pad"),
+                 valueOf(m, send + ".level"), valueOf(m, send + ".mute"));
+  }
+  std::println("\nmixes:");
+  for (const auto& mix : m.mixes)
+    std::println("  {:<6} {:<16} level={} mute={}", mix.id, mix.label, valueOf(m, "mix." + mix.id + ".level"),
+                 valueOf(m, "mix." + mix.id + ".mute"));
+  return 0;
+}
+
+// ---------- get ----------
+int cmdGet(const Options& o) {
+  if (o.args.empty()) return usage(), 2;
+  auto s = connect(o);
+  if (!s) return 1;
+  int rc = 0;
+  for (const auto& id : o.args) {
+    const auto* p = s->model->find(id);
+    if (!p) {
+      std::println(stderr, "{}: not found", id);
+      rc = 1;
+      continue;
+    }
+    std::println("{} = {}  (normalized {})", id, tormix::formatValue(*p), tormix::toString(p->value));
+  }
+  return rc;
+}
+
+// ---------- set ----------
+std::optional<float> parseValue(const tormix::Param& p, std::string text) {
+  std::ranges::transform(text, text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  if (text == "on" || text == "true") return 1.0f;
+  if (text == "off" || text == "false") return 0.0f;
+  const bool db = text.ends_with("db");
+  if (db) text.resize(text.size() - 2);
+  float v = 0;
+  auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), v);
+  if (ec != std::errc{} || ptr != text.data() + text.size()) return std::nullopt;
+  if (!db) return v;
+  if (p.info.curve == tormix::Curve::Fader) return static_cast<float>(tormix::dbToFader(v));
+  if (p.info.curve == tormix::Curve::Volume) return static_cast<float>(tormix::dbToVolume(v));
+  if (p.info.curve != tormix::Curve::Linear || p.info.max <= p.info.min) return std::nullopt;
+  return static_cast<float>((v - p.info.min) / (p.info.max - p.info.min));
+}
+
+int cmdSet(const Options& o) {
+  if (o.args.size() != 2) return usage(), 2;
+  auto s = connect(o);
+  if (!s) return 1;
+  const auto& id = o.args[0];
+  const auto* p = s->model->find(id);
+  if (!p) {
+    std::println(stderr, "{}: not found", id);
+    return 1;
+  }
+  tormix::ParamValue value;
+  if (p->info.kind == tormix::ParamKind::Text || p->info.kind == tormix::ParamKind::Color) {
+    value = o.args[1];  // names as typed; colors as #RRGGBB ("" = none)
+    std::println("{}: {} -> setting \"{}\"", id, tormix::formatValue(*p), o.args[1]);
+  } else {
+    auto v = parseValue(*p, o.args[1]);
+    if (!v || *v < 0.0f || *v > 1.0f) {
+      std::println(stderr, "invalid value '{}' (use 0..1, on/off{})", o.args[1],
+                   p->info.curve == tormix::Curve::Fader ? ", or e.g. -6dB" : p->info.curve == tormix::Curve::Linear ? ", or e.g. 30dB" : "");
+      return 2;
+    }
+    value = *v;
+    std::println("{}: {} -> setting {:.4f}", id, tormix::formatValue(*p), *v);
+  }
+  if (auto r = s->backend->set(s->model->info.id, id, value); !r) {
+    std::println(stderr, "set failed: {}", r.error().message);
+    return 1;
+  }
+  // Wait for the device to confirm.
+  std::vector<BackendEvent> events;
+  const auto deadline = std::chrono::steady_clock::now() + 2s;
+  while (std::chrono::steady_clock::now() < deadline) {
+    s->backend->poll(events);
+    for (auto& e : events) {
+      printLog(e);
+      if (auto* c = std::get_if<tormix::ValueChangedEvent>(&e); c && c->paramId == id) {
+        auto copy = *p;
+        copy.value = c->value;
+        std::println("confirmed: {} = {}", id, tormix::formatValue(copy));
+        return 0;
+      }
+    }
+    events.clear();
+    std::this_thread::sleep_for(20ms);
+  }
+  std::println(stderr, "no confirmation within 2 s");
+  return 1;
+}
+
+// ---------- watch ----------
+int cmdWatch(const Options& o) {
+  auto s = connect(o);
+  if (!s) return 1;
+  auto& m = *s->model;
+  std::println("watching {} ({}), Ctrl-C to stop", m.info.name, m.info.id);
+  std::vector<BackendEvent> events;
+  const auto start = std::chrono::steady_clock::now();
+  while (o.seconds <= 0 || std::chrono::steady_clock::now() - start < std::chrono::seconds(o.seconds)) {
+    s->backend->poll(events);
+    for (auto& e : events) {
+      printLog(e);
+      if (auto* c = std::get_if<tormix::ValueChangedEvent>(&e)) {
+        const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        if (auto* p = m.find(c->paramId)) {
+          p->value = c->value;
+          std::println("{:8.3f}  {:<34} {:<14} {}", t, c->paramId, tormix::formatValue(*p), tormix::toString(c->value));
+        } else {
+          std::println("{:8.3f}  {:<34} {}", t, c->paramId, tormix::toString(c->value));
+        }
+        std::fflush(stdout);
+      } else if (auto* d = std::get_if<tormix::DisconnectedEvent>(&e)) {
+        std::println("disconnected: {}", d->reason);
+      } else if (auto* cn = std::get_if<tormix::ConnectedEvent>(&e)) {
+        m = std::move(cn->model);
+        std::println("reconnected: {}", m.info.name);
+      }
+    }
+    events.clear();
+    std::this_thread::sleep_for(20ms);
+  }
+  return 0;
+}
+
+// ---------- scenes ----------
+// scenes                 list
+// scene store|recall|delete NAME
+int cmdScenes(const Options& o) {
+  auto s = connect(o);
+  if (!s) return 1;
+  auto& b = *s->backend;
+  const std::string action = o.args.empty() ? "list" : o.args[0];
+  std::expected<void, tormix::Error> r;
+  if (action == "list") r = b.requestScenes();
+  else if (o.args.size() == 2 && action == "store") r = b.storeScene(o.args[1]);
+  else if (o.args.size() == 2 && action == "recall") r = b.recallScene(o.args[1]);
+  else if (o.args.size() == 2 && action == "delete") r = b.deleteScene(o.args[1]);
+  else return usage(), 2;
+  if (!r) {
+    std::println(stderr, "{}", r.error().message);
+    return 1;
+  }
+  // Wait for the answer; a store/delete is followed by a fresh list.
+  std::vector<BackendEvent> events;
+  const auto deadline = std::chrono::steady_clock::now() + 3s;
+  bool done = false;
+  int changes = 0;
+  while (std::chrono::steady_clock::now() < deadline) {
+    b.poll(events);
+    for (auto& e : events) {
+      printLog(e);
+      if (auto* sc = std::get_if<tormix::ScenesEvent>(&e); sc && (action == "list" || done)) {
+        for (const auto& name : sc->scenes) std::println("  {}", name);
+        if (action != "recall") return 0;
+      } else if (auto* se = std::get_if<tormix::SceneEvent>(&e)) {
+        std::println("{} {}", se->kind == tormix::SceneEvent::Kind::Stored ? "stored" : se->kind == tormix::SceneEvent::Kind::Deleted ? "deleted" : "recalled", se->scene);
+        done = true;
+      } else if (std::holds_alternative<tormix::ValueChangedEvent>(e) && action == "recall") {
+        ++changes;  // the daemon sends these PVs just before RecalledPreset
+      }
+    }
+    events.clear();
+    std::this_thread::sleep_for(20ms);
+  }
+  if (action == "recall" && done) {
+    std::println("{} parameters changed", changes);
+    return 0;
+  }
+  std::println(stderr, "no answer within 3 s");
+  return 1;
+}
+
+// ---------- meters ----------
+// Prints, twice a second, every meter whose peak in that half second is above -80 dBFS.
+int cmdMeters(const Options& o) {
+  auto s = connect(o);
+  if (!s) return 1;
+  std::println("meters on {} (peak dBFS per 0.5 s, silent meters hidden), Ctrl-C to stop", s->model->info.name);
+  std::vector<BackendEvent> events;
+  std::map<std::string, float> peaks;
+  std::vector<std::string> order;  // first-seen order = device order
+  const auto start = std::chrono::steady_clock::now();
+  auto lastPrint = start;
+  while (o.seconds <= 0 || std::chrono::steady_clock::now() - start < std::chrono::seconds(o.seconds)) {
+    s->backend->poll(events);
+    for (auto& e : events) {
+      printLog(e);
+      if (auto* mt = std::get_if<tormix::MetersEvent>(&e)) {
+        for (const auto& lv : mt->levels) {
+          auto [it, inserted] = peaks.try_emplace(lv.id, 0.0f);
+          if (inserted) order.push_back(lv.id);
+          it->second = std::max(it->second, lv.level);
+        }
+      }
+    }
+    events.clear();
+    if (const auto now = std::chrono::steady_clock::now(); now - lastPrint >= 500ms) {
+      lastPrint = now;
+      std::string line = std::format("{:7.1f}", std::chrono::duration<double>(now - start).count());
+      for (const auto& id : order) {
+        const float lv = std::exchange(peaks[id], 0.0f);
+        if (lv <= 0.0001f) continue;  // -80 dBFS
+        line += std::format("  {} {:.1f}", id, 20.0 * std::log10(static_cast<double>(lv)));
+      }
+      std::println("{}", line);
+      std::fflush(stdout);
+    }
+    std::this_thread::sleep_for(10ms);
+  }
+  return 0;
+}
+
+// ---------- midi ----------
+std::string lower(std::string s) {
+  std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return s;
+}
+
+double secondsSince(std::chrono::steady_clock::time_point start, std::int64_t ns) {
+  const auto t = std::chrono::steady_clock::time_point(std::chrono::nanoseconds(ns));
+  return std::chrono::duration<double>(t - start).count();
+}
+
+void printPort(const tormix::midi::PortInfo& p, std::string_view prefix) {
+  std::string extra;
+  if (!p.manufacturer.empty()) extra += p.manufacturer;
+  if (!p.device.empty() && p.device != p.ref.name) extra += (extra.empty() ? "" : " ") + p.device;
+  std::println("{}{:<3} {:<40} {:<9} {}", prefix, p.direction == tormix::midi::Direction::In ? "in" : "out", p.ref.label(),
+               p.hardware ? "hardware" : "virtual", extra);
+}
+
+// Lists the ports, then keeps printing ports that appear or disappear.
+int cmdMidiPorts(const Options& o) {
+  tormix::midi::Ports ports;
+  std::vector<tormix::midi::PortEvent> events;
+  ports.poll(events);
+  std::println("{} inputs, {} outputs",
+               std::ranges::count(events, tormix::midi::Direction::In, [](auto& e) { return e.port.direction; }),
+               std::ranges::count(events, tormix::midi::Direction::Out, [](auto& e) { return e.port.direction; }));
+  for (const auto& e : events) printPort(e.port, "  ");
+  events.clear();
+  std::println("watching for ports being plugged in or out, Ctrl-C to stop");
+  std::fflush(stdout);
+  const auto start = std::chrono::steady_clock::now();
+  while (o.seconds <= 0 || std::chrono::steady_clock::now() - start < std::chrono::seconds(o.seconds)) {
+    std::this_thread::sleep_for(250ms);
+    ports.poll(events);
+    for (const auto& e : events)
+      printPort(e.port, e.kind == tormix::midi::PortEvent::Kind::Added ? "+ " : "- ");
+    if (!events.empty()) std::fflush(stdout);
+    events.clear();
+  }
+  return 0;
+}
+
+// Opens every matching input (and inputs plugged in later) and prints what arrives.
+int cmdMidiMonitor(const Options& o) {
+  using namespace tormix::midi;
+  Ports ports;
+  const InputOptions inOpts{.sysex = true, .clock = o.clock, .activeSensing = o.clock};
+  const std::string filter = lower(o.midiIn);
+
+  struct Received {
+    PortRef port;
+    Message msg;
+  };
+  std::mutex mutex;
+  std::vector<Received> queue;  // filled on the MIDI thread, printed here
+  std::map<PortRef, std::unique_ptr<Input>> open;
+
+  auto tryOpen = [&](const PortRef& ref) {
+    if (!filter.empty() && !lower(ref.label()).contains(filter)) return;
+    auto in = ports.openInput(ref, inOpts, [&mutex, &queue, ref](const Message& m) {
+      std::lock_guard lock(mutex);
+      queue.push_back({ref, m});
+    });
+    if (!in) {
+      std::println(stderr, "cannot open {}", in.error());
+      return;
+    }
+    std::println("listening to {}", ref.label());
+    open[ref] = std::move(*in);
+  };
+
+  std::vector<PortEvent> events;
+  const auto start = std::chrono::steady_clock::now();
+  auto lastPoll = start - 1s;
+  bool first = true;
+  std::vector<Received> batch;
+  while (o.seconds <= 0 || std::chrono::steady_clock::now() - start < std::chrono::seconds(o.seconds)) {
+    if (const auto now = std::chrono::steady_clock::now(); now - lastPoll >= 500ms) {
+      lastPoll = now;
+      ports.poll(events);
+      for (const auto& e : events) {
+        if (e.port.direction != Direction::In) continue;
+        if (e.kind == PortEvent::Kind::Added) {
+          if (!first) std::println("+ {} plugged in", e.port.ref.label());
+          tryOpen(e.port.ref);
+        } else if (open.erase(e.port.ref) > 0) {
+          std::println("- {} unplugged", e.port.ref.label());
+        }
+      }
+      events.clear();
+      if (first) {
+        first = false;
+        if (open.empty() && filter.empty())
+          std::println("no MIDI inputs; waiting for one to be plugged in");
+        else if (open.empty())
+          std::println("no MIDI input matches '{}'; waiting for one to be plugged in", o.midiIn);
+        std::println("Ctrl-C to stop");
+      }
+      std::fflush(stdout);
+    }
+    {
+      std::lock_guard lock(mutex);
+      batch.swap(queue);
+    }
+    for (const auto& r : batch)
+      std::println("{:9.3f}  {:<24} {}", secondsSince(start, r.msg.time), r.port.label(), r.msg.describe());
+    if (!batch.empty()) std::fflush(stdout);
+    batch.clear();
+    std::this_thread::sleep_for(5ms);
+  }
+  open.clear();  // close the inputs before the queue they write to goes away
+  return 0;
+}
+
+// The one port whose name matches: the exact name (any case) or, failing that, the only
+// port whose name contains the text.
+std::optional<tormix::midi::PortRef> findPort(const std::vector<tormix::midi::PortInfo>& ports, const std::string& text,
+                                           std::string_view what) {
+  const auto want = lower(text);
+  for (const auto& p : ports)
+    if (lower(p.ref.label()) == want) return p.ref;
+  std::vector<tormix::midi::PortRef> found;
+  for (const auto& p : ports)
+    if (lower(p.ref.label()).contains(want)) found.push_back(p.ref);
+  if (found.size() == 1) return found.front();
+  if (found.empty()) {
+    std::println(stderr, "no MIDI {} matches '{}'", what, text);
+  } else {
+    std::println(stderr, "'{}' matches several MIDI {}s:", text, what);
+    for (const auto& r : found) std::println(stderr, "  {}", r.label());
+  }
+  return std::nullopt;
+}
+
+volatile std::sig_atomic_t gStop = 0;
+
+std::string patchAddress(const tormix::midi::Patch& p) {
+  std::string s = std::format("program {}", p.program + 1);
+  if (p.bankMsb >= 0) s += std::format(", bank MSB {}", p.bankMsb);
+  if (p.bankLsb >= 0) s += std::format(", LSB {}", p.bankLsb);
+  return s;
+}
+
+// The patch whose name is TEXT (any case), else the only one containing it.
+const tormix::midi::Patch* findPatch(const tormix::midi::InstrumentProfile& profile, const std::string& text) {
+  const auto want = lower(text);
+  for (const auto& p : profile.patches)
+    if (lower(p.name) == want) return &p;
+  std::vector<const tormix::midi::Patch*> found;
+  for (const auto& p : profile.patches)
+    if (lower(p.name).contains(want)) found.push_back(&p);
+  if (found.size() == 1) return found.front();
+  if (found.empty()) {
+    std::println(stderr, "no patch in {} matches '{}'", profile.name, text);
+  } else {
+    std::println(stderr, "'{}' matches {} patches in {}; be more exact (tormix-cli midi patches --profile {} \"{}\"):",
+                 text, found.size(), profile.name, profile.id, text);
+    for (std::size_t i = 0; i < std::min<std::size_t>(found.size(), 10); ++i) std::println(stderr, "  {}", found[i]->name);
+  }
+  return nullptr;
+}
+
+// Waits for Ctrl-C (or --seconds), following ports being plugged in and out.
+void runUntilStopped(tormix::midi::Engine& engine, const Options& o) {
+  std::signal(SIGINT, [](int) { gStop = 1; });
+  std::println("playing, Ctrl-C to stop");
+  std::fflush(stdout);
+  std::vector<std::string> log;
+  const auto start = std::chrono::steady_clock::now();
+  while (!gStop && (o.seconds <= 0 || std::chrono::steady_clock::now() - start < std::chrono::seconds(o.seconds))) {
+    std::this_thread::sleep_for(250ms);
+    log.clear();
+    engine.poll(log);
+    for (const auto& line : log) std::println("{}", line);
+    if (!log.empty()) std::fflush(stdout);
+  }
+  std::signal(SIGINT, SIG_DFL);
+  const auto st = engine.stats();
+  std::println("\n{} messages in, {} out; {} notes still held (released now)", st.received, st.sent, st.heldNotes);
+}
+
+int cmdMidiRoute(const Options& o) {
+  using namespace tormix::midi;
+  if (o.midiIn.empty() || o.midiOut.empty() || o.outChannel < 0 || o.outChannel > 16) return usage(), 2;
+  Engine engine;
+  std::vector<std::string> log;
+  engine.poll(log);  // opens every port
+
+  Rig rig;
+  rig.groups.push_back(defaultAllGroup(engine.inputs()));
+  Track t;
+  t.id = "cli";
+  t.name = "CLI";
+  if (lower(o.midiIn) == "all") {
+    t.in = Source{};
+    std::println("in:  All MIDI In");
+    for (const auto& p : rig.groups.front().members) std::println("       {}", p.label());
+  } else {
+    auto in = findPort(engine.inputs(), o.midiIn, "input");
+    if (!in) return 1;
+    t.in = Source{Source::Kind::Port, *in, {}};
+    std::println("in:  {}", in->label());
+  }
+  auto out = findPort(engine.outputs(), o.midiOut, "output");
+  if (!out) return 1;
+  t.out = Sink{*out};
+  t.outChannel = o.outChannel;
+  t.transpose = o.transpose;
+  t.volume = t.pan = -1;  // don't touch the module's volume or pan
+  if (!o.profile.empty()) {
+    if (!rig.profile(o.profile)) {
+      std::println(stderr, "unknown instrument profile '{}' (see: tormix-cli midi patches)", o.profile);
+      return 1;
+    }
+    t.profile = o.profile;
+  } else if (const auto* p = profileForPort(rig.profiles, out->name)) {
+    t.profile = p->id;
+  }
+  std::println("out: {}{}{}{}", out->label(), o.outChannel ? std::format(", channel {}", o.outChannel) : "",
+               o.transpose ? std::format(", transpose {:+}", o.transpose) : "",
+               t.profile.empty() ? "" : std::format("  [{}]", rig.profile(t.profile)->name));
+  if (!o.patch.empty()) {
+    const auto* profile = rig.profile(t.profile);
+    const auto* patch = profile ? findPatch(*profile, o.patch) : nullptr;
+    if (!patch) {
+      if (!profile) std::println(stderr, "--patch needs an instrument profile for {} (--profile ID)", out->label());
+      return 1;
+    }
+    t.program = patch->program;
+    t.bankMsb = patch->bankMsb;
+    t.bankLsb = patch->bankLsb;
+    std::println("patch: {}  ({})", patch->name, patchAddress(*patch));
+  }
+  rig.tracks.push_back(t);
+  engine.setRig(rig);
+  if (!o.saveFile.empty()) {
+    if (auto r = saveRig(engine.rig(), o.saveFile); !r) {  // as resolved: with USB locations
+      std::println(stderr, "{}", r.error());
+      return 1;
+    }
+    std::println("saved {}", o.saveFile);
+  }
+
+  runUntilStopped(engine, o);
+  return 0;
+}
+
+std::string sourceText(const tormix::midi::Rig& rig, const tormix::midi::Source& s) {
+  if (s.kind == tormix::midi::Source::Kind::Port) return s.port.label();
+  const auto* g = rig.group(s.groupId);
+  return g ? g->name : std::format("group '{}' (missing)", s.groupId);
+}
+
+int cmdMidiRun(const Options& o) {
+  using namespace tormix::midi;
+  if (o.rigFile.empty()) (void)tormix::platform::migratePrefs(tormix::platform::legacyPrefDir(), tormix::platform::prefDir());
+  const auto file = o.rigFile.empty() ? tormix::platform::prefDir() / "rig.json" : std::filesystem::path(o.rigFile);
+  auto loaded = loadRig(file);
+  if (!loaded) {
+    std::println(stderr, "{}", loaded.error());
+    std::println(stderr, "make one with: tormix-cli midi route --in NAME --out NAME --save \"{}\"", file.string());
+    return 1;
+  }
+  Engine engine;
+  std::vector<std::string> log;
+  engine.poll(log);
+  engine.setRig(std::move(*loaded));  // a fresh engine sends every track's program, bank, volume and pan
+  const Rig rig = engine.rig();
+  auto connected = [&](const PortRef& p, const std::vector<PortInfo>& list) {
+    return std::ranges::any_of(list, [&](const PortInfo& i) { return i.ref == p; });
+  };
+  std::println("{}: {} tracks", file.string(), rig.tracks.size());
+  for (const auto& t : rig.tracks) {
+    std::string state = !t.enabled ? "  (off)" : t.mute ? "  (muted)" : !rig.plays(t) ? "  (not soloed)" : "";
+    if (!connected(t.out.port, engine.outputs())) state += "  [output not connected]";
+    if (t.in.kind == Source::Kind::Port && !connected(t.in.port, engine.inputs())) state += "  [input not connected]";
+    std::println("  {:<16} {} {} -> {} {}{}{}", t.name.empty() ? t.id : t.name, sourceText(rig, t.in),
+                 t.inChannel ? std::format("ch {}", t.inChannel) : "any ch", t.out.port.label(),
+                 t.outChannel ? std::format("ch {}", t.outChannel) : "same ch",
+                 t.profile.empty() ? "" : std::format("  [{}]", rig.profile(t.profile) ? rig.profile(t.profile)->name : t.profile),
+                 state);
+  }
+  runUntilStopped(engine, o);
+  return 0;
+}
+
+int cmdMidiPatches(const Options& o) {
+  using namespace tormix::midi;
+  const InstrumentProfile* profile = nullptr;
+  if (!o.profile.empty()) {
+    profile = Rig{}.profile(o.profile);
+    if (!profile) std::println(stderr, "unknown instrument profile '{}'", o.profile);
+  } else if (!o.midiOut.empty()) {
+    profile = profileForPort({}, o.midiOut);
+    if (!profile) std::println(stderr, "no instrument profile is set up for '{}'", o.midiOut);
+  }
+  if (!profile) {
+    std::println("instrument profiles:");
+    for (const auto& p : builtinProfiles())
+      std::println("  {:<10} {:<22} {:>5} patches{}", p.id, p.name, p.patches.size(),
+                   p.ports.empty() ? "" : std::format("   (default for {})", p.ports.front()));
+    return o.profile.empty() && o.midiOut.empty() ? 0 : 1;
+  }
+  const auto want = lower(o.args.size() > 1 ? o.args[1] : "");
+  std::string group;
+  int shown = 0;
+  for (const auto& p : profile->patches) {
+    if (!want.empty() && !lower(p.name).contains(want) && !lower(p.category).contains(want)) continue;
+    if (p.group != group) {
+      group = p.group;
+      std::println("{}{}", group, p.drums ? "  (drum kits)" : "");
+    }
+    std::println("  {:<20} {:<20} {}", p.name, p.category, patchAddress(p));
+    ++shown;
+  }
+  std::println("{} of {} patches", shown, profile->patches.size());
+  return 0;
+}
+
+int cmdMidiPanic(const Options& o) {
+  using namespace tormix::midi;
+  Ports ports;
+  std::vector<PortRef> targets;
+  if (!o.midiOut.empty()) {
+    auto ref = findPort(ports.outputs(), o.midiOut, "output");
+    if (!ref) return 1;
+    targets.push_back(*ref);
+  } else {
+    for (const auto& p : ports.outputs())
+      if (!isControlSurfacePort(p.ref.name)) targets.push_back(p.ref);
+  }
+  int rc = 0;
+  for (const auto& ref : targets) {
+    auto out = ports.openOutput(ref);
+    if (!out) {
+      std::println(stderr, "cannot open {}", out.error());
+      rc = 1;
+      continue;
+    }
+    Router router;
+    std::vector<Routed> msgs;
+    router.panic({Sink{ref}}, msgs);
+    for (const auto& r : msgs) (*out)->send(r.msg);
+    std::println("panic sent to {}", ref.label());
+  }
+  return rc;
+}
+
+int cmdMidiCubase() {
+  using namespace tormix::midi;
+  const auto setups = findCubaseSetups();
+  if (setups.empty()) {
+    std::println("no Cubase or Nuendo port setup found");
+    return 1;
+  }
+  Ports ports;
+  const auto ins = ports.inputs(), outs = ports.outputs();
+  for (const auto& s : setups) {
+    auto names = loadCubasePortSetup(s.file);
+    if (!names) {
+      std::println(stderr, "{}", names.error());
+      continue;
+    }
+    std::println("{}  ({})", s.app, s.file.string());
+    int shown = 0;
+    for (const auto& n : *names) {
+      if (n.userName.empty()) continue;
+      // What an import would do: run it on an empty rig for this one name.
+      Rig rig;
+      std::string where = "(not connected)";
+      if (importCubaseNames(rig, {n}, ins, outs, true) == 1) where = rig.portNames.front().port.label();
+      else if (std::ranges::contains(n.direction == Direction::In ? ins : outs, n.uniqueId, &PortInfo::uniqueId))
+        where = "(same as its own name)";
+      std::println("  {:<3} {:<22} {:<26} {}", n.direction == Direction::In ? "in" : "out", n.userName, where,
+                   n.hidden ? "  hidden in Cubase" : "");
+      ++shown;
+    }
+    if (shown == 0) std::println("  no renamed MIDI ports");
+  }
+  return 0;
+}
+
+// Asks the INTEGRA-7 which expansions are loaded (see tormix/midi/integra.hpp). Read-only.
+int cmdMidiIntegra(const Options& o) {
+  using namespace tormix::midi;
+  Ports ports;
+  const std::string name = o.midiOut.empty() ? "INTEGRA-7" : o.midiOut;
+  auto inRef = findPort(ports.inputs(), name, "input");
+  auto outRef = findPort(ports.outputs(), name, "output");
+  if (!inRef || !outRef) return 1;
+  std::mutex mutex;
+  std::vector<Message> replies;
+  auto in = ports.openInput(*inRef, {.sysex = true}, [&](const Message& m) {
+    if (m.type() != Type::SysEx) return;
+    std::lock_guard lock(mutex);
+    replies.push_back(m);
+  });
+  auto out = ports.openOutput(*outRef);
+  if (!in || !out) {
+    std::println(stderr, "cannot open {}", !in ? in.error() : out.error());
+    return 1;
+  }
+  std::println("asking {} which expansions are loaded (read-only)...", outRef->label());
+  int loaded = 0;
+  for (const auto& e : integra::expansions()) {
+    {
+      std::lock_guard lock(mutex);
+      replies.clear();
+    }
+    (*out)->send(integra::probeRequest(e));
+    std::optional<std::string> patch;
+    const auto deadline = std::chrono::steady_clock::now() + 400ms;
+    while (!patch && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(10ms);
+      std::lock_guard lock(mutex);
+      for (const auto& r : replies)
+        if (auto p = integra::probeReply(r, e)) patch = p;
+    }
+    if (patch) ++loaded;
+    std::println("  {:<40} {}", e.name, patch ? std::format("LOADED   (first patch: {})", *patch) : "-");
+    std::fflush(stdout);
+  }
+  std::println("{} loaded (the INTEGRA-7 holds up to 4 at a time)", loaded);
+  return 0;
+}
+
+// The INTEGRA-7's Studio Set names, and the loaded Studio Set's parts. Read-only.
+int cmdMidiIntegraSets(const Options& o) {
+  using namespace tormix::midi;
+  Ports ports;
+  const std::string name = o.midiOut.empty() ? "INTEGRA-7" : o.midiOut;
+  auto inRef = findPort(ports.inputs(), name, "input");
+  auto outRef = findPort(ports.outputs(), name, "output");
+  if (!inRef || !outRef) return 1;
+  std::mutex mutex;
+  std::vector<Message> replies;
+  auto in = ports.openInput(*inRef, {.sysex = true}, [&](const Message& m) {
+    if (m.type() != Type::SysEx) return;
+    std::lock_guard lock(mutex);
+    replies.push_back(m);
+  });
+  auto out = ports.openOutput(*outRef);
+  if (!in || !out) {
+    std::println(stderr, "cannot open {}", !in ? in.error() : out.error());
+    return 1;
+  }
+  auto hex = [](const Message& m) {
+    std::string h;
+    for (auto b : m.bytes) h += std::format("{:02X} ", b);
+    return h;
+  };
+  auto ask = [&](const std::vector<Message>& requests, std::chrono::milliseconds wait) {
+    {
+      std::lock_guard lock(mutex);
+      replies.clear();
+    }
+    for (const auto& r : requests) {
+      std::println("  -> {}", hex(r));
+      (*out)->send(r);
+      std::this_thread::sleep_for(20ms);
+    }
+    std::this_thread::sleep_for(wait);
+    std::lock_guard lock(mutex);
+    return replies;
+  };
+
+  std::println("Studio Set names (read-only):");
+  int names = 0;
+  for (const auto& r : ask({integra::studioSetNamesRequest()}, 1500ms)) {
+    if (auto n = integra::studioSetNameReply(r)) {
+      std::println("  {:2}  {}", n->index + 1, n->name);
+      ++names;
+    } else {
+      std::println("  ?   {}", hex(r));
+    }
+  }
+  std::println("  {} names", names);
+
+  std::println("Loaded Studio Set:");
+  std::vector<Message> reqs{integra::studioSetCurrentNameRequest()};
+  for (int n = 1; n <= 16; ++n) reqs.push_back(integra::partRequest(n));
+  int parts = 0;
+  for (const auto& r : ask(reqs, 800ms)) {
+    if (auto c = integra::studioSetCurrentNameReply(r)) {
+      std::println("  name: {}", *c);
+    } else if (auto p = integra::partReply(r)) {
+      std::println("  part {:2}: ch {:2} {}  bank {}/{} program {}  level {}", p->number, p->channel,
+                   p->receive ? "on " : "off", p->bankMsb, p->bankLsb, p->program + 1, p->level);
+      ++parts;
+    } else {
+      std::println("  ?   {}", hex(r));
+    }
+  }
+  std::println("  {} parts", parts);
+  return 0;
+}
+
+int cmdMidi(const Options& o) {
+  const std::string sub = o.args.empty() ? "" : o.args[0];
+  if (sub == "ports") return cmdMidiPorts(o);
+  if (sub == "monitor") return cmdMidiMonitor(o);
+  if (sub == "route") return cmdMidiRoute(o);
+  if (sub == "run") return cmdMidiRun(o);
+  if (sub == "patches") return cmdMidiPatches(o);
+  if (sub == "panic") return cmdMidiPanic(o);
+  if (sub == "cubase") return cmdMidiCubase();
+  if (sub == "integra") return o.args.size() > 1 && o.args[1] == "sets" ? cmdMidiIntegraSets(o) : cmdMidiIntegra(o);
+  return usage(), 2;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  auto opts = parseArgs(std::span(argv, static_cast<std::size_t>(argc)));
+  if (!opts) {
+    usage();
+    return 2;
+  }
+  if (opts->command == "check") return cmdCheck();
+  if (opts->command == "list") return cmdList(*opts);
+  if (opts->command == "get") return cmdGet(*opts);
+  if (opts->command == "set") return cmdSet(*opts);
+  if (opts->command == "watch") return cmdWatch(*opts);
+  if (opts->command == "meters") return cmdMeters(*opts);
+  if (opts->command == "scenes" || opts->command == "scene") return cmdScenes(*opts);
+  if (opts->command == "midi") return cmdMidi(*opts);
+  usage();
+  return 2;
+}

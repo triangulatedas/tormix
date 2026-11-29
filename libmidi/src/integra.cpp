@@ -1,9 +1,9 @@
-#include "oqm/midi/integra.hpp"
+#include "tormix/midi/integra.hpp"
 
 #include <algorithm>
 #include <array>
 
-namespace oqm::midi::integra {
+namespace tormix::midi::integra {
 
 namespace {
 
@@ -169,4 +169,4 @@ std::optional<std::string> studioSetCurrentNameReply(const Message& m) {
   return trimmed(m.bytes, 11, 16);
 }
 
-}  // namespace oqm::midi::integra
+}  // namespace tormix::midi::integra

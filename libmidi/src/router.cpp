@@ -1,9 +1,9 @@
-#include "oqm/midi/router.hpp"
+#include "tormix/midi/router.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-namespace oqm::midi {
+namespace tormix::midi {
 
 namespace {
 
@@ -236,4 +236,4 @@ void Router::forgetSink(const Sink& sink) {
   std::erase_if(controls_, [&](const Controls& c) { return c.sink == sink; });
 }
 
-}  // namespace oqm::midi
+}  // namespace tormix::midi

@@ -1,7 +1,7 @@
 // The instrument profile file format:
 //
 // {
-//   "format": "oqm-instrument", "version": 1,
+//   "format": "tormix-instrument", "version": 1,
 //   "id": "integra-7", "name": "Roland INTEGRA-7", "manufacturer": "Roland",
 //   "ports": ["INTEGRA-7"],                       // default profile for these outputs
 //   "volumeCc": true, "panCc": true, "programChange": true,
@@ -20,9 +20,9 @@
 
 #include <nlohmann/json.hpp>
 
-#include "oqm/midi/profiles.hpp"
+#include "tormix/midi/profiles.hpp"
 
-namespace oqm::midi {
+namespace tormix::midi {
 
 namespace {
 
@@ -62,7 +62,9 @@ std::expected<InstrumentProfile, std::string> profileFromJson(std::string_view t
   const auto root = json::parse(text, nullptr, false);
   if (root.is_discarded() || !root.is_object()) return std::unexpected("instrument file is not valid JSON");
   try {
-    if (root.value("format", "") != "oqm-instrument") return std::unexpected("not an instrument file (\"format\")");
+    // "oqm-instrument": files written before the rename to Tormix.
+    if (const auto f = root.value("format", ""); f != "tormix-instrument" && f != "oqm-instrument")
+      return std::unexpected("not an instrument file (\"format\")");
     if (const int v = root.value("version", 1); v > kVersion)
       return std::unexpected(std::format("instrument file is version {}; this build reads up to {}", v, kVersion));
     InstrumentProfile p;
@@ -107,7 +109,7 @@ std::expected<InstrumentProfile, std::string> profileFromJson(std::string_view t
 }
 
 std::string profileToJson(const InstrumentProfile& p) {
-  json root{{"format", "oqm-instrument"}, {"version", kVersion}, {"id", p.id}, {"name", p.name}};
+  json root{{"format", "tormix-instrument"}, {"version", kVersion}, {"id", p.id}, {"name", p.name}};
   if (!p.manufacturer.empty()) root["manufacturer"] = p.manufacturer;
   root["ports"] = p.ports;
   root["volumeCc"] = p.volumeCc;
@@ -144,4 +146,4 @@ std::expected<InstrumentProfile, std::string> loadProfile(const std::filesystem:
   return p;
 }
 
-}  // namespace oqm::midi
+}  // namespace tormix::midi

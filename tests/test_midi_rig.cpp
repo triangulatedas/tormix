@@ -5,12 +5,12 @@
 
 #include <nlohmann/json.hpp>
 
-#include "oqm/midi/cubase.hpp"
-#include "oqm/midi/integra.hpp"
-#include "oqm/midi/rig_file.hpp"
-#include "oqm/midi/router.hpp"
+#include "tormix/midi/cubase.hpp"
+#include "tormix/midi/integra.hpp"
+#include "tormix/midi/rig_file.hpp"
+#include "tormix/midi/router.hpp"
 
-using namespace oqm::midi;
+using namespace tormix::midi;
 
 namespace {
 
@@ -83,7 +83,7 @@ TEST_CASE("rig file: old velocity scale/offset become min/max") {
 }
 
 TEST_CASE("rig file: save and load") {
-  const auto file = std::filesystem::temp_directory_path() / "oqm_test_rig.json";
+  const auto file = std::filesystem::temp_directory_path() / "tormix_test_rig.json";
   REQUIRE(saveRig(sampleRig(), file));
   auto back = loadRig(file);
   REQUIRE(back);
@@ -294,7 +294,7 @@ TEST_CASE("instrument file round trip") {
   CHECK(back->ccNames == p.ccNames);
 
   CHECK_FALSE(profileFromJson(R"({"id": "x"})"));  // no format marker
-  CHECK_FALSE(profileFromJson(R"({"format": "oqm-instrument"})"));  // no id
+  CHECK_FALSE(profileFromJson(R"({"format": "tormix-instrument"})"));  // no id
   CHECK_FALSE(profileFromJson("nope"));
 }
 
@@ -536,4 +536,11 @@ TEST_CASE("INTEGRA-7 Studio Set names and parts over sysex") {
   const auto common = integra::studioSetCurrentNameRequest();
   CHECK(common.bytes[7] == 0x18);
   CHECK(common.bytes[14] == 16);
+}
+
+TEST_CASE("instrument files from before the rename still load") {
+  const auto p = profileFromJson(R"({"format":"oqm-instrument","version":1,"id":"old","name":"Old","groups":[]})");
+  REQUIRE(p);
+  CHECK(p->id == "old");
+  CHECK(profileToJson(*p).find("\"tormix-instrument\"") != std::string::npos);  // written in the new name
 }

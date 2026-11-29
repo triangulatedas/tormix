@@ -1,4 +1,4 @@
-#include "oqm/midi/rig.hpp"
+#include "tormix/midi/rig.hpp"
 
 #include <algorithm>
 #include <array>
@@ -6,7 +6,7 @@
 #include <cmath>
 #include <map>
 
-namespace oqm::midi {
+namespace tormix::midi {
 
 const InputGroup* Rig::group(std::string_view id) const {
   auto it = std::ranges::find(groups, id, &InputGroup::id);
@@ -202,4 +202,4 @@ int setupChannel(const Track& t) {
   return 1;
 }
 
-}  // namespace oqm::midi
+}  // namespace tormix::midi

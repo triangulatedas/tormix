@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Step one fader through fixed positions so its dB readout can be noted in
-Universal Control. Uses oqm-cli; restores the fader to 0 (-inf) at the end.
+Universal Control. Uses tormix-cli; restores the fader to 0 (-inf) at the end.
 
     python3 tools/fader_sweep.py [--param mix.main.input.23.level] [--hold 5]
 """
@@ -21,7 +21,7 @@ def set_value(cli, param, value):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--cli", default="build/apps/oqm-cli/oqm-cli")
+    ap.add_argument("--cli", default="build/apps/tormix-cli/tormix-cli")
     ap.add_argument("--param", default="mix.main.input.23.level")
     ap.add_argument("--hold", type=float, default=5.0)
     a = ap.parse_args()

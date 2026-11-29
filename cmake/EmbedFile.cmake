@@ -1,8 +1,8 @@
-# oqm_embed_file(<input> <symbol> <output.cpp>)
+# tormix_embed_file(<input> <symbol> <output.cpp>)
 # Turns a binary file into a C++ source with
 #   extern const unsigned char <symbol>[];  extern const std::size_t <symbol>_size;
 # The output is only rewritten when the content changes (no needless rebuilds).
-function(oqm_embed_file input symbol output)
+function(tormix_embed_file input symbol output)
   file(READ "${input}" hex HEX)
   string(LENGTH "${hex}" hexLength)
   math(EXPR size "${hexLength} / 2")

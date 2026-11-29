@@ -1,4 +1,4 @@
-#include "oqm/quantum/ucnet.hpp"
+#include "tormix/quantum/ucnet.hpp"
 
 #include <algorithm>
 #include <array>
@@ -9,7 +9,7 @@
 
 #include <zlib.h>
 
-namespace oqm::ucnet {
+namespace tormix::ucnet {
 
 namespace {
 
@@ -260,4 +260,4 @@ std::expected<MeterMsg, Error> parseMeters(std::span<const std::byte> d) {
   return msg;
 }
 
-}  // namespace oqm::ucnet
+}  // namespace tormix::ucnet

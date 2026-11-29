@@ -1,5 +1,7 @@
 # Rename: Open Quantum Mixer → Tormix
 
+**Done 2026-11-29** (steps 1–3, including the code prefix: `oqm` → `tormix` everywhere). Step 4, the repository folder, is the user's.
+
 Decided 2026-11-29. **Tormix** (quietly: *The Open Rig Mixer*; *Tor* is Norwegian for Thor). The app is no longer only a Quantum mixer, and "Quantum" is Fender/PreSonus's brand. Availability: no audio or music product of that name; the only `tormix` on GitHub is a 5-day bash project from 2019, archived.
 
 Spelling: **Tormix** in anything people read (window title, docs, MIDI client name); **tormix** in file names, commands and identifiers.

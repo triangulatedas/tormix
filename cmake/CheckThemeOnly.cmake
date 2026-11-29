@@ -1,6 +1,6 @@
 # Fails when the desktop app's sources use a colour literal instead of a design token
 # (theme::k..., generated from design/tokens.json). Run by ctest as "theme_tokens_only".
-#   cmake -DDIR=<apps/oqm-desktop> -P CheckThemeOnly.cmake
+#   cmake -DDIR=<apps/tormix> -P CheckThemeOnly.cmake
 file(GLOB sources "${DIR}/*.cpp" "${DIR}/*.hpp")
 set(bad "")
 foreach(f IN LISTS sources)

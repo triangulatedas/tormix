@@ -1,9 +1,9 @@
-#include "oqm/mixer/taper.hpp"
+#include "tormix/mixer/taper.hpp"
 
 #include <algorithm>
 #include <array>
 
-namespace oqm {
+namespace tormix {
 namespace {
 
 struct Knot {
@@ -56,4 +56,4 @@ double dbToVolume(double db) { return fromDb(kVolumeKnots, db); }
 double faderToDb(double normalized) { return toDb(kKnots, normalized); }
 double dbToFader(double db) { return fromDb(kKnots, db); }
 
-}  // namespace oqm
+}  // namespace tormix

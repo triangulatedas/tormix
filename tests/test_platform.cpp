@@ -1,10 +1,14 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <string>
 #include <vector>
 
-#include "oqm/mock/mock_backend.hpp"
-#include "oqm/platform/processes.hpp"
+#include "tormix/mock/mock_backend.hpp"
+#include "tormix/platform/paths.hpp"
+#include "tormix/platform/processes.hpp"
 
 #if defined(_WIN32)
 #include <process.h>
@@ -13,8 +17,8 @@
 #include <unistd.h>
 #endif
 
-using namespace oqm;
-using namespace oqm::platform;
+using namespace tormix;
+using namespace tormix::platform;
 
 TEST_CASE("listProcesses finds this test process") {
   const auto procs = listProcesses();
@@ -87,4 +91,32 @@ TEST_CASE("mock backend stores, recalls and deletes scenes") {
   CHECK(restored);
   REQUIRE(backend->deleteScene("Test"));
   CHECK_FALSE(backend->recallScene("Test"));
+}
+
+TEST_CASE("settings move across the rename once, and never overwrite") {
+  namespace fs = std::filesystem;
+  const auto root = fs::temp_directory_path() / "tormix_test_migrate";
+  fs::remove_all(root);
+  const auto oldDir = root / "OpenQuantumMixer" / "oqm", newDir = root / "Tormix";
+  fs::create_directories(oldDir / "instruments");
+  std::ofstream(oldDir / "rig.json") << "{\"version\":1}";
+  std::ofstream(oldDir / "layout.json") << "{}";
+  std::ofstream(oldDir / "instruments" / "d05.json") << "{}";
+
+  std::string error;
+  CHECK(tormix::platform::migratePrefs(oldDir, newDir, &error) == 3);
+  CHECK(error.empty());
+  CHECK(fs::exists(newDir / "rig.json"));
+  CHECK(fs::exists(newDir / "instruments" / "d05.json"));
+  CHECK(fs::exists(oldDir / "rig.json"));  // the old folder stays, as a backup
+
+  // Once the new folder exists, nothing is copied again (a later edit is never undone).
+  std::ofstream(newDir / "rig.json") << "{\"version\":1,\"changed\":true}";
+  CHECK(tormix::platform::migratePrefs(oldDir, newDir) == 0);
+  std::ifstream in(newDir / "rig.json");
+  std::string text((std::istreambuf_iterator<char>(in)), {});
+  CHECK(text.find("changed") != std::string::npos);
+  // No old folder: nothing to do.
+  CHECK(tormix::platform::migratePrefs(root / "missing", root / "other") == 0);
+  fs::remove_all(root);
 }

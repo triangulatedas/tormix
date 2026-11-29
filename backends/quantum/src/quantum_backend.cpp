@@ -1,4 +1,4 @@
-#include "oqm/quantum/quantum_backend.hpp"
+#include "tormix/quantum/quantum_backend.hpp"
 
 #include <algorithm>
 #include <array>
@@ -14,12 +14,12 @@
 
 #include <nlohmann/json.hpp>
 
-#include "oqm/mixer/event_queue.hpp"
-#include "oqm/platform/net.hpp"
-#include "oqm/quantum/model.hpp"
-#include "oqm/quantum/ucnet.hpp"
+#include "tormix/mixer/event_queue.hpp"
+#include "tormix/platform/net.hpp"
+#include "tormix/quantum/model.hpp"
+#include "tormix/quantum/ucnet.hpp"
 
-namespace oqm::quantum {
+namespace tormix::quantum {
 
 namespace {
 
@@ -38,11 +38,11 @@ constexpr auto kDeviceListGrace = 1s;  // wait this long for UpdateDevices befor
 std::string subscribeJson() {
   return json{
       {"id", "Subscribe"},
-      {"clientName", "Open Quantum Mixer"},
-      {"clientInternalName", "oqm"},
+      {"clientName", "Tormix"},
+      {"clientInternalName", "tormix"},
       {"clientType", "Mac"},
-      {"clientDescription", "Open Quantum Mixer"},
-      {"clientIdentifier", "open-quantum-mixer"},
+      {"clientDescription", "Tormix"},
+      {"clientIdentifier", "tormix"},
       {"clientOptions", ""},
       {"clientEncoding", 23106},
   }.dump();
@@ -346,4 +346,4 @@ std::unique_ptr<IMixerBackend> createQuantumBackend(BackendOptions options) {
   return std::make_unique<QuantumBackend>(std::move(options));
 }
 
-}  // namespace oqm::quantum
+}  // namespace tormix::quantum

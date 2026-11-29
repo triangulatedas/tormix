@@ -1,4 +1,4 @@
-#include "oqm/midi/profiles.hpp"
+#include "tormix/midi/profiles.hpp"
 
 #include <algorithm>
 #include <array>
@@ -7,16 +7,16 @@
 
 #include <span>
 
-namespace oqm::midi::detail {
+namespace tormix::midi::detail {
 // libmidi/profiles/*.json, embedded at build time (generated profile_table.cpp).
 struct EmbeddedFile {
   const unsigned char* data;
   std::size_t size;
 };
 std::span<const EmbeddedFile> embeddedProfiles();
-}  // namespace oqm::midi::detail
+}  // namespace tormix::midi::detail
 
-namespace oqm::midi {
+namespace tormix::midi {
 
 namespace {
 
@@ -147,4 +147,4 @@ const InstrumentProfile* profileForPort(const std::vector<InstrumentProfile>& im
   return nullptr;
 }
 
-}  // namespace oqm::midi
+}  // namespace tormix::midi

@@ -1,4 +1,4 @@
-#include "oqm/mock/mock_backend.hpp"
+#include "tormix/mock/mock_backend.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,9 +10,9 @@
 #include <mutex>
 #include <optional>
 
-#include "oqm/mixer/event_queue.hpp"
+#include "tormix/mixer/event_queue.hpp"
 
-namespace oqm::mock {
+namespace tormix::mock {
 
 namespace {
 
@@ -232,4 +232,4 @@ DeviceModel makeMockModel() {
 
 std::unique_ptr<IMixerBackend> createMockBackend(BackendOptions) { return std::make_unique<MockBackend>(); }
 
-}  // namespace oqm::mock
+}  // namespace tormix::mock

@@ -1,4 +1,4 @@
-#include "oqm/quantum/model.hpp"
+#include "tormix/quantum/model.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,7 +10,7 @@
 
 #include <nlohmann/json.hpp>
 
-namespace oqm::quantum {
+namespace tormix::quantum {
 
 namespace {
 
@@ -355,4 +355,4 @@ std::expected<DeviceModel, Error> buildModel(const json& sync, DeviceInfo info) 
   return model;
 }
 
-}  // namespace oqm::quantum
+}  // namespace tormix::quantum

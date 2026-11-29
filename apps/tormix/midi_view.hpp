@@ -1,0 +1,162 @@
+#pragma once
+// The MIDI view: a settings panel for the selected track, DAW-style MIDI track strips that
+// route keyboards to sound modules. Routing runs in midi::Engine on the MIDI thread;
+// this view edits a copy of the rig and hands every change to the engine.
+
+#include <array>
+#include <chrono>
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+
+#include "tormix/midi/engine.hpp"
+#include "tormix/midi/integra.hpp"
+#include "tormix/midi/rig.hpp"
+#include "tormix/surface/xtouch.hpp"
+#include "ui_common.hpp"
+
+namespace tormix::desktop {
+
+class MidiView {
+ public:
+  // midi = false: no MIDI ports are opened (screenshots while the real app plays).
+  explicit MidiView(std::filesystem::path rigFile, bool midi = true);
+  ~MidiView();
+  MidiView(const MidiView&) = delete;
+  MidiView& operator=(const MidiView&) = delete;
+
+  void update();  // ports appearing/disappearing, autosave; every frame
+  void drawToolbar(Toolbar& tb);
+  void drawBody(float height);
+  void panic();
+  // While a DAW uses the devices: no routing (see midi::Engine::setPaused).
+  void setPaused(bool paused) { engine_.setPaused(paused); }
+
+  // Performances, for the X-Touch and keyboard shortcuts.
+  [[nodiscard]] std::vector<std::string> performanceNames() const;
+  [[nodiscard]] int currentPerformance() const { return rig_.currentPerformance; }
+  [[nodiscard]] bool performanceModified() const { return rig_.performanceModified(); }
+  void stepPerformance(int by);              // asks first when there are unsaved changes
+  void recallFromSurface(int index);         // at once, like a pedal (the SAVE LED warns)
+  void savePerformance();                    // Update, when there are changes
+  [[nodiscard]] const std::string& status() const { return status_; }
+
+  // The X-Touch: the tracks as surface strips, what the user did on it, and which tracks it
+  // shows (marked on the strips; count 0 = none).
+  [[nodiscard]] std::vector<surface::SurfaceStrip> surfaceStrips(surface::EncoderMode mode) const;
+  void applySurface(const surface::SurfaceAction& a);
+  void setSurfaceRange(int first, int count) {
+    surfaceFirst_ = first;
+    surfaceCount_ = count;
+  }
+
+ private:
+  void drawInspector(float height);  // the left panel: the selected track's settings
+  void drawTrackSettings(midi::Track& t, float width);
+  void drawPortsWindow();  // MIDI ports settings window: inputs (All MIDI In ticks) and outputs
+  // The port's name, right-click to rename; greyed when not connected.
+  void portLabel(midi::Direction d, const midi::PortRef& ref, bool isConnected, const std::string& extraTip);
+  void drawCubaseMenu();
+  void drawTrack(midi::Track& t, std::size_t index, std::size_t count, float height);
+  void drawAddStrip(float height);
+  void drawKeyboard(float height);  // shared 88-key keyboard with each track's key range
+  float keyboardHeight() const;
+  void drawSoundSection(midi::Track& t, float width);
+  void drawPatchPopup(midi::Track& t);
+  void drawFilterList(midi::Track& t);  // the Messages section: which kinds of message pass
+  void drawHeaderMenu(midi::Track& t, std::size_t index, std::size_t count);
+  void addTrack();
+  // Click: select only this track. Cmd-click (additive): add or remove it, for a layer.
+  // In play mode "Selected" the selection is what plays.
+  void selectTrack(const std::string& id, bool additive);
+  // INTEGRA-7: find out which expansions are loaded (a few seconds, in the background).
+  void runIntegraCheck();
+  void startIntegraCheck();
+  void readIntegraParts();  // asks for the loaded Studio Set's name and its 16 parts
+  void drawStudioSet(midi::Track& t, const midi::InstrumentProfile& profile, float width);
+  [[nodiscard]] bool patchUnavailable(const midi::InstrumentProfile* profile, const midi::Patch& p) const;
+  // Lit for a moment after `counter` changes; `key` names the light.
+  bool lit(const std::string& key, std::uint32_t counter);
+  void changed() { changed_ = true; }
+  void commit();  // after drawing: hand the edited rig to the engine, schedule a save
+  void save();
+
+  midi::Engine engine_;
+  midi::Rig rig_;  // the UI's copy; the engine has its own
+  std::filesystem::path rigFile_;
+  std::optional<midi::Rig> loaded_;  // read at start, applied once the ports are open
+  bool started_ = false;
+  bool changed_ = false;
+  bool dirty_ = false;
+  std::chrono::steady_clock::time_point changedAt_{};
+  std::string status_;
+
+  // Structural edits are applied after the strips are drawn (they invalidate references).
+  enum class Op { None, Duplicate, Delete, MoveLeft, MoveRight };
+  Op pendingOp_ = Op::None;
+  std::size_t pendingIndex_ = 0;
+
+  struct Light {
+    std::uint32_t count = 0;
+    double changedAt = -10.0;
+  };
+  std::map<std::string, Light> lights_;
+  std::array<char, 64> search_{};
+  std::array<char, 32> nameEdit_{};
+  std::array<char, 40> portNameEdit_{};
+  int surfaceFirst_ = 0, surfaceCount_ = 0;
+  // INST encoder: the sounds a track steps through (patches whose expansion is loaded, or
+  // Studio Sets), where it is, and a sound turned to but not loaded yet (when loading
+  // waits for a push).
+  [[nodiscard]] std::vector<int> soundSteps(const midi::Track& t) const;  // patch indexes or scene numbers
+  [[nodiscard]] int soundPosition(const midi::Track& t, const std::vector<int>& steps) const;
+  [[nodiscard]] std::string soundName(const midi::Track& t, int step) const;
+  void setSound(midi::Track& t, int step);
+  std::map<std::string, int> instPending_;  // track id -> step index waiting for a push
+  bool instLoadOnPush_ = false;             // X-Touch INST: false = change the sound right away
+  bool showKeyboard_ = true;
+  float settingsScale_ = 0.9f;  // text size of the settings panel
+  [[nodiscard]] std::filesystem::path uiPrefsFile() const;
+  void loadUiPrefs();
+  void saveUiPrefs();
+  bool showPorts_ = false;     // the MIDI ports settings window
+  std::string selected_;       // id of the track shown in the left panel
+  std::set<std::string> sceneMode_;  // tracks switched to "Studio Set" before one is chosen
+  std::set<std::string> splitMode_;  // tracks switched to "Split" while still on the whole keyboard
+  struct KeyLearn {
+    std::string track;  // set while waiting for the lowest/highest key to be played
+    int first = -1;     // the first key played
+  } learn_;
+  int dragFrom_ = -1;   // keyboard: the key a range drag started on
+  void learnKeys();     // every frame: notes played while learning a key range
+
+  // Performances (saved setups). requestRecall asks first when there are unsaved changes.
+  void drawPerformances(Toolbar& tb);
+  void requestRecall(std::size_t index);
+  void recallPerformance(std::size_t index);
+  void drawPerformanceSwitch();  // in the MIDI ports window
+  int pendingRecall_ = -1;       // waiting for "unsaved changes" answer
+  enum class NameEdit { None, SaveNew, Rename } nameEditMode_ = NameEdit::None;
+  std::array<char, 48> perfName_{};  // the key-range keyboard under the strips
+  bool loadedOnly_ = true;  // patch browser: hide patches of expansions that aren't loaded
+
+  struct IntegraCheck {
+    enum class State { NotConnected, Waiting, Checking, Done } state = State::NotConnected;
+    midi::PortRef in, out;
+    std::size_t next = 0;           // expansion being asked about
+    double askedAt = 0;
+    std::set<std::string> loaded;   // expansion ids
+    std::set<std::string> found;    // while checking
+    // Studio Sets: names (read once), and the loaded one's parts (read again after a change).
+    std::vector<std::string> studioSets;               // 64 once read; empty until then
+    std::string currentSet;                            // name of the loaded Studio Set
+    std::array<std::optional<midi::integra::Part>, 16> parts{};
+    double partsDueAt = -1;                            // when to read the parts; -1 = not due
+    std::vector<midi::Message> outbox;                 // requests, sent a few ms apart (it drops bursts)
+    double sentAt = 0;
+  } integra_;
+};
+
+}  // namespace tormix::desktop

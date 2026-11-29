@@ -2,11 +2,11 @@
 
 #include <algorithm>
 
-#include "oqm/surface/mackie.hpp"
-#include "oqm/surface/xtouch.hpp"
+#include "tormix/surface/mackie.hpp"
+#include "tormix/surface/xtouch.hpp"
 
-using namespace oqm;
-using namespace oqm::surface;
+using namespace tormix;
+using namespace tormix::surface;
 namespace note = mackie::note;
 using midi::Message;
 

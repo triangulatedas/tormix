@@ -1,5 +1,5 @@
 {
-  "format": "oqm-instrument",
+  "format": "tormix-instrument",
   "version": 1,
   "id": "mc-101",
   "name": "Roland MC-101",

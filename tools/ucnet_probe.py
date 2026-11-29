@@ -126,7 +126,7 @@ def main():
     ap.add_argument("--active", type=float, default=8.0)
     ap.add_argument("--out", default="captures")
     ap.add_argument("--client-name", default="OpenQuantumMixer")
-    ap.add_argument("--internal-name", default="oqm")
+    ap.add_argument("--internal-name", default="tormix")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
 
@@ -200,8 +200,8 @@ def main():
         "clientName": a.client_name,
         "clientInternalName": a.internal_name,
         "clientType": "Mac",
-        "clientDescription": "open-quantum-mixer probe",
-        "clientIdentifier": "oqm-probe",
+        "clientDescription": "tormix probe",
+        "clientIdentifier": "tormix-probe",
         "clientOptions": "perm users levl redu rtan",
         "clientEncoding": 23106,
     }))

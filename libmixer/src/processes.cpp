@@ -1,4 +1,4 @@
-#include "oqm/platform/processes.hpp"
+#include "tormix/platform/processes.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -16,7 +16,7 @@
 #include <tlhelp32.h>
 #endif
 
-namespace oqm::platform {
+namespace tormix::platform {
 
 namespace {
 
@@ -126,4 +126,4 @@ std::vector<RuleResult> checkRules(std::span<const ProcessRule> rules, std::span
   return results;
 }
 
-}  // namespace oqm::platform
+}  // namespace tormix::platform

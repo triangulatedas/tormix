@@ -1,4 +1,4 @@
-add_executable(oqm_tests
+add_executable(tormix_tests
   main.cpp
   test_ucnet.cpp
   test_quantum_model.cpp
@@ -9,9 +9,9 @@ add_executable(oqm_tests
   test_midi_router.cpp
   test_midi_rig.cpp
   test_xtouch.cpp)
-target_link_libraries(oqm_tests PRIVATE oqm_backends oqm_surface oqm_midi ZLIB::ZLIB doctest::doctest oqm_warnings)
-add_test(NAME oqm_tests COMMAND oqm_tests)
+target_link_libraries(tormix_tests PRIVATE tormix_backends tormix_surface tormix_midi ZLIB::ZLIB doctest::doctest tormix_warnings)
+add_test(NAME tormix_tests COMMAND tormix_tests)
 
 # The desktop app's colours come from design/tokens.json only (theme.hpp): fails on a literal.
 add_test(NAME theme_tokens_only
-         COMMAND ${CMAKE_COMMAND} -DDIR=${PROJECT_SOURCE_DIR}/apps/oqm-desktop -P ${PROJECT_SOURCE_DIR}/cmake/CheckThemeOnly.cmake)
+         COMMAND ${CMAKE_COMMAND} -DDIR=${PROJECT_SOURCE_DIR}/apps/tormix -P ${PROJECT_SOURCE_DIR}/cmake/CheckThemeOnly.cmake)

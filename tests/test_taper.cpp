@@ -3,10 +3,10 @@
 #include <array>
 #include <cmath>
 
-#include "oqm/mixer/taper.hpp"
-#include "oqm/mixer/types.hpp"
+#include "tormix/mixer/taper.hpp"
+#include "tormix/mixer/types.hpp"
 
-using namespace oqm;
+using namespace tormix;
 
 namespace {
 struct Reading {

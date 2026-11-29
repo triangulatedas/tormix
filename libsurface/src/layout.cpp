@@ -1,4 +1,4 @@
-#include "oqm/surface/layout.hpp"
+#include "tormix/surface/layout.hpp"
 
 #include <charconv>
 #include <format>
@@ -7,7 +7,7 @@
 
 #include <nlohmann/json.hpp>
 
-namespace oqm::surface {
+namespace tormix::surface {
 
 namespace {
 using json = nlohmann::json;
@@ -206,4 +206,4 @@ std::expected<LayoutStore, Error> LayoutStore::load(const std::filesystem::path&
   return fromJson(ss.str());
 }
 
-}  // namespace oqm::surface
+}  // namespace tormix::surface

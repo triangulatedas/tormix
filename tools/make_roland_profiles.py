@@ -17,7 +17,7 @@ from Roland's documents (downloaded to vendor-docs/, not in the repo):
 import argparse
 import os
 
-from oqm_profile import write_profile
+from tormix_profile import write_profile
 
 MC101_CC = {
     1: "Modulation", 5: "Portamento Time", 7: "Volume", 10: "Pan", 11: "Expression",
@@ -59,7 +59,7 @@ TD25_STYLES = [
 
 def mc101():
     return {
-        "format": "oqm-instrument", "version": 1,
+        "format": "tormix-instrument", "version": 1,
         "id": "mc-101", "name": "Roland MC-101", "manufacturer": "Roland",
         "ports": ["MC-101"],
         "volumeCc": True, "panCc": True, "programChange": True, "bank": "none",
@@ -76,7 +76,7 @@ def se02():
         groups.append({"name": f"Bank {bank}" + (" (user)" if bank == "User" else ""), "drums": False,
                        "patches": [[msb, -1, n, f"{bank[0]}-{n + 1:03d}", ""] for n in range(128)]})
     return {
-        "format": "oqm-instrument", "version": 1,
+        "format": "tormix-instrument", "version": 1,
         "id": "se-02", "name": "Roland SE-02", "manufacturer": "Roland",
         "ports": ["SE-02"],
         "volumeCc": True, "panCc": False, "programChange": True, "bank": "msb",
@@ -93,7 +93,7 @@ def td25():
             name = presets[v] if v < 3 else f"User Kit ({style.title()} {v + 1})"
             patches.append([-1, -1, s * 6 + v, name, style.title()])
     return {
-        "format": "oqm-instrument", "version": 1,
+        "format": "tormix-instrument", "version": 1,
         "id": "td-25", "name": "Roland TD-25", "manufacturer": "Roland",
         "ports": ["TD-25"],
         "volumeCc": False, "panCc": False, "programChange": True, "bank": "none",

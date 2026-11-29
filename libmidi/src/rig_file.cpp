@@ -1,4 +1,4 @@
-#include "oqm/midi/rig_file.hpp"
+#include "tormix/midi/rig_file.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -8,7 +8,7 @@
 
 #include <nlohmann/json.hpp>
 
-namespace oqm::midi {
+namespace tormix::midi {
 
 namespace {
 
@@ -249,4 +249,4 @@ std::expected<Rig, std::string> loadRig(const std::filesystem::path& file) {
   return rig;
 }
 
-}  // namespace oqm::midi
+}  // namespace tormix::midi

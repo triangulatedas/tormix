@@ -104,11 +104,11 @@ Buttons send note on (velocity 127) when pressed and note off when released. The
 - **The motor drives each fader to the last position it was sent**, by itself: when a touch ends, and all the time on a fader whose touch isn't sensed. So the app tells the unit where the hand left a fader (at once on touch release; once the fader has been still for 0.5 s when no touch was reported), and only then sends app changes again. Sending positions while a hand moves a fader makes the motor drag.
 - **Touch is capacitive** (skin on the cap, not a fingernail) and X-Touches are known for grounding problems. On the user's unit **faders 1–4 report touch, 5–8 never do**, not even with the other hand on the chassis: likely a fault in that group's sensing. The app copes with it (above).
 - **Scribble-strip colours** (`F0 00 00 66 14 72 c1..c8 F7`) work: 7 colours (red, green, yellow, blue, magenta, cyan, white). The app picks the nearest by hue.
-- `OQM_XTOUCH_LOG=file` makes the desktop app log every message to and from the unit.
+- `TORMIX_XTOUCH_LOG=file` makes the desktop app log every message to and from the unit.
 
 ## Steps
 
-1. **Capture** (live, with the user): what each button, encoder, fader, touch and footswitch sends, with `oqm-cli midi monitor`. Instructions first; record only when the user says go. Then test scribble-strip colours and the 7-segment display on this firmware.
+1. **Capture** (live, with the user): what each button, encoder, fader, touch and footswitch sends, with `tormix-cli midi monitor`. Instructions first; record only when the user says go. Then test scribble-strip colours and the 7-segment display on this firmware.
 2. **Surface layer** in `libsurface`: X-Touch controls → `surface::Command` and strip targets; banking; feedback (motor faders, LEDs, rings, scribble strips, meters). Tested without hardware.
 3. Faders, mute/solo/select, banking, motor feedback (INPUTS and MIDI TRACKS).
 4. Encoder modes.

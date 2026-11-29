@@ -1,13 +1,13 @@
-#include "oqm/mixer/types.hpp"
+#include "tormix/mixer/types.hpp"
 
 #include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <format>
 
-#include "oqm/mixer/taper.hpp"
+#include "tormix/mixer/taper.hpp"
 
-namespace oqm {
+namespace tormix {
 
 const Param* DeviceModel::find(std::string_view id) const {
   auto it = params.find(id);
@@ -128,4 +128,4 @@ std::optional<std::uint32_t> colorOf(const Param* p) {
   return s ? parseColor(*s) : std::nullopt;
 }
 
-}  // namespace oqm
+}  // namespace tormix

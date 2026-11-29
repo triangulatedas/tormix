@@ -1,6 +1,6 @@
 # MIDI routing plan
 
-Status: **steps 1–4 done** (2026-11-29): libremidi, `oqm_midi`, `oqm-cli midi ports|monitor|route|run|patches|panic|cubase|integra`, and the MIDI page in the desktop app. Next: step 5 extras, more device profiles, or the X-Touch. Next after this: the X-Touch controller layer, then VST3 instruments.
+Status: **steps 1–4 done** (2026-11-29): libremidi, `tormix_midi`, `tormix-cli midi ports|monitor|route|run|patches|panic|cubase|integra`, and the MIDI page in the desktop app. Next: step 5 extras, more device profiles, or the X-Touch. Next after this: the X-Touch controller layer, then VST3 instruments.
 
 ## Goal
 
@@ -55,11 +55,11 @@ The track volume sends **CC7** to the module (user's choice, 2026-11-29).
 
 ## Architecture
 
-### New library: `libmidi` (`oqm_midi`)
+### New library: `libmidi` (`tormix_midi`)
 Layout like `libsurface`:
-- `libmidi/include/oqm/midi/`
+- `libmidi/include/tormix/midi/`
 - `libmidi/src/`
-- `add_library(oqm_midi STATIC ...)`
+- `add_library(tormix_midi STATIC ...)`
 
 **Dependency: [libremidi](https://github.com/celtera/libremidi)** (BSD-2), fetched with FetchContent in `cmake/Dependencies.cmake`.
 - Pin a release tag plus its SHA256, as nlohmann_json does.
@@ -117,7 +117,7 @@ Rules:
 - Output sends are made from the callback thread. libremidi output is fine to call there, with one output object per port.
 
 ### Persistence
-- Saved as `rig.json` next to `layout.json` in the app's preferences folder (`prefDir()` in `apps/oqm-desktop/main.cpp`), with a `--rig file.json` flag like `--layout`.
+- Saved as `rig.json` next to `layout.json` in the app's preferences folder (`prefDir()` in `apps/tormix/main.cpp`), with a `--rig file.json` flag like `--layout`.
 - Autosave on change with the same 1 s debounce as the layout (`kAutosaveDelay`).
 - Ports are matched by name (plus index). Ports missing at load stay in the rig and reconnect when they appear (hotplug).
 - Program, bank, volume and pan are sent to each track's output when the rig loads and when a port reconnects.
@@ -125,20 +125,20 @@ Rules:
 ### Desktop app
 - `App` gets `enum class View { Mixer, Midi }`, stored in the LayoutStore top level.
 - `draw()` switches between `drawStrips` and a new `drawMidiView`.
-- Put the MIDI UI in a new `apps/oqm-desktop/midi_view.cpp` so `app.cpp` (≈1300 lines) doesn't grow further.
+- Put the MIDI UI in a new `apps/tormix/midi_view.cpp` so `app.cpp` (≈1300 lines) doesn't grow further.
 - Reuse the widgets: `ui::fader`, `ui::knob` with detents, `ui::segment`, `ui::dropdown`, `ui::toggle`, plus `caption()` and `Inset`. These sit in the anonymous namespace in `app.cpp`; move them to a shared header.
 - New `surface::Command` entries: `midi.panic`, `view.toggle` (Mixer/MIDI). They then appear in the Shortcuts window.
 
-### CLI (`apps/oqm-cli`)
-- `oqm-cli midi ports`: inputs and outputs, live.
-- `oqm-cli midi monitor [--in NAME] [--clock]`: print incoming messages with timestamps, decoded. (`--in`, not `--port`: `--port` is already the mixer backend's network port.)
-- `oqm-cli midi route --in NAME|all --out NAME [--ch N] [--transpose N]`: play through without the UI, for testing.
-- `oqm-cli midi panic`
+### CLI (`apps/tormix-cli`)
+- `tormix-cli midi ports`: inputs and outputs, live.
+- `tormix-cli midi monitor [--in NAME] [--clock]`: print incoming messages with timestamps, decoded. (`--in`, not `--port`: `--port` is already the mixer backend's network port.)
+- `tormix-cli midi route --in NAME|all --out NAME [--ch N] [--transpose N]`: play through without the UI, for testing.
+- `tormix-cli midi panic`
 
 ## Implementation steps (each ends with build + tests green; commit only when the user says so)
 
 1. **Ports**
-   - libremidi dependency, `oqm_midi` with `ports` and `message`, and the CLI `midi ports` / `midi monitor`.
+   - libremidi dependency, `tormix_midi` with `ports` and `message`, and the CLI `midi ports` / `midi monitor`.
    - Check against the user's real gear: they play, I watch the monitor output. Give the instructions first and start only when they say go.
 2. **Router**
    - `rig` and `router` with full unit tests (`tests/test_midi_router.cpp`): channel filter and remap, transpose, range, velocity, filters, solo/mute, groups, held-note correctness when settings change, disabling a track releases its notes, sustain.
@@ -147,7 +147,7 @@ Rules:
    - JSON round trip (tests), name and index matching, hotplug reconnect, sending program/volume/pan on load and on reconnect.
 4. **MIDI view**
    - The view switch, inputs panel with All MIDI In ticks, track strips, add/duplicate/delete/reorder tracks, activity lights, Panic.
-   - Screenshot-check with `oqm-desktop --screenshot`, then the user tries it.
+   - Screenshot-check with `tormix --screenshot`, then the user tries it.
 5. **Extras**
    - Done (2026-11-29): velocity curve with Min/Max per track; a shared keyboard under the strips showing each track's key range (drag the bar ends to set it).
    - Still open: program/bank names, more input groups.
@@ -199,15 +199,15 @@ Fits the steps: built-in profiles in step 3 (rig file), the patch browser and an
   - All MIDI In must **not** include control-surface ports by default: names containing "DAW", "Control", "X-Touch", "Mackie", "MCU", "HUI". The user can tick any port.
 - **KeyLab "MIDI" port:** keys on ch 1, pads on **ch 10** (notes + poly aftertouch), mod wheel CC1, sustain CC64, channel aftertouch.
 - No port sends clock or active sensing on its own.
-- **Hotplug works** (`oqm-cli midi ports`): unplugging and replugging the KeyLab removed and re-added all four of its ports with the same names; unplugging the X-Touch removed its ports. Reopening an input on replug (the monitor does this) is still to be seen live; step 2 needs it.
+- **Hotplug works** (`tormix-cli midi ports`): unplugging and replugging the KeyLab removed and re-added all four of its ports with the same names; unplugging the X-Touch removed its ports. Reopening an input on replug (the monitor does this) is still to be seen live; step 2 needs it.
 
 ## Step 2 notes (2026-11-29)
-- **Played live:** KeyLab → INTEGRA-7 through `oqm-cli midi route` (straight, `--transpose 12`, `--in all`, Ctrl-C with held chord + pedal). The user: "worked like a charm".
+- **Played live:** KeyLab → INTEGRA-7 through `tormix-cli midi route` (straight, `--transpose 12`, `--in all`, Ctrl-C with held chord + pedal). The user: "worked like a charm".
 - **Added beyond the plan:**
   - Loop protection: a track never sends to the device a message came from (input and output with the same name and index).
   - Identical outputs within one incoming message are sent once (layers on one module/channel don't double clock or CCs). A shared output note is released only when its last key is.
   - Pitch bend is reset along with the pedal when a track stops playing.
-- **Panic goes only to outputs that tracks use,** never to every port: pitch bend moves X-Touch faders (Mackie), and the Quantum has a Control port. `oqm-cli midi panic` without `--out` skips control-surface ports.
+- **Panic goes only to outputs that tracks use,** never to every port: pitch bend moves X-Touch faders (Mackie), and the Quantum has a Control port. `tormix-cli midi panic` without `--out` skips control-surface ports.
 - **Threading:** the engine uses one mutex around rig + router + outputs, held only while routing or sending. That was simpler than an atomic snapshot plus a queue, and fast enough.
 - **Setup channel:** program/volume/pan go out on the out channel, else the in channel, else 1.
 - **Setup on new outputs:** `midi route` sets volume and pan to "don't send", so it never changes a module's levels.
@@ -224,9 +224,9 @@ Fits the steps: built-in profiles in step 3 (rig file), the patch browser and an
 - **Instrument profiles:**
   - Built in: GM (no bank select), GS, XG (with drum kits), Analog (sends no program, CC7 or CC10), and the **Roland INTEGRA-7 with all 6023 presets**.
   - The INTEGRA-7 list comes from the user's own `cubase_patchnames` project (presets read from the device over sysex, used in Cubase), converted by `tools/convert_cubase_patchnames.py` into `libmidi/profiles/integra-7.json` and embedded in the build.
-  - The 64 Studio Sets are not in the patch list: they are user memory. **Done (2026-11-29):** a track can load a Studio Set instead of a patch (bank 85/0 + program change on control channel 16; profile `scenes`). The app reads their names from the INTEGRA (catalog 0F 00 03 02, bank 85/0) and the loaded Studio Set's parts (RQ1 18 00 2n 00: receive channel, switch, tone bank/program, level), and shows which parts the track's channel plays. `oqm-cli midi integra sets` prints the same. The user's experience: picking a patch per channel can't give the layered Studio Set sounds.
+  - The 64 Studio Sets are not in the patch list: they are user memory. **Done (2026-11-29):** a track can load a Studio Set instead of a patch (bank 85/0 + program change on control channel 16; profile `scenes`). The app reads their names from the INTEGRA (catalog 0F 00 03 02, bank 85/0) and the loaded Studio Set's parts (RQ1 18 00 2n 00: receive channel, switch, tone bank/program, level), and shows which parts the track's channel plays. `tormix-cli midi integra sets` prints the same. The user's experience: picking a patch per channel can't give the layered Studio Set sounds.
   - A profile's `ports` list makes it the default for that output (INTEGRA-7).
-  - **Profile file format** (`"format": "oqm-instrument"`): see the comment in `libmidi/src/profile_file.cpp`. Step 5 imports (MIDNAM, .ins, CSV) convert to this format.
+  - **Profile file format** (`"format": "tormix-instrument"`): see the comment in `libmidi/src/profile_file.cpp`. Step 5 imports (MIDNAM, .ins, CSV) convert to this format.
 - **Setup rules:** bank select goes out only together with a program change. Changing a track's profile resends its setup.
 - **Live test passed:** `midi route --patch "Full Grand 1" --save rig.json`, change part 1 on the panel, `midi run` switches it back. (The first try looked like a failure only because the INTEGRA-7 display showed part 5.)
   - A virtual port (`OQM Test Sink`, python-rtmidi from `../cubase_patchnames/.venv`) confirmed the bytes: `B0 00 59`, `B0 20 40`, `C0 00`. That's a handy way to check output without hardware.
@@ -249,7 +249,7 @@ Roland documents are downloaded to `vendor-docs/`, which git ignores (copyrighte
 
 ## Step 4 notes (2026-11-29)
 - **Desktop:** `PAGE: Mixer | MIDI` switch (saved as `view` in layout.json, shortcut V; `--view` and `--rig` flags). The MIDI page works without a mixer connection.
-  - Shared drawing helpers moved to `apps/oqm-desktop/ui_common.*` (strip colors, captions, Inset, palette, `Toolbar`).
+  - Shared drawing helpers moved to `apps/tormix/ui_common.*` (strip colors, captions, Inset, palette, `Toolbar`).
   - `midi_view.*` owns the `Engine`, edits a copy of the rig, commits once per frame after drawing, and autosaves after 1 s.
 - **MIDI page:**
   - Toolbar: Add track, Panic, Port names (import from Cubase), rig file.
@@ -260,7 +260,7 @@ Roland documents are downloaded to `vendor-docs/`, which git ignores (copyrighte
   - Matched by CoreMIDI unique id (`PortInfo::uniqueId`).
   - Fallback by system name when the id changed, but only for a port with no twin and no Cubase name for its current id.
   - Cubase 15 here gave: U110 / MidiVerb 4, TD-25 / GR-55 (the two MIDISPORTs), D-05 (Scarlett), SE-02 (Quantum MIDI, via the fallback).
-- **INTEGRA-7 expansions** (`oqm/midi/integra.hpp`):
+- **INTEGRA-7 expansions** (`tormix/midi/integra.hpp`):
   - Catalog request (RQ1 `0F 00 04 02`, from cubase_patchnames) for the first patch of each of the 19 expansions; only loaded ones answer with a name.
   - The app checks in the background 1 s after the INTEGRA-7 connects. The patch browser hides or greys patches of expansions that aren't loaded ("Loaded only", "Check again").
   - Bank ranges per expansion are tested against all 6023 presets.
@@ -280,4 +280,4 @@ Roland documents are downloaded to `vendor-docs/`, which git ignores (copyrighte
 - Ask before writing to the real Quantum; read-only checks are fine.
 - "show me" = launch the desktop app (mock backend unless asked otherwise).
 - UI must be obvious to someone who hasn't seen the code: plain words, tooltips, and no jargon like "flip".
-- Build: `cmake --build build`. Tests: `ctest --test-dir build` (doctest, `tests/`). C++23 with warnings on (`oqm_warnings`); keep the build free of warnings.
+- Build: `cmake --build build`. Tests: `ctest --test-dir build` (doctest, `tests/`). C++23 with warnings on (`tormix_warnings`); keep the build free of warnings.

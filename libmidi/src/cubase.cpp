@@ -1,4 +1,4 @@
-#include "oqm/midi/cubase.hpp"
+#include "tormix/midi/cubase.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -9,7 +9,7 @@
 #include <regex>
 #include <sstream>
 
-namespace oqm::midi {
+namespace tormix::midi {
 
 namespace {
 
@@ -134,4 +134,4 @@ int importCubaseNames(Rig& rig, const std::vector<CubasePortName>& names, const 
   return count;
 }
 
-}  // namespace oqm::midi
+}  // namespace tormix::midi

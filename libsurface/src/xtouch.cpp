@@ -1,10 +1,10 @@
-#include "oqm/surface/xtouch.hpp"
+#include "tormix/surface/xtouch.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <format>
 
-namespace oqm::surface {
+namespace tormix::surface {
 
 namespace {
 
@@ -306,4 +306,4 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
   return out;
 }
 
-}  // namespace oqm::surface
+}  // namespace tormix::surface

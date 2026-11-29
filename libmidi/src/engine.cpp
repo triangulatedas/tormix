@@ -1,11 +1,11 @@
-#include "oqm/midi/engine.hpp"
+#include "tormix/midi/engine.hpp"
 
 #include <algorithm>
 #include <format>
 #include <set>
 #include <utility>
 
-namespace oqm::midi {
+namespace tormix::midi {
 
 Engine::Engine() = default;
 
@@ -216,4 +216,4 @@ Engine::Stats Engine::stats() const {
   return {received_.load(std::memory_order_relaxed), sent_.load(std::memory_order_relaxed), router_.heldNotes()};
 }
 
-}  // namespace oqm::midi
+}  // namespace tormix::midi

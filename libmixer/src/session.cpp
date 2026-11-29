@@ -1,8 +1,8 @@
-#include "oqm/mixer/session.hpp"
+#include "tormix/mixer/session.hpp"
 
 #include <format>
 
-namespace oqm {
+namespace tormix {
 
 namespace {
 constexpr std::size_t kMaxLog = 200;
@@ -124,4 +124,4 @@ void MixerSession::addLog(LogEvent::Level level, std::string text) {
   while (log_.size() > kMaxLog) log_.pop_front();
 }
 
-}  // namespace oqm
+}  // namespace tormix

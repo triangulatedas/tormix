@@ -46,7 +46,7 @@ if(NOT ZLIB_FOUND)
 endif()
 
 # --- doctest (tests only) ---
-if(OQM_BUILD_TESTS)
+if(TORMIX_BUILD_TESTS)
   FetchContent_Declare(doctest
     URL https://github.com/doctest/doctest/archive/refs/tags/v2.4.11.tar.gz
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
@@ -55,7 +55,7 @@ if(OQM_BUILD_TESTS)
 endif()
 
 # --- Desktop UI: SDL3 + Dear ImGui (OpenGL3 renderer), statically linked ---
-if(OQM_BUILD_DESKTOP)
+if(TORMIX_BUILD_DESKTOP)
   FetchContent_Declare(SDL3
     URL https://github.com/libsdl-org/SDL/releases/download/release-3.2.8/SDL3-3.2.8.tar.gz
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)

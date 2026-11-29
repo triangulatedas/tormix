@@ -1,11 +1,11 @@
-#include "oqm/backends/registry.hpp"
+#include "tormix/backends/registry.hpp"
 
 #include <algorithm>
 
-#include "oqm/mock/mock_backend.hpp"
-#include "oqm/quantum/quantum_backend.hpp"
+#include "tormix/mock/mock_backend.hpp"
+#include "tormix/quantum/quantum_backend.hpp"
 
-namespace oqm::backends {
+namespace tormix::backends {
 
 using platform::ProcessRule;
 using platform::RuleKind;
@@ -60,4 +60,4 @@ const BackendDescriptor* findBackend(std::string_view id) {
   return it == list.end() ? nullptr : &*it;
 }
 
-}  // namespace oqm::backends
+}  // namespace tormix::backends

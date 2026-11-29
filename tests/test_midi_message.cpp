@@ -1,9 +1,9 @@
 #include <doctest/doctest.h>
 
-#include "oqm/midi/message.hpp"
-#include "oqm/midi/ports.hpp"
+#include "tormix/midi/message.hpp"
+#include "tormix/midi/ports.hpp"
 
-using namespace oqm::midi;
+using namespace tormix::midi;
 
 TEST_CASE("midi message types and fields") {
   const auto on = Message::noteOn(1, 60, 100);

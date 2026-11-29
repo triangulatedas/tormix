@@ -6,9 +6,9 @@
 
 #include <zlib.h>
 
-#include "oqm/quantum/ucnet.hpp"
+#include "tormix/quantum/ucnet.hpp"
 
-using namespace oqm::ucnet;
+using namespace tormix::ucnet;
 
 namespace {
 

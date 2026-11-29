@@ -2,10 +2,10 @@
 
 #include <nlohmann/json.hpp>
 
-#include "oqm/quantum/model.hpp"
+#include "tormix/quantum/model.hpp"
 
-using namespace oqm;
-using namespace oqm::quantum;
+using namespace tormix;
+using namespace tormix::quantum;
 
 TEST_CASE("native <-> canonical mapping") {
   struct Case {

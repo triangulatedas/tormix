@@ -1,4 +1,4 @@
-#include "oqm/platform/net.hpp"
+#include "tormix/platform/net.hpp"
 
 #include <cstring>
 #include <format>
@@ -21,7 +21,7 @@
 #include <unistd.h>
 #endif
 
-namespace oqm::platform {
+namespace tormix::platform {
 
 namespace {
 
@@ -177,4 +177,4 @@ std::expected<UdpSocket, Error> UdpSocket::bindLoopback() {
   return sock;
 }
 
-}  // namespace oqm::platform
+}  // namespace tormix::platform

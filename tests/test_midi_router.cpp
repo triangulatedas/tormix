@@ -2,10 +2,10 @@
 
 #include <algorithm>
 
-#include "oqm/midi/rig_file.hpp"
-#include "oqm/midi/router.hpp"
+#include "tormix/midi/rig_file.hpp"
+#include "tormix/midi/router.hpp"
 
-using namespace oqm::midi;
+using namespace tormix::midi;
 
 namespace {
 

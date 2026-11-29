@@ -1,10 +1,10 @@
-#include "oqm/midi/message.hpp"
+#include "tormix/midi/message.hpp"
 
 #include <algorithm>
 #include <array>
 #include <format>
 
-namespace oqm::midi {
+namespace tormix::midi {
 
 namespace {
 std::uint8_t u7(int v) { return static_cast<std::uint8_t>(std::clamp(v, 0, 127)); }
@@ -166,4 +166,4 @@ std::string Message::describe() const {
   }
 }
 
-}  // namespace oqm::midi
+}  // namespace tormix::midi
