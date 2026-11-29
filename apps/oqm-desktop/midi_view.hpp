@@ -1,5 +1,5 @@
 #pragma once
-// The MIDI view: an inputs panel ("All MIDI In") and DAW-style MIDI track strips that
+// The MIDI view: a settings panel for the selected track, DAW-style MIDI track strips that
 // route keyboards to sound modules. Routing runs in midi::Engine on the MIDI thread;
 // this view edits a copy of the rig and hands every change to the engine.
 
@@ -12,6 +12,7 @@
 #include <string>
 
 #include "oqm/midi/engine.hpp"
+#include "oqm/midi/integra.hpp"
 #include "oqm/midi/rig.hpp"
 #include "ui_common.hpp"
 
@@ -31,20 +32,29 @@ class MidiView {
   [[nodiscard]] const std::string& status() const { return status_; }
 
  private:
-  void drawPorts(float height);  // the left panel: inputs (All MIDI In ticks) and outputs
+  void drawInspector(float height);  // the left panel: the selected track's settings
+  void drawTrackSettings(midi::Track& t, float width);
+  void drawPortsWindow();  // MIDI ports settings window: inputs (All MIDI In ticks) and outputs
   // The port's name, right-click to rename; greyed when not connected.
   void portLabel(midi::Direction d, const midi::PortRef& ref, bool isConnected, const std::string& extraTip);
   void drawCubaseMenu();
   void drawTrack(midi::Track& t, std::size_t index, std::size_t count, float height);
   void drawAddStrip(float height);
+  void drawKeyboard(float height);  // shared 88-key keyboard with each track's key range
+  float keyboardHeight() const;
   void drawSoundSection(midi::Track& t, float width);
   void drawPatchPopup(midi::Track& t);
-  void drawFilterPopup(midi::Track& t);
+  void drawFilterList(midi::Track& t);  // the Messages section: which kinds of message pass
   void drawHeaderMenu(midi::Track& t, std::size_t index, std::size_t count);
   void addTrack();
+  // Click: select only this track. Cmd-click (additive): add or remove it, for a layer.
+  // In play mode "Selected" the selection is what plays.
+  void selectTrack(const std::string& id, bool additive);
   // INTEGRA-7: find out which expansions are loaded (a few seconds, in the background).
   void runIntegraCheck();
   void startIntegraCheck();
+  void readIntegraParts();  // asks for the loaded Studio Set's name and its 16 parts
+  void drawStudioSet(midi::Track& t, const midi::InstrumentProfile& profile, float width);
   [[nodiscard]] bool patchUnavailable(const midi::InstrumentProfile* profile, const midi::Patch& p) const;
   // Lit for a moment after `counter` changes; `key` names the light.
   bool lit(const std::string& key, std::uint32_t counter);
@@ -75,6 +85,21 @@ class MidiView {
   std::array<char, 64> search_{};
   std::array<char, 32> nameEdit_{};
   std::array<char, 40> portNameEdit_{};
+  bool showKeyboard_ = true;
+  float settingsScale_ = 0.9f;  // text size of the settings panel
+  [[nodiscard]] std::filesystem::path uiPrefsFile() const;
+  void loadUiPrefs();
+  void saveUiPrefs();
+  bool showPorts_ = false;     // the MIDI ports settings window
+  std::string selected_;       // id of the track shown in the left panel
+  std::set<std::string> sceneMode_;  // tracks switched to "Studio Set" before one is chosen
+  std::set<std::string> splitMode_;  // tracks switched to "Split" while still on the whole keyboard
+  struct KeyLearn {
+    std::string track;  // set while waiting for the lowest/highest key to be played
+    int first = -1;     // the first key played
+  } learn_;
+  int dragFrom_ = -1;   // keyboard: the key a range drag started on
+  void learnKeys();     // every frame: notes played while learning a key range  // the key-range keyboard under the strips
   bool loadedOnly_ = true;  // patch browser: hide patches of expansions that aren't loaded
 
   struct IntegraCheck {
@@ -84,6 +109,13 @@ class MidiView {
     double askedAt = 0;
     std::set<std::string> loaded;   // expansion ids
     std::set<std::string> found;    // while checking
+    // Studio Sets: names (read once), and the loaded one's parts (read again after a change).
+    std::vector<std::string> studioSets;               // 64 once read; empty until then
+    std::string currentSet;                            // name of the loaded Studio Set
+    std::array<std::optional<midi::integra::Part>, 16> parts{};
+    double partsDueAt = -1;                            // when to read the parts; -1 = not due
+    std::vector<midi::Message> outbox;                 // requests, sent a few ms apart (it drops bursts)
+    double sentAt = 0;
   } integra_;
 };
 

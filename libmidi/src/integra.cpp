@@ -80,4 +80,93 @@ std::optional<std::string> probeReply(const Message& m, const Expansion& e) {
   return name.empty() ? std::string("?") : name;
 }
 
+namespace {
+
+constexpr std::uint8_t kModel[] = {0x00, 0x00, 0x64};
+
+bool isDt1(const Message& m) {
+  const auto& b = m.bytes;
+  return b.size() >= 13 && b[0] == 0xF0 && b[1] == 0x41 && b[3] == kModel[0] && b[4] == kModel[1] &&
+         b[5] == kModel[2] && b[6] == 0x12 && b.back() == 0xF7;
+}
+
+std::string trimmed(const std::vector<std::uint8_t>& b, std::size_t from, std::size_t n) {
+  std::string s;
+  for (std::size_t i = from; i < from + n && i < b.size(); ++i) s += static_cast<char>(b[i] >= 0x20 && b[i] < 0x7F ? b[i] : ' ');
+  while (!s.empty() && s.back() == ' ') s.pop_back();
+  return s;
+}
+
+// RQ1 with a proper checksum: address 4 bytes, size 4 bytes.
+Message rq1(std::uint32_t address, std::uint32_t size) {
+  std::vector<std::uint8_t> body;
+  for (int shift : {24, 16, 8, 0}) body.push_back(static_cast<std::uint8_t>((address >> shift) & 0x7F));
+  for (int shift : {24, 16, 8, 0}) body.push_back(static_cast<std::uint8_t>((size >> shift) & 0x7F));
+  Message m{0xF0, 0x41, 0x10, kModel[0], kModel[1], kModel[2], 0x11};
+  m.bytes.insert(m.bytes.end(), body.begin(), body.end());
+  m.bytes.push_back(checksum(body));
+  m.bytes.push_back(0xF7);
+  return m;
+}
+
+std::uint32_t addressOf(const Message& m) {
+  const auto& b = m.bytes;
+  return (std::uint32_t{b[7]} << 24) | (std::uint32_t{b[8]} << 16) | (std::uint32_t{b[9]} << 8) | b[10];
+}
+
+constexpr std::uint32_t kStudioSetCommon = 0x18000000;
+constexpr std::uint32_t kStudioSetPart1 = 0x18002000;  // part n at + (n-1) * 0x100
+constexpr std::uint32_t kPartBytes = 0x0A;             // receive channel .. part level
+
+}  // namespace
+
+std::uint8_t checksum(std::span<const std::uint8_t> bytes) {
+  unsigned sum = 0;
+  for (auto b : bytes) sum += b;
+  return static_cast<std::uint8_t>((128 - sum % 128) % 128);
+}
+
+Message studioSetNamesRequest() {
+  // Same form as probeRequest: catalog at 0F 00 03 02, from bank 85/0 program 0, 64 entries.
+  return {0xF0, 0x41, 0x10, 0x00, 0x00, 0x64, 0x11, 0x0F, 0x00, 0x03, 0x02, 0x55, 0x00, 0x00, 0x40, 0x7F, 0xF7};
+}
+
+std::optional<StudioSetName> studioSetNameReply(const Message& m) {
+  // F0 41 dev 00 00 64 12 <0F 00 03 02> <55 00 PC> <cat> <?> <name 16> <sum> F7
+  const auto& b = m.bytes;
+  if (!isDt1(m) || b.size() < 33 || addressOf(m) != 0x0F000302 || b[11] != 0x55 || b[12] != 0x00) return std::nullopt;
+  if (b[13] >= kStudioSets) return std::nullopt;
+  return StudioSetName{b[13], trimmed(b, 16, 16)};
+}
+
+Message partRequest(int number) {
+  return rq1(kStudioSetPart1 + static_cast<std::uint32_t>(std::clamp(number, 1, 16) - 1) * 0x100, kPartBytes);
+}
+
+std::optional<Part> partReply(const Message& m) {
+  // DT1 at 18 00 2n 00: 00 receive channel (0-15), 01 receive switch, 06 bank MSB,
+  // 07 bank LSB, 08 program, 09 part level.
+  const auto& b = m.bytes;
+  if (!isDt1(m) || b.size() < 11 + kPartBytes + 2) return std::nullopt;
+  const auto a = addressOf(m);
+  if ((a & 0xFFFFF0FF) != kStudioSetPart1) return std::nullopt;
+  Part p;
+  p.number = static_cast<int>((a >> 8) & 0x0F) + 1;
+  const auto* d = b.data() + 11;
+  p.channel = (d[0] & 0x0F) + 1;
+  p.receive = d[1] != 0;
+  p.bankMsb = d[6];
+  p.bankLsb = d[7];
+  p.program = d[8];
+  p.level = d[9];
+  return p;
+}
+
+Message studioSetCurrentNameRequest() { return rq1(kStudioSetCommon, 16); }
+
+std::optional<std::string> studioSetCurrentNameReply(const Message& m) {
+  if (!isDt1(m) || m.bytes.size() < 11 + 16 + 2 || addressOf(m) != kStudioSetCommon) return std::nullopt;
+  return trimmed(m.bytes, 11, 16);
+}
+
 }  // namespace oqm::midi::integra

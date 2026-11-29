@@ -1,6 +1,7 @@
 #include "oqm/midi/rig_file.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <fstream>
 #include <sstream>
@@ -51,9 +52,11 @@ json trackToJson(const Track& t) {
   j["program"] = t.program;
   j["bankMsb"] = t.bankMsb;
   j["bankLsb"] = t.bankLsb;
+  if (t.scene >= 0) j["scene"] = t.scene;
   j["transpose"] = t.transpose;
-  j["velocityScale"] = t.velScale;
-  j["velocityOffset"] = t.velOffset;
+  j["velocityCurve"] = t.velCurve;
+  j["velocityMin"] = t.velMin;
+  j["velocityMax"] = t.velMax;
   j["lowNote"] = t.lowNote;
   j["highNote"] = t.highNote;
   j["pass"] = {{"notes", t.pass.notes},           {"cc", t.pass.cc},
@@ -63,7 +66,7 @@ json trackToJson(const Track& t) {
   j["enabled"] = t.enabled;
   j["mute"] = t.mute;
   j["solo"] = t.solo;
-  if (t.mixerChannel) j["mixerChannel"] = *t.mixerChannel;
+  if (t.pinned) j["pinned"] = true;
   return j;
 }
 
@@ -86,9 +89,21 @@ Track trackFromJson(const json& j) {
   t.program = clamped(j, "program", -1, -1, 127);
   t.bankMsb = clamped(j, "bankMsb", -1, -1, 127);
   t.bankLsb = clamped(j, "bankLsb", -1, -1, 127);
+  t.scene = clamped(j, "scene", -1, -1, 127);
   t.transpose = clamped(j, "transpose", 0, -48, 48);
-  t.velScale = clamped(j, "velocityScale", 100, 0, 400);
-  t.velOffset = clamped(j, "velocityOffset", 0, -127, 127);
+  if (j.contains("velocityMin") || !(j.contains("velocityScale") || j.contains("velocityOffset"))) {
+    t.velCurve = clamped(j, "velocityCurve", 0, -100, 100);
+    t.velMin = clamped(j, "velocityMin", 1, 1, 127);
+    t.velMax = clamped(j, "velocityMax", 127, t.velMin, 127);
+  } else {
+    // Rigs from before the curve: velocity * scale% + offset becomes the straight line
+    // through the same lowest and highest result.
+    const int scale = clamped(j, "velocityScale", 100, 0, 400);
+    const int offset = clamped(j, "velocityOffset", 0, -127, 127);
+    auto map = [&](int v) { return std::clamp(static_cast<int>(std::lround(v * scale / 100.0)) + offset, 1, 127); };
+    t.velMin = map(1);
+    t.velMax = map(127);
+  }
   t.lowNote = clamped(j, "lowNote", 0, 0, 127);
   t.highNote = clamped(j, "highNote", 127, 0, 127);
   if (auto p = j.find("pass"); p != j.end() && p->is_object()) {
@@ -103,7 +118,7 @@ Track trackFromJson(const json& j) {
   t.enabled = j.value("enabled", true);
   t.mute = j.value("mute", false);
   t.solo = j.value("solo", false);
-  if (auto m = j.find("mixerChannel"); m != j.end() && m->is_string()) t.mixerChannel = m->get<std::string>();
+  t.pinned = j.value("pinned", false);
   return t;
 }
 
@@ -117,6 +132,8 @@ std::string rigToJson(const Rig& rig) {
     root["groups"].push_back({{"id", g.id}, {"name", g.name}, {"members", members}});
   }
   for (const auto& t : rig.tracks) root["tracks"].push_back(trackToJson(t));
+  root["playMode"] = rig.playMode == Rig::PlayMode::Selected ? "selected" : "all";
+  root["selected"] = rig.selected;
   if (!rig.portNames.empty()) {
     json names = json::array();
     for (const auto& n : rig.portNames)
@@ -155,6 +172,10 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
         rig.tracks.push_back(std::move(t));
       }
     }
+    rig.playMode = root.value("playMode", "all") == "selected" ? Rig::PlayMode::Selected : Rig::PlayMode::All;
+    if (auto sel = root.find("selected"); sel != root.end() && sel->is_array())
+      for (const auto& id : *sel)
+        if (id.is_string() && rig.track(id.get<std::string>())) rig.selected.push_back(id.get<std::string>());
     return rig;
   } catch (const json::exception& e) {
     return std::unexpected(std::format("rig file: {}", e.what()));

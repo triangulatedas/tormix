@@ -65,10 +65,16 @@ struct Track {
   int program = -1;    // 0..127 (shown as 1..128); -1 = don't send
   int bankMsb = -1;    // CC0; -1 = don't send
   int bankLsb = -1;    // CC32; -1 = don't send
+  // A whole-module setup to load (the profile's scenes, e.g. an INTEGRA-7 Studio Set),
+  // 0-based; -1 = none. When set, it replaces program/bank: the module's own parts play.
+  int scene = -1;
 
   int transpose = 0;   // semitones, -48..48
-  int velScale = 100;  // percent
-  int velOffset = 0;
+  // Velocity: played 1..127 -> velMin..velMax along a curve. velCurve > 0 is softer (quiet
+  // playing comes out louder), < 0 harder, 0 straight. See velocityOut().
+  int velCurve = 0;    // -100..100
+  int velMin = 1;      // 1..127
+  int velMax = 127;    // 1..127, >= velMin
   int lowNote = 0;     // key range on the input side, for splits
   int highNote = 127;
 
@@ -76,8 +82,7 @@ struct Track {
   bool enabled = true;
   bool mute = false;
   bool solo = false;
-
-  std::optional<std::string> mixerChannel;  // link to a Quantum strip (step 5)
+  bool pinned = false;  // plays even when not selected (play mode "Selected")
 
   bool operator==(const Track&) const = default;
 };
@@ -93,6 +98,10 @@ struct PortName {
 struct Rig {
   std::vector<InputGroup> groups;
   std::vector<Track> tracks;
+  // All: every track that hears a note plays it (splits and layers as set up).
+  // Selected: only the selected tracks (and pinned ones) play, like a DAW's selected track.
+  enum class PlayMode : std::uint8_t { All, Selected } playMode = PlayMode::All;
+  std::vector<std::string> selected;  // track ids
   std::vector<PortName> portNames;
   // Imported instrument profiles (step 5). Not saved in rig.json; the built-ins are always there.
   std::vector<InstrumentProfile> profiles;
@@ -112,7 +121,11 @@ struct Rig {
   // True when the track's source includes the port.
   [[nodiscard]] bool sourceContains(const Source& s, const PortRef& port) const;
   // Enabled, not muted, and allowed by solo (when any enabled track is soloed, only soloed ones play).
+  // With play mode Selected, also only selected or pinned tracks.
   [[nodiscard]] bool plays(const Track& t) const;
+  // The same, leaving out the selection: switching the selected track lets held notes
+  // ring until their keys are released instead of cutting them.
+  [[nodiscard]] bool playsIgnoringSelection(const Track& t) const;
 };
 
 // Ports that drive a DAW or a mixer rather than play notes: the KeyLab "DAW" port
@@ -128,6 +141,9 @@ InputGroup defaultAllGroup(const std::vector<PortInfo>& inputs);
 // refers to more than one port of that name, the reference stays "not connected".
 // Returns true if anything changed.
 bool resolvePorts(Rig& rig, const std::vector<PortInfo>& inputs, const std::vector<PortInfo>& outputs);
+
+// The velocity a track sends for a played velocity (1..127). Never 0, so a Note On stays one.
+int velocityOut(const Track& t, int played);
 
 // The channel a track's program/volume/pan go out on: its out channel, else its in
 // channel, else 1.

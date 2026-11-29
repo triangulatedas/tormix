@@ -93,6 +93,7 @@ void usage() {
                "                                  list instrument profiles, or search one's patches\n"
                "       midi cubase                  port names from Cubase's MIDI Port Setup, matched to connected ports\n"
                "       midi integra                 which expansions are loaded in the INTEGRA-7 (asks it; read-only)\n"
+               "       midi integra sets            its Studio Set names and the loaded one's parts (read-only)\n"
                "       midi panic [--out NAME]      all notes/sound off on the output (default: every output\n"
                "                                  except control surfaces)");
 }
@@ -916,6 +917,77 @@ int cmdMidiIntegra(const Options& o) {
   return 0;
 }
 
+// The INTEGRA-7's Studio Set names, and the loaded Studio Set's parts. Read-only.
+int cmdMidiIntegraSets(const Options& o) {
+  using namespace oqm::midi;
+  Ports ports;
+  const std::string name = o.midiOut.empty() ? "INTEGRA-7" : o.midiOut;
+  auto inRef = findPort(ports.inputs(), name, "input");
+  auto outRef = findPort(ports.outputs(), name, "output");
+  if (!inRef || !outRef) return 1;
+  std::mutex mutex;
+  std::vector<Message> replies;
+  auto in = ports.openInput(*inRef, {.sysex = true}, [&](const Message& m) {
+    if (m.type() != Type::SysEx) return;
+    std::lock_guard lock(mutex);
+    replies.push_back(m);
+  });
+  auto out = ports.openOutput(*outRef);
+  if (!in || !out) {
+    std::println(stderr, "cannot open {}", !in ? in.error() : out.error());
+    return 1;
+  }
+  auto hex = [](const Message& m) {
+    std::string h;
+    for (auto b : m.bytes) h += std::format("{:02X} ", b);
+    return h;
+  };
+  auto ask = [&](const std::vector<Message>& requests, std::chrono::milliseconds wait) {
+    {
+      std::lock_guard lock(mutex);
+      replies.clear();
+    }
+    for (const auto& r : requests) {
+      std::println("  -> {}", hex(r));
+      (*out)->send(r);
+      std::this_thread::sleep_for(20ms);
+    }
+    std::this_thread::sleep_for(wait);
+    std::lock_guard lock(mutex);
+    return replies;
+  };
+
+  std::println("Studio Set names (read-only):");
+  int names = 0;
+  for (const auto& r : ask({integra::studioSetNamesRequest()}, 1500ms)) {
+    if (auto n = integra::studioSetNameReply(r)) {
+      std::println("  {:2}  {}", n->index + 1, n->name);
+      ++names;
+    } else {
+      std::println("  ?   {}", hex(r));
+    }
+  }
+  std::println("  {} names", names);
+
+  std::println("Loaded Studio Set:");
+  std::vector<Message> reqs{integra::studioSetCurrentNameRequest()};
+  for (int n = 1; n <= 16; ++n) reqs.push_back(integra::partRequest(n));
+  int parts = 0;
+  for (const auto& r : ask(reqs, 800ms)) {
+    if (auto c = integra::studioSetCurrentNameReply(r)) {
+      std::println("  name: {}", *c);
+    } else if (auto p = integra::partReply(r)) {
+      std::println("  part {:2}: ch {:2} {}  bank {}/{} program {}  level {}", p->number, p->channel,
+                   p->receive ? "on " : "off", p->bankMsb, p->bankLsb, p->program + 1, p->level);
+      ++parts;
+    } else {
+      std::println("  ?   {}", hex(r));
+    }
+  }
+  std::println("  {} parts", parts);
+  return 0;
+}
+
 int cmdMidi(const Options& o) {
   const std::string sub = o.args.empty() ? "" : o.args[0];
   if (sub == "ports") return cmdMidiPorts(o);
@@ -925,7 +997,7 @@ int cmdMidi(const Options& o) {
   if (sub == "patches") return cmdMidiPatches(o);
   if (sub == "panic") return cmdMidiPanic(o);
   if (sub == "cubase") return cmdMidiCubase();
-  if (sub == "integra") return cmdMidiIntegra(o);
+  if (sub == "integra") return o.args.size() > 1 && o.args[1] == "sets" ? cmdMidiIntegraSets(o) : cmdMidiIntegra(o);
   return usage(), 2;
 }
 

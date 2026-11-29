@@ -20,7 +20,20 @@ Engine::~Engine() {
 
 bool Engine::poll(std::vector<std::string>& log) {
   std::vector<PortEvent> events;
-  ports_.poll(events);
+  const auto now = std::chrono::steady_clock::now();
+  if (!inputList_.empty() || !outputList_.empty()) {
+    reconnectAt_ = now + std::chrono::seconds(3);
+  } else if (now >= reconnectAt_) {
+    // Nothing at all for a while: connect to CoreMIDI afresh (no port is open to lose).
+    inputs_.clear();
+    {
+      std::lock_guard lock(mutex_);
+      outputs_.clear();
+    }
+    ports_ = std::make_unique<Ports>();
+    reconnectAt_ = now + std::chrono::seconds(3);
+  }
+  ports_->poll(events);
   std::vector<PortRef> newOutputs;
   for (auto& e : events) {
     const auto& ref = e.port.ref;
@@ -43,7 +56,7 @@ bool Engine::poll(std::vector<std::string>& log) {
       // Clock and sysex are let in here; each track's filter decides what passes.
       auto& count = inputCounts_[ref];
       if (!count) count = std::make_shared<std::atomic<std::uint32_t>>(0);
-      auto opened = ports_.openInput(ref, {.sysex = true, .clock = true, .activeSensing = false},
+      auto opened = ports_->openInput(ref, {.sysex = true, .clock = true, .activeSensing = false},
                                      [this, ref, count](const Message& m) {
                                        if (!m.isRealtime()) count->fetch_add(1, std::memory_order_relaxed);
                                        onMessage(ref, m);
@@ -55,7 +68,7 @@ bool Engine::poll(std::vector<std::string>& log) {
       inputs_[ref] = std::move(*opened);
       log.push_back(std::format("input: {}", ref.label()));
     } else {
-      auto opened = ports_.openOutput(ref);
+      auto opened = ports_->openOutput(ref);
       if (!opened) {
         log.push_back(std::format("cannot open output {}", opened.error()));
         continue;
@@ -95,6 +108,9 @@ void Engine::onMessage(const PortRef& from, const Message& m) {
   if (m.type() == Type::SysEx) {
     if (sysex_.size() >= 256) sysex_.erase(sysex_.begin());
     sysex_.push_back({from, m});
+  } else if (m.type() == Type::NoteOn) {
+    if (noteOns_.size() >= 64) noteOns_.erase(noteOns_.begin());
+    noteOns_.push_back({from, m});
   }
   scratch_.clear();
   router_.route(rig_, from, m, scratch_);
@@ -118,6 +134,11 @@ bool Engine::sendTo(const PortRef& output, const Message& m) {
 std::vector<Engine::Received> Engine::takeSysex() {
   std::lock_guard lock(mutex_);
   return std::exchange(sysex_, {});
+}
+
+std::vector<Engine::Received> Engine::takeNoteOns() {
+  std::lock_guard lock(mutex_);
+  return std::exchange(noteOns_, {});
 }
 
 std::uint32_t Engine::inputActivity(const PortRef& port) const {

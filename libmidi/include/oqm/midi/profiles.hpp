@@ -41,6 +41,18 @@ struct InstrumentProfile {
   std::map<int, std::string> drumNotes;  // note -> name, for the drum channel
   std::map<int, std::string> ccNames;    // e.g. 74 = "Cutoff", for later knob mapping
 
+  // Whole-module setups the device can recall, such as the INTEGRA-7's Studio Sets: a
+  // program change (with bank select) on one control channel loads all its parts at once.
+  // Their names live in the device, not here. count 0 = the device has none.
+  struct Scenes {
+    std::string name;   // "Studio Set"
+    int channel = 16;   // 1..16
+    int bankMsb = -1;   // -1 = don't send
+    int bankLsb = -1;
+    int count = 0;
+    bool operator==(const Scenes&) const = default;
+  } scenes;
+
   [[nodiscard]] bool sendsBankMsb() const { return bank == Bank::Msb || bank == Bank::MsbLsb; }
   [[nodiscard]] bool sendsBankLsb() const { return bank == Bank::Lsb || bank == Bank::MsbLsb; }
 };

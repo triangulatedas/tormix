@@ -24,11 +24,6 @@ bool passes(const PassFilter& p, Type t) {
 
 int outChannel(const Track& t, int inChannel) { return t.outChannel > 0 ? t.outChannel : inChannel; }
 
-int scaleVelocity(const Track& t, int v) {
-  const double scaled = std::round(v * t.velScale / 100.0) + t.velOffset;
-  return std::clamp(static_cast<int>(scaled), 1, 127);
-}
-
 // Appends unless the same message to the same sink was already produced by this call
 // (two layered tracks on one module and channel must not double clock or CCs).
 void emit(std::vector<Routed>& out, std::size_t from, Sink sink, Message m, const std::string& track = {}) {
@@ -61,6 +56,16 @@ void Router::route(const Rig& rig, const PortRef& from, const Message& m, std::v
     return;
   }
   const std::size_t start = out.size();
+  // Pedal up also reaches tracks that held the pedal down but no longer play (another
+  // track was selected meanwhile), or their notes would sustain for ever.
+  if (type == Type::ControlChange && m.controller() == 64 && m.value() < 64) {
+    for (auto& c : controls_) {
+      const auto* t = rig.track(c.track);
+      if (!c.sustain || (t && rig.plays(*t))) continue;
+      c.sustain = false;
+      emit(out, start, c.sink, Message::cc(c.channel, 64, 0));
+    }
+  }
   for (const auto& t : rig.tracks) {
     if (!rig.plays(t) || !rig.sourceContains(t.in, from) || !passes(t.pass, type)) continue;
     // Never back into the device it came from: a module with MIDI Thru on would loop.
@@ -79,8 +84,13 @@ void Router::route(const Rig& rig, const PortRef& from, const Message& m, std::v
         if (m.note() < t.lowNote || m.note() > t.highNote) continue;
         const int note = m.note() + t.transpose;
         if (note < 0 || note > 127) continue;
+        // Already sounding on this module and channel (two layered tracks on one part, or
+        // another key transposed onto it): don't start it twice. The module would get two
+        // Note Ons and, as noteOff sends one Note Off for the last key up, keep one ringing.
+        const bool sounding = this->sounding(t.out, ch, note) > 0;
         held_.push_back({from, m.channel(), m.note(), t.id, t.out, ch, note});
-        o = Message::noteOn(ch, note, scaleVelocity(t, m.velocity()));
+        if (sounding) continue;
+        o = Message::noteOn(ch, note, velocityOut(t, m.velocity()));
         break;
       }
       case Type::PolyAftertouch: {
@@ -142,7 +152,7 @@ void Router::rigChanged(const Rig& before, const Rig& after, std::vector<Routed>
   // Does a track, as it is now, still produce output on this sink and channel?
   auto stillRoutes = [&](const std::string& id, const Sink& sink, int channel) -> const Track* {
     const auto* t = after.track(id);
-    if (!t || !after.plays(*t) || t->out != sink) return nullptr;
+    if (!t || !after.playsIgnoringSelection(*t) || t->out != sink) return nullptr;
     if (t->outChannel > 0 ? t->outChannel != channel : (t->inChannel > 0 && t->inChannel != channel)) return nullptr;
     return t;
   };
@@ -167,8 +177,10 @@ void Router::rigChanged(const Rig& before, const Rig& after, std::vector<Routed>
       continue;
     }
     Track changed = t;  // only what differs from before; -1 = don't send
-    if (old->bankMsb == t.bankMsb && old->bankLsb == t.bankLsb && old->program == t.program)
+    if (old->bankMsb == t.bankMsb && old->bankLsb == t.bankLsb && old->program == t.program && old->scene == t.scene) {
       changed.bankMsb = changed.bankLsb = changed.program = -1;
+      changed.scene = -1;
+    }
     if (old->volume == t.volume) changed.volume = -1;
     if (old->pan == t.pan) changed.pan = -1;
     setup(changed, profile, out);
@@ -178,7 +190,16 @@ void Router::rigChanged(const Rig& before, const Rig& after, std::vector<Routed>
 void Router::setup(const Track& t, const InstrumentProfile* profile, std::vector<Routed>& out) {
   if (!t.enabled) return;
   const int ch = setupChannel(t);
-  const bool program = t.program >= 0 && (!profile || profile->programChange);
+  // A scene (Studio Set) is loaded on the module's control channel and replaces the
+  // track's own program: its parts already have their sounds.
+  const bool scene = profile && t.scene >= 0 && t.scene < profile->scenes.count;
+  if (scene) {
+    const auto& s = profile->scenes;
+    if (s.bankMsb >= 0) out.push_back({t.out, Message::cc(s.channel, 0, s.bankMsb)});
+    if (s.bankLsb >= 0) out.push_back({t.out, Message::cc(s.channel, 32, s.bankLsb)});
+    out.push_back({t.out, Message::programChange(s.channel, t.scene)});
+  }
+  const bool program = !scene && t.program >= 0 && (!profile || profile->programChange);
   // Bank select only together with a program change: on its own it does nothing.
   if (program && t.bankMsb >= 0 && (!profile || profile->sendsBankMsb()))
     out.push_back({t.out, Message::cc(ch, 0, t.bankMsb)});

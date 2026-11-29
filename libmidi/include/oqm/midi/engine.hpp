@@ -3,6 +3,7 @@
 // on the MIDI thread (never the UI frame loop), and follows ports being plugged in and out.
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -52,6 +53,9 @@ class Engine {
     Message msg;
   };
   std::vector<Received> takeSysex();
+  // Note Ons that arrived on any input since the last call (at most 64 kept), e.g. for
+  // setting a key range by playing it.
+  std::vector<Received> takeNoteOns();
 
   // Ports as of the last poll().
   [[nodiscard]] const std::vector<PortInfo>& inputs() const { return inputList_; }
@@ -73,7 +77,10 @@ class Engine {
   void onMessage(const PortRef& from, const Message& m);
   void sendLocked(const std::vector<Routed>& out);  // mutex_ held
 
-  Ports ports_;                                       // main thread only
+  // Main thread only. Replaced when no port at all is seen for a while: if macOS's MIDI
+  // server stopped (it quits when idle) as we connected, the old client sees nothing ever again.
+  std::unique_ptr<Ports> ports_ = std::make_unique<Ports>();
+  std::chrono::steady_clock::time_point reconnectAt_ = std::chrono::steady_clock::now() + std::chrono::seconds(3);
   std::map<PortRef, std::unique_ptr<Input>> inputs_;  // main thread only
   // Per-input message counters; the MIDI callback holds its own reference.
   std::map<PortRef, std::shared_ptr<std::atomic<std::uint32_t>>> inputCounts_;  // map: main thread only
@@ -86,6 +93,7 @@ class Engine {
   std::vector<Routed> scratch_;
   std::map<std::string, std::uint32_t, std::less<>> trackCounts_;
   std::vector<Received> sysex_;
+  std::vector<Received> noteOns_;
 
   std::atomic<std::uint64_t> received_{0};
   std::atomic<std::uint64_t> sent_{0};

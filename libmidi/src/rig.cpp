@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <map>
 
 namespace oqm::midi {
@@ -47,10 +48,15 @@ bool Rig::sourceContains(const Source& s, const PortRef& port) const {
   return g && g->members.contains(port);
 }
 
-bool Rig::plays(const Track& t) const {
+bool Rig::playsIgnoringSelection(const Track& t) const {
   if (!t.enabled || t.mute) return false;
   const bool anySolo = std::ranges::any_of(tracks, [](const Track& x) { return x.enabled && x.solo; });
   return !anySolo || t.solo;
+}
+
+bool Rig::plays(const Track& t) const {
+  if (!playsIgnoringSelection(t)) return false;
+  return playMode == PlayMode::All || t.pinned || std::ranges::contains(selected, t.id);
 }
 
 bool isControlSurfacePort(std::string_view name) {
@@ -135,6 +141,15 @@ bool resolvePorts(Rig& rig, const std::vector<PortInfo>& inputs, const std::vect
   for (auto& n : rig.portNames)
     fix(n.port, n.direction == Direction::In ? inputs : outputs, n.direction == Direction::In ? inNames : outNames);
   return changed;
+}
+
+int velocityOut(const Track& t, int played) {
+  const int lo = std::clamp(t.velMin, 1, 127);
+  const int hi = std::clamp(t.velMax, lo, 127);
+  const double x = (std::clamp(played, 1, 127) - 1) / 126.0;
+  // Curve 100 = x^0.25 (soft), -100 = x^4 (hard).
+  const double y = std::pow(x, std::pow(4.0, -std::clamp(t.velCurve, -100, 100) / 100.0));
+  return std::clamp(static_cast<int>(std::lround(lo + y * (hi - lo))), 1, 127);
 }
 
 int setupChannel(const Track& t) {

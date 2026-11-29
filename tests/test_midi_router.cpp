@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "oqm/midi/rig_file.hpp"
 #include "oqm/midi/router.hpp"
 
 using namespace oqm::midi;
@@ -104,9 +105,9 @@ TEST_CASE("router: transpose, key range and velocity") {
   t.transpose = 12;
   t.lowNote = 48;
   t.highNote = 71;
-  t.velScale = 50;
-  t.velOffset = 10;
-  CHECK(f.send(Message::noteOn(1, 60, 100)) == std::vector{to(kIntegra, Message::noteOn(1, 72, 60))});
+  t.velMin = 11;
+  t.velMax = 60;
+  CHECK(f.send(Message::noteOn(1, 60, 127)) == std::vector{to(kIntegra, Message::noteOn(1, 72, 60))});
   CHECK(f.send(Message::noteOn(1, 47, 100)).empty());  // below range
   CHECK(f.send(Message::noteOn(1, 72, 100)).empty());  // above range
   CHECK(f.send(Message::noteOn(1, 50, 1)) == std::vector{to(kIntegra, Message::noteOn(1, 62, 11))});
@@ -114,12 +115,9 @@ TEST_CASE("router: transpose, key range and velocity") {
   CHECK(f.send(Message{0xA0, 60, 30}) == std::vector{to(kIntegra, Message{0xA0, 72, 30})});
   CHECK(f.send(Message{0xA0, 40, 30}).empty());
 
-  // Velocity is clamped to 1..127 (a Note On must not turn into a Note Off).
-  f.track("a").velScale = 0;
-  f.track("a").velOffset = 0;
-  CHECK(f.send(Message::noteOn(1, 55, 100)).front().msg.velocity() == 1);
-  f.track("a").velScale = 200;
-  CHECK(f.send(Message::noteOn(1, 56, 100)).front().msg.velocity() == 127);
+  // Fixed velocity: min = max.
+  f.track("a").velMin = f.track("a").velMax = 100;
+  CHECK(f.send(Message::noteOn(1, 55, 3)).front().msg.velocity() == 100);
 
   // Transposed out of 0..127: dropped.
   f.track("a").lowNote = 0;
@@ -368,4 +366,108 @@ TEST_CASE("control-surface ports and the default All MIDI In") {
   const auto g = defaultAllGroup(ins);
   CHECK(g.id == kAllInputs);
   CHECK(g.members == std::set<PortRef>{{"KeyLab mkII 88 MIDI", 0}, {"INTEGRA-7", 0}});
+}
+
+TEST_CASE("velocity curve") {
+  Track t;
+  // Straight line by default: as played.
+  for (int v : {1, 2, 64, 100, 127}) CHECK(velocityOut(t, v) == v);
+  // Soft lifts quiet playing, hard lowers it; the ends stay put.
+  t.velCurve = 50;
+  CHECK(velocityOut(t, 64) > 64);
+  CHECK(velocityOut(t, 1) == 1);
+  CHECK(velocityOut(t, 127) == 127);
+  t.velCurve = -50;
+  CHECK(velocityOut(t, 64) < 64);
+  // Min/max squeeze the range; never 0 (a Note On with velocity 0 is a Note Off).
+  t.velCurve = 0;
+  t.velMin = 40;
+  t.velMax = 90;
+  CHECK(velocityOut(t, 1) == 40);
+  CHECK(velocityOut(t, 127) == 90);
+  t.velMin = 0;
+  t.velMax = 0;
+  CHECK(velocityOut(t, 100) == 1);
+}
+
+TEST_CASE("router: two layered tracks on one part with different velocities start the note once") {
+  // Two tracks on the same module and channel, different velocity curves: the module must
+  // get one Note On and one Note Off, or a voice keeps ringing (as if the pedal were down).
+  Fixture f;
+  f.add("piano").velCurve = 40;
+  auto& s = f.add("strings");
+  s.velMin = 40;
+  s.velMax = 90;
+  const auto on = f.send(Message::noteOn(1, 60, 64));
+  REQUIRE(on.size() == 1);
+  CHECK(on[0].msg.type() == Type::NoteOn);
+  CHECK(f.router.heldNotes() == 2);
+  CHECK(f.send(Message::noteOff(1, 60)) == std::vector{to(kIntegra, Message::noteOff(1, 60))});
+  CHECK(f.router.heldNotes() == 0);
+
+  // Another key transposed onto a sounding note doesn't restart it either.
+  f.track("strings").inChannel = 2;
+  f.track("strings").outChannel = 1;
+  f.track("strings").transpose = 12;
+  f.track("piano").inChannel = 1;
+  CHECK(f.send(Message::noteOn(1, 72, 100)).size() == 1);
+  CHECK(f.send(Message::noteOn(2, 60, 100)).empty());
+  CHECK(f.send(Message::noteOff(1, 72)).empty());
+  CHECK(f.send(Message::noteOff(2, 60)).size() == 1);
+}
+
+TEST_CASE("play mode Selected: only selected and pinned tracks play") {
+  Fixture f;
+  f.add("piano");
+  f.add("bass", kJv);
+  f.add("pad").outChannel = 2;
+  f.rig.playMode = Rig::PlayMode::Selected;
+  f.rig.selected = {"piano"};
+  CHECK(f.send(Message::noteOn(1, 60, 100)) == std::vector{to(kIntegra, Message::noteOn(1, 60, 100))});
+  f.send(Message::noteOff(1, 60));
+  // Pinned: always plays.
+  f.track("pad").pinned = true;
+  CHECK(f.send(Message::noteOn(1, 62, 100)).size() == 2);
+  f.send(Message::noteOff(1, 62));
+  // Several selected: a layer.
+  f.track("pad").pinned = false;
+  f.rig.selected = {"piano", "bass"};
+  CHECK(f.send(Message::noteOn(1, 64, 100)).size() == 2);
+  f.send(Message::noteOff(1, 64));
+  // All: back to every track.
+  f.rig.playMode = Rig::PlayMode::All;
+  CHECK(f.send(Message::noteOn(1, 65, 100)).size() == 3);
+}
+
+TEST_CASE("play mode Selected: switching tracks lets held notes and the pedal finish") {
+  Fixture f;
+  f.add("piano");
+  f.add("bass", kJv);
+  f.rig.playMode = Rig::PlayMode::Selected;
+  f.rig.selected = {"piano"};
+  f.send(Message::cc(1, 64, 127));
+  f.send(Message::noteOn(1, 60, 100));
+  // Select bass while the key and pedal are down: nothing is cut.
+  CHECK(f.edit([](Rig& r) { r.selected = {"bass"}; }).empty());
+  // The key goes up: its Note Off still reaches the piano.
+  CHECK(f.send(Message::noteOff(1, 60)) == std::vector{to(kIntegra, Message::noteOff(1, 60))});
+  // Pedal up: the bass gets it as usual, and the piano too, so it stops sustaining.
+  const auto up = f.send(Message::cc(1, 64, 0));
+  CHECK(std::ranges::count(up, to(kIntegra, Message::cc(1, 64, 0))) == 1);
+  CHECK(std::ranges::count(up, to(kJv, Message::cc(1, 64, 0))) == 1);
+}
+
+TEST_CASE("play mode, selection and pins are saved in the rig") {
+  Rig rig;
+  Track t;
+  t.id = "a";
+  t.pinned = true;
+  rig.tracks.push_back(t);
+  rig.playMode = Rig::PlayMode::Selected;
+  rig.selected = {"a", "gone"};
+  auto back = rigFromJson(rigToJson(rig));
+  REQUIRE(back);
+  CHECK(back->playMode == Rig::PlayMode::Selected);
+  CHECK(back->selected == std::vector<std::string>{"a"});  // unknown ids dropped
+  CHECK(back->tracks[0].pinned);
 }

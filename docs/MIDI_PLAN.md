@@ -45,13 +45,12 @@ Same look as the mixer strips: coloured header, captions in small caps, inset pa
 | Activity | in light, out light | |
 
 - **Layers and splits:** two tracks with the same In make a layer. Key ranges on them make a split.
+- **Play mode (decided 2026-11-29):** toolbar **Play: All tracks | Selected**. All = every track that hears the note plays (splits and layers). Selected = only the selected tracks play, like a DAW; Cmd-click selects several (a layer); a track marked **Always plays** plays regardless. Mode, selection and pins are saved in the rig. Switching while a key or the pedal is down never cuts the note: Note Off and pedal-up still reach the old track.
 - **Panic** sends All Notes Off (CC123) and All Sound Off (CC120) on all 16 channels of every output. It also clears the held-note memory.
 
 ### Volume (decided: CC7)
-The track volume sends **CC7** to the module (user's choice, 2026-11-29). Later option (step 5): **link the track to a mixer channel**.
-- Example: the Integra track links to the **S/PDIF 1/2** strip.
-- The MIDI strip then shows that channel's meter, and its volume fader can drive the Quantum fader instead of CC7.
-- This answers the user's earlier problem: "the Integra has no external volume control".
+The track volume sends **CC7** to the module (user's choice, 2026-11-29).
+- ~~Link the track to a mixer channel~~ **Dropped (2026-11-29):** the user has set the Quantum input faders so all sources are level-matched, so MIDI tracks must not touch them.
 
 ## Architecture
 
@@ -149,8 +148,8 @@ Rules:
    - The view switch, inputs panel with All MIDI In ticks, track strips, add/duplicate/delete/reorder tracks, activity lights, Panic.
    - Screenshot-check with `oqm-desktop --screenshot`, then the user tries it.
 5. **Extras**
-   - Mixer-channel link (meter on the MIDI strip, volume to the Quantum fader).
-   - Velocity curve, program/bank names, a mini keyboard showing key ranges and splits, more input groups.
+   - Done (2026-11-29): velocity curve with Min/Max per track; a shared keyboard under the strips showing each track's key range (drag the bar ends to set it).
+   - Still open: program/bank names, more input groups.
 
 Later, separate projects:
 - the X-Touch controller (see memory `xtouch-plan`)
@@ -224,7 +223,7 @@ Fits the steps: built-in profiles in step 3 (rig file), the patch browser and an
 - **Instrument profiles:**
   - Built in: GM (no bank select), GS, XG (with drum kits), Analog (sends no program, CC7 or CC10), and the **Roland INTEGRA-7 with all 6023 presets**.
   - The INTEGRA-7 list comes from the user's own `cubase_patchnames` project (presets read from the device over sysex, used in Cubase), converted by `tools/convert_cubase_patchnames.py` into `libmidi/profiles/integra-7.json` and embedded in the build.
-  - The 64 Studio Sets are left out: they are user memory and are switched on the control channel. Switching Studio Sets could become a feature of its own.
+  - The 64 Studio Sets are not in the patch list: they are user memory. **Done (2026-11-29):** a track can load a Studio Set instead of a patch (bank 85/0 + program change on control channel 16; profile `scenes`). The app reads their names from the INTEGRA (catalog 0F 00 03 02, bank 85/0) and the loaded Studio Set's parts (RQ1 18 00 2n 00: receive channel, switch, tone bank/program, level), and shows which parts the track's channel plays. `oqm-cli midi integra sets` prints the same. The user's experience: picking a patch per channel can't give the layered Studio Set sounds.
   - A profile's `ports` list makes it the default for that output (INTEGRA-7).
   - **Profile file format** (`"format": "oqm-instrument"`): see the comment in `libmidi/src/profile_file.cpp`. Step 5 imports (MIDNAM, .ins, CSV) convert to this format.
 - **Setup rules:** bank select goes out only together with a program change. Changing a track's profile resends its setup.

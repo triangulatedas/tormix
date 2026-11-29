@@ -9,6 +9,7 @@
   "panCc": true,
   "programChange": true,
   "bank": "msb+lsb",
+  "scenes": {"name": "Studio Set", "channel": 16, "bankMsb": 85, "bankLsb": 0, "count": 64},
   "source": "Preset names read from an INTEGRA-7 over sysex with cubase_patchnames",
   "groups": [
     {"name": "SuperNATURAL / Acoustic Preset Tones", "drums": false, "patches": [

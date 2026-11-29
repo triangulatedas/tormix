@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <filesystem>
 
+#include <nlohmann/json.hpp>
+
 #include "oqm/midi/cubase.hpp"
 #include "oqm/midi/integra.hpp"
 #include "oqm/midi/rig_file.hpp"
@@ -32,14 +34,14 @@ Rig sampleRig() {
   a.bankMsb = 87;
   a.bankLsb = 64;
   a.transpose = -12;
-  a.velScale = 80;
-  a.velOffset = 5;
+  a.velCurve = 30;
+  a.velMin = 20;
+  a.velMax = 110;
   a.lowNote = 21;
   a.highNote = 59;
   a.pass.sysex = true;
   a.pass.cc = false;
   a.solo = true;
-  a.mixerChannel = "input.9";
   Track b;
   b.id = "jv";
   b.in = {Source::Kind::Port, {"MIDISPORT 2 A", 1, 0}, {}};
@@ -63,6 +65,21 @@ TEST_CASE("rig file: JSON round trip") {
   CHECK(back->groups[0].members == rig.groups[0].members);
   // USB locations survive too (they are not part of == when only one side has one).
   CHECK(back->tracks[0].out.port.location == 0x00123000);
+}
+
+TEST_CASE("rig file: old velocity scale/offset become min/max") {
+  auto j = nlohmann::json::parse(rigToJson(sampleRig()));
+  auto& t = j["tracks"][0];
+  t.erase("velocityCurve");
+  t.erase("velocityMin");
+  t.erase("velocityMax");
+  t["velocityScale"] = 50;
+  t["velocityOffset"] = 10;
+  auto back = rigFromJson(j.dump());
+  REQUIRE(back);
+  CHECK(back->tracks[0].velCurve == 0);
+  CHECK(back->tracks[0].velMin == 11);   // 1 * 50% + 10, rounded
+  CHECK(back->tracks[0].velMax == 74);   // 127 * 50% + 10, rounded
 }
 
 TEST_CASE("rig file: save and load") {
@@ -427,4 +444,96 @@ TEST_CASE("INTEGRA-7 expansion probe request and reply") {
   reply.bytes[12] = 0;
   CHECK_FALSE(integra::probeReply(reply, srx05));
   CHECK_FALSE(integra::probeReply(Message::noteOn(1, 60, 100), srx05));
+}
+
+TEST_CASE("INTEGRA-7 Studio Set: track setup loads it on the control channel") {
+  Rig rig;
+  const auto* p = rig.profile(kProfileIntegra7);
+  REQUIRE(p);
+  CHECK(p->scenes.name == "Studio Set");
+  CHECK(p->scenes.channel == 16);
+  CHECK(p->scenes.count == 64);
+  Track t;
+  t.out.port = {"INTEGRA-7", 0, 0};
+  t.outChannel = 1;
+  t.program = 10;  // ignored: the Studio Set's parts have their own tones
+  t.bankMsb = 89;
+  t.bankLsb = 64;
+  t.volume = t.pan = -1;
+  t.scene = 5;
+  std::vector<Routed> out;
+  Router::setup(t, p, out);
+  CHECK(out == std::vector<Routed>{{t.out, Message::cc(16, 0, 85)},
+                                   {t.out, Message::cc(16, 32, 0)},
+                                   {t.out, Message::programChange(16, 5)}});
+  // Without a Studio Set: the track's own patch on its channel.
+  t.scene = -1;
+  out.clear();
+  Router::setup(t, p, out);
+  CHECK(out.back() == Routed{t.out, Message::programChange(1, 10)});
+  // A profile without scenes ignores it.
+  t.scene = 5;
+  out.clear();
+  Router::setup(t, rig.profile("gs"), out);
+  CHECK(out.back() == Routed{t.out, Message::programChange(1, 10)});
+}
+
+TEST_CASE("INTEGRA-7 Studio Set: changing it sends it again; saved in the rig") {
+  Rig before;
+  Track t;
+  t.id = "a";
+  t.out.port = {"INTEGRA-7", 0, 0};
+  t.profile = std::string(kProfileIntegra7);
+  t.volume = t.pan = -1;
+  t.scene = 2;
+  before.tracks.push_back(t);
+  Rig after = before;
+  after.tracks[0].scene = 7;
+  Router r;
+  std::vector<Routed> out;
+  r.rigChanged(before, after, out);
+  REQUIRE(out.size() == 3);
+  CHECK(out.back().msg == Message::programChange(16, 7));
+  out.clear();
+  r.rigChanged(after, after, out);
+  CHECK(out.empty());
+
+  auto back = rigFromJson(rigToJson(after));
+  REQUIRE(back);
+  CHECK(back->tracks[0].scene == 7);
+}
+
+TEST_CASE("INTEGRA-7 Studio Set names and parts over sysex") {
+  CHECK(integra::studioSetNamesRequest().bytes ==
+        std::vector<std::uint8_t>{0xF0, 0x41, 0x10, 0x00, 0x00, 0x64, 0x11, 0x0F, 0x00, 0x03, 0x02, 0x55, 0x00, 0x00, 0x40, 0x7F, 0xF7});
+  Message name{0xF0, 0x41, 0x10, 0x00, 0x00, 0x64, 0x12, 0x0F, 0x00, 0x03, 0x02, 0x55, 0x00, 12, 0x00, 0x00};
+  for (char c : std::string("Grand + Strings ")) name.bytes.push_back(static_cast<std::uint8_t>(c));
+  name.bytes.push_back(0x00);
+  name.bytes.push_back(0xF7);
+  auto n = integra::studioSetNameReply(name);
+  REQUIRE(n);
+  CHECK(n->index == 12);
+  CHECK(n->name == "Grand + Strings");
+  CHECK_FALSE(integra::studioSetNameReply(Message::noteOn(1, 60, 1)));
+
+  // Part 3: RQ1 18 00 22 00, 10 bytes, Roland checksum.
+  const auto req = integra::partRequest(3);
+  CHECK(req.bytes == std::vector<std::uint8_t>{0xF0, 0x41, 0x10, 0x00, 0x00, 0x64, 0x11, 0x18, 0x00, 0x22, 0x00,
+                                               0x00, 0x00, 0x00, 0x0A, 0x3C, 0xF7});
+  // Reply: listens on channel 2, on, SN-A Full Grand 1 (89/64/0), level 100.
+  Message part{0xF0, 0x41, 0x10, 0x00, 0x00, 0x64, 0x12, 0x18, 0x00, 0x22, 0x00,
+               0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 89, 64, 0, 100, 0x00, 0xF7};
+  auto p = integra::partReply(part);
+  REQUIRE(p);
+  CHECK(p->number == 3);
+  CHECK(p->channel == 2);
+  CHECK(p->receive);
+  CHECK(p->bankMsb == 89);
+  CHECK(p->bankLsb == 64);
+  CHECK(p->program == 0);
+  CHECK(p->level == 100);
+
+  const auto common = integra::studioSetCurrentNameRequest();
+  CHECK(common.bytes[7] == 0x18);
+  CHECK(common.bytes[14] == 16);
 }
