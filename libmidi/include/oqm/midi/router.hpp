@@ -35,7 +35,8 @@ class Router {
   void rigChanged(const Rig& before, const Rig& after, std::vector<Routed>& out);
 
   // Program/bank/volume/pan for one track, for when the rig loads or its output reconnects.
-  static void setup(const Track& t, std::vector<Routed>& out);
+  // The profile (may be null) says which of them the device understands.
+  static void setup(const Track& t, const InstrumentProfile* profile, std::vector<Routed>& out);
 
   // Releases every held note, pedal and bend (e.g. when the engine stops).
   void releaseAll(std::vector<Routed>& out);

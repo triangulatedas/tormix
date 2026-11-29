@@ -27,9 +27,12 @@ class Engine {
   // Call regularly on the thread that created the engine (the main thread on macOS):
   // opens ports that appeared, closes ports that went away. When an output comes back,
   // its tracks' program/bank/volume/pan are sent again. Appends what happened to `log`.
-  void poll(std::vector<std::string>& log);
+  // Returns true when the rig's port references were updated (see resolvePorts), so a
+  // UI holding a copy of the rig should take rig() again.
+  bool poll(std::vector<std::string>& log);
 
-  // Replaces the rig. Releases what no longer plays and sends changed program/volume/pan.
+  // Replaces the rig (call on the same thread as poll). Points its ports at the connected
+  // ones, releases what no longer plays and sends changed program/volume/pan.
   void setRig(Rig rig);
   [[nodiscard]] Rig rig() const;
 

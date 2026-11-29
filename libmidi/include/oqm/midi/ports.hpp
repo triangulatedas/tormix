@@ -8,6 +8,8 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <tuple>
 #include <vector>
 
 #include "oqm/midi/message.hpp"
@@ -15,11 +17,20 @@
 namespace oqm::midi {
 
 // A port as it is saved: by name, because the system's port ids change between restarts.
-// index tells apart ports with the same name (two identical keyboards): 0 = the first one.
+// Ports with the same name (two identical MIDI interfaces) are told apart by the USB
+// location of their device (which socket it is plugged into) when the system reports one,
+// otherwise by index: 0 = the first port with that name, numbered in USB-location order.
 struct PortRef {
   std::string name;
   int index = 0;
-  auto operator<=>(const PortRef&) const = default;
+  std::uint64_t location = 0;  // USB location; 0 = unknown
+
+  // Identity: with a location, the index adds nothing (it changes when a twin is unplugged).
+  [[nodiscard]] std::tuple<std::string_view, std::uint64_t, int> key() const {
+    return {name, location, location ? 0 : index};
+  }
+  bool operator==(const PortRef& o) const { return key() == o.key(); }
+  std::strong_ordering operator<=>(const PortRef& o) const { return key() <=> o.key(); }
   [[nodiscard]] std::string label() const;  // "Name", or "Name #2" for index 1
 };
 

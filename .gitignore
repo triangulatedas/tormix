@@ -14,3 +14,6 @@ __pycache__/
 *.pyc
 .vscode/
 .idea/
+
+# vendor manuals and MIDI implementation PDFs (copyrighted; downloaded locally, not committed)
+vendor-docs/

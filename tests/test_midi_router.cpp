@@ -297,7 +297,7 @@ TEST_CASE("router: program, bank, volume and pan") {
   t.volume = 100;
   t.pan = 64;
   std::vector<Routed> out;
-  Router::setup(t, out);
+  Router::setup(t, nullptr, out);
   CHECK(out == std::vector{to(kIntegra, Message::cc(3, 0, 87)), to(kIntegra, Message::cc(3, 32, 64)),
                            to(kIntegra, Message::programChange(3, 5)), to(kIntegra, Message::cc(3, 7, 100)),
                            to(kIntegra, Message::cc(3, 10, 64))});
@@ -322,7 +322,7 @@ TEST_CASE("router: program, bank, volume and pan") {
   // Disabled tracks send nothing.
   f.track("a").enabled = false;
   out.clear();
-  Router::setup(f.track("a"), out);
+  Router::setup(f.track("a"), nullptr, out);
   CHECK(out.empty());
 }
 

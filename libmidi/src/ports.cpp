@@ -29,20 +29,31 @@ std::int64_t nowNs() {
       .count();
 }
 
-// Our view of a libremidi port list: numbered by name in system order.
+std::uint64_t usbLocation(const libremidi::port_information& p) {
+  const auto* v = std::get_if<std::uint64_t>(&p.container);  // CoreMIDI: USBLocationID
+  return v ? *v : 0;
+}
+
+// Our view of a libremidi port list, in system order. Ports with the same name are
+// numbered by USB location, so the numbers don't depend on the order the system lists them.
 template <class Port>
 std::vector<std::pair<PortInfo, Port>> number(std::vector<Port> ports, Direction dir) {
   std::vector<std::pair<PortInfo, Port>> out;
-  std::map<std::string, int> seen;
+  std::map<std::string, std::vector<std::size_t>> byName;
   for (auto& p : ports) {
     PortInfo info;
     info.ref.name = portName(p);
-    info.ref.index = seen[info.ref.name]++;
+    info.ref.location = usbLocation(p);
     info.direction = dir;
     info.manufacturer = p.manufacturer;
     info.device = p.device_name;
     info.hardware = (p.type & libremidi::transport_type::hardware) != 0;
+    byName[info.ref.name].push_back(out.size());
     out.emplace_back(std::move(info), std::move(p));
+  }
+  for (auto& [name, idx] : byName) {
+    std::ranges::stable_sort(idx, {}, [&](std::size_t i) { return out[i].first.ref.location; });
+    for (std::size_t n = 0; n < idx.size(); ++n) out[idx[n]].first.ref.index = static_cast<int>(n);
   }
   return out;
 }

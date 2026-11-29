@@ -17,9 +17,10 @@ Engine::~Engine() {
   outputs_.clear();
 }
 
-void Engine::poll(std::vector<std::string>& log) {
+bool Engine::poll(std::vector<std::string>& log) {
   std::vector<PortEvent> events;
   ports_.poll(events);
+  std::vector<PortRef> newOutputs;
   for (auto& e : events) {
     const auto& ref = e.port.ref;
     const bool in = e.port.direction == Direction::In;
@@ -55,14 +56,31 @@ void Engine::poll(std::vector<std::string>& log) {
       }
       std::lock_guard lock(mutex_);
       outputs_[ref] = std::move(*opened);
+      newOutputs.push_back(ref);
       log.push_back(std::format("output: {}", ref.label()));
-      // A module that was switched off has forgotten its program and volume.
-      scratch_.clear();
-      for (const auto& t : rig_.tracks)
-        if (t.out.port == ref) Router::setup(t, scratch_);
-      sendLocked(scratch_);
     }
   }
+  if (events.empty()) return false;
+
+  std::lock_guard lock(mutex_);
+  scratch_.clear();
+  Rig resolved = rig_;
+  const bool changed = resolvePorts(resolved, inputList_, outputList_);
+  if (changed) {
+    router_.rigChanged(rig_, resolved, scratch_);  // sends setup to outputs that changed
+    for (const auto& t : resolved.tracks)
+      if (const auto* old = rig_.track(t.id); old && old->out != t.out)
+        log.push_back(std::format("track {}: output is now {}", t.name.empty() ? t.id : t.name, t.out.port.label()));
+  }
+  // A module that was switched off has forgotten its program and volume.
+  for (const auto& t : resolved.tracks) {
+    const auto* old = rig_.track(t.id);
+    const bool sentAbove = changed && old && old->out != t.out;
+    if (!sentAbove && std::ranges::contains(newOutputs, t.out.port)) Router::setup(t, resolved.profile(t.profile), scratch_);
+  }
+  if (changed) rig_ = std::move(resolved);
+  sendLocked(scratch_);
+  return changed;
 }
 
 void Engine::onMessage(const PortRef& from, const Message& m) {
@@ -81,6 +99,7 @@ void Engine::sendLocked(const std::vector<Routed>& out) {
 }
 
 void Engine::setRig(Rig rig) {
+  resolvePorts(rig, inputList_, outputList_);
   std::lock_guard lock(mutex_);
   scratch_.clear();
   router_.rigChanged(rig_, rig, scratch_);
@@ -96,7 +115,7 @@ Rig Engine::rig() const {
 void Engine::sendSetup() {
   std::lock_guard lock(mutex_);
   scratch_.clear();
-  for (const auto& t : rig_.tracks) Router::setup(t, scratch_);
+  for (const auto& t : rig_.tracks) Router::setup(t, rig_.profile(t.profile), scratch_);
   sendLocked(scratch_);
 }
 

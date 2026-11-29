@@ -160,29 +160,33 @@ void Router::rigChanged(const Rig& before, const Rig& after, std::vector<Routed>
   for (const auto& t : after.tracks) {
     if (!t.enabled) continue;
     const auto* old = before.track(t.id);
-    if (!old || !old->enabled || old->out != t.out || setupChannel(*old) != setupChannel(t)) {
-      setup(t, out);
+    const auto* profile = after.profile(t.profile);
+    if (!old || !old->enabled || old->out != t.out || setupChannel(*old) != setupChannel(t) ||
+        old->profile != t.profile) {
+      setup(t, profile, out);
       continue;
     }
-    const int ch = setupChannel(t);
-    if (old->bankMsb != t.bankMsb || old->bankLsb != t.bankLsb || old->program != t.program) {
-      if (t.bankMsb >= 0) out.push_back({t.out, Message::cc(ch, 0, t.bankMsb)});
-      if (t.bankLsb >= 0) out.push_back({t.out, Message::cc(ch, 32, t.bankLsb)});
-      if (t.program >= 0) out.push_back({t.out, Message::programChange(ch, t.program)});
-    }
-    if (old->volume != t.volume && t.volume >= 0) out.push_back({t.out, Message::cc(ch, 7, t.volume)});
-    if (old->pan != t.pan && t.pan >= 0) out.push_back({t.out, Message::cc(ch, 10, t.pan)});
+    Track changed = t;  // only what differs from before; -1 = don't send
+    if (old->bankMsb == t.bankMsb && old->bankLsb == t.bankLsb && old->program == t.program)
+      changed.bankMsb = changed.bankLsb = changed.program = -1;
+    if (old->volume == t.volume) changed.volume = -1;
+    if (old->pan == t.pan) changed.pan = -1;
+    setup(changed, profile, out);
   }
 }
 
-void Router::setup(const Track& t, std::vector<Routed>& out) {
+void Router::setup(const Track& t, const InstrumentProfile* profile, std::vector<Routed>& out) {
   if (!t.enabled) return;
   const int ch = setupChannel(t);
-  if (t.bankMsb >= 0) out.push_back({t.out, Message::cc(ch, 0, t.bankMsb)});
-  if (t.bankLsb >= 0) out.push_back({t.out, Message::cc(ch, 32, t.bankLsb)});
-  if (t.program >= 0) out.push_back({t.out, Message::programChange(ch, t.program)});
-  if (t.volume >= 0) out.push_back({t.out, Message::cc(ch, 7, t.volume)});
-  if (t.pan >= 0) out.push_back({t.out, Message::cc(ch, 10, t.pan)});
+  const bool program = t.program >= 0 && (!profile || profile->programChange);
+  // Bank select only together with a program change: on its own it does nothing.
+  if (program && t.bankMsb >= 0 && (!profile || profile->sendsBankMsb()))
+    out.push_back({t.out, Message::cc(ch, 0, t.bankMsb)});
+  if (program && t.bankLsb >= 0 && (!profile || profile->sendsBankLsb()))
+    out.push_back({t.out, Message::cc(ch, 32, t.bankLsb)});
+  if (program) out.push_back({t.out, Message::programChange(ch, t.program)});
+  if (t.volume >= 0 && (!profile || profile->volumeCc)) out.push_back({t.out, Message::cc(ch, 7, t.volume)});
+  if (t.pan >= 0 && (!profile || profile->panCc)) out.push_back({t.out, Message::cc(ch, 10, t.pan)});
 }
 
 void Router::releaseAll(std::vector<Routed>& out) {

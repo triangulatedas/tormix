@@ -1,6 +1,6 @@
 # MIDI routing plan
 
-Status: **steps 1–2 done** (2026-11-29): libremidi, `oqm_midi` (message, ports, rig, router, engine), `oqm-cli midi ports|monitor|route|panic`. Next: step 3 (rig file). Next after this: the X-Touch controller layer, then VST3 instruments.
+Status: **steps 1–3 done** (2026-11-29): libremidi, `oqm_midi` (message, ports, rig, rig file, profiles, router, engine), `oqm-cli midi ports|monitor|route|run|patches|panic`. Next: step 4 (MIDI view). Next after this: the X-Touch controller layer, then VST3 instruments.
 
 ## Goal
 
@@ -212,6 +212,42 @@ Fits the steps: built-in profiles in step 3 (rig file), the patch browser and an
 - **Setup channel:** program/volume/pan go out on the out channel, else the in channel, else 1.
 - **Setup on new outputs:** `midi route` sets volume and pan to "don't send", so it never changes a module's levels.
 - **Scarlett 18i20 USB MIDI In receives MIDI clock** (~120 BPM) and active sensing from whatever is on its DIN input. Tracks block clock by default.
+
+## Step 3 notes (2026-11-29)
+- **Port identity:** `PortRef` = name + USB location when known, else name + index. Ports with the same name are numbered in USB-location order.
+  - `resolvePorts` points a rig at the connected ports. Rules:
+    - A rig file written without locations gets them filled in.
+    - A single device moved to another USB socket is found again.
+    - A track whose twin unit is unplugged waits; it never takes the other unit.
+  - The engine resolves on `setRig` and after every port change. `poll()` returns true when the rig's refs changed, so the UI must re-read `rig()`.
+- **rig.json:** in `platform::prefDir()` (new in libmixer; the same folder SDL gives the desktop app). Read tolerantly: defaults for missing fields, numbers clamped, duplicate ids renamed.
+- **Instrument profiles:**
+  - Built in: GM (no bank select), GS, XG (with drum kits), Analog (sends no program, CC7 or CC10), and the **Roland INTEGRA-7 with all 6023 presets**.
+  - The INTEGRA-7 list comes from the user's own `cubase_patchnames` project (presets read from the device over sysex, used in Cubase), converted by `tools/convert_cubase_patchnames.py` into `libmidi/profiles/integra-7.json` and embedded in the build.
+  - The 64 Studio Sets are left out: they are user memory and are switched on the control channel. Switching Studio Sets could become a feature of its own.
+  - A profile's `ports` list makes it the default for that output (INTEGRA-7).
+  - **Profile file format** (`"format": "oqm-instrument"`): see the comment in `libmidi/src/profile_file.cpp`. Step 5 imports (MIDNAM, .ins, CSV) convert to this format.
+- **Setup rules:** bank select goes out only together with a program change. Changing a track's profile resends its setup.
+- **Live test passed:** `midi route --patch "Full Grand 1" --save rig.json`, change part 1 on the panel, `midi run` switches it back. (The first try looked like a failure only because the INTEGRA-7 display showed part 5.)
+  - A virtual port (`OQM Test Sink`, python-rtmidi from `../cubase_patchnames/.venv`) confirmed the bytes: `B0 00 59`, `B0 20 40`, `C0 00`. That's a handy way to check output without hardware.
+- **Not swapped:** Roland's INTEGRA-7 MIDI Implementation puts SN Acoustic on MSB 89. `[bank: do swap value bytes]` in the user's Cubase script is about how Cubase reads its script columns, not what the device expects.
+
+## More device profiles (2026-11-29)
+Roland documents are downloaded to `vendor-docs/`, which git ignores (copyrighted). Text extraction: pypdf + cryptography in a scratch venv.
+- **Built in now** (from `tools/make_roland_profiles.py`, each fact cited in its header):
+  - **MC-101:** program change switches **clips** 0–15 on a track channel and scenes on the control channel. There is no sysex, so its tones can't be selected over MIDI. The profile has Clip 1–16 plus CC names (knobs = CC 80–83).
+  - **SE-02:** CC0 0–3 = banks A/B/C/User, program 0–127, 512 numbered patches (no names on the unit). CC7 yes, pan no. 51 knob CCs.
+  - **TD-25:** program 0–35 = 36 kits (firmware 1.10+). Kit order is assumed to follow the Sound List; confirm with a monitor capture (the TD-25 sends PC when kits change). Pad notes aren't in the documents.
+- **The build embeds every `libmidi/profiles/*.json`** (generated table). Adding a device = adding a file.
+- **To do:**
+  - **GR-55:** patch names are in `GR-55_PA.pdf` and `GR-55_Additional_PatchList.pdf`, but the program-change map ("FIX") isn't in any document Roland hosts. Capture it: step through patches on the GR-55 (PC TX on) with `midi monitor` running.
+  - **Sysex extractors in `../cubase_patchnames`:**
+    - D-05: full map in `D-05_ParameterGuide_eng02_W.pdf`.
+    - U-110: `U-110_OM.pdf` is a scan; sysex is around p. 92–104.
+    - GX-700: `GX-700_MI.pdf` is a scan.
+  - **MidiVerb 4:** needs the manual (program table p. 58); only third-party copies exist online.
+
+## Open questions to ask the user first
 
 ## Open questions to ask the user first
 1. ~~Their MIDI gear~~ (answered above). Optionally ask which modules they want first, to test patch-chart import with a real file.

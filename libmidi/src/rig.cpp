@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <map>
 
 namespace oqm::midi {
 
@@ -14,6 +15,14 @@ const InputGroup* Rig::group(std::string_view id) const {
 const Track* Rig::track(std::string_view id) const {
   auto it = std::ranges::find(tracks, id, &Track::id);
   return it == tracks.end() ? nullptr : &*it;
+}
+
+const InstrumentProfile* Rig::profile(std::string_view id) const {
+  if (id.empty()) return nullptr;
+  if (auto it = std::ranges::find(profiles, id, &InstrumentProfile::id); it != profiles.end()) return &*it;
+  const auto& b = builtinProfiles();
+  auto it = std::ranges::find(b, id, &InstrumentProfile::id);
+  return it == b.end() ? nullptr : &*it;
 }
 
 bool Rig::sourceContains(const Source& s, const PortRef& port) const {
@@ -51,6 +60,62 @@ InputGroup defaultAllGroup(const std::vector<PortInfo>& inputs) {
   for (const auto& p : inputs)
     if (p.direction == Direction::In && !isControlSurfacePort(p.ref.name)) g.members.insert(p.ref);
   return g;
+}
+
+namespace {
+
+std::optional<PortRef> resolve(const PortRef& saved, const std::vector<PortInfo>& live, int refsWithName) {
+  std::vector<const PortRef*> same;
+  for (const auto& p : live)
+    if (p.ref.name == saved.name) same.push_back(&p.ref);
+  if (same.empty()) return std::nullopt;
+  for (const auto* r : same)
+    if (*r == saved) return *r;  // connected as saved
+  if (saved.location != 0) {
+    // Its socket is empty. Moved to another socket? Only if there is no twin to confuse it with.
+    if (same.size() == 1 && refsWithName <= 1) return *same.front();
+    return std::nullopt;
+  }
+  // Saved without a location: by index among the ports with that name.
+  for (const auto* r : same)
+    if (r->index == saved.index) return *r;
+  return std::nullopt;
+}
+
+}  // namespace
+
+bool resolvePorts(Rig& rig, const std::vector<PortInfo>& inputs, const std::vector<PortInfo>& outputs) {
+  // How many different ports of each name the rig refers to, per direction.
+  std::map<std::string, std::set<PortRef>> inNames, outNames;
+  for (const auto& g : rig.groups)
+    for (const auto& m : g.members) inNames[m.name].insert(m);
+  for (const auto& t : rig.tracks) {
+    if (t.in.kind == Source::Kind::Port) inNames[t.in.port.name].insert(t.in.port);
+    outNames[t.out.port.name].insert(t.out.port);
+  }
+  bool changed = false;
+  auto fix = [&](PortRef& ref, const std::vector<PortInfo>& live, const std::map<std::string, std::set<PortRef>>& names) {
+    const auto it = names.find(ref.name);
+    const int count = it == names.end() ? 0 : static_cast<int>(it->second.size());
+    auto r = resolve(ref, live, count);
+    if (!r || (r->index == ref.index && r->location == ref.location)) return;
+    ref.index = r->index;
+    ref.location = r->location;
+    changed = true;
+  };
+  for (auto& g : rig.groups) {
+    std::set<PortRef> members;
+    for (auto m : g.members) {
+      fix(m, inputs, inNames);
+      members.insert(std::move(m));
+    }
+    g.members = std::move(members);
+  }
+  for (auto& t : rig.tracks) {
+    if (t.in.kind == Source::Kind::Port) fix(t.in.port, inputs, inNames);
+    fix(t.out.port, outputs, outNames);
+  }
+  return changed;
 }
 
 int setupChannel(const Track& t) {

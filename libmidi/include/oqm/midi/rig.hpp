@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "oqm/midi/ports.hpp"
+#include "oqm/midi/profiles.hpp"
 
 namespace oqm::midi {
 
@@ -57,6 +58,7 @@ struct Track {
   int inChannel = 0;   // 0 = any, 1..16
   Sink out;
   int outChannel = 0;  // 0 = same as in, 1..16
+  std::string profile; // instrument profile id; empty = generic (sends whatever is set)
 
   int volume = 100;    // CC7, 0..127; -1 = don't send
   int pan = 64;        // CC10, 0..127; -1 = don't send
@@ -83,6 +85,11 @@ struct Track {
 struct Rig {
   std::vector<InputGroup> groups;
   std::vector<Track> tracks;
+  // Imported instrument profiles (step 5). Not saved in rig.json; the built-ins are always there.
+  std::vector<InstrumentProfile> profiles;
+
+  // An imported profile, else a built-in one; nullptr for "" or an unknown id.
+  [[nodiscard]] const InstrumentProfile* profile(std::string_view id) const;
 
   [[nodiscard]] const InputGroup* group(std::string_view id) const;
   [[nodiscard]] const Track* track(std::string_view id) const;
@@ -98,6 +105,13 @@ bool isControlSurfacePort(std::string_view name);
 
 // All MIDI In with every input except control-surface ports.
 InputGroup defaultAllGroup(const std::vector<PortInfo>& inputs);
+
+// Points the rig's port references at the ports that are connected now: a saved port
+// whose device moved to another USB socket, or a file written without USB locations.
+// Two identical devices are never swapped: when the saved socket is empty and the rig
+// refers to more than one port of that name, the reference stays "not connected".
+// Returns true if anything changed.
+bool resolvePorts(Rig& rig, const std::vector<PortInfo>& inputs, const std::vector<PortInfo>& outputs);
 
 // The channel a track's program/volume/pan go out on: its out channel, else its in
 // channel, else 1.

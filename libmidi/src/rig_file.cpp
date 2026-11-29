@@ -1,0 +1,176 @@
+#include "oqm/midi/rig_file.hpp"
+
+#include <algorithm>
+#include <format>
+#include <fstream>
+#include <sstream>
+
+#include <nlohmann/json.hpp>
+
+namespace oqm::midi {
+
+namespace {
+
+using json = nlohmann::ordered_json;  // keep the field order readable in the file
+
+json portToJson(const PortRef& p) {
+  json j{{"name", p.name}};
+  if (p.index != 0) j["index"] = p.index;
+  if (p.location != 0) j["usbLocation"] = p.location;
+  return j;
+}
+
+PortRef portFromJson(const json& j) {
+  PortRef p;
+  p.name = j.value("name", "");
+  p.index = std::max(0, j.value("index", 0));
+  p.location = j.value("usbLocation", std::uint64_t{0});
+  return p;
+}
+
+int clamped(const json& j, const char* key, int def, int lo, int hi) {
+  const int v = j.value(key, def);
+  // -1 ("don't send") passes for the fields that allow it.
+  if (v == -1 && lo == -1) return v;
+  return std::clamp(v, lo == -1 ? 0 : lo, hi);
+}
+
+json trackToJson(const Track& t) {
+  json j;
+  j["id"] = t.id;
+  j["name"] = t.name;
+  if (!t.color.empty()) j["color"] = t.color;
+  if (t.in.kind == Source::Kind::Group) j["in"] = {{"group", t.in.groupId}};
+  else j["in"] = {{"port", portToJson(t.in.port)}};
+  j["inChannel"] = t.inChannel;
+  j["out"] = {{"port", portToJson(t.out.port)}};
+  j["outChannel"] = t.outChannel;
+  if (!t.profile.empty()) j["profile"] = t.profile;
+  j["volume"] = t.volume;
+  j["pan"] = t.pan;
+  j["program"] = t.program;
+  j["bankMsb"] = t.bankMsb;
+  j["bankLsb"] = t.bankLsb;
+  j["transpose"] = t.transpose;
+  j["velocityScale"] = t.velScale;
+  j["velocityOffset"] = t.velOffset;
+  j["lowNote"] = t.lowNote;
+  j["highNote"] = t.highNote;
+  j["pass"] = {{"notes", t.pass.notes},           {"cc", t.pass.cc},
+               {"pitchBend", t.pass.pitchBend},   {"aftertouch", t.pass.aftertouch},
+               {"program", t.pass.program},       {"sysex", t.pass.sysex},
+               {"realtime", t.pass.realtime}};
+  j["enabled"] = t.enabled;
+  j["mute"] = t.mute;
+  j["solo"] = t.solo;
+  if (t.mixerChannel) j["mixerChannel"] = *t.mixerChannel;
+  return j;
+}
+
+Track trackFromJson(const json& j) {
+  Track t;
+  t.id = j.value("id", "");
+  t.name = j.value("name", "");
+  t.color = j.value("color", "");
+  if (auto in = j.find("in"); in != j.end() && in->is_object()) {
+    if (auto p = in->find("port"); p != in->end()) t.in = {Source::Kind::Port, portFromJson(*p), {}};
+    else t.in = {Source::Kind::Group, {}, in->value("group", std::string(kAllInputs))};
+  }
+  t.inChannel = clamped(j, "inChannel", 0, 0, 16);
+  if (auto out = j.find("out"); out != j.end() && out->is_object() && out->contains("port"))
+    t.out.port = portFromJson(out->at("port"));
+  t.outChannel = clamped(j, "outChannel", 0, 0, 16);
+  t.profile = j.value("profile", "");
+  t.volume = clamped(j, "volume", 100, -1, 127);
+  t.pan = clamped(j, "pan", 64, -1, 127);
+  t.program = clamped(j, "program", -1, -1, 127);
+  t.bankMsb = clamped(j, "bankMsb", -1, -1, 127);
+  t.bankLsb = clamped(j, "bankLsb", -1, -1, 127);
+  t.transpose = clamped(j, "transpose", 0, -48, 48);
+  t.velScale = clamped(j, "velocityScale", 100, 0, 400);
+  t.velOffset = clamped(j, "velocityOffset", 0, -127, 127);
+  t.lowNote = clamped(j, "lowNote", 0, 0, 127);
+  t.highNote = clamped(j, "highNote", 127, 0, 127);
+  if (auto p = j.find("pass"); p != j.end() && p->is_object()) {
+    t.pass.notes = p->value("notes", t.pass.notes);
+    t.pass.cc = p->value("cc", t.pass.cc);
+    t.pass.pitchBend = p->value("pitchBend", t.pass.pitchBend);
+    t.pass.aftertouch = p->value("aftertouch", t.pass.aftertouch);
+    t.pass.program = p->value("program", t.pass.program);
+    t.pass.sysex = p->value("sysex", t.pass.sysex);
+    t.pass.realtime = p->value("realtime", t.pass.realtime);
+  }
+  t.enabled = j.value("enabled", true);
+  t.mute = j.value("mute", false);
+  t.solo = j.value("solo", false);
+  if (auto m = j.find("mixerChannel"); m != j.end() && m->is_string()) t.mixerChannel = m->get<std::string>();
+  return t;
+}
+
+}  // namespace
+
+std::string rigToJson(const Rig& rig) {
+  json root{{"version", kRigFileVersion}, {"groups", json::array()}, {"tracks", json::array()}};
+  for (const auto& g : rig.groups) {
+    json members = json::array();
+    for (const auto& m : g.members) members.push_back(portToJson(m));
+    root["groups"].push_back({{"id", g.id}, {"name", g.name}, {"members", members}});
+  }
+  for (const auto& t : rig.tracks) root["tracks"].push_back(trackToJson(t));
+  return root.dump(2) + "\n";
+}
+
+std::expected<Rig, std::string> rigFromJson(std::string_view text) {
+  const auto root = json::parse(text, nullptr, false);
+  if (root.is_discarded() || !root.is_object()) return std::unexpected("rig file is not valid JSON");
+  try {
+    if (const int v = root.value("version", 1); v > kRigFileVersion)
+      return std::unexpected(std::format("rig file is version {}; this build reads up to {}", v, kRigFileVersion));
+    Rig rig;
+    if (auto gs = root.find("groups"); gs != root.end() && gs->is_array()) {
+      for (const auto& g : *gs) {
+        InputGroup group{g.value("id", ""), g.value("name", ""), {}};
+        if (auto ms = g.find("members"); ms != g.end() && ms->is_array())
+          for (const auto& m : *ms) group.members.insert(portFromJson(m));
+        if (!group.id.empty()) rig.groups.push_back(std::move(group));
+      }
+    }
+    if (auto ts = root.find("tracks"); ts != root.end() && ts->is_array()) {
+      for (const auto& tj : *ts) {
+        auto t = trackFromJson(tj);
+        if (t.id.empty() || rig.track(t.id)) t.id = std::format("track{}", rig.tracks.size() + 1);
+        rig.tracks.push_back(std::move(t));
+      }
+    }
+    return rig;
+  } catch (const json::exception& e) {
+    return std::unexpected(std::format("rig file: {}", e.what()));
+  }
+}
+
+std::expected<void, std::string> saveRig(const Rig& rig, const std::filesystem::path& file) {
+  std::error_code ec;
+  if (file.has_parent_path()) std::filesystem::create_directories(file.parent_path(), ec);
+  const auto tmp = std::filesystem::path(file).concat(".tmp");
+  {
+    std::ofstream out(tmp, std::ios::trunc);
+    if (!out) return std::unexpected(std::format("cannot write {}", tmp.string()));
+    out << rigToJson(rig);
+    if (!out.flush()) return std::unexpected(std::format("cannot write {}", tmp.string()));
+  }
+  std::filesystem::rename(tmp, file, ec);  // atomic replace
+  if (ec) return std::unexpected(std::format("cannot replace {}: {}", file.string(), ec.message()));
+  return {};
+}
+
+std::expected<Rig, std::string> loadRig(const std::filesystem::path& file) {
+  std::ifstream in(file);
+  if (!in) return std::unexpected(std::format("cannot read {}", file.string()));
+  std::stringstream ss;
+  ss << in.rdbuf();
+  auto rig = rigFromJson(ss.str());
+  if (!rig) return std::unexpected(std::format("{}: {}", file.string(), rig.error()));
+  return rig;
+}
+
+}  // namespace oqm::midi

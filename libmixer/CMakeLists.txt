@@ -3,7 +3,8 @@ add_library(oqm_mixer STATIC
   src/taper.cpp
   src/session.cpp
   src/processes.cpp
-  src/net.cpp)
+  src/net.cpp
+  src/paths.cpp)
 target_include_directories(oqm_mixer PUBLIC include)
 target_link_libraries(oqm_mixer PRIVATE oqm_warnings)
 if(WIN32)

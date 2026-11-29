@@ -7,7 +7,9 @@
 //   oqm-cli watch  [--seconds N]           print changes as they happen
 //   oqm-cli midi ports                     MIDI inputs and outputs (live: shows plugging in/out)
 //   oqm-cli midi monitor [--in NAME] [--clock] [--seconds N]   print incoming MIDI
-//   oqm-cli midi route --in NAME|all --out NAME [--ch N] [--transpose N]   play through
+//   oqm-cli midi route --in NAME|all --out NAME [--ch N] [--transpose N] [--patch TEXT] [--save FILE]
+//   oqm-cli midi run [--rig FILE]          play a saved rig (default: rig.json in the settings folder)
+//   oqm-cli midi patches [--profile ID | --out NAME] [TEXT]   search an instrument's patch list
 //   oqm-cli midi panic [--out NAME]        all notes and sound off
 //
 // Common options: --backend quantum|mock (default quantum), --host H, --port P
@@ -21,6 +23,7 @@
 #include <mutex>
 #include <utility>
 #include <chrono>
+#include <filesystem>
 #include <format>
 #include <optional>
 #include <print>
@@ -32,6 +35,8 @@
 #include "oqm/backends/registry.hpp"
 #include "oqm/midi/engine.hpp"
 #include "oqm/midi/ports.hpp"
+#include "oqm/midi/rig_file.hpp"
+#include "oqm/platform/paths.hpp"
 #include "oqm/mixer/taper.hpp"
 #include "oqm/platform/processes.hpp"
 
@@ -54,6 +59,10 @@ struct Options {
   std::string midiOut;  // midi route/panic --out
   int outChannel = 0;   // midi route --ch
   int transpose = 0;    // midi route --transpose
+  std::string patch;    // midi route --patch
+  std::string profile;  // midi route/patches --profile
+  std::string saveFile; // midi route --save
+  std::string rigFile;  // midi run --rig
 };
 
 void usage() {
@@ -71,7 +80,13 @@ void usage() {
                "                                  print incoming MIDI from every input (or those whose name\n"
                "                                  contains NAME); --clock also shows clock and active sensing\n"
                "       midi route --in NAME|all --out NAME [--ch N] [--transpose N] [--seconds N]\n"
-               "                                  play an input (or All MIDI In) through an output\n"
+               "                  [--profile ID] [--patch TEXT] [--save FILE]\n"
+               "                                  play an input (or All MIDI In) through an output;\n"
+               "                                  --patch selects a patch from the instrument's list,\n"
+               "                                  --save writes the setup as a rig file\n"
+               "       midi run [--rig FILE]        play a saved rig (default: rig.json in the settings folder)\n"
+               "       midi patches [--profile ID | --out NAME] [TEXT]\n"
+               "                                  list instrument profiles, or search one's patches\n"
                "       midi panic [--out NAME]      all notes/sound off on the output (default: every output\n"
                "                                  except control surfaces)");
 }
@@ -122,6 +137,10 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       auto v = value();
       if (!v) return std::nullopt;
       o.transpose = std::stoi(*v);
+    } else if (a == "--patch" || a == "--profile" || a == "--save" || a == "--rig") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      (a == "--patch" ? o.patch : a == "--profile" ? o.profile : a == "--save" ? o.saveFile : o.rigFile) = *v;
     } else if (a == "--clock") {
       o.clock = true;
     } else if (a == "-h" || a == "--help") {
@@ -602,6 +621,51 @@ std::optional<oqm::midi::PortRef> findPort(const std::vector<oqm::midi::PortInfo
 
 volatile std::sig_atomic_t gStop = 0;
 
+std::string patchAddress(const oqm::midi::Patch& p) {
+  std::string s = std::format("program {}", p.program + 1);
+  if (p.bankMsb >= 0) s += std::format(", bank MSB {}", p.bankMsb);
+  if (p.bankLsb >= 0) s += std::format(", LSB {}", p.bankLsb);
+  return s;
+}
+
+// The patch whose name is TEXT (any case), else the only one containing it.
+const oqm::midi::Patch* findPatch(const oqm::midi::InstrumentProfile& profile, const std::string& text) {
+  const auto want = lower(text);
+  for (const auto& p : profile.patches)
+    if (lower(p.name) == want) return &p;
+  std::vector<const oqm::midi::Patch*> found;
+  for (const auto& p : profile.patches)
+    if (lower(p.name).contains(want)) found.push_back(&p);
+  if (found.size() == 1) return found.front();
+  if (found.empty()) {
+    std::println(stderr, "no patch in {} matches '{}'", profile.name, text);
+  } else {
+    std::println(stderr, "'{}' matches {} patches in {}; be more exact (oqm-cli midi patches --profile {} \"{}\"):",
+                 text, found.size(), profile.name, profile.id, text);
+    for (std::size_t i = 0; i < std::min<std::size_t>(found.size(), 10); ++i) std::println(stderr, "  {}", found[i]->name);
+  }
+  return nullptr;
+}
+
+// Waits for Ctrl-C (or --seconds), following ports being plugged in and out.
+void runUntilStopped(oqm::midi::Engine& engine, const Options& o) {
+  std::signal(SIGINT, [](int) { gStop = 1; });
+  std::println("playing, Ctrl-C to stop");
+  std::fflush(stdout);
+  std::vector<std::string> log;
+  const auto start = std::chrono::steady_clock::now();
+  while (!gStop && (o.seconds <= 0 || std::chrono::steady_clock::now() - start < std::chrono::seconds(o.seconds))) {
+    std::this_thread::sleep_for(250ms);
+    log.clear();
+    engine.poll(log);
+    for (const auto& line : log) std::println("{}", line);
+    if (!log.empty()) std::fflush(stdout);
+  }
+  std::signal(SIGINT, SIG_DFL);
+  const auto st = engine.stats();
+  std::println("\n{} messages in, {} out; {} notes still held (released now)", st.received, st.sent, st.heldNotes);
+}
+
 int cmdMidiRoute(const Options& o) {
   using namespace oqm::midi;
   if (o.midiIn.empty() || o.midiOut.empty() || o.outChannel < 0 || o.outChannel > 16) return usage(), 2;
@@ -630,25 +694,112 @@ int cmdMidiRoute(const Options& o) {
   t.outChannel = o.outChannel;
   t.transpose = o.transpose;
   t.volume = t.pan = -1;  // don't touch the module's volume or pan
-  std::println("out: {}{}{}", out->label(), o.outChannel ? std::format(", channel {}", o.outChannel) : "",
-               o.transpose ? std::format(", transpose {:+}", o.transpose) : "");
-  rig.tracks.push_back(t);
-  engine.setRig(std::move(rig));
-
-  std::signal(SIGINT, [](int) { gStop = 1; });
-  std::println("playing through, Ctrl-C to stop");
-  std::fflush(stdout);
-  const auto start = std::chrono::steady_clock::now();
-  while (!gStop && (o.seconds <= 0 || std::chrono::steady_clock::now() - start < std::chrono::seconds(o.seconds))) {
-    std::this_thread::sleep_for(250ms);
-    log.clear();
-    engine.poll(log);
-    for (const auto& line : log) std::println("{}", line);
-    if (!log.empty()) std::fflush(stdout);
+  if (!o.profile.empty()) {
+    if (!rig.profile(o.profile)) {
+      std::println(stderr, "unknown instrument profile '{}' (see: oqm-cli midi patches)", o.profile);
+      return 1;
+    }
+    t.profile = o.profile;
+  } else if (const auto* p = profileForPort(rig.profiles, out->name)) {
+    t.profile = p->id;
   }
-  std::signal(SIGINT, SIG_DFL);
-  const auto st = engine.stats();
-  std::println("\n{} messages in, {} out; {} notes still held (released now)", st.received, st.sent, st.heldNotes);
+  std::println("out: {}{}{}{}", out->label(), o.outChannel ? std::format(", channel {}", o.outChannel) : "",
+               o.transpose ? std::format(", transpose {:+}", o.transpose) : "",
+               t.profile.empty() ? "" : std::format("  [{}]", rig.profile(t.profile)->name));
+  if (!o.patch.empty()) {
+    const auto* profile = rig.profile(t.profile);
+    const auto* patch = profile ? findPatch(*profile, o.patch) : nullptr;
+    if (!patch) {
+      if (!profile) std::println(stderr, "--patch needs an instrument profile for {} (--profile ID)", out->label());
+      return 1;
+    }
+    t.program = patch->program;
+    t.bankMsb = patch->bankMsb;
+    t.bankLsb = patch->bankLsb;
+    std::println("patch: {}  ({})", patch->name, patchAddress(*patch));
+  }
+  rig.tracks.push_back(t);
+  engine.setRig(rig);
+  if (!o.saveFile.empty()) {
+    if (auto r = saveRig(engine.rig(), o.saveFile); !r) {  // as resolved: with USB locations
+      std::println(stderr, "{}", r.error());
+      return 1;
+    }
+    std::println("saved {}", o.saveFile);
+  }
+
+  runUntilStopped(engine, o);
+  return 0;
+}
+
+std::string sourceText(const oqm::midi::Rig& rig, const oqm::midi::Source& s) {
+  if (s.kind == oqm::midi::Source::Kind::Port) return s.port.label();
+  const auto* g = rig.group(s.groupId);
+  return g ? g->name : std::format("group '{}' (missing)", s.groupId);
+}
+
+int cmdMidiRun(const Options& o) {
+  using namespace oqm::midi;
+  const auto file = o.rigFile.empty() ? oqm::platform::prefDir() / "rig.json" : std::filesystem::path(o.rigFile);
+  auto loaded = loadRig(file);
+  if (!loaded) {
+    std::println(stderr, "{}", loaded.error());
+    std::println(stderr, "make one with: oqm-cli midi route --in NAME --out NAME --save \"{}\"", file.string());
+    return 1;
+  }
+  Engine engine;
+  std::vector<std::string> log;
+  engine.poll(log);
+  engine.setRig(std::move(*loaded));  // a fresh engine sends every track's program, bank, volume and pan
+  const Rig rig = engine.rig();
+  auto connected = [&](const PortRef& p, const std::vector<PortInfo>& list) {
+    return std::ranges::any_of(list, [&](const PortInfo& i) { return i.ref == p; });
+  };
+  std::println("{}: {} tracks", file.string(), rig.tracks.size());
+  for (const auto& t : rig.tracks) {
+    std::string state = !t.enabled ? "  (off)" : t.mute ? "  (muted)" : !rig.plays(t) ? "  (not soloed)" : "";
+    if (!connected(t.out.port, engine.outputs())) state += "  [output not connected]";
+    if (t.in.kind == Source::Kind::Port && !connected(t.in.port, engine.inputs())) state += "  [input not connected]";
+    std::println("  {:<16} {} {} -> {} {}{}{}", t.name.empty() ? t.id : t.name, sourceText(rig, t.in),
+                 t.inChannel ? std::format("ch {}", t.inChannel) : "any ch", t.out.port.label(),
+                 t.outChannel ? std::format("ch {}", t.outChannel) : "same ch",
+                 t.profile.empty() ? "" : std::format("  [{}]", rig.profile(t.profile) ? rig.profile(t.profile)->name : t.profile),
+                 state);
+  }
+  runUntilStopped(engine, o);
+  return 0;
+}
+
+int cmdMidiPatches(const Options& o) {
+  using namespace oqm::midi;
+  const InstrumentProfile* profile = nullptr;
+  if (!o.profile.empty()) {
+    profile = Rig{}.profile(o.profile);
+    if (!profile) std::println(stderr, "unknown instrument profile '{}'", o.profile);
+  } else if (!o.midiOut.empty()) {
+    profile = profileForPort({}, o.midiOut);
+    if (!profile) std::println(stderr, "no instrument profile is set up for '{}'", o.midiOut);
+  }
+  if (!profile) {
+    std::println("instrument profiles:");
+    for (const auto& p : builtinProfiles())
+      std::println("  {:<10} {:<22} {:>5} patches{}", p.id, p.name, p.patches.size(),
+                   p.ports.empty() ? "" : std::format("   (default for {})", p.ports.front()));
+    return o.profile.empty() && o.midiOut.empty() ? 0 : 1;
+  }
+  const auto want = lower(o.args.size() > 1 ? o.args[1] : "");
+  std::string group;
+  int shown = 0;
+  for (const auto& p : profile->patches) {
+    if (!want.empty() && !lower(p.name).contains(want) && !lower(p.category).contains(want)) continue;
+    if (p.group != group) {
+      group = p.group;
+      std::println("{}{}", group, p.drums ? "  (drum kits)" : "");
+    }
+    std::println("  {:<20} {:<20} {}", p.name, p.category, patchAddress(p));
+    ++shown;
+  }
+  std::println("{} of {} patches", shown, profile->patches.size());
   return 0;
 }
 
@@ -686,6 +837,8 @@ int cmdMidi(const Options& o) {
   if (sub == "ports") return cmdMidiPorts(o);
   if (sub == "monitor") return cmdMidiMonitor(o);
   if (sub == "route") return cmdMidiRoute(o);
+  if (sub == "run") return cmdMidiRun(o);
+  if (sub == "patches") return cmdMidiPatches(o);
   if (sub == "panic") return cmdMidiPanic(o);
   return usage(), 2;
 }
