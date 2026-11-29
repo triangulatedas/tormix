@@ -12,6 +12,7 @@ add_executable(oqm-desktop
   ui_common.cpp
   midi_view.cpp
   xtouch_link.cpp
+  daw_watch.cpp
   screenshot.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/font_ui.cpp)
 target_link_libraries(oqm-desktop PRIVATE oqm_backends oqm_surface oqm_midi imgui ZLIB::ZLIB oqm_warnings)

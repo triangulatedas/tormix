@@ -196,3 +196,13 @@ TEST_CASE("active routes that the device does not have are dropped") {
   l.ensureDefaults(model3());
   CHECK(l.activeRoutes == std::set<std::string>{"aux1"});
 }
+
+TEST_CASE("layout store: controller settings round trip, off by default") {
+  oqm::surface::LayoutStore store;
+  CHECK_FALSE(store.controller.enabled);
+  CHECK(store.controller.unit.empty());
+  store.controller = {"xtouch", "X-Touch INT", true, false, true};
+  auto back = oqm::surface::LayoutStore::fromJson(store.toJson());
+  REQUIRE(back);
+  CHECK(back->controller == store.controller);
+}

@@ -42,6 +42,12 @@ class Engine {
   // Program/bank/volume/pan of every enabled track, e.g. right after loading a rig.
   void sendSetup();
 
+  // Paused (e.g. while a DAW uses the same devices): nothing is routed and edits send no
+  // setup. Pausing releases held notes and the pedal; resuming sends every track's setup
+  // again (the DAW may have changed the sounds). Panic and sysex requests still work.
+  void setPaused(bool paused);
+  [[nodiscard]] bool paused() const;
+
   // All Notes Off, All Sound Off, pedal up and pitch bend centred on all channels of the
   // outputs the rig's tracks use (not every port: a control surface such as the X-Touch
   // would move its faders on pitch bend).
@@ -101,6 +107,7 @@ class Engine {
   std::vector<Received> sysex_;
   std::vector<Received> noteOns_;
   std::vector<int> performanceRequests_;
+  bool paused_ = false;
 
   std::atomic<std::uint64_t> received_{0};
   std::atomic<std::uint64_t> sent_{0};

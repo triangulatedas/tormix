@@ -94,6 +94,11 @@ Standard Mackie Control numbering, confirmed for everything captured. Strip *n* 
 
 Buttons send note on (velocity 127) when pressed and note off when released. The unit lights a button's LED when it receives that note back (velocity 127 on, 0 off) — to confirm in step 2/3, as are fader motors (send pitch bend back), encoder rings (CC 48+*n*−1), meters (channel pressure) and the scribble strips and their colours (sysex).
 
+## Controller settings and DAWs (decided 2026-11-29, works live)
+
+- **Controller window** (toolbar icon on both pages, green when connected): unit (None / Behringer X-Touch, Mackie Control), port, On/Off, status. **Off by default**; saved in `layout.json` (`controller`).
+- **When a DAW runs** (Cubase, Nuendo, Logic, Live, Bitwig, Studio One, Reaper, Pro Tools, FL Studio, Reason, Digital Performer; process names checked every 2 s): the app blanks and lets go of the controller, and pauses its MIDI routing (held notes and pedal released; on resume every track's setup is sent again). Both are options in the window. Toolbar shows "Paused for <DAW>" with **Take over** (until that DAW quits).
+
 ## Learned on the unit (2026-11-29)
 
 - **The motor drives each fader to the last position it was sent**, by itself: when a touch ends, and all the time on a fader whose touch isn't sensed. So the app tells the unit where the hand left a fader (at once on touch release; once the fader has been still for 0.5 s when no touch was reported), and only then sends app changes again. Sending positions while a hand moves a fader makes the motor drag.

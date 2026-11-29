@@ -505,6 +505,19 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col) {
       else dl->AddTriangleFilled(pts[0], pts[2], pts[1], col);
       break;
     }
+    case Icon::Controller: {
+      // A small console: outline, a row of knobs, three fader slots with caps.
+      const ImVec2 a(c.x - s * 0.42f, c.y - s * 0.32f), b(c.x + s * 0.42f, c.y + s * 0.32f);
+      dl->AddRect(a, b, col, 2.5f, 0, th * 0.7f);
+      for (int i = 0; i < 3; ++i) {
+        const float x = c.x + (static_cast<float>(i) - 1.0f) * s * 0.24f;
+        dl->AddCircleFilled(ImVec2(x, a.y + s * 0.14f), s * 0.05f, col, 8);
+        dl->AddLine(ImVec2(x, a.y + s * 0.26f), ImVec2(x, b.y - s * 0.06f), col, th * 0.5f);
+        const float y = c.y + s * (i == 1 ? 0.02f : 0.12f);
+        dl->AddRectFilled(ImVec2(x - s * 0.07f, y - s * 0.04f), ImVec2(x + s * 0.07f, y + s * 0.04f), col, 1.0f);
+      }
+      break;
+    }
     case Icon::More: {
       for (float i : {-1.0f, 0.0f, 1.0f}) dl->AddCircleFilled(ImVec2(c.x + i * s * 0.22f, c.y), s * 0.07f, col, 10);
       break;

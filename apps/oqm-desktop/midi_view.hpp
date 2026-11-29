@@ -31,6 +31,8 @@ class MidiView {
   void drawToolbar(Toolbar& tb);
   void drawBody(float height);
   void panic();
+  // While a DAW uses the devices: no routing (see midi::Engine::setPaused).
+  void setPaused(bool paused) { engine_.setPaused(paused); }
   [[nodiscard]] const std::string& status() const { return status_; }
 
   // The X-Touch: the tracks as surface strips, what the user did on it, and which tracks it

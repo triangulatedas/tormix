@@ -16,6 +16,7 @@
 #include "oqm/surface/commands.hpp"
 #include "oqm/surface/layout.hpp"
 #include "oqm/surface/xtouch.hpp"
+#include "daw_watch.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
 
@@ -125,6 +126,15 @@ class App {
   int surfaceFirst_ = 0, surfaceCount_ = 0;  // mixer strips on the X-Touch
   bool markStrip_ = false;                   // the strip being drawn is on the X-Touch
   std::string sendAux_;                      // SEND encoder mode: the aux mix it sends to
+  // Controller and DAW: who has the devices.
+  DawWatch dawWatch_;
+  std::string dawOverride_;                  // "take over anyway" for this DAW (until it quits)
+  bool showController_ = false;
+  bool midiPaused_ = false;
+  [[nodiscard]] bool dawHolds() const;      // a DAW runs and the user hasn't taken over
+  void drawControllerWindow();
+  void drawControllerButtons();             // toolbar: "Paused for ..." and the controller icon
+  [[nodiscard]] float controllerButtonsWidth() const;
   [[nodiscard]] const Mix* sendAux(const DeviceModel& m, const surface::DeviceLayout& layout);
 };
 

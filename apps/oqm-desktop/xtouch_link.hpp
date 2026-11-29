@@ -24,11 +24,18 @@ class XTouchLink {
   // was just (re)connected, so the surface should send everything again.
   bool poll();
   [[nodiscard]] bool connected() const { return in_ && out_; }
+  // Use the controller or not, and on which port; closes the ports when it changes.
+  void configure(bool use, const std::string& portName);
+  [[nodiscard]] bool inUse() const { return use_; }
+  [[nodiscard]] const std::string& portName() const { return name_; }
+  // Ports that have both an input and an output of the same name (controller candidates).
+  [[nodiscard]] std::vector<std::string> portChoices() const;
   std::vector<midi::Message> take();  // messages from the unit since the last call
   void send(const std::vector<midi::Message>& messages);
 
  private:
-  bool enabled_;
+  bool enabled_;     // MIDI allowed at all (not --no-midi)
+  bool use_ = false; // the user switched the controller on (and no DAW has it)
   std::string name_;
   std::unique_ptr<midi::Ports> ports_;
   std::unique_ptr<midi::Input> in_;

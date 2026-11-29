@@ -110,6 +110,19 @@ std::string App::windowTitle() const {
 void App::update() {
   session_.update();
   midi_->update();
+  // Who has the devices: a running DAW takes the controller and the MIDI routing (unless
+  // the user switched that off, or took over).
+  dawWatch_.poll();
+  if (dawWatch_.running().empty()) dawOverride_.clear();
+  const auto& cs = layouts_.controller;
+  const bool useController = cs.enabled && cs.unit == "xtouch" && !(cs.releaseForDaw && dawHolds());
+  if (xtouchLink_->inUse() && !useController && xtouchLink_->connected()) xtouchLink_->send(xtouch_.blank());
+  xtouchLink_->configure(useController, cs.port);
+  if (const bool pause = cs.pauseMidiForDaw && dawHolds(); pause != midiPaused_) {
+    midiPaused_ = pause;
+    midi_->setPaused(pause);
+    status_ = pause ? std::format("{} is running: MIDI routing paused", dawWatch_.running()) : "MIDI routing resumed";
+  }
   updateSurface();
   if (const auto& m = session_.model(); m && preparedDevice_ != m->info.id) {
     layouts_.forDevice(m->info.id).ensureDefaults(*m);
@@ -168,7 +181,9 @@ void App::draw() {
     drawViewSwitch(tb);
     if (midiView()) {
       midi_->drawToolbar(tb);
-      tb.beginRightGroup(ui::iconSegmentWidth());
+      tb.beginRightGroup(controllerButtonsWidth() + ImGui::GetStyle().ItemSpacing.x + ui::iconSegmentWidth());
+      drawControllerButtons();
+      ImGui::SameLine();
       if (ui::iconSegment("##help", ui::Icon::Help, showShortcuts_, kNeutralOn, ui::Seg::Only)) showShortcuts_ = !showShortcuts_;
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keyboard shortcuts");
       tb.endGroup();
@@ -192,6 +207,7 @@ void App::draw() {
 
   handleShortcuts(model ? &*model : nullptr, layout);
   if (showShortcuts_) drawShortcutsWindow();
+  if (showController_) drawControllerWindow();
   if (!model) return;
   if (showChannels_) drawChannelWindow(*model, *layout);
   if (showSettings_) drawSettingsWindow();
@@ -454,6 +470,108 @@ void App::updateSurface() {
   midi_->setSurfaceRange(inputs ? 0 : xtouch_.bankStart(), inputs ? 0 : xtouch_.shownCount());
 }
 
+// ---- Controller and DAW --------------------------------------------------------------
+
+constexpr ImU32 kControllerOn = IM_COL32(110, 200, 140, 255);  // controller connected / switched on
+
+bool App::dawHolds() const { return !dawWatch_.running().empty() && dawOverride_ != dawWatch_.running(); }
+
+float App::controllerButtonsWidth() const {
+  float w = ui::iconSegmentWidth();
+  const auto& cs = layouts_.controller;
+  if (dawHolds() && ((cs.enabled && cs.releaseForDaw) || cs.pauseMidiForDaw))
+    w += ImGui::CalcTextSize(std::format("Paused for {}", dawWatch_.running()).c_str()).x +
+         ImGui::CalcTextSize("Take over").x + ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetStyle().ItemSpacing.x * 2;
+  return w;
+}
+
+void App::drawControllerButtons() {
+  const auto& cs = layouts_.controller;
+  if (dawHolds() && ((cs.enabled && cs.releaseForDaw) || cs.pauseMidiForDaw)) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.3f, 1.0f), "Paused for %s", dawWatch_.running().c_str());
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("%s is running and uses the same devices, so this app has let go of%s%s.\nIt takes over again when %s quits.",
+                        dawWatch_.running().c_str(), cs.enabled && cs.releaseForDaw ? " the controller" : "",
+                        cs.pauseMidiForDaw ? (cs.enabled && cs.releaseForDaw ? " and paused its MIDI routing" : " (paused its MIDI routing)") : "",
+                        dawWatch_.running().c_str());
+    ImGui::SameLine();
+    if (ImGui::Button("Take over")) dawOverride_ = dawWatch_.running();
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("Use the controller and MIDI routing anyway, while %s runs.\nNotes may then sound twice (from both programs).",
+                        dawWatch_.running().c_str());
+    ImGui::SameLine();
+  }
+  const bool active = xtouchLink_->connected();
+  if (ui::iconSegment("##controller", ui::Icon::Controller, showController_, active ? kControllerOn : kNeutralOn, ui::Seg::Only))
+    showController_ = !showController_;
+  if (ImGui::IsItemHovered()) {
+    const char* state = !cs.enabled || cs.unit.empty() ? "off"
+                        : active                        ? "connected"
+                        : dawHolds() && cs.releaseForDaw ? "paused while a DAW runs"
+                                                         : "not found";
+    ImGui::SetTooltip("Controller: %s", state);
+  }
+}
+
+void App::drawControllerWindow() {
+  ImGui::SetNextWindowSize(ImVec2(400, 0), ImGuiCond_Appearing);
+  if (!ImGui::Begin("Controller", &showController_, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::End();
+    return;
+  }
+  auto& cs = layouts_.controller;
+  const auto before = cs;
+  const float lw = 90.0f, w = 280.0f;
+  auto row = [&](const char* label) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s", label);
+    ImGui::SameLine(lw);
+    ImGui::SetNextItemWidth(w);
+  };
+  caption("CONTROLLER");
+  row("Unit");
+  if (ImGui::BeginCombo("##unit", cs.unit == "xtouch" ? "Behringer X-Touch (Mackie Control)" : "None")) {
+    if (ImGui::Selectable("None", cs.unit.empty())) cs.unit.clear();
+    if (ImGui::Selectable("Behringer X-Touch (Mackie Control)", cs.unit == "xtouch")) cs.unit = "xtouch";
+    ImGui::EndCombo();
+  }
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("The X-Touch must be in MC mode over USB\n(hold SELECT 1 while switching it on to choose)");
+  ImGui::BeginDisabled(cs.unit.empty());
+  row("Port");
+  if (ImGui::BeginCombo("##port", cs.port.c_str())) {
+    for (const auto& name : xtouchLink_->portChoices())
+      if (ImGui::Selectable(name.c_str(), name == cs.port)) cs.port = name;
+    ImGui::EndCombo();
+  }
+  row("Use it");
+  if (ui::segment("On##ctl", cs.enabled, kControllerOn, ui::Seg::First)) cs.enabled = true;
+  ImGui::SameLine(0, 1);
+  if (ui::segment("Off##ctl", !cs.enabled, kNeutralOn, ui::Seg::Last)) cs.enabled = false;
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextDisabled("Status");
+  ImGui::SameLine(lw);
+  const bool connected = xtouchLink_->connected();
+  if (cs.unit.empty() || !cs.enabled) ImGui::TextDisabled("off");
+  else if (connected) ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.55f, 1.0f), "connected");
+  else if (dawHolds() && cs.releaseForDaw) ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.3f, 1.0f), "paused: %s is running", dawWatch_.running().c_str());
+  else ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.3f, 1.0f), "not found (switched on, in MC mode, USB?)");
+  ImGui::EndDisabled();
+
+  ImGui::Dummy(ImVec2(0, 6));
+  caption("WHEN A DAW IS RUNNING");
+  ImGui::TextDisabled("Cubase, Nuendo, Logic, Live, Bitwig, Studio One, Reaper, Pro Tools ...");
+  ImGui::Checkbox("Let go of the controller", &cs.releaseForDaw);
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("The DAW drives the X-Touch while it runs; this app takes it back when the DAW quits");
+  ImGui::Checkbox("Pause MIDI routing", &cs.pauseMidiForDaw);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("So notes don't sound twice (from this app and the DAW).\nWhen it resumes, every track's sound is sent again.");
+  if (!dawWatch_.running().empty())
+    ImGui::TextDisabled("Running now: %s%s", dawWatch_.running().c_str(), dawHolds() ? "" : " (you took over)");
+  if (cs != before) markLayoutDirty();
+  ImGui::End();
+}
+
 void App::drawViewSwitch(Toolbar& tb) {
   tb.beginGroup("PAGE", ui::iconSegmentWidth() * 2 + 1);
   const std::array items{std::tuple{"##mixer", "mixer", ui::Icon::Mixer}, std::tuple{"##midi", "midi", ui::Icon::Midi}};
@@ -607,7 +725,9 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
 
   // Windows, right-aligned.
   {
-    tb.beginRightGroup(ui::iconSegmentWidth() * 3 + 2);
+    tb.beginRightGroup(controllerButtonsWidth() + ImGui::GetStyle().ItemSpacing.x + ui::iconSegmentWidth() * 3 + 2);
+    drawControllerButtons();
+    ImGui::SameLine();
     const std::array items{std::tuple{"##scenes", ui::Icon::Scenes, &showScenes_, "Scenes: store and recall the Quantum's mixes"},
                            std::tuple{"##settings", ui::Icon::Gear, &showSettings_, "Settings: the interface's own settings"},
                            std::tuple{"##shortcuts", ui::Icon::Help, &showShortcuts_, "Keyboard shortcuts"}};

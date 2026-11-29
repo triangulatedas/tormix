@@ -83,6 +83,9 @@ class XTouch {
   // Messages that make the unit show `s`: everything after reset(), then only changes.
   std::vector<midi::Message> update(const SurfaceSnapshot& s);
   void reset();  // the unit was (re)connected: send everything again
+  // Messages that leave the unit dark (names, colours, LEDs, rings), before letting go of
+  // it; the faders stay where they are. Then reset().
+  std::vector<midi::Message> blank();
   // The time now, in seconds (any clock). The unit's motor drives each fader to the last
   // position it was sent (on its own, when a touch ends). So: while a hand moves a fader the
   // app's value isn't sent; the hand's own position is sent back when the touch ends, or as

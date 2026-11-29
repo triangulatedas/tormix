@@ -68,6 +68,16 @@ struct DeviceLayout {
 // Built-in preset contents, derived from the device model.
 [[nodiscard]] std::set<int> builtinPreset(std::string_view name, const DeviceModel& model);
 
+// The hardware controller (X-Touch) and how the app shares devices with a DAW.
+struct ControllerSettings {
+  std::string unit;                     // "" = none, "xtouch" = Behringer X-Touch (Mackie Control mode)
+  std::string port = "X-Touch INT";     // its MIDI port (input and output of this name)
+  bool enabled = false;                 // the user switched it on
+  bool releaseForDaw = true;            // let go of the controller while a DAW is running
+  bool pauseMidiForDaw = true;          // pause MIDI routing while a DAW is running
+  bool operator==(const ControllerSettings&) const = default;
+};
+
 class LayoutStore {
  public:
   [[nodiscard]] DeviceLayout& forDevice(const std::string& deviceId) { return devices_[deviceId]; }
@@ -76,6 +86,7 @@ class LayoutStore {
   std::map<std::string, std::string> shortcuts;
   // Which view the desktop app shows: "mixer" or "midi".
   std::string view = "mixer";
+  ControllerSettings controller;
 
   [[nodiscard]] std::string toJson() const;
   static std::expected<LayoutStore, Error> fromJson(std::string_view text);

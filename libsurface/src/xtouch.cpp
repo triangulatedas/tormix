@@ -136,6 +136,21 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
   return out;
 }
 
+std::vector<midi::Message> XTouch::blank() {
+  std::vector<midi::Message> out;
+  for (int i = 0; i < mackie::kStrips; ++i) {
+    out.push_back(mackie::scribble(i, false, ""));
+    out.push_back(mackie::scribble(i, true, ""));
+    out.push_back(mackie::ringOff(i));
+  }
+  std::array<mackie::Color, mackie::kStrips> off{};
+  out.push_back(mackie::scribbleColors(off));
+  for (const auto& [note, on] : shown_.leds)
+    if (on) out.push_back(mackie::led(note, false));
+  reset();
+  return out;
+}
+
 void XTouch::reset() {
   shown_ = {};
   touched_ = {};

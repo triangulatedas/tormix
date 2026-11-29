@@ -109,7 +109,9 @@ void Engine::onMessage(const PortRef& from, const Message& m) {
   if (m.type() == Type::SysEx) {
     if (sysex_.size() >= 256) sysex_.erase(sysex_.begin());
     sysex_.push_back({from, m});
-  } else if (rig_.isPerformanceSwitch(from, m)) {
+  }
+  if (paused_) return;  // a DAW has the devices: no routing, no switching, no learning
+  if (rig_.isPerformanceSwitch(from, m)) {
     performanceRequests_.push_back(m.data1());
   } else if (m.type() == Type::NoteOn) {
     if (noteOns_.size() >= 64) noteOns_.erase(noteOns_.begin());
@@ -166,7 +168,26 @@ void Engine::setRig(Rig rig) {
   scratch_.clear();
   router_.rigChanged(rig_, rig, scratch_);
   rig_ = std::move(rig);
-  sendLocked(scratch_);
+  if (!paused_) sendLocked(scratch_);
+}
+
+void Engine::setPaused(bool paused) {
+  std::lock_guard lock(mutex_);
+  if (paused == paused_) return;
+  scratch_.clear();
+  if (paused) {
+    router_.releaseAll(scratch_);  // notes and pedal still held
+    sendLocked(scratch_);
+  } else {
+    for (const auto& t : rig_.tracks) Router::setup(t, rig_.profile(t.profile), scratch_);
+    sendLocked(scratch_);
+  }
+  paused_ = paused;
+}
+
+bool Engine::paused() const {
+  std::lock_guard lock(mutex_);
+  return paused_;
 }
 
 Rig Engine::rig() const {

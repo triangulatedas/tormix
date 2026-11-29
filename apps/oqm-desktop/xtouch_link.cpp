@@ -24,8 +24,37 @@ void XTouchLink::logMessage(const char* dir, const midi::Message& m) {
   std::fprintf(log_, "%9.3f %s %s\n", t, dir, m.describe().c_str());
 }
 
+void XTouchLink::configure(bool use, const std::string& portName) {
+  if (use == use_ && portName == name_) return;
+  use_ = use;
+  name_ = portName;
+  in_.reset();
+  out_.reset();
+  nextCheck_ = {};
+}
+
+std::vector<std::string> XTouchLink::portChoices() const {
+  std::vector<std::string> out;
+  if (!ports_) return out;
+  const auto outs = ports_->outputs();
+  for (const auto& in : ports_->inputs())
+    if (std::ranges::any_of(outs, [&](const midi::PortInfo& o) { return o.ref.name == in.ref.name; }) &&
+        !std::ranges::contains(out, in.ref.name))
+      out.push_back(in.ref.name);
+  return out;
+}
+
 bool XTouchLink::poll() {
   if (!enabled_) return false;
+  if (!use_) {
+    // Still notice ports coming and going, for the port list.
+    if (const auto now = std::chrono::steady_clock::now(); now >= nextCheck_) {
+      nextCheck_ = now + 1s;
+      std::vector<midi::PortEvent> events;
+      ports_->poll(events);
+    }
+    return false;
+  }
   const auto now = std::chrono::steady_clock::now();
   if (now < nextCheck_) return false;
   nextCheck_ = now + 1s;
