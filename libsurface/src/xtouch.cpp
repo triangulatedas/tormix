@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 
 namespace oqm::surface {
 
@@ -84,8 +85,19 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
 
       break;
     case K::Button: {
+      if (e->index == note::Shift) shift_ = e->down;
       if (!e->down) break;
       const int n = e->index;
+      const int perfCount = static_cast<int>(last_.performances.size());
+      auto recall = [&](SurfaceAction::Kind k, int index) {
+        out.push_back({k, pg, {}});
+        out.back().delta = index;
+      };
+      if (n >= note::F1 && n < note::F1 + 8) {
+        const int i = n - note::F1;
+        if (shift_) recall(SurfaceAction::Kind::RecallScene, i);
+        else if (i < perfCount) recall(SurfaceAction::Kind::RecallPerformance, i);
+      }
       auto stripButton = [&](int base, SurfaceAction::Kind k) {
         if (n >= base && n < base + mackie::kStrips)
           if (const auto* s = stripAt(n - base)) act(k, s->id);
@@ -120,6 +132,19 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
         case note::GlobalView: follow_ = true; break;
         case note::Flip: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::ToggleMainAux}); break;
         case note::Stop: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::MidiPanic}); break;
+        case note::Save: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::PerformanceSave}); break;
+        case note::Rewind:
+          if (last_.currentPerformance > 0) recall(SurfaceAction::Kind::RecallPerformance, last_.currentPerformance - 1);
+          break;
+        case note::Forward:
+          if (last_.currentPerformance + 1 < perfCount) recall(SurfaceAction::Kind::RecallPerformance, last_.currentPerformance + 1);
+          break;
+        case note::Enter:
+          if (browse_ && *browse_ < perfCount) recall(SurfaceAction::Kind::RecallPerformance, *browse_);
+          browse_.reset();
+          break;
+        case note::Cancel: browse_.reset(); break;
+        case note::NameValue: names_ = !names_; break;
         default: break;
       }
       break;
@@ -131,7 +156,15 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
         out.back().mode = mode_;
       }
       break;
-    case K::Jog: break;  // the master section comes next
+    case K::Jog: {
+      // Browse the setlist; ENTER recalls, CANCEL (or 8 s without a turn) goes back.
+      const int count = static_cast<int>(last_.performances.size());
+      if (count == 0) break;
+      const int from = browse_ ? *browse_ : std::max(0, last_.currentPerformance);
+      browse_ = std::clamp(from + e->delta, 0, count - 1);
+      browseUntil_ = now_ + 8.0;
+      break;
+    }
   }
   return out;
 }
@@ -214,9 +247,11 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     // Bottom line: the encoder's value, or the level while the fader moves.
     std::string bottom;
     if (st) {
-      const bool showLevel = now_ < faderValueUntil_[static_cast<std::size_t>(i)] || !st->knob;
-      bottom = showLevel ? (st->fader ? st->value : std::string("no vol")) : st->knobText;
-      if (!st->knob && !showLevel) bottom = "-";
+      const bool moving = now_ < faderValueUntil_[static_cast<std::size_t>(i)];
+      if (moving) bottom = st->fader ? st->value : std::string("no vol");
+      else if (names_) bottom = st->detail;
+      else if (st->knob) bottom = st->knobText;
+      else bottom = st->fader ? st->value : std::string("no vol");
     }
     text(i, true, bottom);
     // The encoder's ring.
@@ -239,6 +274,28 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
   led(note::Inputs, page() == SurfacePage::Inputs);
   led(note::MidiTracks, page() == SurfacePage::MidiTracks);
   led(note::GlobalView, follow_);
+  // The master section: performances on F1-F8, SAVE lit with unsaved changes, NAME/VALUE.
+  if (browse_ && now_ >= browseUntil_) browse_.reset();
+  for (int i = 0; i < 8; ++i) led(note::F1 + i, s.currentPerformance == i);
+  led(note::Save, s.performanceModified);
+  led(note::NameValue, names_);
+  {
+    // 7-segment display: the performance number (dot while browsing) and its name.
+    const int shownPerf = browse_ ? *browse_ : s.currentPerformance;
+    const bool valid = shownPerf >= 0 && shownPerf < static_cast<int>(s.performances.size());
+    const std::string num = valid ? std::format("{:02}", (shownPerf + 1) % 100) : std::string("--");
+    std::string name = valid ? s.performances[static_cast<std::size_t>(shownPerf)] : std::string{};
+    if (!browse_ && s.performanceModified && valid) name = name.substr(0, 9) + "*";
+    std::vector<midi::Message> seg = mackie::assignmentDisplay(num, browse_.has_value());
+    auto tc = mackie::timecodeDisplay(name);
+    seg.insert(seg.end(), tc.begin(), tc.end());
+    for (std::size_t k = 0; k < seg.size(); ++k) {
+      auto& cur = shown_.segments[k];
+      if (cur == seg[k].data2()) continue;
+      cur = seg[k].data2();
+      out.push_back(seg[k]);
+    }
+  }
   // Which encoder mode.
   led(note::AssignPan, mode_ == EncoderMode::Pan);
   led(note::AssignTrack, mode_ == EncoderMode::Track);

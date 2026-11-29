@@ -1,6 +1,6 @@
 # X-Touch controller plan
 
-Status: **steps 2–4 done** (2026-11-29): faders (INPUTS / MIDI TRACKS), master, mute/solo/select, banking, Flip, Stop, motor feedback, scribble strips with colours, the desktop bar on strips that are on the unit, **encoder modes** (PAN, TRACK, SEND, INST, PLUG-IN; rings and bottom line; push actions; INST "push to load" option in the MIDI ports window). Tested live on the user's unit with the mock mixer. Next: master section (step 5). Gain push does nothing on purpose (no jumps); SEND push steps to the next aux.
+Status: **steps 2–5 done** (2026-11-29), all tested live on the user's unit with the mock mixer: faders (INPUTS / MIDI TRACKS), master, mute/solo/select, banking, Flip, Stop, motors, scribble strips with colours, encoder modes, and the master section (F1–F8 / << >> / jog + ENTER / CANCEL for performances, SAVE lit with unsaved changes, NAME/VALUE, 7-segment display with number and name). Not yet tried: Shift+F1–F8 on the real Quantum (the mock has no scenes), footswitches (no pedals). Controller window and DAW hand-off: see below.
 
 ## Principles
 

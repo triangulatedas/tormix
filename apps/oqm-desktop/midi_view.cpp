@@ -770,6 +770,29 @@ void MidiView::setSound(midi::Track& t, int step) {
   changed();
 }
 
+std::vector<std::string> MidiView::performanceNames() const {
+  std::vector<std::string> out;
+  for (const auto& p : rig_.performances) out.push_back(p.name);
+  return out;
+}
+
+void MidiView::stepPerformance(int by) {
+  const int next = rig_.currentPerformance + by;
+  if (next >= 0 && next < static_cast<int>(rig_.performances.size())) requestRecall(static_cast<std::size_t>(next));
+}
+
+void MidiView::recallFromSurface(int index) {
+  if (index >= 0 && index < static_cast<int>(rig_.performances.size())) recallPerformance(static_cast<std::size_t>(index));
+}
+
+void MidiView::savePerformance() {
+  if (!rig_.performanceModified()) return;
+  rig_.updatePerformance();
+  status_ = std::format("Saved performance {}: {}", rig_.currentPerformance + 1,
+                        rig_.performances[static_cast<std::size_t>(rig_.currentPerformance)].name);
+  changed();
+}
+
 std::vector<surface::SurfaceStrip> MidiView::surfaceStrips(surface::EncoderMode mode) const {
   using M = surface::EncoderMode;
   std::vector<surface::SurfaceStrip> out;
@@ -788,6 +811,13 @@ std::vector<surface::SurfaceStrip> MidiView::surfaceStrips(surface::EncoderMode 
     s.mute = t.mute;
     s.solo = t.solo;
     s.selected = std::ranges::contains(rig_.selected, t.id);
+    // NAME/VALUE "names": the sound the track plays.
+    if (const auto steps = soundSteps(t); !steps.empty()) {
+      const int pos = soundPosition(t, steps);
+      s.detail = pos >= 0 ? soundName(t, steps[static_cast<std::size_t>(pos)]) : patchText(profile, t);
+    } else {
+      s.detail = patchText(profile, t);
+    }
     switch (mode) {
       case M::Pan:
         if (panOk) {

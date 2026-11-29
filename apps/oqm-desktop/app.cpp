@@ -243,6 +243,9 @@ void App::markOnSurface() {
 surface::SurfaceSnapshot App::surfaceSnapshot() {
   surface::SurfaceSnapshot snap;
   snap.page = xtouch_.page();
+  snap.performances = midi_->performanceNames();
+  snap.currentPerformance = midi_->currentPerformance();
+  snap.performanceModified = midi_->performanceModified();
   const auto& model = session_.model();
   auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
   if (model) snap.master = session_.getFloat(std::format("mix.{}.level", layout->mix));
@@ -273,6 +276,7 @@ surface::SurfaceSnapshot App::surfaceSnapshot() {
     }
     s.mute = on(session_, std::format("mix.main.input.{}.mute", n));
     s.solo = on(session_, std::format("mix.main.input.{}.solo", n));
+    s.detail = partner ? pairHardwareLabel(ch->hardwareLabel, partner->hardwareLabel) : ch->hardwareLabel;  // "In 5/6"
     // The encoder, in the current mode.
     switch (xtouch_.encoderMode()) {
       case surface::EncoderMode::Pan: {
@@ -330,6 +334,24 @@ void App::applySurface(const surface::SurfaceAction& a) {
   auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
   if (a.kind == K::Command) {
     run(a.command, model ? &*model : nullptr, layout);
+    return;
+  }
+  if (a.kind == K::RecallPerformance) {
+    midi_->recallFromSurface(a.delta);
+    return;
+  }
+  if (a.kind == K::RecallScene) {
+    const auto& scenes = session_.scenes();
+    if (!model || !model->caps.scenes) {
+      status_ = std::format("Shift+F{}: {} has no scenes", a.delta + 1, model ? model->info.name : std::string("no mixer connected"));
+    } else if (scenes.empty()) {
+      (void)session_.requestScenes();
+      status_ = "Reading the mixer's scenes ... press again";
+    } else if (a.delta < static_cast<int>(scenes.size())) {
+      const auto& name = scenes[static_cast<std::size_t>(a.delta)];
+      if (auto r = session_.recallScene(name); r) status_ = std::format("Scene {}: {}", a.delta + 1, name);
+      else status_ = "Scene recall failed: " + r.error().message;
+    }
     return;
   }
   if (!model) {
@@ -1021,6 +1043,9 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
       markLayoutDirty();
       break;
     case surface::Command::MidiPanic: midi_->panic(); break;
+    case surface::Command::PerformancePrev: midi_->stepPerformance(-1); break;
+    case surface::Command::PerformanceNext: midi_->stepPerformance(1); break;
+    case surface::Command::PerformanceSave: midi_->savePerformance(); break;
     case surface::Command::ToggleMainAux: {
       if (!mp || !lp || midiView()) break;
       const auto& m = *mp;

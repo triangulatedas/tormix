@@ -1,6 +1,7 @@
 #include "oqm/surface/mackie.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <limits>
 
@@ -61,6 +62,28 @@ midi::Message ring(int strip, float value, bool centred) {
   const int pos = 1 + static_cast<int>(std::lround(std::clamp(value, 0.0f, 1.0f) * 10.0f));  // 1..11
   const int mode = centred ? 0x10 : 0x00;  // boost/cut from the centre, else a single dot
   return midi::Message::cc(1, 48 + std::clamp(strip, 0, kStrips - 1), mode | pos);
+}
+
+int segmentChar(char c, bool dot) {
+  int v = 0x20;  // space
+  const auto u = static_cast<unsigned char>(std::toupper(static_cast<unsigned char>(c)));
+  if (u >= '@' && u <= '_') v = u - 0x40;  // @ A..Z [ \ ] ^ _ -> 0x00..0x1F
+  else if (u >= ' ' && u <= '?') v = u;    // space, digits and signs as they are
+  return v | (dot ? 0x40 : 0);
+}
+
+std::vector<midi::Message> assignmentDisplay(std::string_view text, bool dot) {
+  // CC 75 = left character, CC 74 = right.
+  const char l = text.size() > 0 ? text[0] : ' ', r = text.size() > 1 ? text[1] : ' ';
+  return {midi::Message::cc(1, 75, segmentChar(l)), midi::Message::cc(1, 74, segmentChar(r, dot))};
+}
+
+std::vector<midi::Message> timecodeDisplay(std::string_view text) {
+  // CC 73 = leftmost .. CC 64 = rightmost.
+  std::vector<midi::Message> out;
+  for (int i = 0; i < 10; ++i)
+    out.push_back(midi::Message::cc(1, 73 - i, segmentChar(static_cast<std::size_t>(i) < text.size() ? text[static_cast<std::size_t>(i)] : ' ')));
+  return out;
 }
 
 midi::Message ringOff(int strip) { return midi::Message::cc(1, 48 + std::clamp(strip, 0, kStrips - 1), 0); }

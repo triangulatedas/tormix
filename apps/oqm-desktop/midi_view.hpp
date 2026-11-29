@@ -33,6 +33,14 @@ class MidiView {
   void panic();
   // While a DAW uses the devices: no routing (see midi::Engine::setPaused).
   void setPaused(bool paused) { engine_.setPaused(paused); }
+
+  // Performances, for the X-Touch and keyboard shortcuts.
+  [[nodiscard]] std::vector<std::string> performanceNames() const;
+  [[nodiscard]] int currentPerformance() const { return rig_.currentPerformance; }
+  [[nodiscard]] bool performanceModified() const { return rig_.performanceModified(); }
+  void stepPerformance(int by);              // asks first when there are unsaved changes
+  void recallFromSurface(int index);         // at once, like a pedal (the SAVE LED warns)
+  void savePerformance();                    // Update, when there are changes
   [[nodiscard]] const std::string& status() const { return status_; }
 
   // The X-Touch: the tracks as surface strips, what the user did on it, and which tracks it

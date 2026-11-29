@@ -38,6 +38,7 @@ struct SurfaceStrip {
   std::optional<float> knob;
   bool knobCentred = false;
   std::string knobText;
+  std::string detail;  // bottom line in "names" mode (NAME/VALUE): a sound, an input's label
   bool operator==(const SurfaceStrip&) const = default;
 };
 
@@ -45,6 +46,10 @@ struct SurfaceSnapshot {
   SurfacePage page = SurfacePage::Inputs;
   std::vector<SurfaceStrip> strips;  // all of them; the surface shows 8 from its bank
   std::optional<float> master;       // master fader 0..1
+  // The setlist (MIDI performances): names in order, which one is loaded, unsaved changes.
+  std::vector<std::string> performances;
+  int currentPerformance = -1;
+  bool performanceModified = false;
 };
 
 // What the user did on the unit, for the app to carry out.
@@ -57,7 +62,9 @@ struct SurfaceAction {
     Master, MasterTouch, MasterRelease,
     Encoder,      // strip's encoder turned by `delta` steps (+ = right) in `mode`
     EncoderPush,  // strip's encoder pushed, in `mode`
-    Command,      // a surface::Command (Flip, Stop ...)
+    Command,      // a surface::Command (Flip, Stop, Save ...)
+    RecallPerformance,  // performance `delta` (0-based): F1-F8, << >>, jog + ENTER
+    RecallScene,        // the mixer's scene `delta` (0-based): Shift + F1-F8
   } kind;
   SurfacePage page = SurfacePage::Inputs;
   std::string strip;
@@ -75,6 +82,7 @@ class XTouch {
   [[nodiscard]] SurfacePage page() const { return follow_ ? appPage_ : page_; }
   [[nodiscard]] bool followsApp() const { return follow_; }
   [[nodiscard]] EncoderMode encoderMode() const { return mode_; }
+  [[nodiscard]] bool showsNames() const { return names_; }  // NAME/VALUE
 
   // A message from the unit. `current` is what the app shows now (the last snapshot is
   // used to find a strip by its position). Page and bank buttons are handled here.
@@ -106,6 +114,10 @@ class XTouch {
   SurfacePage appPage_ = SurfacePage::Inputs;
   bool follow_ = true;
   EncoderMode mode_ = EncoderMode::Pan;
+  bool shift_ = false;                // SHIFT held
+  bool names_ = false;                // NAME/VALUE: bottom line shows names
+  std::optional<int> browse_;         // jog: the performance browsed to (ENTER recalls it)
+  double browseUntil_ = 0;            // browsing ends by itself then
   std::array<double, mackie::kStrips> faderValueUntil_{};  // bottom line shows the fader value until then
   std::array<int, 2> bank_{0, 0};
   SurfaceSnapshot last_;  // the last snapshot given to update()
@@ -122,6 +134,7 @@ class XTouch {
     std::map<int, bool> leds;
     std::array<std::optional<std::string>, mackie::kStrips * 2> text;
     std::array<std::optional<int>, mackie::kStrips> ring;  // CC value sent
+    std::array<std::optional<int>, 12> segments;           // 7-segment display: 2 assignment + 10 timecode
     std::optional<std::array<mackie::Color, mackie::kStrips>> colors;
   } shown_;
 };

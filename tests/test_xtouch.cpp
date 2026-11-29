@@ -220,3 +220,68 @@ TEST_CASE("xtouch: encoder modes, rings, turns and pushes") {
   x.setTime(2.0);
   CHECK(contains(x.update(s), mackie::scribble(0, true, "C")));
 }
+
+TEST_CASE("xtouch master section: performances, scenes, jog, save, display") {
+  XTouch x;
+  x.setTime(0.0);
+  auto s = inputs(4);
+  s.performances = {"Ballad", "Jazz trio", "Rock"};
+  s.currentPerformance = 1;
+  auto first = x.update(s);
+  CHECK(contains(first, mackie::led(note::F1 + 1, true)));  // F2 = the current performance
+  CHECK(contains(first, mackie::led(note::Save, false)));
+  using A = SurfaceAction::Kind;
+
+  auto f3 = x.handle(Message::noteOn(1, note::F1 + 2, 127));
+  REQUIRE(f3.size() == 1);
+  CHECK(f3[0].kind == A::RecallPerformance);
+  CHECK(f3[0].delta == 2);
+  CHECK(x.handle(Message::noteOn(1, note::F1 + 5, 127)).empty());  // no performance 6
+
+  // Shift + F1: the mixer's first scene.
+  x.handle(Message::noteOn(1, note::Shift, 127));
+  auto scene = x.handle(Message::noteOn(1, note::F1, 127));
+  REQUIRE(scene.size() == 1);
+  CHECK(scene[0].kind == A::RecallScene);
+  CHECK(scene[0].delta == 0);
+  x.handle(Message::noteOff(1, note::Shift));
+  CHECK(x.handle(Message::noteOn(1, note::F1, 127))[0].kind == A::RecallPerformance);
+
+  // << and >>.
+  CHECK(x.handle(Message::noteOn(1, note::Rewind, 127))[0].delta == 0);
+  CHECK(x.handle(Message::noteOn(1, note::Forward, 127))[0].delta == 2);
+
+  // Jog browses (display shows it), ENTER recalls, CANCEL forgets.
+  x.handle(Message::cc(1, 60, 1));
+  CHECK(contains(x.update(s), Message::cc(1, 74, mackie::segmentChar('3', true))));  // "03." while browsing
+  auto enter = x.handle(Message::noteOn(1, note::Enter, 127));
+  REQUIRE(enter.size() == 1);
+  CHECK(enter[0].delta == 2);
+  x.handle(Message::cc(1, 60, 65));
+  x.handle(Message::noteOn(1, note::Cancel, 127));
+  CHECK(x.handle(Message::noteOn(1, note::Enter, 127)).empty());
+
+  // SAVE: lit with unsaved changes; pressing it asks the app to save.
+  s.performanceModified = true;
+  CHECK(contains(x.update(s), mackie::led(note::Save, true)));
+  auto save = x.handle(Message::noteOn(1, note::Save, 127));
+  REQUIRE(save.size() == 1);
+  CHECK(save[0].command == Command::PerformanceSave);
+
+  // NAME/VALUE: the bottom line shows the strip's detail.
+  s.strips[0].detail = "In 1";
+  x.handle(Message::noteOn(1, note::NameValue, 127));
+  CHECK(contains(x.update(s), mackie::scribble(0, true, "In 1")));
+}
+
+TEST_CASE("mackie: 7-segment characters") {
+  CHECK(mackie::segmentChar('0') == 0x30);
+  CHECK(mackie::segmentChar('A') == 0x01);
+  CHECK(mackie::segmentChar('z') == 0x1A);
+  CHECK(mackie::segmentChar(' ') == 0x20);
+  CHECK(mackie::segmentChar('2', true) == 0x72);
+  const auto tc = mackie::timecodeDisplay("JAZZ");
+  REQUIRE(tc.size() == 10);
+  CHECK(tc[0] == Message::cc(1, 73, 0x0A));  // J, leftmost
+  CHECK(tc[9] == Message::cc(1, 64, 0x20));  // blank, rightmost
+}
