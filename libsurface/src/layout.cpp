@@ -139,6 +139,7 @@ std::string LayoutStore::toJson() const {
                         {"enabled", controller.enabled},
                         {"releaseForDaw", controller.releaseForDaw},
                         {"pauseMidiForDaw", controller.pauseMidiForDaw}};
+  root["expander"] = {{"enabled", expander.enabled}, {"mixerAdatFirst", expander.mixerAdatFirst}};
   return root.dump(2);
 }
 
@@ -177,6 +178,11 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
       store.controller.enabled = c->value("enabled", d.enabled);
       store.controller.releaseForDaw = c->value("releaseForDaw", d.releaseForDaw);
       store.controller.pauseMidiForDaw = c->value("pauseMidiForDaw", d.pauseMidiForDaw);
+    }
+    if (auto e = root.find("expander"); e != root.end() && e->is_object()) {
+      const ExpanderSettings d;
+      store.expander.enabled = e->value("enabled", d.enabled);
+      store.expander.mixerAdatFirst = e->value("mixerAdatFirst", d.mixerAdatFirst);
     }
   } catch (const std::exception& e) {
     return std::unexpected(Error{Error::Code::InvalidArgument, std::format("layout: {}", e.what())});

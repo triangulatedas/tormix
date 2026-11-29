@@ -17,6 +17,7 @@
 #include "tormix/surface/layout.hpp"
 #include "tormix/surface/xtouch.hpp"
 #include "daw_watch.hpp"
+#include "scarlett_link.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
 
@@ -24,6 +25,7 @@ namespace tormix::desktop {
 
 class MidiView;
 class XTouchLink;
+class ScarlettLink;
 
 class App {
  public:
@@ -45,7 +47,10 @@ class App {
   void drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& ch, float height);
   void drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& a, const Channel& b,
                            float height);
-  void drawPreamp(const Channel& ch, float width);
+  // `partner`: the other channel of a hardware-linked pair shown in the same strip.
+  void drawPreamp(const Channel& ch, float width, const Channel* partner = nullptr);
+  // ADAT channels fed by the Scarlett: its level for the source on that ADAT output.
+  void drawSourceMeters(const Channel& ch, const Channel* partner, float width);
   void drawPan(const Channel& ch, float width, bool enabled);
   void drawWidth(const Channel& ch, float width, bool enabled);  // hardware-linked pair
   void drawLinkButton(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& ch, float size);
@@ -82,6 +87,7 @@ class App {
   [[nodiscard]] std::optional<std::uint32_t> channelColor(int channel) const;  // 0xRRGGBB set on the device
   // Smoothed meter for a device meter id (fast attack, slow fall, peak hold); nullopt if the device has none.
   std::optional<ui::MeterView> meterView(const std::string& id);
+  ui::MeterView smoothMeter(const std::string& key, float linear);  // same smoothing, any level source
   std::vector<ui::MeterView> meterViews(std::initializer_list<std::string> ids);
 
   // Widget helpers that wire ImGui items to the session with edit ownership.
@@ -136,6 +142,12 @@ class App {
   void drawControllerButtons();             // toolbar: "Paused for ..." and the controller icon
   [[nodiscard]] float controllerButtonsWidth() const;
   [[nodiscard]] const Mix* sendAux(const DeviceModel& m, const surface::DeviceLayout& layout);
+  // The Scarlett as ADAT expander.
+  std::unique_ptr<ScarlettLink> scarlett_;
+  ScarlettStatus scarlettStatus_;  // this frame's copy
+  bool showScarlett_ = false;
+  void drawScarlettWindow();
+  [[nodiscard]] std::string scarlettProblem() const;  // short warning for the toolbar, "" = fine
 };
 
 }  // namespace tormix::desktop

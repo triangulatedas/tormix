@@ -153,6 +153,12 @@ struct Model {
 [[nodiscard]] double meterToDbfs(std::uint32_t value);
 // Meter i measures this destination (flat index), from the model's meter map; -1 if none.
 [[nodiscard]] int meterDestination(const Model& m, int meterIndex);
+// The device meters each routing source once: at the first destination (in meter order)
+// it feeds; the values at later destinations fed by the same source aren't valid (on the
+// 18i20 they wander 5-30 dB below the real level). Returns the level per
+// source flat index (0 for sources that feed nothing).
+[[nodiscard]] std::vector<std::uint32_t> levelsBySource(const Model& m, std::span<const int> routing,
+                                                        std::span<const std::uint32_t> meters);
 
 // ---------- byte helpers ----------
 [[nodiscard]] std::uint16_t readLe16(std::span<const std::uint8_t> b, std::size_t at);

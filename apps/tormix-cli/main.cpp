@@ -1115,17 +1115,20 @@ int cmdScarlettProbe(const Options& o) {
   }
 
   if (o.meters) {
-    std::println("\nLevels (peak dBFS, destinations with signal)");
+    // The device reports each source once, at the first destination it feeds (the others
+    // aren't valid), so the levels are shown per source.
+    std::println("\nLevels (peak dBFS, sources with signal)");
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(o.seconds > 0 ? o.seconds : 5);
     while (std::chrono::steady_clock::now() < until) {
       auto levels = client.getMeters();
       if (!levels) return fail("meters", levels.error());
       std::string line;
-      for (std::size_t i = 0; i < levels->size(); ++i) {
-        if ((*levels)[i] == 0) continue;
-        auto p = s2::destinationAt(m, s2::meterDestination(m, static_cast<int>(i)));
+      const auto bySource = routing ? s2::levelsBySource(m, *routing, *levels) : std::vector<std::uint32_t>{};
+      for (std::size_t i = 0; i < bySource.size(); ++i) {
+        if (bySource[i] == 0) continue;
+        auto p = s2::sourceAt(m, static_cast<int>(i));
         if (!p) continue;
-        line += std::format("  {} {:.0f}", s2::destinationName(m, *p), s2::meterToDbfs((*levels)[i]));
+        line += std::format("  {} {:.0f}", s2::sourceName(m, *p), s2::meterToDbfs(bySource[i]));
       }
       std::println("{}", line.empty() ? "  (silence)" : line);
       std::this_thread::sleep_for(500ms);

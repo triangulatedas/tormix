@@ -78,6 +78,13 @@ struct ControllerSettings {
   bool operator==(const ControllerSettings&) const = default;
 };
 
+// A Focusrite Scarlett used as an ADAT expander for the mixer (read over USB).
+struct ExpanderSettings {
+  bool enabled = true;    // look for it and show its levels
+  int mixerAdatFirst = 1;  // the mixer's ADAT channel its ADAT out 1 arrives on (1 or 9)
+  bool operator==(const ExpanderSettings&) const = default;
+};
+
 class LayoutStore {
  public:
   [[nodiscard]] DeviceLayout& forDevice(const std::string& deviceId) { return devices_[deviceId]; }
@@ -87,6 +94,7 @@ class LayoutStore {
   // Which view the desktop app shows: "mixer" or "midi".
   std::string view = "mixer";
   ControllerSettings controller;
+  ExpanderSettings expander;
 
   [[nodiscard]] std::string toJson() const;
   static std::expected<LayoutStore, Error> fromJson(std::string_view text);

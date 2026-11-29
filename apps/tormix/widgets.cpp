@@ -520,6 +520,17 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col) {
       }
       break;
     }
+    case Icon::Interface: {
+      // A rack unit: outline, a row of four jacks, a level LED strip on the left.
+      const ImVec2 a(c.x - s * 0.44f, c.y - s * 0.22f), b(c.x + s * 0.44f, c.y + s * 0.22f);
+      dl->AddRect(a, b, col, 2.5f, 0, th * 0.7f);
+      dl->AddLine(ImVec2(a.x + s * 0.14f, c.y - s * 0.08f), ImVec2(a.x + s * 0.14f, c.y + s * 0.08f), col, th * 0.7f);
+      for (int i = 0; i < 4; ++i) {
+        const float x = c.x - s * 0.12f + static_cast<float>(i) * s * 0.15f;
+        dl->AddCircle(ImVec2(x, c.y), s * 0.055f, col, 10, th * 0.5f);
+      }
+      break;
+    }
     case Icon::More: {
       for (float i : {-1.0f, 0.0f, 1.0f}) dl->AddCircleFilled(ImVec2(c.x + i * s * 0.22f, c.y), s * 0.07f, col, 10);
       break;

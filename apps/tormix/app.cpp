@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <cfloat>
 #include <cmath>
 #include <format>
@@ -16,6 +17,8 @@
 #include "tormix/mixer/taper.hpp"
 #include "midi_view.hpp"
 #include "xtouch_link.hpp"
+#include "scarlett_link.hpp"
+#include "tormix/scarlett2/protocol.hpp"
 #include "tormix/surface/stereo.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
@@ -95,6 +98,7 @@ App::App(std::unique_ptr<IMixerBackend> backend, std::filesystem::path layoutFil
     : session_(std::move(backend)),
       midi_(std::make_unique<MidiView>(std::move(rigFile), midi)), layoutFile_(std::move(layoutFile)) {
   xtouchLink_ = std::make_unique<XTouchLink>(midi);
+  scarlett_ = std::make_unique<ScarlettLink>();
   if (auto loaded = surface::LayoutStore::load(layoutFile_)) layouts_ = std::move(*loaded);
   else status_ = "layout ignored: " + loaded.error().message;
   if (auto r = session_.start(); !r) status_ = "backend failed to start: " + r.error().message;
@@ -123,6 +127,8 @@ void App::update() {
     midi_->setPaused(pause);
     status_ = pause ? std::format("{} is running: MIDI routing paused", dawWatch_.running()) : "MIDI routing resumed";
   }
+  scarlett_->setEnabled(layouts_.expander.enabled);
+  scarlettStatus_ = scarlett_->status();
   updateSurface();
   if (const auto& m = session_.model(); m && preparedDevice_ != m->info.id) {
     layouts_.forDevice(m->info.id).ensureDefaults(*m);
@@ -208,6 +214,7 @@ void App::draw() {
   handleShortcuts(model ? &*model : nullptr, layout);
   if (showShortcuts_) drawShortcutsWindow();
   if (showController_) drawControllerWindow();
+  if (showScarlett_) drawScarlettWindow();
   if (!model) return;
   if (showChannels_) drawChannelWindow(*model, *layout);
   if (showSettings_) drawSettingsWindow();
@@ -499,7 +506,9 @@ constexpr ImU32 kControllerOn = theme::kStateOn;  // controller connected / swit
 bool App::dawHolds() const { return !dawWatch_.running().empty() && dawOverride_ != dawWatch_.running(); }
 
 float App::controllerButtonsWidth() const {
-  float w = ui::iconSegmentWidth();
+  float w = ui::iconSegmentWidth() * 2 + ImGui::GetStyle().ItemSpacing.x;  // Scarlett, controller
+  if (const auto p = scarlettProblem(); !p.empty())
+    w += ImGui::CalcTextSize(p.c_str()).x + ImGui::GetStyle().ItemSpacing.x;
   const auto& cs = layouts_.controller;
   if (dawHolds() && ((cs.enabled && cs.releaseForDaw) || cs.pauseMidiForDaw))
     w += ImGui::CalcTextSize(std::format("Paused for {}", dawWatch_.running()).c_str()).x +
@@ -522,6 +531,28 @@ void App::drawControllerButtons() {
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("Use the controller and MIDI routing anyway, while %s runs.\nNotes may then sound twice (from both programs).",
                         dawWatch_.running().c_str());
+    ImGui::SameLine();
+  }
+  {
+    using enum ScarlettStatus::State;
+    const auto& st = scarlettStatus_;
+    if (const auto p = scarlettProblem(); !p.empty()) {
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", p.c_str());
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", st.message.empty() ? "Click the interface icon for details." : st.message.c_str());
+      ImGui::SameLine();
+    }
+    if (ui::iconSegment("##scarlett", ui::Icon::Interface, showScarlett_, st.state == Connected ? kControllerOn : kNeutralOn,
+                        ui::Seg::Only))
+      showScarlett_ = !showScarlett_;
+    if (ImGui::IsItemHovered()) {
+      const std::string state = st.state == Off        ? "off"
+                                : st.state == Connected ? std::format("connected, clock {}", st.locked ? "locked" : "NOT locked")
+                                : st.state == Paused    ? std::format("let go while {} runs", st.message)
+                                : st.state == NotFound  ? "not connected"
+                                                        : "lost: " + st.message;
+      ImGui::SetTooltip("ADAT expander (Focusrite Scarlett): %s", state.c_str());
+    }
     ImGui::SameLine();
   }
   const bool active = xtouchLink_->connected();
@@ -1069,12 +1100,16 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
 }
 
 std::optional<ui::MeterView> App::meterView(const std::string& id) {
+  const auto level = session_.meter(id);
+  if (!level) return std::nullopt;
+  return smoothMeter(id, *level);
+}
+
+ui::MeterView App::smoothMeter(const std::string& id, float level) {
   constexpr float kFallDbPerSec = 26.0f;
   constexpr float kPeakFallDbPerSec = 15.0f;
   constexpr double kPeakHoldSec = 1.5;
-  const auto level = session_.meter(id);
-  if (!level) return std::nullopt;
-  const float db = *level > 0.0f ? 20.0f * std::log10(*level) : -120.0f;
+  const float db = level > 0.0f ? 20.0f * std::log10(level) : -120.0f;
   const float dt = ImGui::GetIO().DeltaTime;
   const double now = ImGui::GetTime();
   auto& st = meters_[id];
@@ -1095,7 +1130,7 @@ std::vector<ui::MeterView> App::meterViews(std::initializer_list<std::string> id
   return out;
 }
 
-void App::drawPreamp(const Channel& ch, float w) {
+void App::drawPreamp(const Channel& ch, float w, const Channel* partner) {
   const std::string in = std::format("input.{}", ch.number);
   const float d = std::min(w, 46.0f);
   ImGui::BeginGroup();
@@ -1123,7 +1158,7 @@ void App::drawPreamp(const Channel& ch, float w) {
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Trim, -12 to +12 dB  (double-click = 0 dB)");
     floatControl(in + ".trim", changed, t);
-    ImGui::Dummy(ImVec2(w, ImGui::GetFrameHeight()));
+    drawSourceMeters(ch, partner, w);
   } else {
     ImGui::Dummy(ImVec2(w, d + ImGui::GetTextLineHeight() + ImGui::GetFrameHeightWithSpacing()));
   }
@@ -1265,7 +1300,7 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
   }
   ImGui::Dummy(ImVec2(0, 4));
 
-  drawPreamp(ch, w);
+  drawPreamp(ch, w, partner);
   // Link icon + pan; a hardware-linked pair has a stereo width instead (its two pans move symmetrically).
   const float icon = ImGui::GetFrameHeight();
   const float panW = w - icon - ImGui::GetStyle().ItemSpacing.x;
@@ -1718,6 +1753,174 @@ void App::drawStatusBar() {
   const auto hint = std::format("Shift = fine  |  wheel adjusts  |  {:.0f} fps", ImGui::GetIO().Framerate);
   ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - ImGui::CalcTextSize(hint.c_str()).x);
   ImGui::TextDisabled("%s", hint.c_str());
+}
+
+// ---- The Scarlett as ADAT expander -----------------------------------------------------
+
+namespace {
+
+// "ADAT 3" -> 3
+std::optional<int> adatNumber(const Channel& ch) {
+  constexpr std::string_view prefix = "ADAT ";
+  if (!ch.hardwareLabel.starts_with(prefix)) return std::nullopt;
+  int n = 0;
+  const auto* first = ch.hardwareLabel.data() + prefix.size();
+  const auto* last = ch.hardwareLabel.data() + ch.hardwareLabel.size();
+  if (std::from_chars(first, last, n).ec != std::errc{}) return std::nullopt;
+  return n;
+}
+
+// Horizontal level bar on the -60..0 dBFS scale, in the meter zone colours.
+void hMeter(ImDrawList* dl, ImVec2 a, ImVec2 b, const ui::MeterView& v) {
+  dl->AddRectFilled(a, b, theme::kSurfaceWell, 1.5f);
+  const float w = b.x - a.x;
+  auto x = [&](float db) {
+    return a.x + w * std::clamp((db - ui::kMeterFloorDb) / -ui::kMeterFloorDb, 0.0f, 1.0f);
+  };
+  const float level = x(v.db);
+  struct Zone {
+    float from, to;
+    ImU32 color;
+  };
+  for (const Zone z : {Zone{ui::kMeterFloorDb, -18.0f, theme::kMeterGreen}, Zone{-18.0f, -6.0f, theme::kMeterYellow},
+                       Zone{-6.0f, 0.0f, theme::kMeterRed}}) {
+    const float x0 = x(z.from), x1 = std::min(level, x(z.to));
+    if (x1 > x0) dl->AddRectFilled(ImVec2(x0, a.y), ImVec2(x1, b.y), z.color);
+  }
+  if (v.peakDb > ui::kMeterFloorDb) {
+    const float px = x(v.peakDb);
+    dl->AddLine(ImVec2(px, a.y), ImVec2(px, b.y), theme::kMeterPeak, 1.5f);
+  }
+}
+
+}  // namespace
+
+void App::drawSourceMeters(const Channel& ch, const Channel* partner, float w) {
+  const float h = ImGui::GetFrameHeight();
+  const auto& st = scarlettStatus_;
+  const auto adat = adatNumber(ch);
+  const auto out = adat ? scarlettAdatOut(*adat, layouts_.expander.mixerAdatFirst) : std::nullopt;
+  if (!out || st.state != ScarlettStatus::State::Connected || !st.model || st.routing.empty()) {
+    ImGui::Dummy(ImVec2(w, h));
+    return;
+  }
+  const auto& model = *st.model;
+  std::vector<const Channel*> chans{&ch};
+  if (partner) chans.push_back(partner);
+
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  auto* dl = ImGui::GetWindowDrawList();
+  const float barH = 5.0f, gap = 2.0f;
+  const float total = static_cast<float>(chans.size()) * barH + static_cast<float>(chans.size() - 1) * gap;
+  float y = p.y + (h - total) * 0.5f;
+  std::string tip = "Level at the Scarlett (the ADAT expander), before ADAT:";
+  for (const Channel* c : chans) {
+    const auto o = scarlettAdatOut(adatNumber(*c).value_or(0), layouts_.expander.mixerAdatFirst);
+    if (!o) continue;
+    const int dst = scarlett2::destinationIndex(model, {scarlett2::PortType::Adat, *o});
+    const int src = dst >= 0 && static_cast<std::size_t>(dst) < st.routing.size() ? st.routing[static_cast<std::size_t>(dst)] : -1;
+    const auto srcPort = scarlett2::sourceAt(model, src);
+    const bool off = !srcPort || srcPort->type == scarlett2::PortType::None;
+    const float lin = !off && static_cast<std::size_t>(src) < st.sourceLevel.size() ? st.sourceLevel[static_cast<std::size_t>(src)] : 0.0f;
+    const auto v = smoothMeter(std::format("scarlett.{}", src), lin);
+    hMeter(dl, ImVec2(p.x + 2, y), ImVec2(p.x + w - 2, y + barH), off ? ui::MeterView{} : v);
+    y += barH + gap;
+    tip += off ? std::format("\n  ADAT out {}: nothing routed to it", *o + 1)
+               : std::format("\n  {} -> ADAT out {}: {}", scarlett2::sourceName(model, *srcPort), *o + 1,
+                             v.db <= ui::kMeterFloorDb ? std::string("silent") : std::format("{:.0f} dBFS", v.db));
+  }
+  ImGui::InvisibleButton("##srcmeter", ImVec2(w, h));
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip.c_str());
+}
+
+std::string App::scarlettProblem() const {
+  using enum ScarlettStatus::State;
+  const auto& st = scarlettStatus_;
+  if (st.state == Failed) return "Scarlett lost";
+  if (st.state != Connected || !st.model) return {};
+  if (!st.locked) return "Scarlett: clock not locked";
+  // An ADAT output with nothing routed to it cuts a mixer channel off.
+  for (int o = 0; o < 8 && !st.routing.empty(); ++o) {
+    const int dst = scarlett2::destinationIndex(*st.model, {scarlett2::PortType::Adat, o});
+    const int src = st.routing[static_cast<std::size_t>(dst)];
+    if (src == 0) return std::format("Scarlett: ADAT out {} gets nothing", o + 1);
+  }
+  return {};
+}
+
+void App::drawScarlettWindow() {
+  if (!ImGui::Begin("ADAT expander", &showScarlett_, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::End();
+    return;
+  }
+  using enum ScarlettStatus::State;
+  auto& ex = layouts_.expander;
+  const auto before = ex;
+  const auto& st = scarlettStatus_;
+  const float lw = 130.0f;
+  auto row = [&](const char* label) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s", label);
+    ImGui::SameLine(lw);
+  };
+  caption("FOCUSRITE SCARLETT");
+  row("Use it");
+  ImGui::Checkbox("##en", &ex.enabled);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Read the Scarlett over USB: its levels on the mixer's ADAT strips, and warnings.\n"
+                      "Read-only: Tormix doesn't change anything on it.");
+  row("Feeds the mixer's");
+  ImGui::SetNextItemWidth(160);
+  if (ImGui::BeginCombo("##adat", ex.mixerAdatFirst == 9 ? "ADAT 9-16" : "ADAT 1-8")) {
+    if (ImGui::Selectable("ADAT 1-8", ex.mixerAdatFirst == 1)) ex.mixerAdatFirst = 1;
+    if (ImGui::Selectable("ADAT 9-16", ex.mixerAdatFirst == 9)) ex.mixerAdatFirst = 9;
+    ImGui::EndCombo();
+  }
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Which ADAT input of the mixer the Scarlett's ADAT output is plugged into");
+
+  row("Status");
+  switch (st.state) {
+    case Off: ImGui::TextUnformatted("off"); break;
+    case NotFound: ImGui::TextUnformatted("not connected"); break;
+    case Paused: ImGui::TextUnformatted(std::format("let go while {} runs", st.message).c_str()); break;
+    case Failed:
+      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "lost: %s", st.message.c_str());
+      break;
+    case Connected:
+      ImGui::TextUnformatted(std::format("{}, firmware {}", st.model ? st.model->name : "?", st.firmware).c_str());
+      break;
+  }
+  if (st.state == Connected && st.model) {
+    const auto& model = *st.model;
+    row("Clock");
+    if (st.locked) ImGui::TextUnformatted("locked");
+    else ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "NOT locked");
+    row("Standalone");
+    ImGui::TextUnformatted(st.standalone ? "on: keeps its routing without a computer" : "off");
+    if (!st.routing.empty()) {
+      ImGui::Spacing();
+      caption("ADAT OUTPUTS");
+      for (int o = 0; o < 8; ++o) {
+        const int dst = scarlett2::destinationIndex(model, {scarlett2::PortType::Adat, o});
+        const int src = st.routing[static_cast<std::size_t>(dst)];
+        const auto sp = scarlett2::sourceAt(model, src);
+        row(std::format("ADAT out {}", o + 1).c_str());
+        const std::string name = sp ? scarlett2::sourceName(model, *sp) : "?";
+        const int mixerCh = ex.mixerAdatFirst + o;
+        if (src == 0)
+          ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "nothing  -> mixer ADAT %d", mixerCh);
+        else
+          ImGui::TextUnformatted(std::format("{}  -> mixer ADAT {}", name, mixerCh).c_str());
+      }
+    }
+  }
+  if (st.state == Paused || st.state == NotFound || st.state == Connected) {
+    ImGui::Spacing();
+    ImGui::TextDisabled("Focusrite Control 2 and Tormix can't use the Scarlett at the same time;\n"
+                        "Tormix lets go while it runs.");
+  }
+  if (!(ex == before)) markLayoutDirty();
+  ImGui::End();
 }
 
 }  // namespace tormix::desktop

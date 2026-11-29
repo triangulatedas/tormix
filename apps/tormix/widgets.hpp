@@ -46,6 +46,7 @@ enum class Icon {
   Fader, Eye, Scenes, More,                           // mixer toolbar
   Prev, Next,
   Controller,                                         // a hardware control surface
+  Interface,                                          // an audio interface (rack unit with jacks)
 };
 // An icon as a group's label in a toolbar without captions: dim, not clickable.
 void iconLabel(Icon icon);

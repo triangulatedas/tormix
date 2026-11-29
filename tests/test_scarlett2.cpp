@@ -209,3 +209,21 @@ TEST_CASE("scarlett2: a wrong answer is reported, not used") {
   auto sync = c.getSync();
   CHECK_FALSE(sync);
 }
+
+TEST_CASE("scarlett2: each source is metered at the first destination it feeds") {
+  const auto& m = m18i20();
+  std::vector<int> routing(56, 0);  // everything Off
+  const int in1 = sourceIndex(m, {PortType::Analogue, 0});
+  const int in3 = sourceIndex(m, {PortType::Analogue, 2});
+  routing[destinationIndex(m, {PortType::Pcm, 0})] = in1;        // To computer 1 <- In 1 (meter 0)
+  routing[destinationIndex(m, {PortType::Adat, 0})] = in1;       // ADAT out 1 <- In 1 (later: reads 0)
+  routing[destinationIndex(m, {PortType::Adat, 2})] = in3;       // ADAT out 3 <- In 3 (first use)
+  std::vector<std::uint32_t> meters(56, 0);
+  meters[0] = 1000;
+  meters[18 + destinationIndex(m, {PortType::Adat, 0})] = 0;
+  meters[18 + destinationIndex(m, {PortType::Adat, 2})] = 500;
+  const auto by = levelsBySource(m, routing, meters);
+  CHECK(by[static_cast<std::size_t>(in1)] == 1000);
+  CHECK(by[static_cast<std::size_t>(in3)] == 500);
+  CHECK(by[0] == 0);  // Off
+}

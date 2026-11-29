@@ -244,4 +244,20 @@ int meterDestination(const Model& m, int meterIndex) {
   return -1;
 }
 
+std::vector<std::uint32_t> levelsBySource(const Model& m, std::span<const int> routing,
+                                          std::span<const std::uint32_t> meters) {
+  std::vector<std::uint32_t> out(static_cast<std::size_t>(sourceCount(m)), 0);
+  std::vector<bool> seen(out.size(), false);
+  for (std::size_t i = 0; i < meters.size(); ++i) {
+    const int dst = meterDestination(m, static_cast<int>(i));
+    if (dst < 0 || static_cast<std::size_t>(dst) >= routing.size()) continue;
+    const int src = routing[static_cast<std::size_t>(dst)];
+    if (src <= 0 || static_cast<std::size_t>(src) >= out.size()) continue;  // unknown or Off
+    if (seen[static_cast<std::size_t>(src)]) continue;
+    seen[static_cast<std::size_t>(src)] = true;
+    out[static_cast<std::size_t>(src)] = meters[i];
+  }
+  return out;
+}
+
 }  // namespace tormix::scarlett2
