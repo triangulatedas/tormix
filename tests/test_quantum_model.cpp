@@ -63,6 +63,7 @@ TEST_CASE("buildModel from a minimal Synchronize message") {
   auto model = buildModel(sync, DeviceInfo{.id = "quantum-T", .name = "Quantum Test", .serial = "T", .firmware = "", .backend = "quantum"});
   REQUIRE(model);
   CHECK(model->info.firmware == "v9.99");
+  CHECK(model->caps.scenes);  // the app shows Scenes and Shift+F1-F8 only when this says so
 
   REQUIRE(model->inputs.size() == 3);
   CHECK(model->inputs[0].number == 1);  // sorted

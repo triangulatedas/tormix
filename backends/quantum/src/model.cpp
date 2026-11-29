@@ -311,7 +311,7 @@ std::expected<DeviceModel, Error> buildModel(const json& sync, DeviceInfo info) 
   DeviceModel model;
   model.info = std::move(info);
   model.caps = Capabilities{.preamps = true, .sends = true, .routing = false, .stereoLink = true,
-                            .meters = true, .scenes = false};
+                            .meters = true, .scenes = true};  // store, recall, delete: PROTOCOL.md "Scenes"
 
   if (auto g = children.find("global"); g != children.end()) {
     addParams(model, "global", *g);
