@@ -1,6 +1,6 @@
 # MIDI routing plan
 
-Status: **planned, not started** (2026-11-29). Next after this: the X-Touch controller layer, then VST3 instruments.
+Status: **step 1 done** (2026-11-29): libremidi, `oqm_midi` (message, ports), `oqm-cli midi ports|monitor`. Next: step 2 (router). Next after this: the X-Touch controller layer, then VST3 instruments.
 
 ## Goal
 
@@ -131,7 +131,7 @@ Rules:
 
 ### CLI (`apps/oqm-cli`)
 - `oqm-cli midi ports`: inputs and outputs, live.
-- `oqm-cli midi monitor [--port NAME]`: print incoming messages with timestamps, decoded.
+- `oqm-cli midi monitor [--in NAME] [--clock]`: print incoming messages with timestamps, decoded. (`--in`, not `--port`: `--port` is already the mixer backend's network port.)
 - `oqm-cli midi route --in NAME|all --out NAME [--ch N] [--transpose N]`: play through without the UI, for testing.
 - `oqm-cli midi panic`
 
@@ -190,6 +190,16 @@ struct InstrumentProfile {
 - For analog gear the strip shrinks to In/Out/channel/transpose/range/velocity.
 
 Fits the steps: built-in profiles in step 3 (rig file), the patch browser and analog handling in step 4, and MIDNAM/.ins/CSV import in step 5.
+
+## Step 1 findings (live test, 2026-11-29)
+- **Ports seen:** INTEGRA-7; KeyLab mkII 88 "MIDI" and "DAW"; two MIDISPORT 2x2 Anniv (renamed by the user in Audio MIDI Setup to "MIDISPORT 1 A/B" and "MIDISPORT 2 A/B"); Quantum HD 8 "MIDI" and "Control"; Scarlett 18i20 USB; X-Touch INT/EXT.
+- **Identical devices:** the MIDISPORT has no USB serial (`iSerialNumber = 0`). CoreMIDI names also end in a space, so names are trimmed. Before the rename both units had the same port names.
+  - Step 3: save with each port, besides name + index, the USB location (`port_information::container`) and the CoreMIDI unique id (`port_information::port`). Match by name, then USB location, then index.
+- **KeyLab "DAW" port speaks Mackie Control:** note 104 = fader touch, pitch bend on ch 1–7 = faders, CC 16–19 = encoders.
+  - All MIDI In must **not** include control-surface ports by default: names containing "DAW", "Control", "X-Touch", "Mackie", "MCU", "HUI". The user can tick any port.
+- **KeyLab "MIDI" port:** keys on ch 1, pads on **ch 10** (notes + poly aftertouch), mod wheel CC1, sustain CC64, channel aftertouch.
+- No port sends clock or active sensing on its own.
+- **Hotplug works** (`oqm-cli midi ports`): unplugging and replugging the KeyLab removed and re-added all four of its ports with the same names; unplugging the X-Touch removed its ports. Reopening an input on replug (the monitor does this) is still to be seen live; step 2 needs it.
 
 ## Open questions to ask the user first
 1. ~~Their MIDI gear~~ (answered above). Optionally ask which modules they want first, to test patch-chart import with a real file.

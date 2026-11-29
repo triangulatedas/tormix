@@ -5,6 +5,8 @@
 //   oqm-cli get    <param>...              current values
 //   oqm-cli set    <param> <value>         value: 0..1, on/off, or "<n>dB" for linear dB params
 //   oqm-cli watch  [--seconds N]           print changes as they happen
+//   oqm-cli midi ports                     MIDI inputs and outputs (live: shows plugging in/out)
+//   oqm-cli midi monitor [--in NAME] [--clock] [--seconds N]   print incoming MIDI
 //
 // Common options: --backend quantum|mock (default quantum), --host H, --port P
 
@@ -13,6 +15,7 @@
 #include <charconv>
 #include <cmath>
 #include <map>
+#include <mutex>
 #include <utility>
 #include <chrono>
 #include <format>
@@ -24,6 +27,7 @@
 #include <vector>
 
 #include "oqm/backends/registry.hpp"
+#include "oqm/midi/ports.hpp"
 #include "oqm/mixer/taper.hpp"
 #include "oqm/platform/processes.hpp"
 
@@ -41,18 +45,24 @@ struct Options {
   bool params = false;
   std::string filter;
   int seconds = 0;
+  std::string midiIn;  // midi monitor --in
+  bool clock = false;  // midi monitor --clock
 };
 
 void usage() {
   std::println(stderr,
-               "usage: oqm-cli <check|list|get|set|watch|meters|scenes|scene> [args] [--backend quantum|mock] [--host H] [--port P]\n"
+               "usage: oqm-cli <check|list|get|set|watch|meters|scenes|scene|midi> [args] [--backend quantum|mock] [--host H] [--port P]\n"
                "       list  [--params] [--filter text]\n"
                "       get   <param>...\n"
                "       set   <param> <value>     value: 0..1, on/off, or dB (e.g. 30dB, -6dB)\n"
                "       watch [--seconds N]\n"
                "       meters [--seconds N]       live peak levels in dBFS\n"
                "       scenes                     list scenes on the device\n"
-               "       scene store|recall|delete NAME");
+               "       scene store|recall|delete NAME\n"
+               "       midi ports [--seconds N]     MIDI inputs and outputs; keeps watching for plugged/unplugged\n"
+               "       midi monitor [--in NAME] [--clock] [--seconds N]\n"
+               "                                  print incoming MIDI from every input (or those whose name\n"
+               "                                  contains NAME); --clock also shows clock and active sensing");
 }
 
 std::optional<Options> parseArgs(std::span<char*> argv) {
@@ -85,6 +95,12 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       auto v = value();
       if (!v) return std::nullopt;
       o.seconds = std::stoi(*v);
+    } else if (a == "--in") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.midiIn = *v;
+    } else if (a == "--clock") {
+      o.clock = true;
     } else if (a == "-h" || a == "--help") {
       return std::nullopt;
     } else if (o.command.empty()) {
@@ -426,6 +442,128 @@ int cmdMeters(const Options& o) {
   return 0;
 }
 
+// ---------- midi ----------
+std::string lower(std::string s) {
+  std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return s;
+}
+
+double secondsSince(std::chrono::steady_clock::time_point start, std::int64_t ns) {
+  const auto t = std::chrono::steady_clock::time_point(std::chrono::nanoseconds(ns));
+  return std::chrono::duration<double>(t - start).count();
+}
+
+void printPort(const oqm::midi::PortInfo& p, std::string_view prefix) {
+  std::string extra;
+  if (!p.manufacturer.empty()) extra += p.manufacturer;
+  if (!p.device.empty() && p.device != p.ref.name) extra += (extra.empty() ? "" : " ") + p.device;
+  std::println("{}{:<3} {:<40} {:<9} {}", prefix, p.direction == oqm::midi::Direction::In ? "in" : "out", p.ref.label(),
+               p.hardware ? "hardware" : "virtual", extra);
+}
+
+// Lists the ports, then keeps printing ports that appear or disappear.
+int cmdMidiPorts(const Options& o) {
+  oqm::midi::Ports ports;
+  std::vector<oqm::midi::PortEvent> events;
+  ports.poll(events);
+  std::println("{} inputs, {} outputs",
+               std::ranges::count(events, oqm::midi::Direction::In, [](auto& e) { return e.port.direction; }),
+               std::ranges::count(events, oqm::midi::Direction::Out, [](auto& e) { return e.port.direction; }));
+  for (const auto& e : events) printPort(e.port, "  ");
+  events.clear();
+  std::println("watching for ports being plugged in or out, Ctrl-C to stop");
+  std::fflush(stdout);
+  const auto start = std::chrono::steady_clock::now();
+  while (o.seconds <= 0 || std::chrono::steady_clock::now() - start < std::chrono::seconds(o.seconds)) {
+    std::this_thread::sleep_for(250ms);
+    ports.poll(events);
+    for (const auto& e : events)
+      printPort(e.port, e.kind == oqm::midi::PortEvent::Kind::Added ? "+ " : "- ");
+    if (!events.empty()) std::fflush(stdout);
+    events.clear();
+  }
+  return 0;
+}
+
+// Opens every matching input (and inputs plugged in later) and prints what arrives.
+int cmdMidiMonitor(const Options& o) {
+  using namespace oqm::midi;
+  Ports ports;
+  const InputOptions inOpts{.sysex = true, .clock = o.clock, .activeSensing = o.clock};
+  const std::string filter = lower(o.midiIn);
+
+  struct Received {
+    PortRef port;
+    Message msg;
+  };
+  std::mutex mutex;
+  std::vector<Received> queue;  // filled on the MIDI thread, printed here
+  std::map<PortRef, std::unique_ptr<Input>> open;
+
+  auto tryOpen = [&](const PortRef& ref) {
+    if (!filter.empty() && !lower(ref.label()).contains(filter)) return;
+    auto in = ports.openInput(ref, inOpts, [&mutex, &queue, ref](const Message& m) {
+      std::lock_guard lock(mutex);
+      queue.push_back({ref, m});
+    });
+    if (!in) {
+      std::println(stderr, "cannot open {}", in.error());
+      return;
+    }
+    std::println("listening to {}", ref.label());
+    open[ref] = std::move(*in);
+  };
+
+  std::vector<PortEvent> events;
+  const auto start = std::chrono::steady_clock::now();
+  auto lastPoll = start - 1s;
+  bool first = true;
+  std::vector<Received> batch;
+  while (o.seconds <= 0 || std::chrono::steady_clock::now() - start < std::chrono::seconds(o.seconds)) {
+    if (const auto now = std::chrono::steady_clock::now(); now - lastPoll >= 500ms) {
+      lastPoll = now;
+      ports.poll(events);
+      for (const auto& e : events) {
+        if (e.port.direction != Direction::In) continue;
+        if (e.kind == PortEvent::Kind::Added) {
+          if (!first) std::println("+ {} plugged in", e.port.ref.label());
+          tryOpen(e.port.ref);
+        } else if (open.erase(e.port.ref) > 0) {
+          std::println("- {} unplugged", e.port.ref.label());
+        }
+      }
+      events.clear();
+      if (first) {
+        first = false;
+        if (open.empty() && filter.empty())
+          std::println("no MIDI inputs; waiting for one to be plugged in");
+        else if (open.empty())
+          std::println("no MIDI input matches '{}'; waiting for one to be plugged in", o.midiIn);
+        std::println("Ctrl-C to stop");
+      }
+      std::fflush(stdout);
+    }
+    {
+      std::lock_guard lock(mutex);
+      batch.swap(queue);
+    }
+    for (const auto& r : batch)
+      std::println("{:9.3f}  {:<24} {}", secondsSince(start, r.msg.time), r.port.label(), r.msg.describe());
+    if (!batch.empty()) std::fflush(stdout);
+    batch.clear();
+    std::this_thread::sleep_for(5ms);
+  }
+  open.clear();  // close the inputs before the queue they write to goes away
+  return 0;
+}
+
+int cmdMidi(const Options& o) {
+  const std::string sub = o.args.empty() ? "" : o.args[0];
+  if (sub == "ports") return cmdMidiPorts(o);
+  if (sub == "monitor") return cmdMidiMonitor(o);
+  return usage(), 2;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -441,6 +579,7 @@ int main(int argc, char** argv) {
   if (opts->command == "watch") return cmdWatch(*opts);
   if (opts->command == "meters") return cmdMeters(*opts);
   if (opts->command == "scenes" || opts->command == "scene") return cmdScenes(*opts);
+  if (opts->command == "midi") return cmdMidi(*opts);
   usage();
   return 2;
 }

@@ -1,0 +1,167 @@
+#include "oqm/midi/ports.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <format>
+#include <map>
+#include <utility>
+
+#include <libremidi/libremidi.hpp>
+
+namespace oqm::midi {
+
+std::string PortRef::label() const { return index == 0 ? name : std::format("{} #{}", name, index + 1); }
+
+namespace {
+
+constexpr std::string_view kClientName = "Open Quantum Mixer";
+
+// Display name, with stray spaces trimmed (the MIDISPORT 2x2 reports "MIDISPORT 2x2 Anniv A ").
+std::string portName(const libremidi::port_information& p) {
+  std::string_view n = p.display_name.empty() ? p.port_name : p.display_name;
+  const auto first = n.find_first_not_of(" \t");
+  if (first == std::string_view::npos) return {};
+  return std::string(n.substr(first, n.find_last_not_of(" \t") - first + 1));
+}
+
+std::int64_t nowNs() {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+// Our view of a libremidi port list: numbered by name in system order.
+template <class Port>
+std::vector<std::pair<PortInfo, Port>> number(std::vector<Port> ports, Direction dir) {
+  std::vector<std::pair<PortInfo, Port>> out;
+  std::map<std::string, int> seen;
+  for (auto& p : ports) {
+    PortInfo info;
+    info.ref.name = portName(p);
+    info.ref.index = seen[info.ref.name]++;
+    info.direction = dir;
+    info.manufacturer = p.manufacturer;
+    info.device = p.device_name;
+    info.hardware = (p.type & libremidi::transport_type::hardware) != 0;
+    out.emplace_back(std::move(info), std::move(p));
+  }
+  return out;
+}
+
+class InputImpl final : public Input {
+ public:
+  InputImpl(PortRef ref, const InputOptions& o, MessageCallback cb)
+      : ref_(std::move(ref)),
+        in_(libremidi::input_configuration{
+            .on_message =
+                [cb = std::move(cb)](libremidi::message&& m) {
+                  if (m.empty()) return;
+                  Message msg;
+                  msg.bytes.assign(m.begin(), m.end());
+                  msg.time = nowNs();
+                  cb(msg);
+                },
+            .ignore_sysex = !o.sysex,
+            .ignore_timing = !o.clock,
+            .ignore_sensing = !o.activeSensing,
+            .timestamps = libremidi::timestamp_mode::NoTimestamp}) {}
+
+  std::string open(const libremidi::input_port& p) {
+    if (auto err = in_.open_port(p, kClientName); err.is_set()) { const auto msg = err.message(); return std::string(msg.data(), msg.size()); }
+    return {};
+  }
+  const PortRef& port() const override { return ref_; }
+
+ private:
+  PortRef ref_;
+  libremidi::midi_in in_;
+};
+
+class OutputImpl final : public Output {
+ public:
+  explicit OutputImpl(PortRef ref) : ref_(std::move(ref)) {}
+
+  std::string open(const libremidi::output_port& p) {
+    if (auto err = out_.open_port(p, kClientName); err.is_set()) { const auto msg = err.message(); return std::string(msg.data(), msg.size()); }
+    return {};
+  }
+  const PortRef& port() const override { return ref_; }
+  bool send(const Message& m) override {
+    if (m.bytes.empty()) return false;
+    return !out_.send_message(m.bytes.data(), m.bytes.size()).is_set();
+  }
+
+ private:
+  PortRef ref_;
+  libremidi::midi_out out_;
+};
+
+}  // namespace
+
+struct Ports::Impl {
+  // The callbacks only make the observer create a CoreMIDI client, which keeps the
+  // port lists current; poll() finds the changes by comparing lists.
+  libremidi::observer observer{libremidi::observer_configuration{
+      .input_added = [](const libremidi::input_port&) {},
+      .input_removed = [](const libremidi::input_port&) {},
+      .output_added = [](const libremidi::output_port&) {},
+      .output_removed = [](const libremidi::output_port&) {},
+      .track_hardware = true,
+      .track_virtual = true,
+      .notify_in_constructor = false,
+  }};
+  std::vector<PortInfo> known;  // as of the last poll()
+};
+
+Ports::Ports() : impl_(std::make_unique<Impl>()) {}
+Ports::~Ports() = default;
+
+std::vector<PortInfo> Ports::inputs() const {
+  std::vector<PortInfo> out;
+  for (auto& [info, p] : number(impl_->observer.get_input_ports(), Direction::In)) out.push_back(std::move(info));
+  return out;
+}
+
+std::vector<PortInfo> Ports::outputs() const {
+  std::vector<PortInfo> out;
+  for (auto& [info, p] : number(impl_->observer.get_output_ports(), Direction::Out)) out.push_back(std::move(info));
+  return out;
+}
+
+void Ports::poll(std::vector<PortEvent>& events) {
+  auto now = inputs();
+  auto outs = outputs();
+  now.insert(now.end(), std::make_move_iterator(outs.begin()), std::make_move_iterator(outs.end()));
+  auto key = [](const PortInfo& p) { return std::tie(p.direction, p.ref); };
+  auto less = [&](const PortInfo& a, const PortInfo& b) { return key(a) < key(b); };
+  std::ranges::sort(now, less);
+  auto& old = impl_->known;
+  std::vector<PortInfo> gone, added;
+  std::ranges::set_difference(old, now, std::back_inserter(gone), less);
+  std::ranges::set_difference(now, old, std::back_inserter(added), less);
+  for (auto& p : gone) events.push_back({PortEvent::Kind::Removed, std::move(p)});
+  for (auto& p : added) events.push_back({PortEvent::Kind::Added, std::move(p)});
+  old = std::move(now);
+}
+
+std::expected<std::unique_ptr<Input>, std::string> Ports::openInput(const PortRef& port, InputOptions options,
+                                                                    MessageCallback callback) {
+  for (auto& [info, p] : number(impl_->observer.get_input_ports(), Direction::In)) {
+    if (info.ref != port) continue;
+    auto in = std::make_unique<InputImpl>(port, options, std::move(callback));
+    if (auto err = in->open(p); !err.empty()) return std::unexpected(std::format("{}: {}", port.label(), err));
+    return in;
+  }
+  return std::unexpected(std::format("{}: not connected", port.label()));
+}
+
+std::expected<std::unique_ptr<Output>, std::string> Ports::openOutput(const PortRef& port) {
+  for (auto& [info, p] : number(impl_->observer.get_output_ports(), Direction::Out)) {
+    if (info.ref != port) continue;
+    auto out = std::make_unique<OutputImpl>(port);
+    if (auto err = out->open(p); !err.empty()) return std::unexpected(std::format("{}: {}", port.label(), err));
+    return out;
+  }
+  return std::unexpected(std::format("{}: not connected", port.label()));
+}
+
+}  // namespace oqm::midi

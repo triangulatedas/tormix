@@ -11,6 +11,28 @@ FetchContent_Declare(nlohmann_json
 set(JSON_Install OFF CACHE INTERNAL "")
 FetchContent_MakeAvailable(nlohmann_json)
 
+# --- libremidi: MIDI I/O (CoreMIDI on macOS, ALSA on Linux, WinMM/WinMIDI on Windows) ---
+FetchContent_Declare(libremidi
+  URL https://github.com/celtera/libremidi/archive/refs/tags/v5.4.3.tar.gz
+  URL_HASH SHA256=a1c369c6aab01c80f1506345d1c099a167b330d1d59159aa7583f7b0b9f966b9
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  SYSTEM)  # its headers are not held to our warning flags
+set(LIBREMIDI_EXAMPLES OFF CACHE INTERNAL "")
+set(LIBREMIDI_TESTS OFF CACHE INTERNAL "")
+set(LIBREMIDI_NO_BOOST ON CACHE INTERNAL "")
+set(LIBREMIDI_NO_JACK ON CACHE INTERNAL "")
+set(LIBREMIDI_NO_PIPEWIRE ON CACHE INTERNAL "")
+set(LIBREMIDI_NO_NETWORK ON CACHE INTERNAL "")
+set(LIBREMIDI_NO_KEYBOARD ON CACHE INTERNAL "")
+set(LIBREMIDI_NO_WARNINGS ON CACHE INTERNAL "")
+if(APPLE)
+  # libremidi has sources that are empty on macOS (other platforms' back ends), and ar/ranlib warn about
+  # each one. Let ar skip the symbol table (S) and have ranlib build it without the warning.
+  set(CMAKE_CXX_ARCHIVE_CREATE "<CMAKE_AR> qcS <TARGET> <LINK_FLAGS> <OBJECTS>")
+  set(CMAKE_CXX_ARCHIVE_FINISH "<CMAKE_RANLIB> -no_warning_for_no_symbols -c <TARGET>")
+endif()
+FetchContent_MakeAvailable(libremidi)
+
 # --- zlib: system copy where available (macOS SDK, Linux), otherwise built from source ---
 find_package(ZLIB QUIET)
 if(NOT ZLIB_FOUND)

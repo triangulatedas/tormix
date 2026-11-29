@@ -6,6 +6,7 @@ Open Quantum Mixer is built with these components:
 |---|---|---|
 | [Dear ImGui](https://github.com/ocornut/imgui) | desktop UI | MIT |
 | [SDL3](https://github.com/libsdl-org/SDL) | window, input, OpenGL context | zlib |
+| [libremidi](https://github.com/celtera/libremidi) | MIDI input and output | BSD-2-Clause (parts from RtMidi: MIT) |
 | [nlohmann/json](https://github.com/nlohmann/json) | JSON | MIT |
 | [zlib](https://zlib.net) | UCNET compression, PNG screenshots | zlib |
 | [doctest](https://github.com/doctest/doctest) | unit tests (not shipped) | MIT |

@@ -18,6 +18,7 @@ include(cmake/Dependencies.cmake)
 
 add_subdirectory(libmixer)
 add_subdirectory(libsurface)
+add_subdirectory(libmidi)
 add_subdirectory(backends)
 add_subdirectory(apps/oqm-cli)
 if(OQM_BUILD_DESKTOP)
