@@ -166,7 +166,12 @@ void Toolbar::finish() {
 }
 
 void Toolbar::popupBelowItem() {
-  ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + 4));
+  // Opens towards the window's middle: a button in the right half gets its popup's right
+  // edge under its own, so it never spills past the window.
+  const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+  const auto* vp = ImGui::GetMainViewport();
+  const bool right = (a.x + b.x) * 0.5f > vp->WorkPos.x + vp->WorkSize.x * 0.5f;
+  ImGui::SetNextWindowPos(ImVec2(right ? b.x : a.x, b.y + 4), ImGuiCond_Always, ImVec2(right ? 1.0f : 0.0f, 0.0f));
 }
 
 }  // namespace tormix::desktop
