@@ -79,6 +79,8 @@ void applyStyle(float scale) {
   s.GrabRounding = t::kRadiusFrame;
   s.PopupRounding = t::kRadiusInset;
   s.ItemSpacing = ImVec2(t::kSpaceItemX, t::kSpaceItemY);
+  s.Colors[ImGuiCol_Text] = col(t::kText);
+  s.Colors[ImGuiCol_TextDisabled] = col(t::kTextMuted);
   s.Colors[ImGuiCol_WindowBg] = col(t::kSurfaceWindow);
   s.Colors[ImGuiCol_ChildBg] = col(t::kSurfacePanel);
   // Neutral greys for idle controls, so only lit buttons and accents carry color.
