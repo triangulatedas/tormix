@@ -83,6 +83,12 @@ class Toolbar {
   // Opens the next popup under the last item.
   static void popupBelowItem();
 
+  // Room kept free at the left of the first row (the macOS window buttons), in points.
+  static inline float leadingInset = 0.0f;
+  // Where the last toolbar's first row and its band ended (screen y), set by finish().
+  static inline float lastRowBottom = 0.0f;
+  static inline float lastBottom = 0.0f;
+
  private:
   ImDrawList* dl_;
   ImVec2 winPos_;

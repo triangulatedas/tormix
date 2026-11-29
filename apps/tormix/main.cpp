@@ -28,8 +28,9 @@
 
 #include "app.hpp"
 #include "logo.hpp"
+#include "ui_common.hpp"
 #ifdef __APPLE__
-#include "mac_menu.hpp"
+#include "mac_app.hpp"
 #endif
 #include "tormix/version.hpp"
 #include "tormix/backends/registry.hpp"
@@ -302,6 +303,21 @@ int main(int argc, char** argv) {
     if (opts->about) app.openAbout();
 #ifdef __APPLE__
     tormix::desktop::routeAboutMenu([&app] { app.openAbout(); });
+    // No system title bar: the toolbar is the top of the window. Dragging an empty part of it
+    // moves the window; double-clicking does what a title bar does (System Settings).
+    tormix::desktop::useCustomTitleBar(window);
+    SDL_SetWindowHitTest(
+        window,
+        [](SDL_Window* w, const SDL_Point* p, void* data) -> SDL_HitTestResult {
+          const auto* a = static_cast<const tormix::desktop::App*>(data);
+          if (!a->titleBarAt(static_cast<float>(p->x), static_cast<float>(p->y))) return SDL_HITTEST_NORMAL;
+          if (tormix::desktop::isDoubleClick()) {
+            tormix::desktop::titleBarDoubleClick(w);
+            return SDL_HITTEST_NORMAL;
+          }
+          return SDL_HITTEST_DRAGGABLE;
+        },
+        &app);
 #endif
     std::string title;
     bool running = true;
@@ -326,6 +342,11 @@ int main(int argc, char** argv) {
       ImGui_ImplOpenGL3_NewFrame();
       ImGui_ImplSDL3_NewFrame();
       ImGui::NewFrame();
+#ifdef __APPLE__
+      // The window buttons sit in the toolbar's first row; the toolbar starts after them.
+      tormix::desktop::Toolbar::leadingInset =
+          tormix::desktop::placeWindowButtons(window, tormix::desktop::Toolbar::lastRowBottom);
+#endif
       app.draw();
       ImGui::Render();
 
@@ -347,6 +368,7 @@ int main(int argc, char** argv) {
     }
 #ifdef __APPLE__
     tormix::desktop::routeAboutMenu({});  // the app goes away with this scope
+    SDL_SetWindowHitTest(window, nullptr, nullptr);
 #endif
   }
 

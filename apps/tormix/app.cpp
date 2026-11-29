@@ -393,7 +393,13 @@ void App::draw() {
     if (showScenes_) drawScenesWindow();
   }
   liftFloatingWindows();
+  // An empty part of the toolbar, under nothing else: dragging there moves the window.
+  toolbarEmptyHovered_ = mainWindow_ && GImGui->HoveredWindow == mainWindow_ && !ImGui::IsAnyItemHovered() &&
+                         !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) &&
+                         ImGui::GetIO().MousePos.y < Toolbar::lastBottom;
 }
+
+bool App::titleBarAt(float /*x*/, float y) const { return toolbarEmptyHovered_ && y < Toolbar::lastBottom; }
 
 // Floating windows and menus get a soft shadow and an edge on the main window under them,
 // so they stand apart from it (ImGui has no window shadows). Runs after every Begin of the

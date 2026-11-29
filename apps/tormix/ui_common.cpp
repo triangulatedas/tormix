@@ -143,6 +143,10 @@ void Toolbar::beginGroup(const char* title, float width) {
       ImGui::Dummy(ImVec2(0, 2));
     }
   }
+  if (first_ && leadingInset > 0.0f) {
+    ImGui::SetCursorScreenPos(ImVec2(std::max(ImGui::GetCursorScreenPos().x, winPos_.x + leadingInset),
+                                     ImGui::GetCursorScreenPos().y));
+  }
   first_ = false;
   ImGui::BeginGroup();
   if (captions_) caption(title);
@@ -158,6 +162,8 @@ void Toolbar::beginRightGroup(float width) {
 void Toolbar::finish() {
   const auto& style = ImGui::GetStyle();
   const float bottom = ImGui::GetItemRectMax().y + style.WindowPadding.y * 0.75f;
+  lastBottom = bottom;
+  lastRowBottom = std::min(bottom, winPos_.y + style.WindowPadding.y * 1.75f + groupH_);
   dl_->ChannelsSetCurrent(0);
   dl_->AddRectFilled(ImVec2(winPos_.x, winPos_.y), ImVec2(winPos_.x + winW_, bottom), theme::kSurfaceToolbar);
   dl_->AddLine(ImVec2(winPos_.x, bottom), ImVec2(winPos_.x + winW_, bottom), theme::kBorderStrong);
