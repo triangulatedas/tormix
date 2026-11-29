@@ -162,6 +162,11 @@ std::string rigToJson(const Rig& rig) {
       names.push_back({{"direction", n.direction == Direction::In ? "in" : "out"}, {"port", portToJson(n.port)}, {"name", n.name}});
     root["portNames"] = std::move(names);
   }
+  if (!rig.portInstruments.empty()) {
+    json list = json::array();
+    for (const auto& pi : rig.portInstruments) list.push_back({{"port", portToJson(pi.port)}, {"instruments", pi.profiles}});
+    root["portInstruments"] = std::move(list);
+  }
   return root.dump(2) + "\n";
 }
 
@@ -185,6 +190,16 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
         if (!n.is_object() || !n.contains("port")) continue;
         const auto dir = n.value("direction", "out") == "in" ? Direction::In : Direction::Out;
         rig.setPortName(dir, portFromJson(n.at("port")), n.value("name", ""));
+      }
+    }
+    if (auto pis = root.find("portInstruments"); pis != root.end() && pis->is_array()) {
+      for (const auto& pi : *pis) {
+        if (!pi.is_object() || !pi.contains("port")) continue;
+        std::vector<std::string> ids;
+        if (auto is = pi.find("instruments"); is != pi.end() && is->is_array())
+          for (const auto& id : *is)
+            if (id.is_string()) ids.push_back(id.get<std::string>());
+        rig.setInstruments(portFromJson(pi.at("port")), std::move(ids));
       }
     }
     if (auto ts = root.find("tracks"); ts != root.end() && ts->is_array()) {

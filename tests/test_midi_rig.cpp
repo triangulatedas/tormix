@@ -544,3 +544,53 @@ TEST_CASE("instrument files from before the rename still load") {
   CHECK(p->id == "old");
   CHECK(profileToJson(*p).find("\"tormix-instrument\"") != std::string::npos);  // written in the new name
 }
+
+TEST_CASE("rig: the sound lists each output device offers") {
+  Rig rig;
+  const PortRef integra{"INTEGRA-7", 0, 0};
+  const PortRef midisport{"MIDISPORT 2 A", 0, 0};
+  const PortRef unknown{"Some Synth", 0, 0};
+
+  // Not set up: the device's own list (by port name), else the general ones.
+  auto list = rig.instrumentsFor(integra);
+  REQUIRE(list.size() == 1);
+  CHECK(list[0]->id == kProfileIntegra7);
+  list = rig.instrumentsFor(unknown);
+  REQUIRE(list.size() == 4);
+  CHECK(list[0]->id == kProfileGm);
+
+  // An imported profile meant for the user's name of a port.
+  InstrumentProfile u110;
+  u110.id = "u-110";
+  u110.name = "Roland U-110";
+  u110.ports = {"U110"};
+  rig.profiles.push_back(u110);
+  rig.setPortName(Direction::Out, midisport, "U110");
+  list = rig.instrumentsFor(midisport);
+  REQUIRE(list.size() == 1);
+  CHECK(list[0]->id == "u-110");
+
+  // A list named like the device, without a port named in it.
+  rig.profiles[0].ports.clear();
+  rig.setPortName(Direction::Out, midisport, "U-110");
+  list = rig.instrumentsFor(midisport);
+  REQUIRE(list.size() == 1);
+  CHECK(list[0]->id == "u-110");
+
+  // Set up by the user: exactly those, in order; unknown ids are skipped.
+  rig.setInstruments(integra, {std::string(kProfileIntegra7), std::string(kProfileGm), "gone"});
+  CHECK(rig.instrumentsSetUp(integra));
+  list = rig.instrumentsFor(integra);
+  REQUIRE(list.size() == 2);
+  CHECK(list[1]->id == kProfileGm);
+
+  // Saved with the rig.
+  auto back = rigFromJson(rigToJson(rig));
+  REQUIRE(back);
+  CHECK(back->instrumentsFor(integra).size() == 2);
+  CHECK_FALSE(back->instrumentsSetUp(unknown));
+
+  // Back to the defaults.
+  rig.setInstruments(integra, {});
+  CHECK_FALSE(rig.instrumentsSetUp(integra));
+}

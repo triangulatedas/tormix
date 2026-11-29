@@ -11,6 +11,7 @@
 #include <imgui.h>
 
 #include "theme.hpp"
+#include "tormix/midi/sound_import.hpp"
 #include "tormix/midi/sysex.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
@@ -216,7 +217,7 @@ void SysexTool::draw(bool* open, midi::Engine& engine, const PortName& portName)
   } else {
     const float gap = ImGui::GetStyle().ItemSpacing.x;
     const float cardW = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
-    const float cardH = 5.6f * ImGui::GetFrameHeightWithSpacing();
+    const float cardH = 7.0f * ImGui::GetFrameHeightWithSpacing();
 
     // Get from the device.
     if (beginCard("##get", std::format("From the {}", dev->name).c_str(), ImVec2(cardW, cardH))) {
@@ -251,6 +252,7 @@ void SysexTool::draw(bool* open, midi::Engine& engine, const PortName& portName)
           selected_ = -1;
         }
         ImGui::EndDisabled();
+        drawImport("##importGet", received_, dev->name);
       }
     }
     ImGui::EndChild();
@@ -275,6 +277,7 @@ void SysexTool::draw(bool* open, midi::Engine& engine, const PortName& portName)
         if (!file_.empty()) {
           ImGui::TextUnformatted(fileName_.c_str());
           ImGui::TextDisabled("%s", amount(file_).c_str());
+          drawImport("##importFile", file_, {});
           ImGui::BeginDisabled(busy);
           if (ImGui::Button(std::format("Send it to the {}", dev->name).c_str()))
             send(engine, file_, fileName_);
@@ -304,6 +307,41 @@ void SysexTool::draw(bool* open, midi::Engine& engine, const PortName& portName)
   ImGui::Spacing();
   if (ImGui::CollapsingHeader("Details: messages, requests in hex, pace")) drawDetails(engine);
   ImGui::End();
+}
+
+void SysexTool::drawImport(const char* id, std::span<const midi::Message> msgs, const std::string& devicePort) {
+  const auto found = midi::soundimport::recognise(msgs);
+  if (!found || !onImport) return;
+  ImGui::PushID(id);
+  ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateOnText), "%s: %s", found->device.c_str(),
+                     found->what.c_str());
+  if (ImGui::Button("Import as instrument...")) ImGui::OpenPopup("##import");
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Their names in Tormix's instrument list, to pick by name on a track");
+  if (ImGui::BeginPopup("##import")) {
+    auto prof = midi::soundimport::read(msgs);
+    if (!prof) {
+      ImGui::TextUnformatted(std::format("Can't import: {}", prof.error()).c_str());
+      if (ImGui::Button("OK")) ImGui::CloseCurrentPopup();
+    } else {
+      ImGui::TextUnformatted(std::format("{} sounds as \"{}\"", prof->patches.size(), prof->name).c_str());
+      std::string names;
+      for (std::size_t i = 0; i < prof->patches.size() && i < 6; ++i) names += (i ? ", " : "") + prof->patches[i].name;
+      ImGui::TextDisabled("%s ...", names.c_str());
+      ImGui::Spacing();
+      ImGui::TextDisabled("Saved in Tormix's instrument list: pick it as a track's instrument.");
+      if (!devicePort.empty()) ImGui::TextDisabled("Tracks on %s get it by default.", devicePort.c_str());
+      ImGui::Spacing();
+      if (ImGui::Button("Import")) {
+        status_ = onImport(std::move(*prof), devicePort);
+        ImGui::CloseCurrentPopup();
+      }
+      ImGui::SameLine();
+      if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+  }
+  ImGui::PopID();
 }
 
 void SysexTool::drawDetails(midi::Engine& engine) {

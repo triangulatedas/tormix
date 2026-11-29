@@ -401,6 +401,7 @@ void App::draw() {
 }
 
 void App::openSysex() { midi_->showSysex(); }
+void App::openInstruments() { midi_->showInstruments(); }
 
 bool App::titleBarAt(float /*x*/, float y) const { return toolbarEmptyHovered_ && y < Toolbar::lastBottom; }
 
@@ -2206,7 +2207,7 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
     if (!settingRows(*m).empty())
       items.push_back({"##settings", ui::Icon::Gear, &showSettings_, std::format("Settings: the {}'s own settings", name)});
   }
-  items.push_back({"##tools", ui::Icon::Tools, &toolsMenu_, "Tools: SysEx (receive and send device dumps)"});
+  items.push_back({"##tools", ui::Icon::Tools, &toolsMenu_, "Tools: instruments per device, SysEx (device dumps)"});
   items.push_back({"##help", ui::Icon::Help, &helpMenu_, "Help: keyboard shortcuts, about Tormix"});
   tb.beginRightGroup(controllerButtonsWidth() + ImGui::GetStyle().ItemSpacing.x +
                      ui::iconSegmentWidth() * static_cast<float>(items.size()) + static_cast<float>(items.size() - 1));
@@ -2224,7 +2225,8 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
       if (std::exchange(toolsMenu_, false)) ImGui::OpenPopup("##toolsmenu");
       Toolbar::popupBelowItem();
       if (ImGui::BeginPopup("##toolsmenu")) {
-        if (ImGui::MenuItem("SysEx: receive and send...")) midi_->showSysex();
+        if (ImGui::MenuItem("Instruments: sound lists per device...")) midi_->showInstruments();
+        if (ImGui::MenuItem("SysEx: get and send device data...")) midi_->showSysex();
         ImGui::EndPopup();
       }
     }

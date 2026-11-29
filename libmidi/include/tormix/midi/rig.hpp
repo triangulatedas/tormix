@@ -96,6 +96,13 @@ struct PortName {
   std::string name;
 };
 
+// The sound lists (instrument profiles) that are valid for a device on an output port, e.g.
+// the INTEGRA-7: Roland INTEGRA-7 and General MIDI. The first is the default for new tracks.
+struct PortInstruments {
+  PortRef port;
+  std::vector<std::string> profiles;  // profile ids, in order
+};
+
 // A saved MIDI setup ("song"): the tracks with everything about them, and the play mode.
 // Recalling one replaces the rig's tracks.
 struct Performance {
@@ -126,11 +133,25 @@ struct Rig {
   std::vector<Performance> performances;  // in setlist order
   int currentPerformance = -1;            // index of the last recalled or saved one; -1 = none
   PerformanceSwitch performanceSwitch;
-  // Imported instrument profiles (step 5). Not saved in rig.json; the built-ins are always there.
+  // Imported instrument profiles (sound import). Not saved in rig.json (they are files of
+  // their own, Instruments/); the built-ins are always there.
   std::vector<InstrumentProfile> profiles;
+  // Which sound lists each output device offers, as set by the user. Saved.
+  std::vector<PortInstruments> portInstruments;
 
   // An imported profile, else a built-in one; nullptr for "" or an unknown id.
   [[nodiscard]] const InstrumentProfile* profile(std::string_view id) const;
+
+  // The sound lists a track on this output can choose from: as set up for the port, else the
+  // device's own (a profile meant for the port, by its name), else the general ones (GM, GS,
+  // XG, notes only). The first is the default.
+  [[nodiscard]] std::vector<const InstrumentProfile*> instrumentsFor(const PortRef& out) const;
+  // Whether the user set the port's lists (else they are the defaults above).
+  [[nodiscard]] bool instrumentsSetUp(const PortRef& out) const;
+  // Sets the port's lists (empty: back to the defaults).
+  void setInstruments(const PortRef& out, std::vector<std::string> profileIds);
+  // All profiles: imported, then built in.
+  [[nodiscard]] std::vector<const InstrumentProfile*> allInstruments() const;
 
   // The user's name for a port, or "" when it has none.
   [[nodiscard]] std::string portName(Direction d, const PortRef& port) const;

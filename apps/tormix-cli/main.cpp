@@ -18,6 +18,8 @@
 // Common options: --backend quantum|scarlett2|mock (default quantum), --host H, --port P
 
 #include <cstdlib>
+#include <iterator>
+#include <fstream>
 #include <algorithm>
 #include <cstdio>
 #include <charconv>
@@ -38,6 +40,8 @@
 #include <thread>
 #include <vector>
 
+#include "tormix/midi/sound_import.hpp"
+#include "tormix/midi/sysex.hpp"
 #include "tormix/version.hpp"
 #include "tormix/backends/registry.hpp"
 #include "tormix/midi/cubase.hpp"
@@ -78,7 +82,7 @@ struct Options {
 
 void usage() {
   std::println(stderr,
-               "usage: tormix-cli [--version] <check|list|get|set|watch|meters|scenes|scene|midi|scarlett> [args] [--backend quantum|scarlett2|mock] [--host H] [--port P]\n"
+               "usage: tormix-cli [--version] <check|list|get|set|watch|meters|scenes|scene|midi|scarlett|sysex> [args] [--backend quantum|scarlett2|mock] [--host H] [--port P]\n"
                "       list  [--params] [--filter text]\n"
                "       get   <param>...\n"
                "       set   <param> <value>     value: 0..1, on/off, or dB (e.g. 30dB, -6dB)\n"
@@ -1163,6 +1167,46 @@ int cmdScarlett(const Options& o) {
 
 }  // namespace
 
+// tormix-cli sysex <file.syx>: what a SysEx file holds, and the sounds Tormix can import from it.
+int cmdSysex(const Options& o) {
+  if (o.args.size() != 1) {
+    std::println(stderr, "usage: tormix-cli sysex <file.syx>");
+    return 2;
+  }
+  std::ifstream in(o.args[0], std::ios::binary);
+  if (!in) {
+    std::println(stderr, "can't open {}", o.args[0]);
+    return 1;
+  }
+  const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+  auto msgs = tormix::midi::sysex::split(bytes);
+  if (!msgs) {
+    std::println(stderr, "not a SysEx file: {}", msgs.error());
+    return 1;
+  }
+  std::println("{} messages, {} bytes", msgs->size(), bytes.size());
+  for (std::size_t i = 0; i < msgs->size() && i < 8; ++i) {
+    const auto info = tormix::midi::sysex::describe((*msgs)[i]);
+    std::println("  {:>3}  {}: {}", i + 1, info.manufacturer, info.what);
+  }
+  if (msgs->size() > 8) std::println("  ...");
+  if (auto found = tormix::midi::soundimport::recognise(*msgs)) {
+    std::println("\nSounds: {}, {}", found->device, found->what);
+    auto prof = tormix::midi::soundimport::read(*msgs);
+    if (!prof) {
+      std::println("  can't import: {}", prof.error());
+      return 1;
+    }
+    for (const auto& p : prof->patches) std::println("  {:>3}  {}", p.program + 1, p.name);
+    for (std::size_t i = 0; i < prof->scenes.names.size(); ++i)
+      std::println("  {} {:>2}  {}  (program change {} on channel {})", prof->scenes.name, i + 1, prof->scenes.names[i],
+                   i + 1, prof->scenes.channel);
+  } else {
+    std::println("\nNo sounds Tormix can import from this.");
+  }
+  return 0;
+}
+
 int main(int argc, char** argv) {
   auto opts = parseArgs(std::span(argv, static_cast<std::size_t>(argc)));
   if (!opts) {
@@ -1178,6 +1222,7 @@ int main(int argc, char** argv) {
   if (opts->command == "scenes" || opts->command == "scene") return cmdScenes(*opts);
   if (opts->command == "midi") return cmdMidi(*opts);
   if (opts->command == "scarlett") return cmdScarlett(*opts);
+  if (opts->command == "sysex") return cmdSysex(*opts);
   usage();
   return 2;
 }

@@ -46,6 +46,7 @@ class App {
   void setView(const std::string& view) { layouts_.view = view; }  // "mixer" or "midi"
   void openAbout() { showAbout_ = true; }
   void openSysex();
+  void openInstruments();
   // For a window without a system title bar: is (x, y) (points, window coordinates) on an empty
   // part of the toolbar, where dragging moves the window? From the last frame drawn.
   [[nodiscard]] bool titleBarAt(float x, float y) const;

@@ -99,6 +99,9 @@ std::expected<InstrumentProfile, std::string> profileFromJson(std::string_view t
       p.scenes.bankMsb = std::clamp(s->value("bankMsb", -1), -1, 127);
       p.scenes.bankLsb = std::clamp(s->value("bankLsb", -1), -1, 127);
       p.scenes.count = std::clamp(s->value("count", 0), 0, 128);
+      if (auto n = s->find("names"); n != s->end() && n->is_array())
+        for (const auto& name : *n)
+          if (name.is_string()) p.scenes.names.push_back(name.get<std::string>());
     }
     p.drumNotes = numberedNames(root, "drumNotes");
     p.ccNames = numberedNames(root, "ccNames");
@@ -116,9 +119,11 @@ std::string profileToJson(const InstrumentProfile& p) {
   root["panCc"] = p.panCc;
   root["programChange"] = p.programChange;
   root["bank"] = bankName(p.bank);
-  if (p.scenes.count > 0)
+  if (p.scenes.count > 0) {
     root["scenes"] = {{"name", p.scenes.name},       {"channel", p.scenes.channel}, {"bankMsb", p.scenes.bankMsb},
                       {"bankLsb", p.scenes.bankLsb}, {"count", p.scenes.count}};
+    if (!p.scenes.names.empty()) root["scenes"]["names"] = p.scenes.names;
+  }
   json groups = json::array();
   for (const auto& patch : p.patches) {
     if (groups.empty() || groups.back()["name"] != patch.group || groups.back()["drums"] != patch.drums)

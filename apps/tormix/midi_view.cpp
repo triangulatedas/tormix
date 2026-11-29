@@ -204,6 +204,7 @@ std::string curveText(int c) { return c == 0 ? "Linear" : c > 0 ? std::format("S
 MidiView::MidiView(std::filesystem::path rigFile, bool midi) : rigFile_(std::move(rigFile)) {
   engine_.setEnabled(midi);
   loadUiPrefs();
+  sysex_.onImport = [this](midi::InstrumentProfile p, const std::string& port) { return importInstrument(std::move(p), port); };
   if (rigFile_.empty() || !std::filesystem::exists(rigFile_)) return;
   if (auto r = midi::loadRig(rigFile_)) loaded_ = std::move(*r);
   else status_ = "rig ignored: " + r.error();
@@ -237,6 +238,7 @@ void MidiView::update() {
     started_ = true;
     midi::Rig rig;
     if (loaded_) rig = std::move(*loaded_);
+    rig.profiles = loadInstruments();
     if (!rig.group(midi::kAllInputs)) rig.groups.insert(rig.groups.begin(), midi::defaultAllGroup(engine_.inputs()));
     engine_.setRig(std::move(rig));
     rig_ = engine_.rig();
@@ -441,9 +443,7 @@ void MidiView::addTrack() {
       t.out.port = o.ref;
       break;
     }
-  const auto* p = midi::profileForPort(rig_.profiles, rig_.portName(midi::Direction::Out, t.out.port));
-  if (!p) p = midi::profileForPort(rig_.profiles, t.out.port.name);
-  if (p) t.profile = p->id;
+  if (const auto valid = rig_.instrumentsFor(t.out.port); !valid.empty()) t.profile = valid.front()->id;
   const std::string id = t.id;
   rig_.tracks.push_back(std::move(t));
   selectTrack(id, false);
@@ -757,13 +757,17 @@ int MidiView::soundPosition(const midi::Track& t, const std::vector<int>& steps)
   return -1;
 }
 
+std::string MidiView::sceneName(const midi::InstrumentProfile& p, int index) const {
+  const auto i = static_cast<std::size_t>(index);
+  if (i < p.scenes.names.size() && !p.scenes.names[i].empty()) return p.scenes.names[i];  // imported
+  if (p.id == midi::kProfileIntegra7 && i < integra_.studioSets.size() && !integra_.studioSets[i].empty())
+    return integra_.studioSets[i];  // read from the INTEGRA-7
+  return std::format("{} {}", p.scenes.name, index + 1);
+}
+
 std::string MidiView::soundName(const midi::Track& t, int step) const {
   const auto* p = rig_.profile(t.profile);
-  if (sceneMode(t, p)) {
-    const auto i = static_cast<std::size_t>(step);
-    return i < integra_.studioSets.size() && !integra_.studioSets[i].empty() ? integra_.studioSets[i]
-                                                                               : std::format("Set {}", step + 1);
-  }
+  if (sceneMode(t, p)) return sceneName(*p, step);
   if (p && !p->patches.empty()) return p->patches[static_cast<std::size_t>(step)].name;
   return std::format("Prog {}", step + 1);
 }
@@ -1278,7 +1282,127 @@ void MidiView::drawInspector(float height) {
   ImGui::EndChild();
 }
 
+std::filesystem::path MidiView::instrumentsDir() const {
+  return rigFile_.empty() ? std::filesystem::path{} : rigFile_.parent_path() / "Instruments";
+}
+
+std::vector<midi::InstrumentProfile> MidiView::loadInstruments() {
+  std::vector<midi::InstrumentProfile> out;
+  const auto dir = instrumentsDir();
+  std::error_code ec;
+  if (dir.empty() || !std::filesystem::is_directory(dir, ec)) return out;
+  for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+    if (e.path().extension() != ".json") continue;
+    if (auto p = midi::loadProfile(e.path())) out.push_back(std::move(*p));
+    else status_ = std::format("Instrument {} ignored: {}", e.path().filename().string(), p.error());
+  }
+  std::ranges::sort(out, {}, &midi::InstrumentProfile::name);
+  return out;
+}
+
+std::string MidiView::importInstrument(midi::InstrumentProfile profile, const std::string& devicePort) {
+  // Tracks on the device's port get it by default; keep the ports named before (another import).
+  if (auto old = std::ranges::find(rig_.profiles, profile.id, &midi::InstrumentProfile::id); old != rig_.profiles.end())
+    profile.ports = old->ports;
+  if (!devicePort.empty() && std::ranges::find(profile.ports, devicePort) == profile.ports.end())
+    profile.ports.push_back(devicePort);
+  const auto dir = instrumentsDir();
+  if (!dir.empty()) {
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    std::ofstream out(dir / (profile.id + ".json"), std::ios::trunc);
+    if (!out) return std::format("Can't save {} in {}", profile.name, dir.string());
+    out << midi::profileToJson(profile);
+  }
+  const auto count = profile.patches.size() + profile.scenes.names.size();
+  const auto summary = std::format("Imported {}: {} sounds. Pick it as a track's instrument", profile.name, count);
+  // A device whose lists are set up by hand gets this one too (else it is its default anyway).
+  if (!devicePort.empty())
+    for (const auto& o : engine_.outputs())
+      if (rig_.displayName(midi::Direction::Out, o.ref) == devicePort && rig_.instrumentsSetUp(o.ref)) {
+        std::vector<std::string> ids;
+        for (const auto* p : rig_.instrumentsFor(o.ref)) ids.push_back(p->id);
+        if (std::ranges::find(ids, profile.id) == ids.end()) ids.insert(ids.begin(), profile.id);
+        rig_.setInstruments(o.ref, std::move(ids));
+      }
+  std::erase_if(rig_.profiles, [&](const midi::InstrumentProfile& p) { return p.id == profile.id; });
+  rig_.profiles.push_back(std::move(profile));
+  std::ranges::sort(rig_.profiles, {}, &midi::InstrumentProfile::name);
+  changed_ = true;
+  commit();
+  status_ = summary;
+  return summary;
+}
+
+void MidiView::drawInstrumentsWindow() {
+  ImGui::SetNextWindowSize(ImVec2(560, 0), ImGuiCond_Appearing);
+  if (!ImGui::Begin("Instruments", &showInstruments_, ImGuiWindowFlags_NoCollapse)) {
+    ImGui::End();
+    return;
+  }
+  ImGui::PushTextWrapPos(0.0f);
+  ImGui::TextDisabled("Which sound lists each device offers on its tracks. The first is the default for new tracks.");
+  ImGui::PopTextWrapPos();
+  ImGui::Spacing();
+  if (ImGui::BeginTable("##instr", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
+    ImGui::TableSetupColumn("Device", ImGuiTableColumnFlags_WidthFixed, 150);
+    ImGui::TableSetupColumn("Sound lists");
+    ImGui::TableSetupColumn("##edit", ImGuiTableColumnFlags_WidthFixed, 80);
+    ImGui::TableHeadersRow();
+    for (const auto& o : engine_.outputs()) {
+      if (midi::isControlSurfacePort(o.ref.name)) continue;
+      ImGui::PushID(o.ref.label().c_str());
+      ImGui::TableNextRow();
+      if (instrumentsFocus_ && *instrumentsFocus_ == o.ref)
+        ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, theme::kSurfaceCardHover);
+      ImGui::TableNextColumn();
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted(rig_.displayName(midi::Direction::Out, o.ref).c_str());
+      ImGui::TableNextColumn();
+      ImGui::AlignTextToFramePadding();
+      const auto list = rig_.instrumentsFor(o.ref);
+      std::string text;
+      for (const auto* p : list) text += (text.empty() ? "" : ", ") + p->name;
+      if (rig_.instrumentsSetUp(o.ref)) ImGui::TextUnformatted(text.empty() ? "none (numbers only)" : text.c_str());
+      else ImGui::TextDisabled("%s  (default)", text.c_str());
+      ImGui::TableNextColumn();
+      if (ImGui::Button("Choose...")) ImGui::OpenPopup("##choose");
+      if (ImGui::BeginPopup("##choose")) {
+        ImGui::TextDisabled("Sound lists for %s", rig_.displayName(midi::Direction::Out, o.ref).c_str());
+        ImGui::Separator();
+        std::vector<std::string> ids;
+        for (const auto* p : list) ids.push_back(p->id);
+        bool edited = false;
+        for (const auto* p : rig_.allInstruments()) {
+          bool on = std::ranges::find(ids, p->id) != ids.end();
+          if (ImGui::Checkbox(p->name.c_str(), &on)) {
+            if (on) ids.push_back(p->id);
+            else std::erase(ids, p->id);
+            edited = true;
+          }
+        }
+        ImGui::Separator();
+        if (ImGui::Selectable("Back to the default", false, rig_.instrumentsSetUp(o.ref) ? 0 : ImGuiSelectableFlags_Disabled)) {
+          rig_.setInstruments(o.ref, {});
+          changed();
+        }
+        if (edited) {
+          // Nothing ticked still counts as set up: numbers only (Generic).
+          rig_.setInstruments(o.ref, ids.empty() ? std::vector<std::string>{""} : ids);
+          changed();
+        }
+        ImGui::EndPopup();
+      }
+      ImGui::PopID();
+    }
+    ImGui::EndTable();
+  }
+  ImGui::End();
+}
+
 void MidiView::drawWindows() {
+  if (showInstruments_) drawInstrumentsWindow();
+  else instrumentsFocus_.reset();
   if (showSysex_)
     sysex_.draw(&showSysex_, engine_,
                 [this](midi::Direction d, const midi::PortRef& r) { return rig_.displayName(d, r); });
@@ -1652,11 +1776,10 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
           if (control) item += "  (control port)";
           if (ImGui::Selectable(item.c_str(), t.out.port == p.ref)) {
             t.out.port = p.ref;
-            // Pick the instrument's profile (by the name you gave the port, or the port's own).
-            const auto* pp = midi::profileForPort(rig_.profiles, rig_.portName(midi::Direction::Out, p.ref));
-            if (!pp) pp = midi::profileForPort(rig_.profiles, p.ref.name);
-            if (pp && pp->id != t.profile) {
-              t.profile = pp->id;
+            // Keep the instrument if it is valid for this device, else take the device's default.
+            const auto valid = rig_.instrumentsFor(p.ref);
+            if (!valid.empty() && std::ranges::none_of(valid, [&](const auto* v) { return v->id == t.profile; })) {
+              t.profile = valid.front()->id;
               t.program = t.bankMsb = t.bankLsb = t.scene = -1;  // the old instrument's patch means nothing here
             }
             changed();
@@ -1818,11 +1941,7 @@ void MidiView::drawSoundSection(midi::Track& t, float w) {
   const bool sceneMode = hasScenes && (t.scene >= 0 || sceneMode_.contains(t.id));
   std::string summary;
   if (sceneMode) {
-    const auto idx = static_cast<std::size_t>(t.scene);
-    summary = t.scene < 0 ? "Studio Set: none chosen"
-              : idx < integra_.studioSets.size() && !integra_.studioSets[idx].empty()
-                  ? integra_.studioSets[idx]
-                  : std::format("{} {}", profile->scenes.name, t.scene + 1);
+    summary = t.scene < 0 ? std::format("{}: none chosen", profile->scenes.name) : sceneName(*profile, t.scene);
   } else {
     summary = patchText(profile, t);
   }
@@ -1842,13 +1961,20 @@ void MidiView::drawSoundSection(midi::Track& t, float w) {
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("No patch list; program and bank are typed in as numbers");
     ImGui::Separator();
-    using List = const std::vector<midi::InstrumentProfile>*;
-    for (List list : std::array<List, 2>{&rig_.profiles, &midi::builtinProfiles()})
-      for (const auto& p : *list)
-        if (ImGui::Selectable(p.name.c_str(), profile == &p)) {
-          t.profile = p.id;
-          changed();
-        }
+    // The sound lists valid for the device on this track's output (the Instruments page).
+    auto valid = rig_.instrumentsFor(t.out.port);
+    if (profile && std::ranges::find(valid, profile) == valid.end()) valid.insert(valid.begin(), profile);  // kept
+    for (const auto* p : valid)
+      if (ImGui::Selectable(p->name.c_str(), profile == p) && profile != p) {
+        t.profile = p->id;
+        t.program = t.bankMsb = t.bankLsb = t.scene = -1;
+        changed();
+      }
+    ImGui::Separator();
+    if (ImGui::Selectable("Instruments for this device...")) {
+      showInstruments_ = true;
+      instrumentsFocus_ = t.out.port;
+    }
     ImGui::EndCombo();
   }
   if (ImGui::IsItemHovered())
@@ -1858,14 +1984,16 @@ void MidiView::drawSoundSection(midi::Track& t, float w) {
   // A module with Studio Sets: either a patch for this channel's part, or a whole Studio Set.
   if (hasScenes) {
     row("Plays", cw);
-    if (ui::segment("Patch", !sceneMode, kNeutralOn, ui::Seg::First)) {
+    // One part's sound: "Patch" (INTEGRA-7), or "Tone" where a whole setup is the patch (U-110).
+    const char* partSound = profile->scenes.name == "Patch" ? "Tone" : "Patch";
+    if (ui::segment(partSound, !sceneMode, kNeutralOn, ui::Seg::First)) {
       sceneMode_.erase(t.id);
       if (t.scene >= 0) {
         t.scene = -1;
         changed();
       }
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("One patch for the part on this track's channel");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("One %s for the part on this track's channel", partSound[0] == 'T' ? "tone" : "patch");
     ImGui::SameLine(0, 1);
     if (ui::segment(profile->scenes.name.c_str(), sceneMode, kNeutralOn, ui::Seg::Last)) sceneMode_.insert(t.id);
     if (ImGui::IsItemHovered())
@@ -1899,15 +2027,16 @@ void MidiView::drawSoundSection(midi::Track& t, float w) {
   drawPatchPopup(t);
 }
 
-// The INTEGRA-7's Studio Set: choose one (loaded on channel 16), and see which parts of
-// the loaded Studio Set listen on which channel, so the track sends where they play.
+// A whole-module setup (INTEGRA-7 Studio Set, U-110 patch): choose one (loaded on the
+// control channel). For the INTEGRA-7, also which parts of the loaded Studio Set listen on
+// which channel, so the track sends where they play.
 void MidiView::drawStudioSet(midi::Track& t, const midi::InstrumentProfile& profile, float w) {
   const auto& sc = profile.scenes;
-  const bool connectedIntegra = integra_.state == IntegraCheck::State::Done;
+  // The INTEGRA-7's loaded parts are read from it; other devices' aren't.
+  const bool connectedIntegra = profile.id == midi::kProfileIntegra7 && integra_.state == IntegraCheck::State::Done;
   auto setName = [&](int i) {
-    const auto idx = static_cast<std::size_t>(i);
-    const std::string n = idx < integra_.studioSets.size() ? integra_.studioSets[idx] : std::string{};
-    return n.empty() ? std::format("{} {}", sc.name, i + 1) : std::format("{:02} {}", i + 1, n);
+    const auto n = sceneName(profile, i);
+    return n == std::format("{} {}", sc.name, i + 1) ? n : std::format("{:02} {}", i + 1, n);
   };
   const std::string none = std::format("Choose a {}...", sc.name);
   ImGui::SetNextItemWidth(w);

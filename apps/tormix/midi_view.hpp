@@ -32,6 +32,7 @@ class MidiView {
   // Windows that stay open on every page (the SysEx utility).
   void drawWindows();
   void showSysex() { showSysex_ = true; }
+  void showInstruments() { showInstruments_ = true; }
   void drawToolbar(Toolbar& tb);
   void drawBody(float height);
   void panic();
@@ -127,7 +128,16 @@ class MidiView {
   void saveUiPrefs();
   bool showPorts_ = false;     // the MIDI ports settings window
   bool showSysex_ = false;     // Tools > SysEx
+  bool showInstruments_ = false;                  // Tools > Instruments
+  std::optional<midi::PortRef> instrumentsFocus_; // the device to highlight there
+  void drawInstrumentsWindow();
   SysexTool sysex_;
+  // Imported instruments (sound import): files in Instruments/ next to the rig.
+  [[nodiscard]] std::filesystem::path instrumentsDir() const;
+  std::vector<midi::InstrumentProfile> loadInstruments();
+  // A scene's name: imported, read from the device (INTEGRA-7 Studio Sets), else numbered.
+  [[nodiscard]] std::string sceneName(const midi::InstrumentProfile& p, int index) const;
+  std::string importInstrument(midi::InstrumentProfile profile, const std::string& devicePort);
   // This frame's incoming SysEx, taken once from the engine and shared by its users (the
   // INTEGRA-7 checks, the SysEx utility).
   std::vector<midi::Engine::Received> frameSysex_;

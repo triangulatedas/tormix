@@ -234,6 +234,7 @@ Fits the steps: built-in profiles in step 3 (rig file), the patch browser and an
 
 ## More device profiles (2026-11-29)
 Roland documents are downloaded to `vendor-docs/`, which git ignores (copyrighted). Text extraction: pypdf + cryptography in a scratch venv.
+- **Instruments page** (Tools > Instruments, 2026-11-30): which sound lists each output device offers (rig `portInstruments`); a track's Instrument shows only those. Defaults: the device's own list (by port name, or a list named like the device), else GM/GS/XG/notes only. Imported lists are files in `Instruments/` next to the rig.
 - **Built in now** (from `tools/make_roland_profiles.py`, each fact cited in its header):
   - **MC-101:** program change switches **clips** 0–15 on a track channel and scenes on the control channel. There is no sysex, so its tones can't be selected over MIDI. The profile has Clip 1–16 plus CC names (knobs = CC 80–83).
   - **SE-02:** CC0 0–3 = banks A/B/C/User, program 0–127, 512 numbered patches (no names on the unit). CC7 yes, pan no. 51 knob CCs.
@@ -243,7 +244,7 @@ Roland documents are downloaded to `vendor-docs/`, which git ignores (copyrighte
   - **GR-55:** patch names are in `GR-55_PA.pdf` and `GR-55_Additional_PatchList.pdf`, but the program-change map ("FIX") isn't in any document Roland hosts. Capture it: step through patches on the GR-55 (PC TX on) with `midi monitor` running.
   - **Sysex extractors in `../cubase_patchnames`:**
     - D-05: full map in `D-05_ParameterGuide_eng02_W.pdf`.
-    - U-110: `U-110_OM.pdf` is a scan; sysex is around p. 92–104.
+    - U-110: **done (2026-11-30)**, from a real dump in Tools > SysEx: 64 patches, two DT1 messages each at 02 pp 00 (model 23, 3-byte addresses, 4-bit halves low first, name at bytes 4-13). A patch is a whole-module setup: program change on the control channel 16 (profile `scenes` with imported names). `libmidi/src/sound_import.cpp`.
     - GX-700: `GX-700_MI.pdf` is a scan.
   - **MidiVerb 4:** needs the manual (program table p. 58); only third-party copies exist online.
 

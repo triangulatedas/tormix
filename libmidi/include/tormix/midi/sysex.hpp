@@ -39,13 +39,14 @@ struct Info {
 [[nodiscard]] Info describe(const Message& m);
 
 // Roland: data set (DT1, 0x12) and data request (RQ1, 0x11), with a 1..4 byte model id and
-// a 4-byte address (most modern Roland gear; older devices use other layouts).
+// a 4-byte address, or 3 bytes for older gear (D-50, MT-32 family, U-110, U-20).
 struct Roland {
   int device = 0x10;                 // 0x10 = device id 17, the usual default
   std::vector<std::uint8_t> model;   // INTEGRA-7: 00 00 64
   std::uint8_t command = 0;          // 0x12 DT1, 0x11 RQ1
   std::uint32_t address = 0;
-  std::vector<std::uint8_t> data;    // DT1: the data; RQ1: the 4-byte size
+  int addressSize = 4;               // bytes: 4, or 3 on older gear
+  std::vector<std::uint8_t> data;    // DT1: the data; RQ1: the size
   bool checksumOk = false;
 };
 // Recognises a Roland DT1/RQ1 by finding the model id length whose checksum fits.

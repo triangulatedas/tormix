@@ -8,8 +8,22 @@ namespace tormix::midi::sysex {
 
 namespace {
 
-std::string address4(std::uint32_t a) {
-  return std::format("{:02X} {:02X} {:02X} {:02X}", (a >> 24) & 0xFF, (a >> 16) & 0xFF, (a >> 8) & 0xFF, a & 0xFF);
+std::string addressText(std::uint32_t a, int size) {
+  return size == 3 ? std::format("{:02X} {:02X} {:02X}", (a >> 16) & 0xFF, (a >> 8) & 0xFF, a & 0xFF)
+                   : std::format("{:02X} {:02X} {:02X} {:02X}", (a >> 24) & 0xFF, (a >> 16) & 0xFF, (a >> 8) & 0xFF, a & 0xFF);
+}
+
+// Older Roland gear with one-byte model ids and 3-byte addresses.
+bool threeByteAddress(std::span<const std::uint8_t> model) {
+  if (model.size() != 1) return false;
+  switch (model[0]) {
+    case 0x14:  // D-50
+    case 0x16:  // MT-32, D-110, D-10/D-20, CM-32L
+    case 0x23:  // U-110
+    case 0x2B:  // U-20 / U-220
+      return true;
+    default: return false;
+  }
 }
 
 std::string manufacturerName(std::span<const std::uint8_t> b, std::size_t& idLen) {
@@ -143,8 +157,10 @@ std::optional<Roland> parseRoland(const Message& m) {
     r.device = b[2];
     r.model.assign(b.begin() + 3, b.begin() + static_cast<std::ptrdiff_t>(cmd));
     r.command = b[cmd];
-    r.address = (std::uint32_t{body[0]} << 24) | (std::uint32_t{body[1]} << 16) | (std::uint32_t{body[2]} << 8) | body[3];
-    r.data.assign(body.begin() + 4, body.end());
+    r.addressSize = threeByteAddress(r.model) ? 3 : 4;
+    const auto n = static_cast<std::size_t>(r.addressSize);
+    for (std::size_t i = 0; i < n; ++i) r.address = (r.address << 8) | body[i];
+    r.data.assign(body.begin() + static_cast<std::ptrdiff_t>(n), body.end());
     r.checksumOk = true;
     return r;
   }
@@ -180,8 +196,8 @@ Info describe(const Message& m) {
     info.what = std::format("Identity reply: {}", who);
   } else if (auto r = parseRoland(m)) {
     info.what = r->command == 0x12
-                    ? std::format("Data set (DT1) at {}, {} bytes", address4(r->address), r->data.size())
-                    : std::format("Data request (RQ1) at {}", address4(r->address));
+                    ? std::format("Data set (DT1) at {}, {} bytes", addressText(r->address, r->addressSize), r->data.size())
+                    : std::format("Data request (RQ1) at {}", addressText(r->address, r->addressSize));
   } else {
     info.what = std::format("{} bytes", b.size());
   }

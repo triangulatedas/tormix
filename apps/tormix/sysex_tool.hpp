@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "tormix/midi/engine.hpp"
+#include "tormix/midi/profiles.hpp"
 
 namespace tormix::desktop {
 
@@ -30,6 +31,10 @@ class SysexTool {
   // The window; `open` closes it.
   void draw(bool* open, midi::Engine& engine, const PortName& portName);
 
+  // Imports sounds as an instrument (saves it, adds it to the rig); returns what happened.
+  // `devicePort`: the port the dump came from (the profile becomes its default), or empty.
+  std::function<std::string(midi::InstrumentProfile profile, const std::string& devicePort)> onImport;
+
  private:
   // A MIDI device: an input and/or output port with the same name.
   struct Device {
@@ -43,6 +48,8 @@ class SysexTool {
   void send(midi::Engine& engine, std::vector<midi::Message> msgs, std::string what);
   void setRequest(const std::string& text);
   void drawDetails(midi::Engine& engine);
+  // "Roland U-110: 64 patches  [Import as instrument...]" when a reader knows these messages.
+  void drawImport(const char* id, std::span<const midi::Message> msgs, const std::string& devicePort);
 
   std::string device_;  // the chosen device's port name (PortRef::name)
   std::optional<midi::PortRef> in_, out_;  // its ports, as of the last frame

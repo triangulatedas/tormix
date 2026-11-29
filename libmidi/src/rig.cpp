@@ -42,6 +42,59 @@ const InstrumentProfile* Rig::profile(std::string_view id) const {
   return it == b.end() ? nullptr : &*it;
 }
 
+std::vector<const InstrumentProfile*> Rig::allInstruments() const {
+  std::vector<const InstrumentProfile*> out;
+  for (const auto& p : profiles) out.push_back(&p);
+  for (const auto& p : builtinProfiles())
+    if (std::ranges::none_of(profiles, [&](const InstrumentProfile& q) { return q.id == p.id; })) out.push_back(&p);
+  return out;
+}
+
+bool Rig::instrumentsSetUp(const PortRef& out) const {
+  return std::ranges::any_of(portInstruments, [&](const PortInstruments& p) { return p.port == out; });
+}
+
+std::vector<const InstrumentProfile*> Rig::instrumentsFor(const PortRef& out) const {
+  std::vector<const InstrumentProfile*> list;
+  for (const auto& pi : portInstruments)
+    if (pi.port == out) {
+      for (const auto& id : pi.profiles)
+        if (const auto* p = profile(id)) list.push_back(p);
+      return list;
+    }
+  // Not set up: the device's own list, by the port's names (the user's, then the system's)...
+  const InstrumentProfile* own = profileForPort(profiles, portName(Direction::Out, out));
+  if (!own) own = profileForPort(profiles, out.name);
+  // ...or a list named like the device ("U-110" -> "Roland U-110"; letters and digits only).
+  if (!own) {
+    auto key = [](std::string_view s) {
+      std::string k;
+      for (char c : s)
+        if (std::isalnum(static_cast<unsigned char>(c))) k += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      return k;
+    };
+    for (const auto& port : {portName(Direction::Out, out), out.name}) {
+      const auto k = key(port);
+      if (k.size() < 3) continue;  // too short to tell devices apart
+      for (const auto* p : allInstruments())
+        if (key(p->name).ends_with(k) || key(p->id) == k) {
+          own = p;
+          break;
+        }
+      if (own) break;
+    }
+  }
+  if (own) return {own};
+  for (auto id : {kProfileGm, kProfileGs, kProfileXg, kProfileAnalog})
+    if (const auto* p = profile(id)) list.push_back(p);
+  return list;
+}
+
+void Rig::setInstruments(const PortRef& out, std::vector<std::string> profileIds) {
+  std::erase_if(portInstruments, [&](const PortInstruments& p) { return p.port == out; });
+  if (!profileIds.empty()) portInstruments.push_back({out, std::move(profileIds)});
+}
+
 bool Rig::sourceContains(const Source& s, const PortRef& port) const {
   if (s.kind == Source::Kind::Port) return s.port == port;
   const auto* g = group(s.groupId);
