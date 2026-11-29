@@ -28,8 +28,7 @@ void chunk(std::vector<std::uint8_t>& out, const char* type, const std::vector<s
 
 }  // namespace
 
-std::expected<void, std::string> writePng(const std::filesystem::path& file, int width, int height,
-                                          std::span<const std::uint8_t> rgba) {
+std::expected<std::vector<std::uint8_t>, std::string> encodePng(int width, int height, std::span<const std::uint8_t> rgba) {
   if (width <= 0 || height <= 0) return std::unexpected("empty image");
   const auto w = static_cast<std::size_t>(width);
   const auto h = static_cast<std::size_t>(height);
@@ -56,10 +55,16 @@ std::expected<void, std::string> writePng(const std::filesystem::path& file, int
   chunk(png, "IHDR", ihdr);
   chunk(png, "IDAT", comp);
   chunk(png, "IEND", {});
+  return png;
+}
 
+std::expected<void, std::string> writePng(const std::filesystem::path& file, int width, int height,
+                                          std::span<const std::uint8_t> rgba) {
+  auto png = encodePng(width, height, rgba);
+  if (!png) return std::unexpected(png.error());
   std::ofstream out(file, std::ios::binary | std::ios::trunc);
   if (!out) return std::unexpected("cannot write " + file.string());
-  out.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+  out.write(reinterpret_cast<const char*>(png->data()), static_cast<std::streamsize>(png->size()));
   return {};
 }
 

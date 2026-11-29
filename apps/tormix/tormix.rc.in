@@ -1,0 +1,2 @@
+// Windows: the app icon (design/logo/Tormix.ico, written by `tormix --write-ico`).
+1 ICON "@TORMIX_ICO@"

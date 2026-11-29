@@ -4,10 +4,14 @@
 //               [--rig file.json] [--view mixer|midi] [--screenshot out.png [--frames N]] [--no-midi] [--about]
 //   tormix --version
 //   tormix --write-icons Tormix.iconset   (the app icon as PNGs; then: iconutil -c icns Tormix.iconset)
+//   tormix --write-ico Tormix.ico          (the Windows icon)
 //
 // Defaults to the mock backend. Layout is stored in the user's app-data folder.
 
 #include <cstdio>
+#include <cstdint>
+#include <fstream>
+#include <array>
 #include <filesystem>
 #include <format>
 #include <optional>
@@ -49,6 +53,7 @@ struct Options {
   int frames = 30;
   bool midi = true;  // --no-midi: open no MIDI ports
   std::filesystem::path iconDir;  // --write-icons: write the app icon set there and quit
+  std::filesystem::path icoFile;  // --write-ico: write the Windows icon there and quit
   bool version = false;           // --version: print it and quit
   bool about = false;             // --about: start with About Tormix open
 };
@@ -67,6 +72,45 @@ int writeIcons(const std::filesystem::path& dir) {
       }
     }
   std::println("wrote {}", dir.string());
+  return 0;
+}
+
+// The Windows icon: one .ico holding the logo as PNGs, 16 to 256 px (full tile, no margin).
+int writeIco(const std::filesystem::path& file) {
+  constexpr std::array kSizes{16, 20, 24, 32, 40, 48, 64, 128, 256};
+  std::vector<std::vector<std::uint8_t>> images;
+  for (const int px : kSizes) {
+    auto png = tormix::desktop::encodePng(px, px, tormix::desktop::logoPixels(px, false));
+    if (!png) {
+      std::println(stderr, "{}", png.error());
+      return 1;
+    }
+    images.push_back(std::move(*png));
+  }
+  std::vector<std::uint8_t> ico;
+  auto u16 = [&](std::uint32_t v) { ico.push_back(static_cast<std::uint8_t>(v)); ico.push_back(static_cast<std::uint8_t>(v >> 8)); };
+  auto u32 = [&](std::uint32_t v) { u16(v & 0xFFFF); u16(v >> 16); };
+  u16(0);  // reserved
+  u16(1);  // icon
+  u16(static_cast<std::uint32_t>(kSizes.size()));
+  std::uint32_t offset = 6 + 16 * static_cast<std::uint32_t>(kSizes.size());
+  for (std::size_t i = 0; i < kSizes.size(); ++i) {
+    const auto px = static_cast<std::uint8_t>(kSizes[i] >= 256 ? 0 : kSizes[i]);  // 0 means 256
+    ico.insert(ico.end(), {px, px, 0, 0});  // width, height, no palette, reserved
+    u16(1);                                  // colour planes
+    u16(32);                                 // bits per pixel
+    u32(static_cast<std::uint32_t>(images[i].size()));
+    u32(offset);
+    offset += static_cast<std::uint32_t>(images[i].size());
+  }
+  for (const auto& img : images) ico.insert(ico.end(), img.begin(), img.end());
+  std::ofstream out(file, std::ios::binary | std::ios::trunc);
+  if (!out) {
+    std::println(stderr, "cannot write {}", file.string());
+    return 1;
+  }
+  out.write(reinterpret_cast<const char*>(ico.data()), static_cast<std::streamsize>(ico.size()));
+  std::println("wrote {}", file.string());
   return 0;
 }
 
@@ -92,6 +136,7 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
     else if (a == "--frames" && hasValue) o.frames = std::stoi(argv[++i]);
     else if (a == "--no-midi") o.midi = false;
     else if (a == "--write-icons" && hasValue) o.iconDir = argv[++i];
+    else if (a == "--write-ico" && hasValue) o.icoFile = argv[++i];
     else if (a == "--version") o.version = true;
     else if (a == "--about") o.about = true;
     else return std::nullopt;
@@ -158,7 +203,7 @@ int main(int argc, char** argv) {
   if (!opts) {
     std::println(stderr,
                  "usage: tormix [--backend quantum,scarlett2,mock] [--host H] [--port P] [--layout file.json] [--rig file.json] [--view mixer|midi] "
-                 "[--screenshot out.png [--frames N]] [--no-midi] [--about]\n       tormix --version\n       tormix --write-icons Tormix.iconset");
+                 "[--screenshot out.png [--frames N]] [--no-midi] [--about]\n       tormix --version\n       tormix --write-icons Tormix.iconset\n       tormix --write-ico Tormix.ico");
     return 2;
   }
   if (opts->version) {
@@ -166,6 +211,7 @@ int main(int argc, char** argv) {
     return 0;
   }
   if (!opts->iconDir.empty()) return writeIcons(opts->iconDir);
+  if (!opts->icoFile.empty()) return writeIco(opts->icoFile);
   for (const auto& id : opts->backends) {
     const auto* desc = tormix::backends::findBackend(id);
     if (!desc || !desc->create) {

@@ -49,4 +49,4 @@ Inside the code everything is prefixed `oqm`: namespaces (`oqm::midi`), include 
 
 - Masters: `design/logo/tormix-icon.svg`, `tormix-mark.svg` (no tile), `tormix-wordmark.svg`; also in the Tormix design system (Logos).
 - In the app the same shapes are code, `apps/tormix/logo.cpp`: the window/Dock icon at startup and the header of the Shortcuts window.
-- macOS icon: `tormix --write-icons Tormix.iconset && iconutil -c icns Tormix.iconset` gives `design/logo/Tormix.icns` (checked in), for an app bundle later. A Windows `.ico` is still to do.
+- macOS icon: `tormix --write-icons Tormix.iconset && iconutil -c icns Tormix.iconset` gives `design/logo/Tormix.icns` (checked in; the build puts it in Tormix.app). Windows: `tormix --write-ico design/logo/Tormix.ico`; the Windows build puts it in the .exe (`apps/tormix/tormix.rc.in`).

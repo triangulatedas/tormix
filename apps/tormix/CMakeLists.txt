@@ -81,3 +81,10 @@ if(APPLE)
       VERBATIM)
   endif()
 endif()
+
+# Windows: the icon in the .exe (Explorer, taskbar).
+if(WIN32)
+  set(TORMIX_ICO "${PROJECT_SOURCE_DIR}/design/logo/Tormix.ico")
+  configure_file(tormix.rc.in "${CMAKE_CURRENT_BINARY_DIR}/tormix.rc" @ONLY)
+  target_sources(tormix PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/tormix.rc")
+endif()
