@@ -76,12 +76,14 @@ class App {
 
   // Widget helpers that wire ImGui items to the session with edit ownership.
   void floatControl(const std::string& id, bool changed, float value);
-  void toggleControl(const std::string& id, const char* label, float width, unsigned int color);
+  // icon: drawn instead of the label (mute, solo) when given.
+  void toggleControl(const std::string& id, const char* label, float width, unsigned int color,
+                     std::optional<ui::Icon> icon = std::nullopt);
   // Same, but also drives the software-linked partner (see surface::linkedTargets).
   void linkedFloat(const DeviceModel& m, const surface::DeviceLayout& layout, const std::string& id, bool changed,
                    float value);
   void linkedToggle(const DeviceModel& m, const surface::DeviceLayout& layout, const std::string& id, const char* label,
-                    float width, unsigned int color);
+                    float width, unsigned int color, std::optional<ui::Icon> icon = std::nullopt);
   void markLayoutDirty();
 
   MixerSession session_;

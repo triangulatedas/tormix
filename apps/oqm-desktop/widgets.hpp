@@ -43,7 +43,10 @@ enum class Icon {
   Power, Mute, Solo, Lock, LockOpen,                  // track strip
   Mixer, Midi, Plus, AllTracks, OneTrack, Keyboard,   // toolbar
   Gear, Panic, Help,
+  Fader, Eye, Scenes, More,                           // mixer toolbar
 };
+// An icon as a group's label in a toolbar without captions: dim, not clickable.
+void iconLabel(Icon icon);
 // Draws `icon` centred on `c` within about `size` px.
 void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 color);
 // A segment (see below) showing an icon; dark icon on the colour when on.

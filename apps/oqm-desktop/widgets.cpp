@@ -470,6 +470,37 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col) {
       dl->AddCircleFilled(ImVec2(c.x, c.y + s * 0.17f), th * 0.65f, col, 8);
       break;
     }
+    case Icon::Fader: {
+      // One fader: slot with a cap.
+      dl->AddLine(ImVec2(c.x, c.y - s * 0.38f), ImVec2(c.x, c.y + s * 0.38f), col, th * 0.8f);
+      dl->AddRectFilled(ImVec2(c.x - s * 0.20f, c.y - s * 0.02f - s * 0.09f), ImVec2(c.x + s * 0.20f, c.y - s * 0.02f + s * 0.09f), col, 2.0f);
+      break;
+    }
+    case Icon::Eye: {
+      const float w = s * 0.42f, h = s * 0.24f;
+      for (int i = 0; i <= 16; ++i) {  // upper lid
+        const float t = static_cast<float>(i) / 16.0f, x = -1.0f + 2.0f * t;
+        dl->PathLineTo(ImVec2(c.x + x * w, c.y - (1.0f - x * x) * h));
+      }
+      for (int i = 15; i >= 1; --i) {  // lower lid
+        const float t = static_cast<float>(i) / 16.0f, x = -1.0f + 2.0f * t;
+        dl->PathLineTo(ImVec2(c.x + x * w, c.y + (1.0f - x * x) * h));
+      }
+      dl->PathStroke(col, ImDrawFlags_Closed, th * 0.8f);
+      dl->AddCircleFilled(c, s * 0.11f, col, 12);
+      break;
+    }
+    case Icon::Scenes: {
+      // Two stacked cards: stored snapshots.
+      const float w = s * 0.30f, h = s * 0.22f, o = s * 0.10f;
+      dl->AddRect(ImVec2(c.x - w + o, c.y - h - o), ImVec2(c.x + w + o, c.y + h - o), col, 2.0f, 0, th * 0.7f);
+      dl->AddRectFilled(ImVec2(c.x - w - o, c.y - h + o), ImVec2(c.x + w - o, c.y + h + o), col, 2.0f);
+      break;
+    }
+    case Icon::More: {
+      for (float i : {-1.0f, 0.0f, 1.0f}) dl->AddCircleFilled(ImVec2(c.x + i * s * 0.22f, c.y), s * 0.07f, col, 10);
+      break;
+    }
     case Icon::Help: {
       dl->AddCircle(c, s * 0.38f, col, 24, th * 0.8f);
       const char* q = "?";
@@ -505,6 +536,15 @@ bool iconToggle(const char* id, Icon icon, bool on, ImVec2 size, ImU32 onColor) 
   const ImU32 col = on ? IM_COL32(20, 20, 20, 255) : ImGui::GetColorU32(ImGuiCol_Text, 0.85f);
   drawIcon(ImGui::GetWindowDrawList(), icon, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), std::min(b.x - a.x, b.y - a.y) * 0.95f, col);
   return clicked;
+}
+
+
+void iconLabel(Icon icon) {
+  const float h = ImGui::GetFrameHeight();
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  ImGui::Dummy(ImVec2(h * 0.9f, h));
+  drawIcon(ImGui::GetWindowDrawList(), icon, ImVec2(p.x + h * 0.45f, p.y + h * 0.5f), h * 0.85f,
+           ImGui::GetColorU32(ImGuiCol_TextDisabled));
 }
 
 }  // namespace oqm::ui

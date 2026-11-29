@@ -133,14 +133,18 @@ void App::floatControl(const std::string& id, bool changed, float value) {
   if (ImGui::IsItemDeactivated()) session_.endEdit(id);
 }
 
-void App::toggleControl(const std::string& id, const char* label, float width, unsigned int color) {
+void App::toggleControl(const std::string& id, const char* label, float width, unsigned int color,
+                        std::optional<ui::Icon> icon) {
   if (!session_.param(id)) {
     ImGui::Dummy(ImVec2(width, ImGui::GetFrameHeight()));
     return;
   }
   const bool isOn = on(session_, id);
   ImGui::PushID(id.c_str());
-  if (ui::toggle(label, isOn, ImVec2(width, 0), color)) (void)session_.set(id, isOn ? 0.0f : 1.0f);
+  const ImVec2 size(width, ImGui::GetFrameHeight());
+  if (icon ? ui::iconToggle("##t", *icon, isOn, size, color) : ui::toggle(label, isOn, size, color))
+    (void)session_.set(id, isOn ? 0.0f : 1.0f);
+  if (icon && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", label);
   ImGui::PopID();
 }
 
@@ -156,7 +160,7 @@ void App::draw() {
   auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
   const float statusH = ImGui::GetFrameHeightWithSpacing();
   {
-    Toolbar tb(!midiView());  // the MIDI page has an icon toolbar without captions
+    Toolbar tb(false);  // an icon toolbar: no caption row; icons and hover texts say what each group is
     drawViewSwitch(tb);
     if (midiView()) {
       midi_->drawToolbar(tb);
@@ -213,11 +217,15 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
 
   // Device
   {
-    std::string kind = m.info.backend;
-    std::ranges::transform(kind, kind.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-    beginGroup(kind.c_str(), 0);
+    beginGroup("", 0);
+    const float h = ImGui::GetFrameHeight();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2(h * 0.5f, h));
+    ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + h * 0.22f, p.y + h * 0.5f), h * 0.16f, IM_COL32(110, 200, 140, 255));
+    ImGui::SameLine(0, 2);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(m.info.name.c_str());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Connected: %s (%s)", m.info.name.c_str(), m.info.backend.c_str());
     ImGui::EndGroup();
   }
 
@@ -232,21 +240,26 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
   {
     std::vector<std::string> labels;
     for (const auto* mix : faderMixes) labels.push_back(mix->label);
-    beginGroup("FADERS CONTROL", segmentsWidth(labels) + style.ItemSpacing.x + ui::dropdownWidth("Aux mixes"));
+    const float lead = ImGui::GetFrameHeight() * 0.9f + style.ItemSpacing.x;
+    beginGroup("", lead + segmentsWidth(labels) + 1 + ui::iconSegmentWidth());
+    ui::iconLabel(ui::Icon::Fader);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("What the faders control: the main mix or an aux mix");
+    ImGui::SameLine();
     for (std::size_t i = 0; i < faderMixes.size(); ++i) {
       const Mix& mix = *faderMixes[i];
       if (i) ImGui::SameLine(0, 1);
       const ImU32 col = mix.id == "main" ? kNeutralOn : mixColor(mix.id);
       if (ui::segment(std::format("{}##fm{}", mix.label, mix.id).c_str(), layout.mix == mix.id, col,
-                      segPos(i, faderMixes.size())))
+                      i == 0 ? ui::Seg::First : ui::Seg::Middle))
         showMix(layout, mix.id);
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip(mix.id == "main" ? "Faders control the main mix" : "Faders control the sends to %s  (G toggles)",
                           mixTitle(mix).c_str());
     }
-    ImGui::SameLine();
-    if (ui::dropdown("Aux mixes##pick") || std::exchange(openRoutes_, false)) ImGui::OpenPopup("##auxmixes");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Choose which aux mixes you use");
+    ImGui::SameLine(0, 1);
+    if (ui::iconSegment("##pickaux", ui::Icon::More, false, kNeutralOn, ui::Seg::Last) || std::exchange(openRoutes_, false))
+      ImGui::OpenPopup("##auxmixes");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Aux mixes: choose which ones you use");
     popupBelowItem();
     if (ImGui::BeginPopup("##auxmixes")) {
       ImGui::TextDisabled("Aux mixes you use (fader button, send knob, return strip):");
@@ -270,12 +283,16 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
     std::vector<std::string> labels;
     for (const auto& [name, set] : layout.presets)
       labels.push_back(name == layout.activePreset && layout.presetModified ? name + "*" : name);
-    beginGroup("VIEW", segmentsWidth(labels) + style.ItemSpacing.x + ui::dropdownWidth("Options"));
+    const float lead = ImGui::GetFrameHeight() * 0.9f + style.ItemSpacing.x;
+    beginGroup("", lead + segmentsWidth(labels) + 1 + ui::iconSegmentWidth());
+    ui::iconLabel(ui::Icon::Eye);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Views: which channels are shown");
+    ImGui::SameLine();
     std::size_t i = 0;
     for (const auto& [name, set] : layout.presets) {
       if (i) ImGui::SameLine(0, 1);
       if (ui::segment(std::format("{}##preset", labels[i]).c_str(), name == layout.activePreset, kNeutralOn,
-                      segPos(i, labels.size()))) {
+                      i == 0 ? ui::Seg::First : ui::Seg::Middle)) {
         layout.applyPreset(name);
         markLayoutDirty();
       }
@@ -285,8 +302,9 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
                               : "Show the channels of this view");
       ++i;
     }
-    ImGui::SameLine();
-    if (ui::dropdown("Options##view")) ImGui::OpenPopup("##viewopts");
+    ImGui::SameLine(0, 1);
+    if (ui::iconSegment("##viewmenu", ui::Icon::More, false, kNeutralOn, ui::Seg::Last)) ImGui::OpenPopup("##viewopts");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("View options: channels, save the view, stereo pairs, colours");
     popupBelowItem();
     if (ImGui::BeginPopup("##viewopts")) {
       if (ImGui::MenuItem("Channels...", nullptr, showChannels_)) showChannels_ = !showChannels_;
@@ -311,7 +329,7 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
   }
 
   // SHOW: optional strip sections.
-  beginGroup("SHOW", segmentsWidth({"Sends", "Returns"}));
+  beginGroup("", segmentsWidth({"Sends", "Returns"}));
   {
     const std::array items{std::tuple{"Sends##show", &layout.showSends, "Send knobs on every channel strip"},
                            std::tuple{"Returns##show", &layout.showReturns, "A master strip per aux mix, beside Main"}};
@@ -329,16 +347,18 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
 
   // Windows, right-aligned.
   {
-    tb.beginRightGroup(segmentsWidth({"Scenes", "Settings", "Shortcuts"}));
-    const std::array items{std::pair{"Scenes", &showScenes_}, std::pair{"Settings", &showSettings_},
-                           std::pair{"Shortcuts", &showShortcuts_}};
+    tb.beginRightGroup(ui::iconSegmentWidth() * 3 + 2);
+    const std::array items{std::tuple{"##scenes", ui::Icon::Scenes, &showScenes_, "Scenes: store and recall the Quantum's mixes"},
+                           std::tuple{"##settings", ui::Icon::Gear, &showSettings_, "Settings: the interface's own settings"},
+                           std::tuple{"##shortcuts", ui::Icon::Help, &showShortcuts_, "Keyboard shortcuts"}};
     for (std::size_t i = 0; i < items.size(); ++i) {
-      auto [label, flag] = items[i];
+      auto [id, icon, flag, tip] = items[i];
       if (i) ImGui::SameLine(0, 1);
-      if (ui::segment(label, *flag, kNeutralOn, segPos(i, items.size()))) {
+      if (ui::iconSegment(id, icon, *flag, kNeutralOn, segPos(i, items.size()))) {
         *flag = !*flag;
         if (flag == &showScenes_ && showScenes_) (void)session_.requestScenes();
       }
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
     }
     ImGui::EndGroup();
   }
@@ -412,15 +432,17 @@ void App::linkedFloat(const DeviceModel& m, const surface::DeviceLayout& layout,
 }
 
 void App::linkedToggle(const DeviceModel& m, const surface::DeviceLayout& layout, const std::string& id,
-                       const char* label, float width, unsigned int color) {
+                       const char* label, float width, unsigned int color, std::optional<ui::Icon> icon) {
   if (!session_.param(id)) {
     ImGui::Dummy(ImVec2(width, ImGui::GetFrameHeight()));
     return;
   }
   const bool isOn = on(session_, id);
   ImGui::PushID(id.c_str());
-  if (ui::toggle(label, isOn, ImVec2(width, 0), color))
+  const ImVec2 size(width, ImGui::GetFrameHeight());
+  if (icon ? ui::iconToggle("##t", *icon, isOn, size, color) : ui::toggle(label, isOn, size, color))
     for (const auto& i : surface::linkedTargets(layout, m, id)) (void)session_.set(i, isOn ? 0.0f : 1.0f);
+  if (icon && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", label);
   ImGui::PopID();
 }
 
@@ -520,7 +542,7 @@ void App::drawReturnStrip(surface::DeviceLayout& layout, const Mix& mix, float h
   ImGui::Dummy(ImVec2(0, 4));
 
   const std::string base = "mix." + mix.id;
-  toggleControl(base + ".mute", "MUTE", w, kMuteColor);
+  toggleControl(base + ".mute", "Mute this mix", w, kMuteColor, ui::Icon::Mute);
   toggleControl(base + ".mono", "MONO", w, kLinkColor);
   const float valueH = ImGui::GetTextLineHeightWithSpacing();
   const float faderH = std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH);
@@ -863,9 +885,9 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
   Inset faderPanel(w);
   const std::string mainSend = std::format("mix.main.input.{}", n);
   const float half = (w - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-  linkedToggle(m, layout, mainSend + ".mute", "M", half, kMuteColor);
+  linkedToggle(m, layout, mainSend + ".mute", "Mute", half, kMuteColor, ui::Icon::Mute);
   ImGui::SameLine();
-  linkedToggle(m, layout, mainSend + ".solo", "S", half, kSoloColor);
+  linkedToggle(m, layout, mainSend + ".solo", "Solo", half, kSoloColor, ui::Icon::Solo);
 
   const std::string levelId = std::format("mix.{}.input.{}.level", layout.mix, n);
   const float valueH = ImGui::GetTextLineHeightWithSpacing() + 4.0f;
@@ -936,9 +958,9 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   Inset faderPanel(w);
   const std::string mainSend = std::format("mix.main.input.{}", a.number);
   const float half = (w - style.ItemSpacing.x) * 0.5f;
-  linkedToggle(m, layout, mainSend + ".mute", "M", half, kMuteColor);
+  linkedToggle(m, layout, mainSend + ".mute", "Mute", half, kMuteColor, ui::Icon::Mute);
   ImGui::SameLine();
-  linkedToggle(m, layout, mainSend + ".solo", "S", half, kSoloColor);
+  linkedToggle(m, layout, mainSend + ".solo", "Solo", half, kSoloColor, ui::Icon::Solo);
 
   const std::string levelA = std::format("mix.{}.input.{}.level", layout.mix, a.number);
   const std::string levelB = std::format("mix.{}.input.{}.level", layout.mix, b.number);
@@ -985,7 +1007,7 @@ void App::drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, floa
   ImGui::Dummy(ImVec2(0, 4));
 
   const std::string base = "mix." + layout.mix;
-  toggleControl(base + ".mute", "MUTE", w, kMuteColor);
+  toggleControl(base + ".mute", "Mute this mix", w, kMuteColor, ui::Icon::Mute);
   if (layout.mix != "main") {  // aux mixes only
     toggleControl(base + ".mono", "MONO", w, kLinkColor);
   }
@@ -1045,7 +1067,7 @@ void App::drawMonitorStrip(float height) {
   ImGui::Dummy(ImVec2(0, 4));
 
   volumeKnob("device.mainOutVolume", "Main Out", w);
-  toggleControl("device.mute", "MUTE", half, kMuteColor);
+  toggleControl("device.mute", "Mute the monitor outputs", half, kMuteColor, ui::Icon::Mute);
   ImGui::SameLine();
   toggleControl("device.dim", "DIM", half, kDimColor);
   ImGui::PushID("spk");
