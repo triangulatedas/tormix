@@ -70,4 +70,14 @@ if(APPLE)
     COMMENT "Tormix.app: version, signature"
     VERBATIM)
   install(TARGETS tormix BUNDLE DESTINATION .)
+  # Optional: a copy of every successful build in a folder, e.g.
+  #   cmake -B build -DTORMIX_INSTALL_APP_DIR=$HOME/Applications
+  set(TORMIX_INSTALL_APP_DIR "" CACHE PATH "Copy Tormix.app here after every build (empty: don't)")
+  if(TORMIX_INSTALL_APP_DIR)
+    add_custom_command(TARGET tormix POST_BUILD
+      COMMAND ${CMAKE_COMMAND} "-DAPP=$<TARGET_BUNDLE_DIR:tormix>" "-DDEST=${TORMIX_INSTALL_APP_DIR}"
+              -P ${PROJECT_SOURCE_DIR}/cmake/InstallApp.cmake
+      COMMENT "Tormix.app -> ${TORMIX_INSTALL_APP_DIR}"
+      VERBATIM)
+  endif()
 endif()

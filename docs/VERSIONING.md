@@ -37,4 +37,5 @@ Its identifier is `com.triangulated.tormix`, and its icon is `design/logo/Tormix
 
 - **Open it** from Finder, or with `open build/apps/tormix/Tormix.app`.
 - **Install it** in your Applications folder: `cmake --install build --prefix ~/Applications`.
+- **Keep it installed and current:** configure with `-DTORMIX_INSTALL_APP_DIR=$HOME/Applications`. Every successful build then copies the app there (Launchpad and Spotlight see it). The old copy is replaced in one step, so a running Tormix isn't disturbed. This build folder is set up that way.
 - **From the terminal,** `build/apps/tormix/tormix` is a link to the app's executable. Options like `--version`, `--screenshot` and `--backend` work as before.
