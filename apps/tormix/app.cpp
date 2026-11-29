@@ -153,6 +153,14 @@ std::string sourceFamily(const std::string& label) {
   return sp == std::string::npos ? label : label.substr(0, sp);
 }
 
+// "ADAT out 1", "ADAT out 8" -> "ADAT out 1-8"; different families -> "a - b".
+std::string rangeLabel(const std::string& a, const std::string& b) {
+  if (a == b) return a;
+  const auto fa = sourceFamily(a), fb = sourceFamily(b);
+  if (fa == fb && fa != a) return std::format("{} {}-{}", fa, a.substr(fa.size() + 1), b.substr(fb.size() + 1));
+  return std::format("{} - {}", a, b);
+}
+
 // "route.adat.10" -> 10, for ordering numbered params; 0 when there is no number.
 int trailingNumber(std::string_view id) {
   const auto dot = id.find_last_of('.');
@@ -619,7 +627,28 @@ const Mix* App::sendAux(const DeviceModel& m, const surface::DeviceLayout& layou
   return routes.front();
 }
 
+std::size_t App::controllerDevice() {
+  auto hasMixer = [&](std::size_t i) {
+    const auto& m = devices_[i].session->model();
+    return m && !m->mixes.empty();
+  };
+  if (devices_.empty()) return 0;
+  if (hasMixer(focus_)) return surfaceDevice_ = focus_;
+  if (surfaceDevice_ < devices_.size() && hasMixer(surfaceDevice_)) return surfaceDevice_;
+  for (std::size_t i = 0; i < devices_.size(); ++i)
+    if (hasMixer(i)) return surfaceDevice_ = i;
+  // None has a mixer right now (e.g. the mixer is reconnecting): keep the last one.
+  return surfaceDevice_ < devices_.size() ? surfaceDevice_ : focus_;
+}
+
 void App::updateSurface() {
+  // Everything below works on session(): point it at the controller's device meanwhile.
+  struct Restore {
+    std::size_t& focus;
+    std::size_t screen;
+    ~Restore() { focus = screen; }
+  } restore{focus_, focus_};
+  focus_ = controllerDevice();
   if (xtouchLink_->poll()) {
     xtouch_.reset();
     status_ = "X-Touch connected";
@@ -930,7 +959,7 @@ void App::drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float 
   int shown = 0;
   for (const auto* ch : shownStrips(m, layout)) {
     if (shown > 0) ImGui::SameLine();
-    markStrip_ = shown >= surfaceFirst_ && shown < surfaceFirst_ + surfaceCount_;
+    markStrip_ = focus_ == surfaceDevice_ && shown >= surfaceFirst_ && shown < surfaceFirst_ + surfaceCount_;
     drawInputStrip(m, layout, *ch, stripH);
     markStrip_ = false;
     ++shown;
@@ -1868,11 +1897,17 @@ void App::drawDeviceSwitcher(Toolbar& tb) {
     const ImU32 dot = connected ? theme::kStateOn : d.wasConnected ? theme::kStateWarning : theme::kStateDim;
     ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(a.x + ImGui::GetStyle().FramePadding.x + 4.0f, (a.y + b.y) * 0.5f),
                                                 (b.y - a.y) * 0.15f, dot);
+    const bool onController = xtouchLink_->connected() && i == surfaceDevice_;
+    if (onController)  // the X-Touch's mark, as on the strips it shows
+      ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(a.x + 3, b.y - 2.5f), ImVec2(b.x - 3, b.y), theme::kSurfaceMark, 1.0f);
     if (ImGui::IsItemHovered()) {
       const auto* desc = backends::findBackend(d.backend);
       std::string tip = desc ? desc->displayName : d.backend;
       tip += connected ? "\nconnected" : d.wasConnected ? "\nlost: looking for it again" : "\nnot connected (yet)";
       if (!d.session->log().empty()) tip += "\n" + d.session->log().back().text;
+      if (onController) tip += "\nThe X-Touch controls this device";
+      else if (xtouchLink_->connected() && d.session->model() && d.session->model()->mixes.empty())
+        tip += "\nNo mixer: the X-Touch stays on the mixer";
       ImGui::SetTooltip("%s", tip.c_str());
     }
   }
@@ -1908,8 +1943,8 @@ void App::drawDevicesPopup() {
 
   ImGui::Spacing();
   caption("CONNECTED TO EACH OTHER");
-  ImGui::TextDisabled("One device's outputs plugged into another's inputs (e.g. ADAT):\n"
-                      "the receiving strips show the sender's level and source.");
+  ImGui::TextDisabled("One device's outputs cabled to another's inputs (e.g. ADAT). Each device\n"
+                      "marks linked channels; the receiving strips show the sender's level.");
   auto shortName = [](const std::string& id) {
     const auto* d = backends::findBackend(id);
     return d && !d->shortName.empty() ? d->shortName : id;
@@ -1918,8 +1953,23 @@ void App::drawDevicesPopup() {
     const auto& l = layouts_.links[i];
     ImGui::PushID(static_cast<int>(i));
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(std::format("{} {}1-{}  ->  {} from {}", shortName(l.from), l.fromPrefix, l.count,
-                                       shortName(l.to), l.toFirst).c_str());
+    // "Scarlett: ADAT out 1-8  ->  Quantum: ADAT 1-8", by the devices' own names for them.
+    std::string outs = std::format("{}1-{}", l.fromPrefix, l.count), ins = l.toFirst;
+    if (const auto* s = sessionFor(l.from); s && s->model()) {
+      const auto* a = s->model()->find(l.fromPrefix + "1");
+      const auto* b = s->model()->find(l.fromPrefix + std::to_string(l.count));
+      if (a && b && !a->info.label.empty()) outs = rangeLabel(a->info.label, b->info.label);
+    }
+    if (const auto* d = sessionFor(l.to); d && d->model()) {
+      const auto& in = d->model()->inputs;
+      const auto f = std::ranges::find(in, l.toFirst, &Channel::hardwareLabel);
+      if (f != in.end() && std::distance(f, in.end()) >= l.count) ins = rangeLabel(f->hardwareLabel, (f + (l.count - 1))->hardwareLabel);
+    }
+    ImGui::TextUnformatted(std::format("{}: {}", shortName(l.from), outs).c_str());
+    ImGui::SameLine();
+    ImGui::TextDisabled("->");
+    ImGui::SameLine();
+    ImGui::TextUnformatted(std::format("{}: {}", shortName(l.to), ins).c_str());
     ImGui::SameLine();
     if (ImGui::SmallButton("Remove")) {
       layouts_.links.erase(layouts_.links.begin() + static_cast<std::ptrdiff_t>(i));
@@ -2074,12 +2124,21 @@ void App::drawLinkMeters(const Channel& ch, const Channel* partner, float w) {
     ImGui::Dummy(ImVec2(w, h));
     return;
   }
-  const ImVec2 p = ImGui::GetCursorScreenPos();
+  const ImVec2 p0 = ImGui::GetCursorScreenPos();
   auto* dl = ImGui::GetWindowDrawList();
+  // The link mark: two chain links, so the borrowed meter never passes for this device's own.
+  const float markW = 14.0f;
+  {
+    const float cy = p0.y + h * 0.5f, x = p0.x + 2.0f;
+    dl->AddRect(ImVec2(x, cy - 3.5f), ImVec2(x + 7.0f, cy + 1.5f), theme::kStateLink, 2.5f, 0, 1.5f);
+    dl->AddRect(ImVec2(x + 4.0f, cy - 1.5f), ImVec2(x + 11.0f, cy + 3.5f), theme::kStateLink, 2.5f, 0, 1.5f);
+  }
+  const ImVec2 p(p0.x + markW, p0.y);
+  w -= markW;
   const float barH = 5.0f, gap = 2.0f;
   const auto n = static_cast<float>(sources.size());
   float y = p.y + (h - (n * barH + (n - 1) * gap)) * 0.5f;
-  std::string tip = std::format("Level at the {}, before it arrives here:", sources.front().device);
+  std::string tip = std::format("Linked: cabled from the {}.\nIts level there, before it arrives here:", sources.front().device);
   for (const auto& l : sources) {
     const auto* param = l.session->param(l.paramId);
     const bool off = !param || enumIndex(*param) == 0;
@@ -2091,8 +2150,8 @@ void App::drawLinkMeters(const Channel& ch, const Channel* partner, float w) {
                : std::format("\n  {} -> {}: {}", formatValue(*param), out,
                              v.db <= ui::kMeterFloorDb ? std::string("silent") : std::format("{:.0f} dBFS", v.db));
   }
-  ImGui::InvisibleButton("##linkmeter", ImVec2(w, h));
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip.c_str());
+  ImGui::InvisibleButton("##linkmeter", ImVec2(w + markW, h));
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n\nSet up under Devices (the ... in the device switcher).", tip.c_str());
 }
 
 std::optional<App::Arrival> App::linkArrival(const std::string& id) {

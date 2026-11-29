@@ -118,6 +118,10 @@ class App {
   BackendOptions backendOptions_;
   bool fixedDevices_ = false;
   std::set<std::string> prepared_;  // device ids whose layout defaults were ensured
+  // The device the X-Touch controls: the one on screen if it has a mixer, else the last one
+  // that had (a routing-only interface has nothing for faders).
+  std::size_t surfaceDevice_ = 0;
+  std::size_t controllerDevice();
   [[nodiscard]] MixerSession& session() { return *devices_[focus_].session; }
   [[nodiscard]] const MixerSession& session() const { return *devices_[focus_].session; }
   [[nodiscard]] const MixerSession* sessionFor(std::string_view backend) const;
