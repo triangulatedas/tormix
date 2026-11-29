@@ -1,12 +1,15 @@
 // tormix: Dear ImGui mixer UI.
 //
 //   tormix [--backend mock|quantum] [--host H] [--port P] [--layout file.json]
-//               [--rig file.json] [--view mixer|midi] [--screenshot out.png [--frames N]] [--no-midi]
+//               [--rig file.json] [--view mixer|midi] [--screenshot out.png [--frames N]] [--no-midi] [--about]
+//   tormix --version
+//   tormix --write-icons Tormix.iconset   (the app icon as PNGs; then: iconutil -c icns Tormix.iconset)
 //
 // Defaults to the mock backend. Layout is stored in the user's app-data folder.
 
 #include <cstdio>
 #include <filesystem>
+#include <format>
 #include <optional>
 #include <print>
 #include <span>
@@ -20,6 +23,8 @@
 #include <imgui_impl_sdl3.h>
 
 #include "app.hpp"
+#include "logo.hpp"
+#include "tormix/version.hpp"
 #include "tormix/backends/registry.hpp"
 #include "screenshot.hpp"
 #include "tormix/platform/paths.hpp"
@@ -40,7 +45,27 @@ struct Options {
   std::filesystem::path screenshot;
   int frames = 30;
   bool midi = true;  // --no-midi: open no MIDI ports
+  std::filesystem::path iconDir;  // --write-icons: write the app icon set there and quit
+  bool version = false;           // --version: print it and quit
+  bool about = false;             // --about: start with About Tormix open
 };
+
+// The macOS icon set (icon_16x16.png ... icon_512x512@2x.png) from the logo.
+int writeIcons(const std::filesystem::path& dir) {
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  for (const int base : {16, 32, 128, 256, 512})
+    for (const int scale : {1, 2}) {
+      const int px = base * scale;
+      const auto name = scale == 1 ? std::format("icon_{0}x{0}.png", base) : std::format("icon_{0}x{0}@2x.png", base);
+      if (auto r = tormix::desktop::writePng(dir / name, px, px, tormix::desktop::logoPixels(px, true)); !r) {
+        std::println(stderr, "{}: {}", name, r.error());
+        return 1;
+      }
+    }
+  std::println("wrote {}", dir.string());
+  return 0;
+}
 
 std::optional<Options> parseArgs(std::span<char*> argv) {
   Options o;
@@ -63,6 +88,9 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
     else if (a == "--screenshot" && hasValue) o.screenshot = argv[++i];
     else if (a == "--frames" && hasValue) o.frames = std::stoi(argv[++i]);
     else if (a == "--no-midi") o.midi = false;
+    else if (a == "--write-icons" && hasValue) o.iconDir = argv[++i];
+    else if (a == "--version") o.version = true;
+    else if (a == "--about") o.about = true;
     else return std::nullopt;
   }
   return o;
@@ -125,9 +153,14 @@ int main(int argc, char** argv) {
   if (!opts) {
     std::println(stderr,
                  "usage: tormix [--backend quantum,scarlett2,mock] [--host H] [--port P] [--layout file.json] [--rig file.json] [--view mixer|midi] "
-                 "[--screenshot out.png [--frames N]] [--no-midi]");
+                 "[--screenshot out.png [--frames N]] [--no-midi] [--about]\n       tormix --version\n       tormix --write-icons Tormix.iconset");
     return 2;
   }
+  if (opts->version) {
+    std::println("Tormix {}", tormix::versionText());
+    return 0;
+  }
+  if (!opts->iconDir.empty()) return writeIcons(opts->iconDir);
   for (const auto& id : opts->backends) {
     const auto* desc = tormix::backends::findBackend(id);
     if (!desc || !desc->create) {
@@ -159,6 +192,15 @@ int main(int argc, char** argv) {
   if (!window) {
     std::println(stderr, "SDL_CreateWindow failed: {}", SDL_GetError());
     return 1;
+  }
+  {
+    // The logo as the window's (and, without an app bundle, the Dock's) icon.
+    constexpr int kIconPx = 512;
+    auto pixels = tormix::desktop::logoPixels(kIconPx, true);
+    if (SDL_Surface* icon = SDL_CreateSurfaceFrom(kIconPx, kIconPx, SDL_PIXELFORMAT_RGBA32, pixels.data(), kIconPx * 4)) {
+      SDL_SetWindowIcon(window, icon);
+      SDL_DestroySurface(icon);
+    }
   }
   SDL_GLContext gl = SDL_GL_CreateContext(window);
   if (!gl) {
@@ -206,6 +248,7 @@ int main(int argc, char** argv) {
     const auto rigFile = opts->rigFile.empty() ? dir / "rig.json" : opts->rigFile;
     tormix::desktop::App app(opts->backends, opts->backendOptions, layoutFile, rigFile, opts->midi);
     if (!opts->view.empty()) app.setView(opts->view);
+    if (opts->about) app.openAbout();
     std::string title;
     bool running = true;
     int frame = 0;

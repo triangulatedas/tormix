@@ -17,6 +17,7 @@
 //
 // Common options: --backend quantum|scarlett2|mock (default quantum), --host H, --port P
 
+#include <cstdlib>
 #include <algorithm>
 #include <cstdio>
 #include <charconv>
@@ -37,6 +38,7 @@
 #include <thread>
 #include <vector>
 
+#include "tormix/version.hpp"
 #include "tormix/backends/registry.hpp"
 #include "tormix/midi/cubase.hpp"
 #include "tormix/midi/engine.hpp"
@@ -76,7 +78,7 @@ struct Options {
 
 void usage() {
   std::println(stderr,
-               "usage: tormix-cli <check|list|get|set|watch|meters|scenes|scene|midi|scarlett> [args] [--backend quantum|scarlett2|mock] [--host H] [--port P]\n"
+               "usage: tormix-cli [--version] <check|list|get|set|watch|meters|scenes|scene|midi|scarlett> [args] [--backend quantum|scarlett2|mock] [--host H] [--port P]\n"
                "       list  [--params] [--filter text]\n"
                "       get   <param>...\n"
                "       set   <param> <value>     value: 0..1, on/off, or dB (e.g. 30dB, -6dB)\n"
@@ -162,6 +164,9 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       o.meters = true;
     } else if (a == "-h" || a == "--help") {
       return std::nullopt;
+    } else if (a == "--version") {
+      std::println("tormix-cli {}", tormix::versionText());
+      std::exit(0);
     } else if (o.command.empty()) {
       o.command = a;
     } else {

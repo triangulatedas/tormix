@@ -1,5 +1,6 @@
 #include "screenshot.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <fstream>
@@ -27,20 +28,18 @@ void chunk(std::vector<std::uint8_t>& out, const char* type, const std::vector<s
 
 }  // namespace
 
-std::expected<void, std::string> writeFramebufferPng(const std::filesystem::path& file, int width, int height) {
-  if (width <= 0 || height <= 0) return std::unexpected("empty framebuffer");
+std::expected<void, std::string> writePng(const std::filesystem::path& file, int width, int height,
+                                          std::span<const std::uint8_t> rgba) {
+  if (width <= 0 || height <= 0) return std::unexpected("empty image");
   const auto w = static_cast<std::size_t>(width);
   const auto h = static_cast<std::size_t>(height);
-  std::vector<std::uint8_t> pixels(w * h * 4);
-  glPixelStorei(GL_PACK_ALIGNMENT, 1);
-  glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-
-  // PNG scanlines: filter byte 0 + RGBA, top row first (GL is bottom-up).
+  if (rgba.size() != w * h * 4) return std::unexpected("pixels don't match the size");
+  // PNG scanlines: filter byte 0 + RGBA.
   std::vector<std::uint8_t> raw;
   raw.reserve(h * (1 + w * 4));
   for (std::size_t y = 0; y < h; ++y) {
     raw.push_back(0);
-    const auto* row = pixels.data() + (h - 1 - y) * w * 4;
+    const auto* row = rgba.data() + y * w * 4;
     raw.insert(raw.end(), row, row + w * 4);
   }
   uLongf compLen = compressBound(static_cast<uLong>(raw.size()));
@@ -62,6 +61,19 @@ std::expected<void, std::string> writeFramebufferPng(const std::filesystem::path
   if (!out) return std::unexpected("cannot write " + file.string());
   out.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
   return {};
+}
+
+std::expected<void, std::string> writeFramebufferPng(const std::filesystem::path& file, int width, int height) {
+  if (width <= 0 || height <= 0) return std::unexpected("empty framebuffer");
+  const auto w = static_cast<std::size_t>(width);
+  const auto h = static_cast<std::size_t>(height);
+  std::vector<std::uint8_t> pixels(w * h * 4);
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+  std::vector<std::uint8_t> flipped(pixels.size());  // GL is bottom-up
+  for (std::size_t y = 0; y < h; ++y)
+    std::copy_n(pixels.data() + (h - 1 - y) * w * 4, w * 4, flipped.data() + y * w * 4);
+  return writePng(file, width, height, flipped);
 }
 
 }  // namespace tormix::desktop

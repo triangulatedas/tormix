@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200">
+  <title>Tormix mark</title>
+  <!-- The T alone, no tile: for other grounds (print, the X-Touch, docs). -->
+  <path fill="#4FC3FF" fill-rule="evenodd" d="M50 34h100a12 12 0 0 1 12 12v16a12 12 0 0 1-12 12h-34v86a12 12 0 0 1-12 12h-8a12 12 0 0 1-12-12V74H50a12 12 0 0 1-12-12V46a12 12 0 0 1 12-12Z"/>
+  <rect x="96" y="86" width="8" height="72" rx="4" fill="#FFB547"/>
+</svg>

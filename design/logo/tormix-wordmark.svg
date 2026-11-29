@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="200" viewBox="0 0 560 200">
+  <title>Tormix</title>
+  <!-- Icon + wordmark. The wordmark is Space Grotesk 600 (brand face), "mix" in brand-spark.
+       Text, so it needs the font installed; outline it before print. -->
+  <rect x="4" y="4" width="192" height="192" rx="46" fill="#16171D" stroke="#2B2E38" stroke-width="2"/>
+  <rect x="84" y="60" width="32" height="112" rx="12" fill="#4FC3FF"/>
+  <rect x="96" y="86" width="8" height="72" rx="4" fill="#FFB547"/>
+  <rect x="38" y="34" width="124" height="40" rx="12" fill="#4FC3FF"/>
+  <text x="228" y="134" font-family="'Space Grotesk', system-ui, sans-serif" font-weight="600" font-size="104" letter-spacing="-3" fill="#F2F3F5">tor<tspan fill="#FFB547">mix</tspan></text>
+</svg>

@@ -43,6 +43,10 @@ Inside the code everything is prefixed `oqm`: namespaces (`oqm::midi`), include 
 
 `~/source/quantum-mixer` → `~/source/tormix` is a folder rename on your side (and a GitHub repo name, when there is one). Note for Claude Code: its memory for this project is stored by folder path, so after the move I copy the memory notes to the new project's memory folder, or they won't be found.
 
-## Later: the logo
+## The logo (chosen 2026-11-29)
 
-Six concepts on the design canvas https://claude.ai/artifact/Ls9QKRJss58MvZrer9e6fF (2026-11-29). **Shortlist, to refine later: 1 "Fader T"** (a fader whose cap is the bar of a T) **and 3 "Bolt knob"** (a knob with a lightning bolt as its pointer). The chosen logo becomes the app icon (macOS `.icns`, Windows `.ico`) and a small mark in the toolbar or About box.
+**Solid T fader** (board B on https://claude.ai/artifact/Ls9QKRJss58MvZrer9e6fF): a solid blue T (`brand-electric`) whose stem is a fader with its slot lit orange (`brand-spark`), on the dark `brand-ground` tile. Wordmark: **tor** + **mix** in orange, Space Grotesk 600.
+
+- Masters: `design/logo/tormix-icon.svg`, `tormix-mark.svg` (no tile), `tormix-wordmark.svg`; also in the Tormix design system (Logos).
+- In the app the same shapes are code, `apps/tormix/logo.cpp`: the window/Dock icon at startup and the header of the Shortcuts window.
+- macOS icon: `tormix --write-icons Tormix.iconset && iconutil -c icns Tormix.iconset` gives `design/logo/Tormix.icns` (checked in), for an app bundle later. A Windows `.ico` is still to do.

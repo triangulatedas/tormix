@@ -15,6 +15,7 @@
 #include <imgui.h>
 
 #include "tormix/mixer/taper.hpp"
+#include "about.hpp"
 #include "midi_view.hpp"
 #include "xtouch_link.hpp"
 #include "tormix/backends/registry.hpp"
@@ -362,6 +363,7 @@ void App::draw() {
 
   handleShortcuts(model ? &*model : nullptr, layout);
   if (showShortcuts_) drawShortcutsWindow();
+  if (showAbout_) drawAboutWindow(&showAbout_);
   if (showController_) drawControllerWindow();
   if (!model) return;
   if (showChannels_) drawChannelWindow(*model, *layout);
@@ -2055,7 +2057,7 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
     if (!settingRows(*m).empty())
       items.push_back({"##settings", ui::Icon::Gear, &showSettings_, std::format("Settings: the {}'s own settings", name)});
   }
-  items.push_back({"##shortcuts", ui::Icon::Help, &showShortcuts_, "Keyboard shortcuts"});
+  items.push_back({"##help", ui::Icon::Help, &helpMenu_, "Help: keyboard shortcuts, about Tormix"});
   tb.beginRightGroup(controllerButtonsWidth() + ImGui::GetStyle().ItemSpacing.x +
                      ui::iconSegmentWidth() * static_cast<float>(items.size()) + static_cast<float>(items.size() - 1));
   drawControllerButtons();
@@ -2063,9 +2065,19 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
   for (std::size_t i = 0; i < items.size(); ++i) {
     auto& it = items[i];
     if (i) ImGui::SameLine(0, 1);
-    if (ui::iconSegment(it.id, it.icon, *it.flag, kNeutralOn, segPos(i, items.size()))) {
+    const bool lit = it.flag == &helpMenu_ ? (showShortcuts_ || showAbout_) : *it.flag;
+    if (ui::iconSegment(it.id, it.icon, lit, kNeutralOn, segPos(i, items.size()))) {
       *it.flag = !*it.flag;
       if (it.flag == &showScenes_ && showScenes_) (void)session().requestScenes();
+    }
+    if (it.flag == &helpMenu_) {
+      if (std::exchange(helpMenu_, false)) ImGui::OpenPopup("##helpmenu");
+      Toolbar::popupBelowItem();
+      if (ImGui::BeginPopup("##helpmenu")) {
+        if (ImGui::MenuItem("Keyboard shortcuts", nullptr, showShortcuts_)) showShortcuts_ = !showShortcuts_;
+        if (ImGui::MenuItem("About Tormix", nullptr, showAbout_)) showAbout_ = !showAbout_;
+        ImGui::EndPopup();
+      }
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", it.tip.c_str());
   }

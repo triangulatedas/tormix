@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(tormix VERSION 0.1.0 LANGUAGES C CXX)
+project(tormix VERSION 0.1.0 LANGUAGES C CXX)  # version: the git tag vX.Y.Z wins (libversion)
 if(APPLE)
   enable_language(OBJCXX)  # the Scarlett's USB transport uses Apple's IOUSBHost framework
 endif()
@@ -19,6 +19,7 @@ option(TORMIX_BUILD_DESKTOP "Build the ImGui desktop app" ON)
 include(cmake/Warnings.cmake)
 include(cmake/Dependencies.cmake)
 
+add_subdirectory(libversion)
 add_subdirectory(libmixer)
 add_subdirectory(libsurface)
 add_subdirectory(libmidi)

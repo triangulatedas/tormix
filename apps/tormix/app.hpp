@@ -42,6 +42,7 @@ class App {
 
   [[nodiscard]] std::string windowTitle() const;
   void setView(const std::string& view) { layouts_.view = view; }  // "mixer" or "midi"
+  void openAbout() { showAbout_ = true; }
 
  private:
   [[nodiscard]] bool midiView() const { return layouts_.view == "midi"; }
@@ -161,6 +162,8 @@ class App {
   bool showChannels_ = false;
   bool showSavePreset_ = false;
   bool showShortcuts_ = false;
+  bool showAbout_ = false;
+  bool helpMenu_ = false;  // the ? button was clicked: open its menu
   bool showSettings_ = false;
   bool showScenes_ = false;
   bool showRouting_ = false;
