@@ -7,8 +7,8 @@
 namespace oqm::desktop {
 
 namespace {
-constexpr float kGroupGap = 28.0f;
-constexpr ImU32 kDivider = IM_COL32(60, 60, 70, 255);
+constexpr float kGroupGap = theme::kSpaceGroup;
+constexpr ImU32 kDivider = theme::kBorderDivider;
 }  // namespace
 
 ImU32 fromRgb(std::uint32_t rgb, float scale) {
@@ -26,12 +26,12 @@ ImU32 tint(std::uint32_t rgb, float amount) {
 }
 
 StripColors stripColors(std::optional<std::uint32_t> rgb, ImU32 fallback, bool colorBody) {
-  if (!rgb) return {fallback, IM_COL32(255, 255, 255, 255), IM_COL32(220, 220, 230, 200), std::nullopt};
+  if (!rgb) return {fallback, theme::kText, theme::kHeaderSubtext, std::nullopt};
   const float luma = (0.2126f * static_cast<float>((*rgb >> 16) & 0xFF) + 0.7152f * static_cast<float>((*rgb >> 8) & 0xFF) +
                       0.0722f * static_cast<float>(*rgb & 0xFF)) / 255.0f;
   const bool light = luma > 0.6f;  // dark text on yellow, light green, ...
-  StripColors c{fromRgb(*rgb), light ? IM_COL32(20, 20, 25, 255) : IM_COL32(255, 255, 255, 255),
-                light ? IM_COL32(20, 20, 25, 190) : IM_COL32(240, 240, 245, 210), std::nullopt};
+  StripColors c{fromRgb(*rgb), light ? theme::kTextOnLit : theme::kText,
+                light ? theme::kHeaderSubtextOnLight : theme::kHeaderSubtextOnDark, std::nullopt};
   if (colorBody) c.body = tint(*rgb, 0.32f);
   return c;
 }
@@ -73,7 +73,7 @@ float captionWidth(const char* text) { return ImGui::GetFont()->CalcTextSizeA(ca
 void caption(const char* text, float width) {
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const float x = width > 0 ? p.x + (width - captionWidth(text)) * 0.5f : p.x;
-  ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), captionSize(), ImVec2(x, p.y), IM_COL32(150, 150, 165, 255), text);
+  ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), captionSize(), ImVec2(x, p.y), theme::kTextCaption, text);
   ImGui::Dummy(ImVec2(width > 0 ? width : captionWidth(text), captionSize()));
 }
 
@@ -89,7 +89,7 @@ void Inset::end() {
   const ImVec2 b = ImGui::GetItemRectMax();
   constexpr float pad = 3.0f;
   dl_->ChannelsSetCurrent(0);
-  dl_->AddRectFilled(ImVec2(a.x - pad, a.y - pad), ImVec2(a.x + width_ + pad, b.y + pad), IM_COL32(0, 0, 0, 70), 5.0f);
+  dl_->AddRectFilled(ImVec2(a.x - pad, a.y - pad), ImVec2(a.x + width_ + pad, b.y + pad), theme::kSurfaceInset, theme::kRadiusInset);
   dl_->ChannelsMerge();
 }
 
@@ -159,8 +159,8 @@ void Toolbar::finish() {
   const auto& style = ImGui::GetStyle();
   const float bottom = ImGui::GetItemRectMax().y + style.WindowPadding.y * 0.75f;
   dl_->ChannelsSetCurrent(0);
-  dl_->AddRectFilled(ImVec2(winPos_.x, winPos_.y), ImVec2(winPos_.x + winW_, bottom), IM_COL32(28, 28, 33, 255));
-  dl_->AddLine(ImVec2(winPos_.x, bottom), ImVec2(winPos_.x + winW_, bottom), IM_COL32(0, 0, 0, 160));
+  dl_->AddRectFilled(ImVec2(winPos_.x, winPos_.y), ImVec2(winPos_.x + winW_, bottom), theme::kSurfaceToolbar);
+  dl_->AddLine(ImVec2(winPos_.x, bottom), ImVec2(winPos_.x + winW_, bottom), theme::kBorderStrong);
   dl_->ChannelsMerge();
   ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, bottom + style.WindowPadding.y * 0.75f));
 }

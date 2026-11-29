@@ -24,15 +24,15 @@ namespace {
 using namespace std::chrono_literals;
 namespace midi = oqm::midi;
 
-constexpr float kTrackWidth = 108.0f;
-constexpr float kInspectorWidth = 250.0f;
+constexpr float kTrackWidth = theme::kSizeStripTrack;
+constexpr float kInspectorWidth = theme::kSizeInspector;
 constexpr auto kAutosaveDelay = 1s;
-constexpr ImU32 kTrackFallback = IM_COL32(90, 110, 140, 255);
-constexpr ImU32 kSurfaceMark = IM_COL32(90, 190, 255, 255);  // strips that are on the X-Touch
-constexpr ImU32 kOnColor = IM_COL32(110, 200, 140, 255);
-constexpr ImU32 kPanicColor = IM_COL32(230, 80, 70, 255);
-constexpr ImU32 kLightOn = IM_COL32(120, 230, 120, 255);
-constexpr ImU32 kLightOff = IM_COL32(55, 60, 65, 255);
+constexpr ImU32 kTrackFallback = theme::kTrackDefault;
+constexpr ImU32 kSurfaceMark = theme::kSurfaceMark;  // strips that are on the X-Touch
+constexpr ImU32 kOnColor = theme::kStateOn;
+constexpr ImU32 kPanicColor = theme::kStatePanic;
+constexpr ImU32 kLightOn = theme::kLightOn;
+constexpr ImU32 kLightOff = theme::kLightOff;
 constexpr double kLightTime = 0.15;  // seconds a light stays on after a message
 
 std::string lower(std::string s) {
@@ -110,7 +110,7 @@ std::string newId(const midi::Rig& rig) {
 
 // ---- Track settings layout --------------------------------------------------------
 
-constexpr float kCardPad = 10.0f;
+constexpr float kCardPad = theme::kSpaceCard;
 
 // A section of the settings panel: a rounded card whose header (title on the left, a
 // one-line summary on the right) folds it, so a folded card still says what is set.
@@ -159,7 +159,7 @@ class Card {
     }
     const float end = ImGui::GetCursorScreenPos().y - ImGui::GetStyle().ItemSpacing.y;
     dl_->ChannelsSetCurrent(0);
-    dl_->AddRectFilled(start_, ImVec2(start_.x + w_, end), hot_ ? IM_COL32(255, 255, 255, 16) : IM_COL32(255, 255, 255, 9), 7.0f);
+    dl_->AddRectFilled(start_, ImVec2(start_.x + w_, end), hot_ ? theme::kSurfaceCardHover : theme::kSurfaceCard, theme::kRadiusCard);
     dl_->ChannelsMerge();
     ImGui::Dummy(ImVec2(0, 2));
   }
@@ -699,7 +699,7 @@ void MidiView::drawPerformanceSwitch() {
   if (channelCombo("##swch", &sw.channel, w - lw, "Any", "Program changes on any channel switch")) changed();
   ImGui::EndDisabled();
   if (sw.enabled && sw.source.kind == midi::Source::Kind::Group && sw.channel == 0)
-    ImGui::TextColored(ImVec4(0.9f, 0.65f, 0.25f, 1.0f), "Every program change from All MIDI In will switch.\nPick the pedal's port or a channel.");
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "Every program change from All MIDI In will switch.\nPick the pedal's port or a channel.");
 }
 
 // ---- X-Touch -----------------------------------------------------------------------
@@ -1078,11 +1078,11 @@ void MidiView::drawKeyboard(float height) {
     if (!plays) col = (col & 0x00FFFFFF) | (80u << IM_COL32_A_SHIFT);
     const float bx0 = g.left(t.lowNote), bx1 = g.right(t.highNote);
     // Faint guide for the whole row, then the bar; open ends get an arrow.
-    dl->AddRectFilled(ImVec2(g.x0, y0), ImVec2(g.x0 + g.w, y1), IM_COL32(255, 255, 255, 10), 2.0f);
+    dl->AddRectFilled(ImVec2(g.x0, y0), ImVec2(g.x0 + g.w, y1), theme::kKeybarGuide, 2.0f);
     dl->AddRectFilled(ImVec2(bx0, y0), ImVec2(bx1, y1), col, 3.0f);
-    if (std::ranges::contains(rig_.selected, t.id)) dl->AddRect(ImVec2(bx0 - 1, y0 - 1), ImVec2(bx1 + 1, y1 + 1), IM_COL32(255, 255, 255, 220), 3.0f, 0, 1.5f);
+    if (std::ranges::contains(rig_.selected, t.id)) dl->AddRect(ImVec2(bx0 - 1, y0 - 1), ImVec2(bx1 + 1, y1 + 1), theme::kSelectPrimary, 3.0f, 0, 1.5f);
     const float ah = (y1 - y0) * 0.5f;
-    const ImU32 txt = plays ? IM_COL32(255, 255, 255, 230) : IM_COL32(255, 255, 255, 110);
+    const ImU32 txt = plays ? theme::kKeybarText : theme::kKeybarTextDim;
     if (t.lowNote < kFirstKey)
       dl->AddTriangleFilled(ImVec2(bx0 - 5, y0 + ah), ImVec2(bx0, y0), ImVec2(bx0, y1), col);
     if (t.highNote > kLastKey)
@@ -1152,21 +1152,21 @@ void MidiView::drawKeyboard(float height) {
   for (int n = kFirstKey; n <= kLastKey; ++n) {
     if (isBlack(n)) continue;
     const ImVec2 a(g.left(n), ky0), b(g.right(n), ky1);
-    dl->AddRectFilled(a, b, IM_COL32(225, 225, 228, 255), 2.0f);
-    dl->AddRect(a, b, IM_COL32(40, 40, 46, 255), 2.0f);
+    dl->AddRectFilled(a, b, theme::kKeyWhite, 2.0f);
+    dl->AddRect(a, b, theme::kKeyOutline, 2.0f);
     tintStripes(a, b, tracksOn(n), 255);
     if (n % 12 == 0) {
       const std::string c = midi::noteName(n);
       const float tw = ImGui::CalcTextSize(c.c_str()).x;
       if (tw < b.x - a.x + 6)
-        dl->AddText(ImVec2(a.x + (b.x - a.x - tw) * 0.5f, b.y - ImGui::GetFontSize() - 7), IM_COL32(60, 60, 70, 255),
+        dl->AddText(ImVec2(a.x + (b.x - a.x - tw) * 0.5f, b.y - ImGui::GetFontSize() - 7), theme::kKeyLabel,
                     c.c_str());
     }
   }
   for (int n = kFirstKey; n <= kLastKey; ++n) {
     if (!isBlack(n)) continue;
     const ImVec2 a(g.left(n), ky0), b(g.right(n), ky0 + blackH);
-    dl->AddRectFilled(a, b, IM_COL32(28, 28, 32, 255), 2.0f);
+    dl->AddRectFilled(a, b, theme::kKeyBlack, 2.0f);
     tintStripes(a, b, tracksOn(n), 220);
   }
   // Drag across the keys: the selected track plays that range (and becomes a split).
@@ -1191,7 +1191,7 @@ void MidiView::drawKeyboard(float height) {
   if (learn_.first >= kFirstKey && learn_.first <= kLastKey) {  // first key of a range being played
     const int n = learn_.first;
     const ImVec2 a(g.left(n), ky0), b(g.right(n), isBlack(n) ? ky0 + blackH : ky1);
-    dl->AddRect(a, b, IM_COL32(240, 180, 60, 255), 2.0f, 0, 2.5f);
+    dl->AddRect(a, b, theme::kLearn, 2.0f, 0, 2.5f);
   }
   if (hovered && dragFrom_ < 0) {
     const ImVec2 m = ImGui::GetIO().MousePos;
@@ -1394,7 +1394,7 @@ void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, f
   auto* dl = ImGui::GetWindowDrawList();
   dl->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()), colors.header, 3.0f);
   const bool outLit = lit("track:" + t.id, engine_.trackActivity(t.id));
-  dl->AddCircleFilled(ImVec2(hp.x + w - 7, hp.y + 7), 3.5f, outLit ? kLightOn : IM_COL32(0, 0, 0, 90));
+  dl->AddCircleFilled(ImVec2(hp.x + w - 7, hp.y + 7), 3.5f, outLit ? kLightOn : theme::kLightHeaderOff);
   ImGui::Dummy(ImVec2(0, 2));
   centeredText(t.name.empty() ? t.id : t.name, w, colors.text);
   {
@@ -1456,7 +1456,7 @@ void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, f
       float v = t.pan < 0 ? 0.5f : static_cast<float>(t.pan) / 127.0f;
       const std::string text = t.pan < 0 ? "Pan" : t.pan == 64 ? "C" : t.pan < 64 ? std::format("L{}", 64 - t.pan)
                                                                                      : std::format("R{}", t.pan - 64);
-      if (ui::knob("pan", &v, d, text.c_str(), t.pan < 0 ? IM_COL32(90, 90, 100, 255) : 0, true, 64.0f / 127.0f)) {
+      if (ui::knob("pan", &v, d, text.c_str(), t.pan < 0 ? theme::kUnset : 0, true, 64.0f / 127.0f)) {
         t.pan = std::clamp(static_cast<int>(v * 127.0f + 0.5f), 0, 127);
         changed();
       }
@@ -1470,7 +1470,7 @@ void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, f
   const float faderH = std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH);
   if (volOk) {
     float v = (t.volume < 0 ? 100.0f : static_cast<float>(t.volume)) / 127.0f;
-    if (ui::fader("vol", &v, ImVec2(w, faderH), t.volume < 0 ? IM_COL32(90, 90, 100, 255) : colors.header, {},
+    if (ui::fader("vol", &v, ImVec2(w, faderH), t.volume < 0 ? theme::kUnset : colors.header, {},
                   100.0f / 127.0f)) {
       t.volume = std::clamp(static_cast<int>(v * 127.0f + 0.5f), 0, 127);
       changed();
@@ -1510,7 +1510,7 @@ void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, f
   // Play mode Selected: a track that doesn't play now is dimmed.
   if (rig_.playMode == midi::Rig::PlayMode::Selected && !rig_.plays(t) && rig_.playsIgnoringSelection(t)) {
     const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
-    ImGui::GetWindowDrawList()->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), IM_COL32(18, 18, 22, 150));
+    ImGui::GetWindowDrawList()->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), theme::kDimOverlay);
     if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && !ImGui::IsAnyItemHovered())
       ImGui::SetTooltip("Not playing: click to play this track, Cmd-click to add it to a layer");
   }
@@ -1531,7 +1531,7 @@ void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, f
     auto* wdl = ImGui::GetWindowDrawList();
     wdl->PushClipRect(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), false);
     wdl->AddRect(ImVec2(wp.x + th * 0.5f, wp.y + th * 0.5f), ImVec2(wp.x + ws.x - th * 0.5f, wp.y + ws.y - th * 0.5f),
-                 primary ? IM_COL32(255, 255, 255, 220) : IM_COL32(255, 255, 255, 110), ImGui::GetStyle().ChildRounding, 0, th);
+                 primary ? theme::kSelectPrimary : theme::kSelectSecondary, ImGui::GetStyle().ChildRounding, 0, th);
     wdl->PopClipRect();
   }
   ImGui::EndChild();
@@ -1552,8 +1552,8 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
     nameEdit_.fill('\0');
     std::copy_n(t.name.begin(), std::min(t.name.size(), nameEdit_.size() - 1), nameEdit_.begin());
     const float aa = ImGui::CalcTextSize("Aa").x + style.FramePadding.x * 2;
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, IM_COL32(0, 0, 0, 50));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, theme::kClear);
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, theme::kNamebarHover);
     ImGui::PushStyleColor(ImGuiCol_Text, colors.text);
     ImGui::SetNextItemWidth(w - 8 - aa - 4);
     if (ImGui::InputText("##name", nameEdit_.data(), nameEdit_.size())) {
@@ -1562,7 +1562,7 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Track name: click to rename.\nRight-click the strip's header for colour, duplicate, move, delete.");
     ImGui::SameLine(0, 4);
-    ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(0, 0, 0, 40));
+    ImGui::PushStyleColor(ImGuiCol_Button, theme::kNamebarButton);
     if (ImGui::Button("Aa")) ImGui::OpenPopup("##textsize");
     ImGui::PopStyleColor(4);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Text size of this panel");
@@ -1705,7 +1705,7 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
         const std::string text = !learning          ? std::format("{} to {}", midi::noteName(t.lowNote), midi::noteName(t.highNote))
                                  : learn_.first < 0 ? std::string("Play the lowest key...")
                                                     : std::format("{}, now the highest key...", midi::noteName(learn_.first));
-        if (learning) ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(150, 110, 30, 255));
+        if (learning) ImGui::PushStyleColor(ImGuiCol_Button, theme::kLearnButton);
         if (ImGui::Button(text.c_str(), ImVec2(cw, 0))) learn_ = learning ? KeyLearn{} : KeyLearn{t.id, -1};
         if (learning) ImGui::PopStyleColor();
         if (ImGui::IsItemHovered())
@@ -1733,8 +1733,8 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
       const float gh = std::round(ImGui::GetFrameHeight() * 3.2f);  // fixed: never tied to the width
       const ImVec2 p1(p0.x + cw, p0.y + gh);
       auto* dl = ImGui::GetWindowDrawList();
-      dl->AddRectFilled(p0, p1, IM_COL32(0, 0, 0, 70), 5.0f);
-      dl->AddLine(ImVec2(p0.x, p1.y), ImVec2(p1.x, p0.y), IM_COL32(255, 255, 255, 30));
+      dl->AddRectFilled(p0, p1, theme::kSurfaceInset, theme::kRadiusInset);
+      dl->AddLine(ImVec2(p0.x, p1.y), ImVec2(p1.x, p0.y), theme::kCurveReference);
       ImVec2 pts[32];
       for (int i = 0; i < 32; ++i) {
         const int played = 1 + i * 126 / 31;
@@ -1743,7 +1743,7 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
         pts[i] = ImVec2(p0.x + x * cw, p1.y - y * gh);
       }
       dl->AddPolyline(pts, 32, colors.header, ImDrawFlags_None, 2.0f);
-      const ImU32 axis = IM_COL32(255, 255, 255, 90);
+      const ImU32 axis = theme::kCurveAxis;
       dl->AddText(ImVec2(p1.x - ImGui::CalcTextSize("you play").x - 4, p1.y - ImGui::GetTextLineHeight() - 2), axis, "you play");
       dl->AddText(ImVec2(p0.x + 4, p0.y + 2), axis, "it sounds");
       ImGui::Dummy(ImVec2(cw, gh));
@@ -1867,7 +1867,7 @@ void MidiView::drawSoundSection(midi::Track& t, float w) {
   const auto* cur = currentPatch(profile, t);
   if (cur && patchUnavailable(profile, *cur)) {  // the chosen patch's expansion isn't loaded: it won't play
     const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-    ImGui::GetWindowDrawList()->AddRect(a, b, IM_COL32(230, 160, 60, 255), 3.0f, 0, 1.5f);
+    ImGui::GetWindowDrawList()->AddRect(a, b, theme::kStateWarningRing, theme::kRadiusFrame, 0, 1.5f);
   }
   if (ImGui::IsItemHovered()) {
     std::string tip = patchText(profile, t);
@@ -1910,7 +1910,7 @@ void MidiView::drawStudioSet(midi::Track& t, const midi::InstrumentProfile& prof
   if (t.scene >= 0)
     for (const auto& o : rig_.tracks)
       if (o.id != t.id && o.enabled && o.out == t.out && o.scene >= 0 && o.scene != t.scene) {
-        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(230, 160, 60, 255));
+        ImGui::PushStyleColor(ImGuiCol_Text, theme::kStateWarning);
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
         ImGui::TextWrapped("%s loads another %s. Only one is loaded at a time: the last one sent wins.",
                            o.name.c_str(), sc.name.c_str());
@@ -1968,7 +1968,7 @@ void MidiView::drawStudioSet(midi::Track& t, const midi::InstrumentProfile& prof
   if (!any) {
     ImGui::TextDisabled("Reading parts...");
   } else if (!heard) {
-    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(230, 160, 60, 255));
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::kStateWarning);
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
         ImGui::TextWrapped("No part plays channel %d: this track won't be heard. Pick a part below to use its channel.", ch);
         ImGui::PopTextWrapPos();
@@ -2160,7 +2160,7 @@ void MidiView::drawHeaderMenu(midi::Track& t, std::size_t index, std::size_t cou
 }
 
 void MidiView::drawAddStrip(float height) {
-  ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(40, 40, 46, 255));
+  ImGui::PushStyleColor(ImGuiCol_Button, theme::kControlQuiet);
   if (ImGui::Button(rig_.tracks.empty() ? "+  Add a MIDI track\n\nPlay a keyboard\nthrough a sound module" : "+\nAdd\ntrack",
                     ImVec2(rig_.tracks.empty() ? 200.0f : 64.0f, std::min(height, 160.0f))))
     addTrack();

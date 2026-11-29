@@ -1,5 +1,7 @@
 #include "widgets.hpp"
 
+#include "theme.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -86,16 +88,16 @@ bool knob(const char* id, float* v, float diameter, const char* valueText, ImU32
   const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
   dl->AddCircleFilled(c, r - 2.0f, ImGui::GetColorU32(hot ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), 32);
   dl->PathArcTo(c, r - 4.0f, a0, a1, 32);
-  dl->PathStroke(IM_COL32(70, 70, 80, 255), 0, 3.0f);
+  dl->PathStroke(theme::kKnobTrack, 0, 3.0f);
   const float aStart = fromCentre ? (a0 + a1) * 0.5f : a0;
   dl->PathArcTo(c, r - 4.0f, std::min(aStart, av), std::max(aStart, av), 32);
-  dl->PathStroke(arcColor ? arcColor : IM_COL32(240, 170, 60, 255), 0, 3.0f);
+  dl->PathStroke(arcColor ? arcColor : theme::kKnobArc, 0, 3.0f);
   if (detent >= 0.0f) {  // detent mark just outside the arc
     const float ad = a0 + (a1 - a0) * detent;
     dl->AddCircleFilled(ImVec2(c.x + std::cos(ad) * (r + 0.5f), c.y + std::sin(ad) * (r + 0.5f)), 1.6f,
-                        *v == detent ? IM_COL32(255, 255, 255, 255) : IM_COL32(150, 150, 160, 255));
+                        *v == detent ? theme::kDetent : theme::kKnobTick);
   }
-  dl->AddLine(c, ImVec2(c.x + std::cos(av) * (r - 7.0f), c.y + std::sin(av) * (r - 7.0f)), IM_COL32(235, 235, 235, 255),
+  dl->AddLine(c, ImVec2(c.x + std::cos(av) * (r - 7.0f), c.y + std::sin(av) * (r - 7.0f)), theme::kKnobPointer,
               2.0f);
   if (valueText) {
     const ImVec2 ts = ImGui::CalcTextSize(valueText);
@@ -113,21 +115,21 @@ void drawMeter(ImDrawList* dl, float x0, float x1, float top, float bottom, cons
     const float t = std::clamp((db - kMeterFloorDb) / -kMeterFloorDb, 0.0f, 1.0f);
     return bottom - (bottom - top) * t;
   };
-  dl->AddRectFilled(ImVec2(x0, top), ImVec2(x1, bottom), IM_COL32(18, 18, 22, 255));
+  dl->AddRectFilled(ImVec2(x0, top), ImVec2(x1, bottom), theme::kSurfaceWell);
   struct Zone {
     float from, to;
     ImU32 color;
   };
-  constexpr Zone zones[] = {{kMeterFloorDb, -18.0f, IM_COL32(70, 200, 90, 255)},
-                            {-18.0f, -6.0f, IM_COL32(230, 200, 60, 255)},
-                            {-6.0f, 0.0f, IM_COL32(235, 70, 60, 255)}};
+  constexpr Zone zones[] = {{kMeterFloorDb, -18.0f, theme::kMeterGreen},
+                            {-18.0f, -6.0f, theme::kMeterYellow},
+                            {-6.0f, 0.0f, theme::kMeterRed}};
   for (const auto& z : zones) {
     if (m.db <= z.from) break;
     dl->AddRectFilled(ImVec2(x0, y(std::min(m.db, z.to))), ImVec2(x1, y(z.from)), z.color);
   }
   if (m.peakDb > kMeterFloorDb) {
     const float py = y(m.peakDb);
-    dl->AddLine(ImVec2(x0, py), ImVec2(x1, py), m.peakDb >= -0.1f ? IM_COL32(255, 80, 70, 255) : IM_COL32(230, 230, 235, 255),
+    dl->AddLine(ImVec2(x0, py), ImVec2(x1, py), m.peakDb >= -0.1f ? theme::kMeterClip : theme::kMeterPeak,
                 2.0f);
   }
 }
@@ -156,18 +158,18 @@ bool fader(const char* id, float* v, ImVec2 size, ImU32 accent, std::span<const 
   const float top = pos.y + capH * 0.5f;
   const float bottom = pos.y + size.y - capH * 0.5f;
   // track + fill
-  dl->AddRectFilled(ImVec2(cx - 2.0f, top), ImVec2(cx + 2.0f, bottom), IM_COL32(25, 25, 30, 255), 2.0f);
+  dl->AddRectFilled(ImVec2(cx - 2.0f, top), ImVec2(cx + 2.0f, bottom), theme::kSurfaceSlot, 2.0f);
   const float capY = bottom - travel * *v;
   dl->AddRectFilled(ImVec2(cx - 2.0f, capY), ImVec2(cx + 2.0f, bottom), accent, 2.0f);
   // scale ticks
   for (int i = 0; i <= 10; ++i) {
     const float y = bottom - travel * static_cast<float>(i) / 10.0f;
     const float w = (i % 5 == 0) ? 8.0f : 4.0f;
-    dl->AddLine(ImVec2(cx - 6.0f - w, y), ImVec2(cx - 6.0f, y), IM_COL32(90, 90, 100, 255));
+    dl->AddLine(ImVec2(cx - 6.0f - w, y), ImVec2(cx - 6.0f, y), theme::kFaderTick);
   }
   if (detent >= 0.0f) {  // 0 dB mark, both sides of the track
     const float y = bottom - travel * detent;
-    const ImU32 col = *v == detent ? IM_COL32(255, 255, 255, 255) : IM_COL32(175, 175, 185, 255);
+    const ImU32 col = *v == detent ? theme::kDetent : theme::kFaderLabel;
     dl->AddLine(ImVec2(cx - 18.0f, y), ImVec2(cx - 5.0f, y), col, 2.0f);
     dl->AddLine(ImVec2(cx + 5.0f, y), ImVec2(cx + 9.0f, y), col, 2.0f);
   }
@@ -176,8 +178,8 @@ bool fader(const char* id, float* v, ImVec2 size, ImU32 accent, std::span<const 
   const float capW = std::min(size.x - 8.0f, 34.0f);
   const ImVec2 c0(cx - capW * 0.5f, capY - capH * 0.5f);
   const ImVec2 c1(cx + capW * 0.5f, capY + capH * 0.5f);
-  dl->AddRectFilled(c0, c1, hot ? IM_COL32(205, 205, 215, 255) : IM_COL32(170, 170, 180, 255), 3.0f);
-  dl->AddLine(ImVec2(c0.x + 3.0f, capY), ImVec2(c1.x - 3.0f, capY), IM_COL32(30, 30, 30, 255), 2.0f);
+  dl->AddRectFilled(c0, c1, hot ? theme::kFaderCapHot : theme::kFaderCap, theme::kRadiusFrame);
+  dl->AddLine(ImVec2(c0.x + 3.0f, capY), ImVec2(c1.x - 3.0f, capY), theme::kFaderCapLine, 2.0f);
   // meters, right-aligned in the space beside the cap
   constexpr float kBarW = 5.0f;
   constexpr float kGap = 2.0f;
@@ -195,7 +197,7 @@ bool toggle(const char* label, bool on, ImVec2 size, ImU32 onColor) {
     ImGui::PushStyleColor(ImGuiCol_Button, onColor);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, onColor);
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, onColor);
-    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(20, 20, 20, 255));
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::kTextOnLit);
   }
   const bool clicked = ImGui::Button(label, size);
   if (on) ImGui::PopStyleColor(4);
@@ -235,7 +237,7 @@ bool segment(const char* label, bool on, ImU32 onColor, Seg pos) {
   dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), bg, ImGui::GetStyle().FrameRounding + 1.0f, corners);
   const ImVec2 ts = ImGui::CalcTextSize(label, nullptr, true);
   dl->AddText(ImVec2(p.x + (size.x - ts.x) * 0.5f, p.y + (size.y - ts.y) * 0.5f),
-              on ? IM_COL32(20, 20, 24, 255) : ImGui::GetColorU32(ImGuiCol_Text), label, labelEnd(label));
+              on ? theme::kTextOnLit : ImGui::GetColorU32(ImGuiCol_Text), label, labelEnd(label));
   return clicked;
 }
 
@@ -246,7 +248,7 @@ bool dropdown(const char* label) {
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const bool clicked = ImGui::InvisibleButton(label, size);
   auto* dl = ImGui::GetWindowDrawList();
-  const ImU32 border = IM_COL32(90, 90, 105, 255);
+  const ImU32 border = theme::kDropdownBorder;
   if (ImGui::IsItemHovered() || ImGui::IsItemActive())
     dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), ImGui::GetColorU32(ImGuiCol_FrameBgHovered),
                       ImGui::GetStyle().FrameRounding + 1.0f);
@@ -257,7 +259,7 @@ bool dropdown(const char* label) {
   const float a = ImGui::GetFontSize() * 0.22f;
   const ImVec2 c(p.x + size.x - padX - a, p.y + size.y * 0.5f + a * 0.3f);
   dl->AddTriangleFilled(ImVec2(c.x - a, c.y - a * 0.6f), ImVec2(c.x + a, c.y - a * 0.6f), ImVec2(c.x, c.y + a * 0.6f),
-                        IM_COL32(180, 180, 195, 255));
+                        theme::kDropdownCaret);
   return clicked;
 }
 
@@ -266,7 +268,7 @@ bool linkIcon(const char* id, bool on, float size, ImU32 onColor) {
   const bool clicked = ImGui::InvisibleButton(id, ImVec2(size, size));
   auto* dl = ImGui::GetWindowDrawList();
   dl->AddRectFilled(p, ImVec2(p.x + size, p.y + size), frameColor(on, onColor), ImGui::GetStyle().FrameRounding + 1.0f);
-  const ImU32 ink = on ? IM_COL32(20, 20, 24, 255) : IM_COL32(150, 150, 165, 255);
+  const ImU32 ink = on ? theme::kTextOnLit : theme::kTextCaption;
   const ImVec2 c(p.x + size * 0.5f, p.y + size * 0.5f);
   const float len = size * 0.42f;  // one chain link
   const float h = size * 0.30f;
@@ -309,11 +311,11 @@ bool pan(const char* id, float* v, float width) {
   const float x1 = pos.x + width - 3.0f;
   const float mid = (x0 + x1) * 0.5f;
   const float px = x0 + (x1 - x0) * *v;
-  dl->AddRectFilled(ImVec2(x0, cy - 2.0f), ImVec2(x1, cy + 2.0f), IM_COL32(25, 25, 30, 255), 2.0f);
+  dl->AddRectFilled(ImVec2(x0, cy - 2.0f), ImVec2(x1, cy + 2.0f), theme::kSurfaceSlot, 2.0f);
   dl->AddRectFilled(ImVec2(std::min(mid, px), cy - 2.0f), ImVec2(std::max(mid, px), cy + 2.0f),
-                    IM_COL32(120, 180, 240, 255), 2.0f);
-  dl->AddLine(ImVec2(mid, cy - 4.0f), ImVec2(mid, cy + 4.0f), IM_COL32(110, 110, 120, 255));
-  dl->AddCircleFilled(ImVec2(px, cy), 4.5f, IM_COL32(220, 220, 230, 255));
+                    theme::kPanSpread, 2.0f);
+  dl->AddLine(ImVec2(mid, cy - 4.0f), ImVec2(mid, cy + 4.0f), theme::kPanCenter);
+  dl->AddCircleFilled(ImVec2(px, cy), 4.5f, theme::kPanThumb);
   ImGui::PopID();
   return changed;
 }
@@ -343,13 +345,13 @@ bool stereoWidth(const char* id, float* v, float width) {
   const float x1 = pos.x + width - 5.0f;
   const float mid = (x0 + x1) * 0.5f;
   const float half = (x1 - x0) * 0.5f * *v;
-  const ImU32 spread = IM_COL32(120, 180, 240, 255);
-  dl->AddRectFilled(ImVec2(x0, cy - 2.0f), ImVec2(x1, cy + 2.0f), IM_COL32(25, 25, 30, 255), 2.0f);
+  const ImU32 spread = theme::kPanSpread;
+  dl->AddRectFilled(ImVec2(x0, cy - 2.0f), ImVec2(x1, cy + 2.0f), theme::kSurfaceSlot, 2.0f);
   dl->AddRectFilled(ImVec2(mid - half, cy - 3.0f), ImVec2(mid + half, cy + 3.0f), spread, 3.0f);
-  dl->AddLine(ImVec2(mid, cy - 5.0f), ImVec2(mid, cy + 5.0f), IM_COL32(110, 110, 120, 255));
+  dl->AddLine(ImVec2(mid, cy - 5.0f), ImVec2(mid, cy + 5.0f), theme::kPanCenter);
   // L and R positions
-  dl->AddCircleFilled(ImVec2(mid - half, cy), 4.5f, IM_COL32(220, 220, 230, 255));
-  dl->AddCircleFilled(ImVec2(mid + half, cy), 4.5f, IM_COL32(220, 220, 230, 255));
+  dl->AddCircleFilled(ImVec2(mid - half, cy), 4.5f, theme::kPanThumb);
+  dl->AddCircleFilled(ImVec2(mid + half, cy), 4.5f, theme::kPanThumb);
   ImGui::PopID();
   return changed;
 }
@@ -547,14 +549,14 @@ bool iconSegment(const char* id, Icon icon, bool on, ImU32 onColor, Seg pos) {
   if (ImGui::IsItemHovered()) bg = on ? (bg & 0x00FFFFFF) | (0xE0u << 24) : ImGui::GetColorU32(ImGuiCol_ButtonHovered);
   dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), bg, ImGui::GetStyle().FrameRounding + 1.0f, corners);
   drawIcon(dl, icon, ImVec2(p.x + size.x * 0.5f, p.y + size.y * 0.5f), size.y * 0.9f,
-           on ? IM_COL32(20, 20, 24, 255) : ImGui::GetColorU32(ImGuiCol_Text));
+           on ? theme::kTextOnLit : ImGui::GetColorU32(ImGuiCol_Text));
   return clicked;
 }
 
 bool iconToggle(const char* id, Icon icon, bool on, ImVec2 size, ImU32 onColor) {
   const bool clicked = toggle(id, on, size, onColor);
   const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-  const ImU32 col = on ? IM_COL32(20, 20, 20, 255) : ImGui::GetColorU32(ImGuiCol_Text, 0.85f);
+  const ImU32 col = on ? theme::kTextOnLit : ImGui::GetColorU32(ImGuiCol_Text, 0.85f);
   drawIcon(ImGui::GetWindowDrawList(), icon, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), std::min(b.x - a.x, b.y - a.y) * 0.95f, col);
   return clicked;
 }

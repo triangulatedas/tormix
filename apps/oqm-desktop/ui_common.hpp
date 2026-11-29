@@ -10,18 +10,17 @@
 
 #include <imgui.h>
 
+#include "theme.hpp"
 #include "widgets.hpp"
 
 namespace oqm::desktop {
 
-inline constexpr ImU32 kMuteColor = IM_COL32(235, 90, 70, 255);
-inline constexpr ImU32 kSoloColor = IM_COL32(240, 210, 60, 255);
-inline constexpr ImU32 kNeutralOn = IM_COL32(205, 205, 215, 255);
+inline constexpr ImU32 kMuteColor = theme::kStateMute;
+inline constexpr ImU32 kSoloColor = theme::kStateSolo;
+inline constexpr ImU32 kNeutralOn = theme::kControlOn;
 
-// A palette like Universal Control's (strip colors).
-inline constexpr std::array<std::uint32_t, 16> kPalette{0xFF2D1E, 0xFF8C1E, 0xF2D21E, 0xB2FF2A, 0x38FC2A, 0x2AFFB2,
-                                                       0x2AE5FF, 0x1E8CFF, 0x1415B2, 0x942AFF, 0xD21CF0, 0xFF2ACA,
-                                                       0xFF2A94, 0x8C5A3C, 0x9696A0, 0xF0F0F0};
+// A palette like Universal Control's (strip colors): palette-01..16 in the tokens.
+inline constexpr auto kPalette = theme::kPalette;
 
 // Colors for a strip: the header (device color, or a fallback when no color is set),
 // the text on it, and the body tint when strips are colored.

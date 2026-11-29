@@ -26,27 +26,27 @@ namespace {
 
 using namespace std::chrono_literals;
 
-constexpr float kStripWidth = 76.0f;
-constexpr float kMixStripWidth = 96.0f;
-constexpr float kMonitorStripWidth = 112.0f;
-constexpr float kReturnStripWidth = 76.0f;
-constexpr ImU32 kDimColor = IM_COL32(240, 200, 90, 255);
-constexpr ImU32 kSpeakerColor = IM_COL32(110, 200, 140, 255);
+constexpr float kStripWidth = theme::kSizeStripInput;
+constexpr float kMixStripWidth = theme::kSizeStripMix;
+constexpr float kMonitorStripWidth = theme::kSizeStripMonitor;
+constexpr float kReturnStripWidth = theme::kSizeStripReturn;
+constexpr ImU32 kDimColor = theme::kStateDim;
+constexpr ImU32 kSpeakerColor = theme::kStateOn;
 constexpr auto kAutosaveDelay = 1s;
 
-constexpr ImU32 kPhantomColor = IM_COL32(230, 80, 80, 255);
-constexpr ImU32 kPadColor = IM_COL32(230, 180, 70, 255);
-constexpr ImU32 kLinkColor = IM_COL32(110, 170, 240, 255);
-constexpr ImU32 kSoftLinkColor = IM_COL32(240, 160, 70, 255);
+constexpr ImU32 kPhantomColor = theme::kStatePhantom;
+constexpr ImU32 kPadColor = theme::kStatePad;
+constexpr ImU32 kLinkColor = theme::kStateLink;
+constexpr ImU32 kSoftLinkColor = theme::kStateSoftlink;
 
 ImU32 kindColor(ChannelKind kind) {
   switch (kind) {
-    case ChannelKind::Analog: return IM_COL32(70, 120, 200, 255);
-    case ChannelKind::Digital: return IM_COL32(70, 160, 110, 255);
-    case ChannelKind::Playback: return IM_COL32(150, 100, 190, 255);
+    case ChannelKind::Analog: return theme::kKindAnalog;
+    case ChannelKind::Digital: return theme::kKindDigital;
+    case ChannelKind::Playback: return theme::kKindPlayback;
     case ChannelKind::Other: break;
   }
-  return IM_COL32(120, 120, 120, 255);
+  return theme::kKindOther;
 }
 
 // "Guitar L" + "Guitar R" -> "Guitar"; otherwise "A / B".
@@ -235,7 +235,7 @@ void App::markOnSurface() {
   const float w = ImGui::GetWindowWidth();
   auto* dl = ImGui::GetWindowDrawList();
   dl->PushClipRect(wp, ImVec2(wp.x + w, wp.y + 4), false);
-  dl->AddRectFilled(wp, ImVec2(wp.x + w, wp.y + 4), IM_COL32(90, 190, 255, 255));
+  dl->AddRectFilled(wp, ImVec2(wp.x + w, wp.y + theme::kSizeMark), theme::kSurfaceMark);
   dl->PopClipRect();
   if (ImGui::IsMouseHoveringRect(wp, ImVec2(wp.x + w, wp.y + 6))) ImGui::SetTooltip("On the X-Touch");
 }
@@ -494,7 +494,7 @@ void App::updateSurface() {
 
 // ---- Controller and DAW --------------------------------------------------------------
 
-constexpr ImU32 kControllerOn = IM_COL32(110, 200, 140, 255);  // controller connected / switched on
+constexpr ImU32 kControllerOn = theme::kStateOn;  // controller connected / switched on
 
 bool App::dawHolds() const { return !dawWatch_.running().empty() && dawOverride_ != dawWatch_.running(); }
 
@@ -511,7 +511,7 @@ void App::drawControllerButtons() {
   const auto& cs = layouts_.controller;
   if (dawHolds() && ((cs.enabled && cs.releaseForDaw) || cs.pauseMidiForDaw)) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.3f, 1.0f), "Paused for %s", dawWatch_.running().c_str());
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "Paused for %s", dawWatch_.running().c_str());
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("%s is running and uses the same devices, so this app has let go of%s%s.\nIt takes over again when %s quits.",
                         dawWatch_.running().c_str(), cs.enabled && cs.releaseForDaw ? " the controller" : "",
@@ -575,9 +575,9 @@ void App::drawControllerWindow() {
   ImGui::SameLine(lw);
   const bool connected = xtouchLink_->connected();
   if (cs.unit.empty() || !cs.enabled) ImGui::TextDisabled("off");
-  else if (connected) ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.55f, 1.0f), "connected");
-  else if (dawHolds() && cs.releaseForDaw) ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.3f, 1.0f), "paused: %s is running", dawWatch_.running().c_str());
-  else ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.3f, 1.0f), "not found (switched on, in MC mode, USB?)");
+  else if (connected) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateOnText), "connected");
+  else if (dawHolds() && cs.releaseForDaw) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "paused: %s is running", dawWatch_.running().c_str());
+  else ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "not found (switched on, in MC mode, USB?)");
   ImGui::EndDisabled();
 
   ImGui::Dummy(ImVec2(0, 6));
@@ -621,7 +621,7 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
     const float h = ImGui::GetFrameHeight();
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::Dummy(ImVec2(h * 0.5f, h));
-    ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + h * 0.22f, p.y + h * 0.5f), h * 0.16f, IM_COL32(110, 200, 140, 255));
+    ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + h * 0.22f, p.y + h * 0.5f), h * 0.16f, theme::kStateOn);
     ImGui::SameLine(0, 2);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(m.info.name.c_str());
@@ -849,7 +849,7 @@ std::optional<std::uint32_t> App::channelColor(int channel) const {
 
 ImU32 App::mixColor(const std::string& mixId) const {
   if (auto c = colorOf(session_.param(std::format("mix.{}.color", mixId)))) return fromRgb(*c);
-  return IM_COL32(90, 200, 110, 255);  // green, like Universal Control's flipped faders
+  return theme::kMixDefault;  // green, like Universal Control's flipped faders
 }
 
 std::vector<const Mix*> App::activeRoutes(const DeviceModel& m, const surface::DeviceLayout& layout) const {
@@ -897,7 +897,7 @@ void App::drawSends(const DeviceModel& m, const surface::DeviceLayout& layout, i
         }
         ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), captionSize(),
                                             ImVec2(kp.x + (d - width(name)) * 0.5f, kp.y + d + 1.0f),
-                                            IM_COL32(215, 215, 225, 255), name.c_str());
+                                            theme::kSendLabel, name.c_str());
       }
       if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         v = 0.0f;  // double-click: send off (-inf)
@@ -917,7 +917,7 @@ void App::drawSends(const DeviceModel& m, const surface::DeviceLayout& layout, i
 }
 
 void App::drawReturnStrip(surface::DeviceLayout& layout, const Mix& mix, float height) {
-  const auto colors = stripColors(colorOf(session_.param(std::format("mix.{}.color", mix.id))), IM_COL32(90, 90, 100, 255),
+  const auto colors = stripColors(colorOf(session_.param(std::format("mix.{}.color", mix.id))), theme::kHeaderMix,
                                   layout.colorStrips);
   ImGui::PushID(mix.id.c_str());
   if (colors.body) ImGui::PushStyleColor(ImGuiCol_ChildBg, *colors.body);
@@ -926,7 +926,7 @@ void App::drawReturnStrip(surface::DeviceLayout& layout, const Mix& mix, float h
   const float w = ImGui::GetContentRegionAvail().x;
   const ImVec2 hp = ImGui::GetCursorScreenPos();
   ImGui::GetWindowDrawList()->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()), colors.header, 3.0f);
-  if (layout.mix == mix.id) ImGui::GetWindowDrawList()->AddRect(hp, ImVec2(hp.x + w, hp.y + headerHeight()), IM_COL32(255, 255, 255, 220), 3.0f, 0, 2.0f);
+  if (layout.mix == mix.id) ImGui::GetWindowDrawList()->AddRect(hp, ImVec2(hp.x + w, hp.y + headerHeight()), theme::kSelectPrimary, theme::kRadiusFrame, 0, 2.0f);
   ImGui::Dummy(ImVec2(0, 2));
   centeredText(mix.label, w, colors.text);
   centeredText(mix.hardwareLabel != mix.label ? mix.hardwareLabel : "return", w, colors.subText);
@@ -992,7 +992,7 @@ void App::drawShortcutsWindow() {
       const bool capturing = capturingCommand_ == id;
       const std::string key = keyFor(info);
       if (ui::toggle(capturing ? "press a key..." : key.empty() ? "(none)" : key.c_str(), capturing, ImVec2(-1, 0),
-                     IM_COL32(240, 200, 90, 255)))
+                     theme::kStateDim))
         capturingCommand_ = capturing ? std::string{} : id;
       if (capturing) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
@@ -1372,7 +1372,7 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
     linkedFloat(m, layout, levelA, changed, v);
     const float vb = session_.getFloat(levelB).value_or(v);
     if (std::abs(vb - v) > 0.002f) {
-      centeredText(std::format("{} | {:.3f}", formatValue(*lp), vb), w, IM_COL32(240, 190, 90, 255));
+      centeredText(std::format("{} | {:.3f}", formatValue(*lp), vb), w, theme::kValueMismatch);
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("L and R levels differ; moving the fader sets both");
     } else {
       centeredText(formatValue(*lp), w);
@@ -1386,7 +1386,7 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
 
 void App::drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, float height) {
   const auto colors = stripColors(colorOf(session_.param(std::format("mix.{}.color", layout.mix))),
-                                  IM_COL32(90, 90, 100, 255), layout.colorStrips);
+                                  theme::kHeaderMix, layout.colorStrips);
   if (colors.body) ImGui::PushStyleColor(ImGuiCol_ChildBg, *colors.body);
   ImGui::BeginChild("##mixstrip", ImVec2(kMixStripWidth, height), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
   if (colors.body) ImGui::PopStyleColor();
@@ -1416,7 +1416,7 @@ void App::drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, floa
   if (const auto* lp = session_.param(levelId)) {
     float v = session_.getFloat(levelId).value_or(0.0f);
     const auto meters = meterViews({base + ".l", base + ".r"});
-    const bool changed = ui::fader("mixlevel", &v, ImVec2(w, faderH), IM_COL32(200, 200, 210, 255), meters, unityDetent(lp));
+    const bool changed = ui::fader("mixlevel", &v, ImVec2(w, faderH), theme::kMasterText, meters, unityDetent(lp));
     floatControl(levelId, changed, v);
     centeredText(formatValue(*lp), w);
   }
@@ -1445,7 +1445,7 @@ void App::enumCombo(const std::string& id, float width) {
 void App::volumeKnob(const std::string& id, const char* label, float w) {
   const auto* p = session_.param(id);
   if (!p) return;
-  centeredText(label, w, IM_COL32(200, 200, 210, 255));
+  centeredText(label, w, theme::kMasterText);
   float v = session_.getFloat(id).value_or(0.0f);
   const float d = std::min(w, 44.0f);
   const auto text = formatValue(*p);
@@ -1459,10 +1459,10 @@ void App::drawMonitorStrip(float height) {
   const float w = ImGui::GetContentRegionAvail().x;
   const float half = (w - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
   const ImVec2 hp = ImGui::GetCursorScreenPos();
-  ImGui::GetWindowDrawList()->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()), IM_COL32(60, 60, 70, 255), 3.0f);
+  ImGui::GetWindowDrawList()->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()), theme::kHeaderMonitor, theme::kRadiusFrame);
   ImGui::Dummy(ImVec2(0, 2));
-  centeredText("Monitor", w, IM_COL32(255, 255, 255, 255));
-  centeredText("interface", w, IM_COL32(220, 220, 230, 200));
+  centeredText("Monitor", w, theme::kText);
+  centeredText("interface", w, theme::kHeaderSubtext);
   ImGui::Dummy(ImVec2(0, 4));
 
   volumeKnob("device.mainOutVolume", "Main Out", w);
