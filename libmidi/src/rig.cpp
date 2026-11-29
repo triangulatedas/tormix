@@ -54,6 +54,37 @@ bool Rig::playsIgnoringSelection(const Track& t) const {
   return !anySolo || t.solo;
 }
 
+Performance Rig::capture(std::string name) const {
+  return {std::move(name), tracks, static_cast<int>(playMode), selected};
+}
+
+void Rig::recall(std::size_t index) {
+  if (index >= performances.size()) return;
+  const auto& p = performances[index];
+  tracks = p.tracks;
+  playMode = p.playMode == static_cast<int>(PlayMode::Selected) ? PlayMode::Selected : PlayMode::All;
+  selected = p.selected;
+  currentPerformance = static_cast<int>(index);
+}
+
+bool Rig::performanceModified() const {
+  if (currentPerformance < 0 || currentPerformance >= static_cast<int>(performances.size())) return false;
+  const auto& p = performances[static_cast<std::size_t>(currentPerformance)];
+  return p.tracks != tracks || p.playMode != static_cast<int>(playMode);
+}
+
+void Rig::updatePerformance() {
+  if (currentPerformance < 0 || currentPerformance >= static_cast<int>(performances.size())) return;
+  auto& p = performances[static_cast<std::size_t>(currentPerformance)];
+  p = capture(std::move(p.name));
+}
+
+bool Rig::isPerformanceSwitch(const PortRef& from, const Message& m) const {
+  const auto& s = performanceSwitch;
+  return s.enabled && m.type() == Type::ProgramChange && sourceContains(s.source, from) &&
+         (s.channel == 0 || s.channel == m.channel());
+}
+
 bool Rig::plays(const Track& t) const {
   if (!playsIgnoringSelection(t)) return false;
   return playMode == PlayMode::All || t.pinned || std::ranges::contains(selected, t.id);
@@ -116,6 +147,13 @@ bool resolvePorts(Rig& rig, const std::vector<PortInfo>& inputs, const std::vect
     outNames[t.out.port.name].insert(t.out.port);
   }
   for (const auto& n : rig.portNames) (n.direction == Direction::In ? inNames : outNames)[n.port.name].insert(n.port);
+  for (const auto& p : rig.performances)
+    for (const auto& t : p.tracks) {
+      if (t.in.kind == Source::Kind::Port) inNames[t.in.port.name].insert(t.in.port);
+      outNames[t.out.port.name].insert(t.out.port);
+    }
+  if (rig.performanceSwitch.source.kind == Source::Kind::Port)
+    inNames[rig.performanceSwitch.source.port.name].insert(rig.performanceSwitch.source.port);
   bool changed = false;
   auto fix = [&](PortRef& ref, const std::vector<PortInfo>& live, const std::map<std::string, std::set<PortRef>>& names) {
     const auto it = names.find(ref.name);
@@ -140,6 +178,12 @@ bool resolvePorts(Rig& rig, const std::vector<PortInfo>& inputs, const std::vect
   }
   for (auto& n : rig.portNames)
     fix(n.port, n.direction == Direction::In ? inputs : outputs, n.direction == Direction::In ? inNames : outNames);
+  for (auto& p : rig.performances)
+    for (auto& t : p.tracks) {
+      if (t.in.kind == Source::Kind::Port) fix(t.in.port, inputs, inNames);
+      fix(t.out.port, outputs, outNames);
+    }
+  if (rig.performanceSwitch.source.kind == Source::Kind::Port) fix(rig.performanceSwitch.source.port, inputs, inNames);
   return changed;
 }
 

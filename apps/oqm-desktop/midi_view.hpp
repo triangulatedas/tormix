@@ -100,7 +100,16 @@ class MidiView {
     int first = -1;     // the first key played
   } learn_;
   int dragFrom_ = -1;   // keyboard: the key a range drag started on
-  void learnKeys();     // every frame: notes played while learning a key range  // the key-range keyboard under the strips
+  void learnKeys();     // every frame: notes played while learning a key range
+
+  // Performances (saved setups). requestRecall asks first when there are unsaved changes.
+  void drawPerformances(Toolbar& tb);
+  void requestRecall(std::size_t index);
+  void recallPerformance(std::size_t index);
+  void drawPerformanceSwitch();  // in the MIDI ports window
+  int pendingRecall_ = -1;       // waiting for "unsaved changes" answer
+  enum class NameEdit { None, SaveNew, Rename } nameEditMode_ = NameEdit::None;
+  std::array<char, 48> perfName_{};  // the key-range keyboard under the strips
   bool loadedOnly_ = true;  // patch browser: hide patches of expansions that aren't loaded
 
   struct IntegraCheck {

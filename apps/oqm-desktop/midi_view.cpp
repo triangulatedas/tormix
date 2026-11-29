@@ -234,6 +234,12 @@ void MidiView::update() {
   }
   runIntegraCheck();
   learnKeys();
+  // Program changes from the performance switch (a pedal): recall right away.
+  for (int n : engine_.takePerformanceRequests())
+    if (n >= 0 && n < static_cast<int>(rig_.performances.size())) {
+      recallPerformance(static_cast<std::size_t>(n));
+      commit();
+    }
   if (dirty_ && std::chrono::steady_clock::now() - changedAt_ > kAutosaveDelay) save();
 }
 
@@ -472,6 +478,8 @@ void MidiView::drawToolbar(Toolbar& tb) {
   }
   tb.endGroup();
 
+  drawPerformances(tb);
+
   tb.beginGroup("", iw * 2 + 1);
   if (ui::iconSegment("##kbd", ui::Icon::Keyboard, showKeyboard_, kNeutralOn, ui::Seg::First)) showKeyboard_ = !showKeyboard_;
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keyboard\nShow or hide the keyboard with each track's key range");
@@ -492,6 +500,204 @@ void MidiView::drawToolbar(Toolbar& tb) {
   ImGui::TextDisabled("%s", rigFile_.stem().string().c_str());
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Rig, saved automatically to\n%s", rigFile_.string().c_str());
   tb.endGroup();
+}
+
+// ---- Performances -------------------------------------------------------------------
+
+void MidiView::recallPerformance(std::size_t index) {
+  if (index >= rig_.performances.size()) return;
+  rig_.recall(index);
+  learn_ = {};
+  selected_ = rig_.selected.empty() ? std::string{} : rig_.selected.front();
+  status_ = std::format("Performance {}: {}", index + 1, rig_.performances[index].name);
+  changed();
+}
+
+void MidiView::requestRecall(std::size_t index) {
+  if (index >= rig_.performances.size()) return;
+  if (rig_.performanceModified() && static_cast<int>(index) != rig_.currentPerformance) pendingRecall_ = static_cast<int>(index);
+  else recallPerformance(index);
+}
+
+void MidiView::drawPerformances(Toolbar& tb) {
+  auto& perfs = rig_.performances;
+  const int cur = rig_.currentPerformance;
+  const bool modified = rig_.performanceModified();
+  const float iw = ui::iconSegmentWidth();
+  const float nameW = std::round(ImGui::GetFrameHeight() * 7.0f);
+  tb.beginGroup("", iw * 2 + nameW + 2);
+
+  // Previous
+  ImGui::BeginDisabled(cur <= 0);
+  if (ui::iconSegment("##prevperf", ui::Icon::Prev, false, kNeutralOn, ui::Seg::First)) requestRecall(static_cast<std::size_t>(cur - 1));
+  ImGui::EndDisabled();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Previous performance");
+  ImGui::SameLine(0, 1);
+
+  // Name: opens the list and the actions.
+  {
+    const std::string name = cur < 0 ? (perfs.empty() ? std::string("Save performance...") : std::string("No performance"))
+                                     : std::format("{}  {}{}", cur + 1, perfs[static_cast<std::size_t>(cur)].name, modified ? " *" : "");
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const ImVec2 size(nameW, ImGui::GetFrameHeight());
+    if (ImGui::InvisibleButton("##perfname", size)) {
+      if (perfs.empty()) {
+        nameEditMode_ = NameEdit::SaveNew;
+        perfName_.fill('\0');
+      } else {
+        ImGui::OpenPopup("##perfs");
+      }
+    }
+    auto* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y),
+                      ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_ButtonHovered : ImGuiCol_Button));
+    const std::string shown = fitText(name, size.x - 12);
+    const float ty = p.y + (size.y - ImGui::GetTextLineHeight()) * 0.5f;
+    dl->AddText(ImVec2(p.x + 8, ty), ImGui::GetColorU32(cur < 0 ? ImGuiCol_TextDisabled : ImGuiCol_Text), shown.c_str());
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip(perfs.empty() ? "Performances: save the whole MIDI setup (tracks, sounds, splits)\nunder a name, and recall it with one click"
+                        : modified    ? "Performance (changed: * )\nClick for the list, Update, Save as new ..."
+                                      : "Performance\nClick for the list, Save as new, Rename ...");
+    Toolbar::popupBelowItem();
+    if (ImGui::BeginPopup("##perfs")) {
+      for (std::size_t i = 0; i < perfs.size(); ++i)
+        if (ImGui::Selectable(std::format("{}  {}##p{}", i + 1, perfs[i].name, i).c_str(), static_cast<int>(i) == cur)) requestRecall(i);
+      ImGui::Separator();
+      const std::string curName = cur >= 0 ? perfs[static_cast<std::size_t>(cur)].name : std::string{};
+      if (ImGui::MenuItem(std::format("Update \"{}\"", curName).c_str(), nullptr, false, modified)) {
+        rig_.updatePerformance();
+        changed();
+      }
+      if (ImGui::MenuItem("Save as new performance...")) {
+        nameEditMode_ = NameEdit::SaveNew;
+        perfName_.fill('\0');
+      }
+      if (ImGui::MenuItem("Rename...", nullptr, false, cur >= 0)) {
+        nameEditMode_ = NameEdit::Rename;
+        perfName_.fill('\0');
+        std::copy_n(curName.begin(), std::min(curName.size(), perfName_.size() - 1), perfName_.begin());
+      }
+      if (ImGui::MenuItem("Move earlier in the list", nullptr, false, cur > 0)) {
+        std::swap(perfs[static_cast<std::size_t>(cur)], perfs[static_cast<std::size_t>(cur - 1)]);
+        --rig_.currentPerformance;
+        changed();
+      }
+      if (ImGui::MenuItem("Move later in the list", nullptr, false, cur >= 0 && cur + 1 < static_cast<int>(perfs.size()))) {
+        std::swap(perfs[static_cast<std::size_t>(cur)], perfs[static_cast<std::size_t>(cur + 1)]);
+        ++rig_.currentPerformance;
+        changed();
+      }
+      if (ImGui::MenuItem(std::format("Delete \"{}\"", curName).c_str(), nullptr, false, cur >= 0)) {
+        perfs.erase(perfs.begin() + cur);
+        rig_.currentPerformance = -1;  // the tracks stay as they are
+        changed();
+      }
+      ImGui::Separator();
+      if (ImGui::MenuItem("Switch with a pedal or controller...")) showPorts_ = true;
+      ImGui::EndPopup();
+    }
+  }
+  ImGui::SameLine(0, 1);
+
+  // Next
+  ImGui::BeginDisabled(cur + 1 >= static_cast<int>(perfs.size()));
+  if (ui::iconSegment("##nextperf", ui::Icon::Next, false, kNeutralOn, ui::Seg::Last)) requestRecall(static_cast<std::size_t>(cur + 1));
+  ImGui::EndDisabled();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Next performance");
+  tb.endGroup();
+
+  // Name dialog (save as new / rename).
+  if (nameEditMode_ != NameEdit::None && !ImGui::IsPopupOpen("Performance name")) ImGui::OpenPopup("Performance name");
+  if (ImGui::BeginPopupModal("Performance name", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(260);
+    const bool enter = ImGui::InputText("##pname", perfName_.data(), perfName_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
+    const std::string n = perfName_.data();
+    ImGui::BeginDisabled(n.empty());
+    if (ImGui::Button(nameEditMode_ == NameEdit::Rename ? "Rename" : "Save") || (enter && !n.empty())) {
+      if (nameEditMode_ == NameEdit::Rename && rig_.currentPerformance >= 0) {
+        perfs[static_cast<std::size_t>(rig_.currentPerformance)].name = n;
+      } else {
+        perfs.push_back(rig_.capture(n));
+        rig_.currentPerformance = static_cast<int>(perfs.size()) - 1;
+        status_ = std::format("Saved performance {}: {}", perfs.size(), n);
+      }
+      changed();
+      nameEditMode_ = NameEdit::None;
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+      nameEditMode_ = NameEdit::None;
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+  }
+
+  // Unsaved changes when switching.
+  if (pendingRecall_ >= 0 && !ImGui::IsPopupOpen("Unsaved changes")) ImGui::OpenPopup("Unsaved changes");
+  if (ImGui::BeginPopupModal("Unsaved changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    const std::string curName = rig_.currentPerformance >= 0 ? perfs[static_cast<std::size_t>(rig_.currentPerformance)].name : "";
+    ImGui::Text("\"%s\" has changes that aren't saved.", curName.c_str());
+    auto finish = [&] {
+      pendingRecall_ = -1;
+      ImGui::CloseCurrentPopup();
+    };
+    if (ImGui::Button("Update and switch")) {
+      rig_.updatePerformance();
+      recallPerformance(static_cast<std::size_t>(pendingRecall_));
+      finish();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Discard and switch")) {
+      recallPerformance(static_cast<std::size_t>(pendingRecall_));
+      finish();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) finish();
+    ImGui::EndPopup();
+  }
+}
+
+void MidiView::drawPerformanceSwitch() {
+  auto& sw = rig_.performanceSwitch;
+  ImGui::Dummy(ImVec2(0, 8));
+  caption("PERFORMANCE SWITCH");
+  ImGui::PushTextWrapPos(0.0f);
+  ImGui::TextDisabled("A pedal or controller sends program change N to recall performance N. These program changes don't reach your modules.");
+  ImGui::PopTextWrapPos();
+  if (ImGui::Checkbox("Switch performances by program change", &sw.enabled)) changed();
+  ImGui::BeginDisabled(!sw.enabled);
+  const float w = ImGui::GetContentRegionAvail().x;
+  const float lw = std::round(w * 0.25f);
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextDisabled("From");
+  ImGui::SameLine(lw);
+  ImGui::SetNextItemWidth(w - lw);
+  const std::string label = sourceLabel(rig_, sw.source);
+  if (ImGui::BeginCombo("##swfrom", label.c_str(), ImGuiComboFlags_HeightLarge)) {
+    for (const auto& g : rig_.groups)
+      if (ImGui::Selectable(g.name.c_str(), sw.source.kind == midi::Source::Kind::Group && sw.source.groupId == g.id)) {
+        sw.source = {midi::Source::Kind::Group, {}, g.id};
+        changed();
+      }
+    ImGui::Separator();
+    for (const auto& p : engine_.inputs())
+      if (ImGui::Selectable(rig_.displayName(midi::Direction::In, p.ref).c_str(),
+                            sw.source.kind == midi::Source::Kind::Port && sw.source.port == p.ref)) {
+        sw.source = {midi::Source::Kind::Port, p.ref, {}};
+        changed();
+      }
+    ImGui::EndCombo();
+  }
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextDisabled("Channel");
+  ImGui::SameLine(lw);
+  if (channelCombo("##swch", &sw.channel, w - lw, "Any", "Program changes on any channel switch")) changed();
+  ImGui::EndDisabled();
+  if (sw.enabled && sw.source.kind == midi::Source::Kind::Group && sw.channel == 0)
+    ImGui::TextColored(ImVec4(0.9f, 0.65f, 0.25f, 1.0f), "Every program change from All MIDI In will switch.\nPick the pedal's port or a channel.");
 }
 
 void MidiView::drawBody(float height) {
@@ -881,6 +1087,8 @@ void MidiView::drawPortsWindow() {
     ImGui::PopID();
   }
   if (outs.empty()) ImGui::TextDisabled("No MIDI outputs connected");
+
+  drawPerformanceSwitch();
 
   // Port names: right-click a port above, or take the names given in Cubase.
   ImGui::Dummy(ImVec2(0, 8));

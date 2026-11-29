@@ -109,6 +109,8 @@ void Engine::onMessage(const PortRef& from, const Message& m) {
   if (m.type() == Type::SysEx) {
     if (sysex_.size() >= 256) sysex_.erase(sysex_.begin());
     sysex_.push_back({from, m});
+  } else if (rig_.isPerformanceSwitch(from, m)) {
+    performanceRequests_.push_back(m.data1());
   } else if (m.type() == Type::NoteOn) {
     if (noteOns_.size() >= 64) noteOns_.erase(noteOns_.begin());
     noteOns_.push_back({from, m});
@@ -135,6 +137,11 @@ bool Engine::sendTo(const PortRef& output, const Message& m) {
 std::vector<Engine::Received> Engine::takeSysex() {
   std::lock_guard lock(mutex_);
   return std::exchange(sysex_, {});
+}
+
+std::vector<int> Engine::takePerformanceRequests() {
+  std::lock_guard lock(mutex_);
+  return std::exchange(performanceRequests_, {});
 }
 
 std::vector<Engine::Received> Engine::takeNoteOns() {

@@ -497,6 +497,14 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col) {
       dl->AddRectFilled(ImVec2(c.x - w - o, c.y - h + o), ImVec2(c.x + w - o, c.y + h + o), col, 2.0f);
       break;
     }
+    case Icon::Prev:
+    case Icon::Next: {
+      const float d = icon == Icon::Next ? 1.0f : -1.0f, h = s * 0.26f;
+      const ImVec2 pts[] = {{c.x - d * h * 0.8f, c.y - h}, {c.x + d * h * 0.9f, c.y}, {c.x - d * h * 0.8f, c.y + h}};
+      if (d > 0) dl->AddTriangleFilled(pts[0], pts[1], pts[2], col);
+      else dl->AddTriangleFilled(pts[0], pts[2], pts[1], col);
+      break;
+    }
     case Icon::More: {
       for (float i : {-1.0f, 0.0f, 1.0f}) dl->AddCircleFilled(ImVec2(c.x + i * s * 0.22f, c.y), s * 0.07f, col, 10);
       break;

@@ -36,13 +36,22 @@ int clamped(const json& j, const char* key, int def, int lo, int hi) {
   return std::clamp(v, lo == -1 ? 0 : lo, hi);
 }
 
+json sourceToJson(const Source& s) {
+  if (s.kind == Source::Kind::Group) return {{"group", s.groupId}};
+  return {{"port", portToJson(s.port)}};
+}
+
+Source sourceFromJson(const json& j) {
+  if (auto p = j.find("port"); p != j.end()) return {Source::Kind::Port, portFromJson(*p), {}};
+  return {Source::Kind::Group, {}, j.value("group", std::string(kAllInputs))};
+}
+
 json trackToJson(const Track& t) {
   json j;
   j["id"] = t.id;
   j["name"] = t.name;
   if (!t.color.empty()) j["color"] = t.color;
-  if (t.in.kind == Source::Kind::Group) j["in"] = {{"group", t.in.groupId}};
-  else j["in"] = {{"port", portToJson(t.in.port)}};
+  j["in"] = sourceToJson(t.in);
   j["inChannel"] = t.inChannel;
   j["out"] = {{"port", portToJson(t.out.port)}};
   j["outChannel"] = t.outChannel;
@@ -76,8 +85,7 @@ Track trackFromJson(const json& j) {
   t.name = j.value("name", "");
   t.color = j.value("color", "");
   if (auto in = j.find("in"); in != j.end() && in->is_object()) {
-    if (auto p = in->find("port"); p != in->end()) t.in = {Source::Kind::Port, portFromJson(*p), {}};
-    else t.in = {Source::Kind::Group, {}, in->value("group", std::string(kAllInputs))};
+    t.in = sourceFromJson(*in);
   }
   t.inChannel = clamped(j, "inChannel", 0, 0, 16);
   if (auto out = j.find("out"); out != j.end() && out->is_object() && out->contains("port"))
@@ -134,6 +142,20 @@ std::string rigToJson(const Rig& rig) {
   for (const auto& t : rig.tracks) root["tracks"].push_back(trackToJson(t));
   root["playMode"] = rig.playMode == Rig::PlayMode::Selected ? "selected" : "all";
   root["selected"] = rig.selected;
+  json perfs = json::array();
+  for (const auto& pf : rig.performances) {
+    json tracks = json::array();
+    for (const auto& t : pf.tracks) tracks.push_back(trackToJson(t));
+    perfs.push_back({{"name", pf.name},
+                     {"tracks", tracks},
+                     {"playMode", pf.playMode == static_cast<int>(Rig::PlayMode::Selected) ? "selected" : "all"},
+                     {"selected", pf.selected}});
+  }
+  root["performances"] = std::move(perfs);
+  root["currentPerformance"] = rig.currentPerformance;
+  root["performanceSwitch"] = {{"enabled", rig.performanceSwitch.enabled},
+                               {"from", sourceToJson(rig.performanceSwitch.source)},
+                               {"channel", rig.performanceSwitch.channel}};
   if (!rig.portNames.empty()) {
     json names = json::array();
     for (const auto& n : rig.portNames)
@@ -173,6 +195,26 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
       }
     }
     rig.playMode = root.value("playMode", "all") == "selected" ? Rig::PlayMode::Selected : Rig::PlayMode::All;
+    if (auto ps = root.find("performances"); ps != root.end() && ps->is_array()) {
+      for (const auto& pj : *ps) {
+        if (!pj.is_object()) continue;
+        Performance pf;
+        pf.name = pj.value("name", std::format("Performance {}", rig.performances.size() + 1));
+        if (auto ts = pj.find("tracks"); ts != pj.end() && ts->is_array())
+          for (const auto& tj : *ts) pf.tracks.push_back(trackFromJson(tj));
+        pf.playMode = static_cast<int>(pj.value("playMode", "all") == "selected" ? Rig::PlayMode::Selected : Rig::PlayMode::All);
+        if (auto sel = pj.find("selected"); sel != pj.end() && sel->is_array())
+          for (const auto& id : *sel)
+            if (id.is_string()) pf.selected.push_back(id.get<std::string>());
+        rig.performances.push_back(std::move(pf));
+      }
+    }
+    rig.currentPerformance = std::clamp(root.value("currentPerformance", -1), -1, static_cast<int>(rig.performances.size()) - 1);
+    if (auto sw = root.find("performanceSwitch"); sw != root.end() && sw->is_object()) {
+      rig.performanceSwitch.enabled = sw->value("enabled", false);
+      if (auto f = sw->find("from"); f != sw->end() && f->is_object()) rig.performanceSwitch.source = sourceFromJson(*f);
+      rig.performanceSwitch.channel = std::clamp(sw->value("channel", 0), 0, 16);
+    }
     if (auto sel = root.find("selected"); sel != root.end() && sel->is_array())
       for (const auto& id : *sel)
         if (id.is_string() && rig.track(id.get<std::string>())) rig.selected.push_back(id.get<std::string>());

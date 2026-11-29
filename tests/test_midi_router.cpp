@@ -471,3 +471,66 @@ TEST_CASE("play mode, selection and pins are saved in the rig") {
   CHECK(back->selected == std::vector<std::string>{"a"});  // unknown ids dropped
   CHECK(back->tracks[0].pinned);
 }
+
+TEST_CASE("performances: capture, recall, modified, update") {
+  Rig rig;
+  Track piano;
+  piano.id = "piano";
+  piano.program = 3;
+  rig.tracks = {piano};
+  rig.performances.push_back(rig.capture("Ballad"));
+  rig.currentPerformance = 0;
+  CHECK_FALSE(rig.performanceModified());
+
+  // Another song: two tracks, play mode Selected.
+  Track bass;
+  bass.id = "bass";
+  bass.highNote = 47;
+  rig.tracks.push_back(bass);
+  rig.playMode = Rig::PlayMode::Selected;
+  CHECK(rig.performanceModified());
+  rig.performances.push_back(rig.capture("Jazz trio"));
+  rig.currentPerformance = 1;
+  CHECK_FALSE(rig.performanceModified());
+  // The selection alone doesn't count as a change.
+  rig.selected = {"bass"};
+  CHECK_FALSE(rig.performanceModified());
+
+  rig.recall(0);
+  CHECK(rig.tracks.size() == 1);
+  CHECK(rig.playMode == Rig::PlayMode::All);
+  CHECK(rig.currentPerformance == 0);
+  rig.tracks[0].program = 9;
+  CHECK(rig.performanceModified());
+  rig.updatePerformance();
+  CHECK_FALSE(rig.performanceModified());
+  CHECK(rig.performances[0].tracks[0].program == 9);
+  CHECK(rig.performances[0].name == "Ballad");
+
+  auto back = rigFromJson(rigToJson(rig));
+  REQUIRE(back);
+  CHECK(back->performances == rig.performances);
+  CHECK(back->currentPerformance == 0);
+}
+
+TEST_CASE("performance switch: program changes from the pedal switch, not the modules") {
+  Fixture f;
+  f.add("piano");
+  const PortRef pedal{"FCB1010", 0};
+  f.rig.performanceSwitch = {true, {Source::Kind::Port, pedal, {}}, 16};
+  // From the pedal on channel 16: a switch, not routed.
+  CHECK(f.rig.isPerformanceSwitch(pedal, Message::programChange(16, 4)));
+  CHECK(f.send(Message::programChange(16, 4), pedal).empty());
+  // Other channel or other input: an ordinary program change for the tracks.
+  CHECK_FALSE(f.rig.isPerformanceSwitch(pedal, Message::programChange(1, 4)));
+  CHECK_FALSE(f.rig.isPerformanceSwitch(kKeys, Message::programChange(16, 4)));
+  CHECK(f.send(Message::programChange(16, 4)).size() == 1);
+  // Off: nothing is a switch.
+  f.rig.performanceSwitch.enabled = false;
+  CHECK_FALSE(f.rig.isPerformanceSwitch(pedal, Message::programChange(16, 4)));
+
+  f.rig.performanceSwitch.enabled = true;
+  auto back = rigFromJson(rigToJson(f.rig));
+  REQUIRE(back);
+  CHECK(back->performanceSwitch == f.rig.performanceSwitch);
+}

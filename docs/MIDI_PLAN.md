@@ -46,6 +46,7 @@ Same look as the mixer strips: coloured header, captions in small caps, inset pa
 
 - **Layers and splits:** two tracks with the same In make a layer. Key ranges on them make a split.
 - **Play mode (decided 2026-11-29):** toolbar **Play: All tracks | Selected**. All = every track that hears the note plays (splits and layers). Selected = only the selected tracks play, like a DAW; Cmd-click selects several (a layer); a track marked **Always plays** plays regardless. Mode, selection and pins are saved in the rig. Switching while a key or the pedal is down never cuts the note: Note Off and pedal-up still reach the old track.
+- **Performances (decided 2026-11-29):** a named snapshot of the whole track setup (tracks with sounds, splits, levels; play mode and selection), kept in the rig in setlist order. Toolbar: prev / name / next. After a change the name shows `*`; Update saves, Save as new adds one; switching with unsaved changes asks. A pedal or controller (MIDI ports window: "Performance switch", from an input/group and channel) recalls performance N with program change N; those program changes are not passed to the modules. The X-Touch will use the same recall.
 - **Panic** sends All Notes Off (CC123) and All Sound Off (CC120) on all 16 channels of every output. It also clears the held-note memory.
 
 ### Volume (decided: CC7)

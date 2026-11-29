@@ -51,6 +51,7 @@ Router::Controls& Router::controls(const std::string& track, const Sink& sink, i
 void Router::route(const Rig& rig, const PortRef& from, const Message& m, std::vector<Routed>& out) {
   const auto type = m.type();
   if (type == Type::Invalid) return;
+  if (rig.isPerformanceSwitch(from, m)) return;  // for switching performances, not for the modules
   if (type == Type::NoteOff) {
     noteOff(from, m.channel(), m.note(), m.velocity(), out);
     return;

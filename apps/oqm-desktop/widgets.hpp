@@ -44,6 +44,7 @@ enum class Icon {
   Mixer, Midi, Plus, AllTracks, OneTrack, Keyboard,   // toolbar
   Gear, Panic, Help,
   Fader, Eye, Scenes, More,                           // mixer toolbar
+  Prev, Next,
 };
 // An icon as a group's label in a toolbar without captions: dim, not clickable.
 void iconLabel(Icon icon);

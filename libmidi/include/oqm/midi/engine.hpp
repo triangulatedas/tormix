@@ -58,6 +58,9 @@ class Engine {
   // Note Ons that arrived on any input since the last call (at most 64 kept), e.g. for
   // setting a key range by playing it.
   std::vector<Received> takeNoteOns();
+  // Program changes from the performance switch (see Rig::performanceSwitch) since the
+  // last call: the program numbers, 0-based. The UI recalls the performance.
+  std::vector<int> takePerformanceRequests();
 
   // Ports as of the last poll().
   [[nodiscard]] const std::vector<PortInfo>& inputs() const { return inputList_; }
@@ -97,6 +100,7 @@ class Engine {
   std::map<std::string, std::uint32_t, std::less<>> trackCounts_;
   std::vector<Received> sysex_;
   std::vector<Received> noteOns_;
+  std::vector<int> performanceRequests_;
 
   std::atomic<std::uint64_t> received_{0};
   std::atomic<std::uint64_t> sent_{0};

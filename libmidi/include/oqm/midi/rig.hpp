@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "oqm/midi/message.hpp"
 #include "oqm/midi/ports.hpp"
 #include "oqm/midi/profiles.hpp"
 
@@ -95,6 +96,25 @@ struct PortName {
   std::string name;
 };
 
+// A saved MIDI setup ("song"): the tracks with everything about them, and the play mode.
+// Recalling one replaces the rig's tracks.
+struct Performance {
+  std::string name;
+  std::vector<Track> tracks;
+  int playMode = 0;                   // Rig::PlayMode
+  std::vector<std::string> selected;  // track ids
+  bool operator==(const Performance&) const = default;
+};
+
+// Program change N from this source and channel recalls performance N (0-based), e.g. a
+// foot controller. Those program changes are not passed on to the tracks.
+struct PerformanceSwitch {
+  bool enabled = false;
+  Source source;
+  int channel = 0;  // 0 = any
+  bool operator==(const PerformanceSwitch&) const = default;
+};
+
 struct Rig {
   std::vector<InputGroup> groups;
   std::vector<Track> tracks;
@@ -103,6 +123,9 @@ struct Rig {
   enum class PlayMode : std::uint8_t { All, Selected } playMode = PlayMode::All;
   std::vector<std::string> selected;  // track ids
   std::vector<PortName> portNames;
+  std::vector<Performance> performances;  // in setlist order
+  int currentPerformance = -1;            // index of the last recalled or saved one; -1 = none
+  PerformanceSwitch performanceSwitch;
   // Imported instrument profiles (step 5). Not saved in rig.json; the built-ins are always there.
   std::vector<InstrumentProfile> profiles;
 
@@ -126,6 +149,17 @@ struct Rig {
   // The same, leaving out the selection: switching the selected track lets held notes
   // ring until their keys are released instead of cutting them.
   [[nodiscard]] bool playsIgnoringSelection(const Track& t) const;
+
+  // Performances.
+  [[nodiscard]] Performance capture(std::string name) const;  // the current setup
+  void recall(std::size_t index);                            // replaces tracks, mode, selection
+  // The current setup differs from the current performance (the selection doesn't count:
+  // in play mode Selected, clicking strips would mark it changed all the time).
+  [[nodiscard]] bool performanceModified() const;
+  // Saves the current setup into the current performance.
+  void updatePerformance();
+  // True when program change `m` from `from` is meant to switch performances.
+  [[nodiscard]] bool isPerformanceSwitch(const PortRef& from, const Message& m) const;
 };
 
 // Ports that drive a DAW or a mixer rather than play notes: the KeyLab "DAW" port
