@@ -11,6 +11,24 @@ target_link_libraries(tormix_backend_quantum
   PUBLIC tormix_mixer nlohmann_json::nlohmann_json
   PRIVATE ZLIB::ZLIB tormix_warnings)
 
+# Focusrite Scarlett 2nd gen (and later Scarlett 2 protocol devices): direct USB control.
+if(APPLE)
+  set(TORMIX_SCARLETT2_USB scarlett2/src/usb_mac.mm)
+else()
+  set(TORMIX_SCARLETT2_USB scarlett2/src/usb_none.cpp)
+endif()
+add_library(tormix_backend_scarlett2 STATIC
+  scarlett2/src/protocol.cpp
+  scarlett2/src/client.cpp
+  ${TORMIX_SCARLETT2_USB})
+target_include_directories(tormix_backend_scarlett2 PUBLIC scarlett2/include)
+target_link_libraries(tormix_backend_scarlett2 PRIVATE tormix_warnings)
+if(APPLE)
+  set_source_files_properties(scarlett2/src/usb_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_link_libraries(tormix_backend_scarlett2 PRIVATE
+    "-framework Foundation" "-framework IOKit" "-framework IOUSBHost")
+endif()
+
 add_library(tormix_backends STATIC registry/src/registry.cpp)
 target_include_directories(tormix_backends PUBLIC registry/include)
-target_link_libraries(tormix_backends PUBLIC tormix_backend_mock tormix_backend_quantum PRIVATE tormix_warnings)
+target_link_libraries(tormix_backends PUBLIC tormix_backend_mock tormix_backend_quantum tormix_backend_scarlett2 PRIVATE tormix_warnings)

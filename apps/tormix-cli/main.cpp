@@ -13,6 +13,7 @@
 //   tormix-cli midi panic [--out NAME]        all notes and sound off
 //   tormix-cli midi cubase                    port names set in Cubase (MIDI Port Setup), matched to connected ports
 //   tormix-cli midi integra                   which expansions (SRX, ExSN, ExPCM) are loaded in the INTEGRA-7 (read-only)
+//   tormix-cli scarlett probe [--meters]      the Focusrite Scarlett's settings, routing and mixes over USB (read-only)
 //
 // Common options: --backend quantum|mock (default quantum), --host H, --port P
 
@@ -43,6 +44,7 @@
 #include "tormix/platform/paths.hpp"
 #include "tormix/mixer/taper.hpp"
 #include "tormix/platform/processes.hpp"
+#include "tormix/scarlett2/client.hpp"
 
 namespace {
 
@@ -60,6 +62,7 @@ struct Options {
   int seconds = 0;
   std::string midiIn;  // midi monitor --in
   bool clock = false;  // midi monitor --clock
+  bool meters = false; // scarlett probe --meters
   std::string midiOut;  // midi route/panic --out
   int outChannel = 0;   // midi route --ch
   int transpose = 0;    // midi route --transpose
@@ -71,7 +74,7 @@ struct Options {
 
 void usage() {
   std::println(stderr,
-               "usage: tormix-cli <check|list|get|set|watch|meters|scenes|scene|midi> [args] [--backend quantum|mock] [--host H] [--port P]\n"
+               "usage: tormix-cli <check|list|get|set|watch|meters|scenes|scene|midi|scarlett> [args] [--backend quantum|mock] [--host H] [--port P]\n"
                "       list  [--params] [--filter text]\n"
                "       get   <param>...\n"
                "       set   <param> <value>     value: 0..1, on/off, or dB (e.g. 30dB, -6dB)\n"
@@ -95,7 +98,10 @@ void usage() {
                "       midi integra                 which expansions are loaded in the INTEGRA-7 (asks it; read-only)\n"
                "       midi integra sets            its Studio Set names and the loaded one's parts (read-only)\n"
                "       midi panic [--out NAME]      all notes/sound off on the output (default: every output\n"
-               "                                  except control surfaces)");
+               "                                  except control surfaces)\n"
+               "       scarlett probe [--meters]    the Focusrite Scarlett's settings, routing and mixes, read over\n"
+               "                                  USB (read-only: sends no command that changes the device);\n"
+               "                                  --meters also shows levels for 5 s (or --seconds N)");
 }
 
 std::optional<Options> parseArgs(std::span<char*> argv) {
@@ -150,6 +156,8 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       (a == "--patch" ? o.patch : a == "--profile" ? o.profile : a == "--save" ? o.saveFile : o.rigFile) = *v;
     } else if (a == "--clock") {
       o.clock = true;
+    } else if (a == "--meters") {
+      o.meters = true;
     } else if (a == "-h" || a == "--help") {
       return std::nullopt;
     } else if (o.command.empty()) {
@@ -1002,6 +1010,138 @@ int cmdMidi(const Options& o) {
   return usage(), 2;
 }
 
+// ---------- scarlett ----------
+
+std::string dbText(double db) {
+  if (std::isinf(db)) return "off";
+  return std::format("{:+.1f} dB", db);
+}
+
+int cmdScarlettProbe(const Options& o) {
+  namespace s2 = tormix::scarlett2;
+  // Focusrite Control holds the interface while it runs; say so instead of failing oddly.
+  if (const auto* desc = tormix::backends::findBackend("scarlett2")) {
+    const auto processes = tormix::platform::listProcesses();
+    for (const auto& r : tormix::platform::checkRules(desc->processRules, processes)) {
+      if (!r.ok) {
+        std::println(stderr, "{} is running - it {}.", r.rule->displayName, r.rule->reason);
+        return 1;
+      }
+    }
+  }
+
+  auto dev = s2::openUsb();
+  if (!dev) {
+    std::println(stderr, "{}", dev.error());
+    return 1;
+  }
+  const s2::Model& m = *dev->model;
+  s2::Client client(*dev->transport, m);  // writes stay off
+  if (auto r = client.init(); !r) {
+    std::println(stderr, "{}: {}", m.name, r.error());
+    return 1;
+  }
+  std::println("{}  (control interface {}, firmware {})", m.name, dev->interfaceNumber, client.firmware());
+
+  auto fail = [&](std::string_view what, const std::string& err) {
+    std::println(stderr, "{}: {}", what, err);
+    return 1;
+  };
+
+  if (auto sync = client.getSync()) std::println("Clock: {}", *sync ? "locked" : "NOT locked");
+  else return fail("clock", sync.error());
+
+  // Monitor section and line outputs
+  const int outs = s2::lineOutCount(m);
+  const auto& c = m.config;
+  auto dimMute = client.getData(c.dimMute, 2);
+  auto master = client.getData(c.masterVolume, 2);
+  auto vols = client.getData(c.lineOutVolume, static_cast<std::uint32_t>(outs * 2));
+  auto mutes = client.getData(c.muteSwitch, static_cast<std::uint32_t>(outs));
+  auto knob = client.getData(c.swHwSwitch, static_cast<std::uint32_t>(outs));
+  auto standalone = client.getData(c.standalone, 1);
+  if (!dimMute) return fail("dim/mute", dimMute.error());
+  if (!master) return fail("monitor knob", master.error());
+  if (!vols) return fail("line out volumes", vols.error());
+  if (!mutes) return fail("line out mutes", mutes.error());
+  if (!knob) return fail("line out knob switches", knob.error());
+  if (!standalone) return fail("standalone", standalone.error());
+  auto s16 = [](const std::vector<std::uint8_t>& b, std::size_t at) {
+    return static_cast<std::int16_t>(s2::readLe16(b, at));
+  };
+  std::println("Monitor knob: {} dB   Dim: {}   Mute: {}   Standalone: {}", s16(*master, 0),
+               (*dimMute)[0] ? "on" : "off", (*dimMute)[1] ? "on" : "off", (*standalone)[0] ? "on" : "off");
+  std::println("\nLine outputs");
+  for (int i = 0; i < outs; ++i) {
+    const auto idx = static_cast<std::size_t>(i);
+    std::println("  {:<32} {:>5} dB  {:<5} {}", s2::destinationName(m, {s2::PortType::Analogue, i}),
+                 s16(*vols, idx * 2), (*mutes)[idx] ? "MUTED" : "", (*knob)[idx] ? "follows the monitor knob" : "");
+  }
+
+  // Routing
+  auto routing = client.getRouting();
+  if (!routing) return fail("routing", routing.error());
+  auto srcName = [&](int flat) {
+    if (flat < 0) return std::string("?");
+    auto p = s2::sourceAt(m, flat);
+    return p ? s2::sourceName(m, *p) : std::string("?");
+  };
+  std::println("\nRouting (44.1/48 kHz), destination <- source");
+  for (int d = 0; d < s2::destinationCount(m); ++d) {
+    auto p = s2::destinationAt(m, d);
+    if (!p || p->type == s2::PortType::Mix) continue;  // mixer inputs listed with the mixes
+    const int src = (*routing)[static_cast<std::size_t>(d)];
+    std::println("  {:<32} <- {}", s2::destinationName(m, *p), srcName(src));
+  }
+
+  // Mixes: what feeds each mixer input, then every mix's gains for them
+  std::println("\nMixer inputs");
+  std::vector<std::string> mixIn;
+  for (int i = 0; i < s2::mixInputCount(m); ++i) {
+    const int d = s2::destinationIndex(m, {s2::PortType::Mix, i});
+    mixIn.push_back(srcName((*routing)[static_cast<std::size_t>(d)]));
+    std::println("  {:>2}: {}", i + 1, mixIn.back());
+  }
+  std::println("\nMixes (inputs that are not off)");
+  for (int mix = 0; mix < s2::mixCount(m); ++mix) {
+    auto gains = client.getMix(mix);
+    if (!gains) return fail(std::format("mix {}", mix), gains.error());
+    std::string line;
+    for (std::size_t i = 0; i < gains->size(); ++i) {
+      if ((*gains)[i] == 0) continue;
+      line += std::format("{}{} {}", line.empty() ? "" : ", ", mixIn[i], dbText(s2::mixValueToDb((*gains)[i])));
+    }
+    std::println("  {:<6} {}", s2::sourceName(m, {s2::PortType::Mix, mix}), line.empty() ? "(all off)" : line);
+  }
+
+  if (o.meters) {
+    std::println("\nLevels (peak dBFS, destinations with signal)");
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(o.seconds > 0 ? o.seconds : 5);
+    while (std::chrono::steady_clock::now() < until) {
+      auto levels = client.getMeters();
+      if (!levels) return fail("meters", levels.error());
+      std::string line;
+      for (std::size_t i = 0; i < levels->size(); ++i) {
+        if ((*levels)[i] == 0) continue;
+        auto p = s2::destinationAt(m, s2::meterDestination(m, static_cast<int>(i)));
+        if (!p) continue;
+        line += std::format("  {} {:.0f}", s2::destinationName(m, *p), s2::meterToDbfs((*levels)[i]));
+      }
+      std::println("{}", line.empty() ? "  (silence)" : line);
+      std::this_thread::sleep_for(500ms);
+    }
+  }
+  if (client.seenNotifications())
+    std::println("\n(device notifications seen: {:#010x})", client.seenNotifications());
+  return 0;
+}
+
+int cmdScarlett(const Options& o) {
+  const std::string sub = o.args.empty() ? "" : o.args[0];
+  if (sub == "probe") return cmdScarlettProbe(o);
+  return usage(), 2;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1018,6 +1158,7 @@ int main(int argc, char** argv) {
   if (opts->command == "meters") return cmdMeters(*opts);
   if (opts->command == "scenes" || opts->command == "scene") return cmdScenes(*opts);
   if (opts->command == "midi") return cmdMidi(*opts);
+  if (opts->command == "scarlett") return cmdScarlett(*opts);
   usage();
   return 2;
 }

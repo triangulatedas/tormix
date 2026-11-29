@@ -1,0 +1,34 @@
+# Focusrite Scarlett 18i20 2nd Gen
+
+Started 2026-11-29. Second mixer device next to the Quantum.
+
+## The device
+
+- Scarlett 18i20 USB, USB `1235:8201`, firmware 1653.
+- Audio is class compliant on macOS (Apple's driver). Mixer, routing and meters go through a separate vendor interface, **"Focusrite Control", interface 5** (class 255, one interrupt IN endpoint). Apple's audio driver leaves it alone; Focusrite Control 2 opens it while it runs, so the two can't run together (registry rule: FC2 is *Conflicting*, like a DAW for the X-Touch).
+- Focusrite Control 2 supports this unit as a beta (release 1.1081.0+).
+
+## Its role in the rig (confirmed 2026-11-29)
+
+An **8-channel ADAT expander for the Quantum**: synths on Analogue in 1–8, which go out over ADAT 1–8 (and line outs 1–8). Standalone mode keeps that routing without a computer. First probe: mixes C–F hold Focusrite's default headphone mixes but nothing routes them to an output.
+
+So what matters most from Tormix: input names and meters, the routing (what goes to ADAT and the line outs), standalone mode. Its internal mixer comes second.
+
+## Protocol
+
+Our own implementation (`backends/scarlett2`), written from the protocol as documented by the Linux kernel driver `sound/usb/mixer_scarlett2.c` (Geoffrey D. Bennett et al., GPL-2.0). Only facts are taken (command numbers, packet layout, port ids, offsets); no code.
+
+- Request: class control OUT, bRequest 2, wIndex 5: 16-byte header (cmd u32, size u16, seq u16, error u32, pad u32) + payload.
+- The device ACKs on the interrupt endpoint (8 bytes, bit 0), then the answer is read with class control IN, bRequest 3.
+- Init: IN bRequest 0 (24 bytes), then `INIT_1` and `INIT_2` with seq 1; `INIT_2` returns the firmware version.
+- 18i20 Gen 2: 49 routing sources (8 analogue in, 2 S/PDIF, 8 ADAT, 10 mixes, 20 playback), 56 destinations (10 line outs, 2 S/PDIF, 8 ADAT, 18 mixer inputs, 18 recording channels). Mixer: 10 mixes × 18 inputs, gain 8192 = 0 dB.
+- Settings (GET_DATA offsets): dim/mute 0x31, line out volume 0x34 (s16 dB), mute 0x5c, "follows monitor knob" 0x66, monitor knob 0x76, standalone 0x8d.
+
+## Steps
+
+1. **Read-only probe** (done, worked on the real device) (`tormix-cli scarlett probe [--meters]`): init, clock, monitor section, line outs, routing, mixes, meters. The client refuses any command that changes the device (`Client::allowWrites` off; tested).
+2. **In the app, read-only**: the Scarlett as a second mixer (strips for mixer inputs, mixes, routing, meters).
+3. **Writes, with the user's OK**: mix levels/mute/pan, routing, line out levels, dim/mute. 48V never on the controller.
+4. **Two devices**: device switcher in the toolbar; X-Touch banking across both.
+
+Linux/Windows: not supported (the kernel driver / Focusrite's driver own the interface there).
