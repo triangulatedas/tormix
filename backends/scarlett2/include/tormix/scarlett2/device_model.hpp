@@ -6,7 +6,10 @@
 //
 // Parameters:
 //   route.<dest>.<n>     Enum, what feeds a destination; labels: "Off", then every source
-//                        by name ("Analogue in 1", "Mix A", "Playback 3", ...).
+//                        by name ("In 1", "Mix A", "Playback 3", ...). A physical input is
+//                        named exactly like its channel's hardwareLabel. One source may feed
+//                        any number of destinations; a mix can't feed a mixer input
+//                        (enumBlocked says so, set() refuses it).
 //                        <dest>: line (line outs), spdif, adat, mixer (mixer inputs),
 //                        usb (recording channels to the computer). n is 1-based.
 //   device.standalone    Toggle: keep routing without a computer (saved in the device).

@@ -135,6 +135,20 @@ class App {
     std::string device;   // its name
   };
   [[nodiscard]] std::optional<LinkedSource> linkedSource(const Channel& ch) const;
+  // Where the focused device's routing param arrives over a link: {device short name, channel}.
+  struct Arrival {
+    std::string device;
+    std::string label;     // the channel's name there
+    std::string hardware;  // its hardware label
+  };
+  [[nodiscard]] std::optional<Arrival> linkArrival(const std::string& paramId);
+  // A device without a mixer (an interface that only routes): a routing matrix, sources
+  // (with levels) across, outputs down, a lit cell where they connect. Instead of strips.
+  void drawRouterView(const DeviceModel& m, float height);
+  std::set<std::string> matrixShown_;        // source groups shown besides inputs ("Playback", "Mix")
+  std::pair<int, int> matrixHover_{-1, -1};  // row, source of the cell under the mouse last frame
+  // The outputs, grouped ("ADAT outputs"...): source picker, level, where it arrives.
+  void drawRouteTables(const DeviceModel& m);
   std::unique_ptr<MidiView> midi_;
   surface::LayoutStore layouts_;
   std::filesystem::path layoutFile_;

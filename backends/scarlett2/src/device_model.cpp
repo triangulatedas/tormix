@@ -51,8 +51,22 @@ std::string groupName(PortType t) {
 
 std::vector<std::string> sourceLabels(const Model& m) {
   std::vector<std::string> labels;
-  for (int i = 0; i < sourceCount(m); ++i) labels.push_back(sourceName(m, *sourceAt(m, i)));
+  for (int i = 0; i < sourceCount(m); ++i) {
+    const auto p = *sourceAt(m, i);
+    labels.push_back(isInputType(p.type) ? inputLabel(p) : sourceName(m, p));  // inputs: as their channel is named
+  }
   return labels;
+}
+
+// Why `source` can't feed `destination` ("" = it can). A mix into the mixer would feed back
+// into itself; Focusrite Control doesn't offer it either. Fan-out is free: a source may feed
+// any number of destinations, each destination takes one source.
+std::string blockedReason(const Model& m, int destination, int source) {
+  const auto d = destinationAt(m, destination);
+  const auto s = sourceAt(m, source);
+  if (d && s && d->type == PortType::Mix && s->type == PortType::Mix)
+    return "A mix can't feed the mixer: it would feed back into itself";
+  return {};
 }
 
 float level(std::uint32_t meter) { return std::min(1.0f, static_cast<float>(meter) / 4095.0f); }
@@ -125,10 +139,18 @@ DeviceModel makeDeviceModel(const Model& m, std::string_view serial, std::uint32
   const auto labels = sourceLabels(m);
   for (int d = 0; d < destinationCount(m); ++d) {
     const auto dst = *destinationAt(m, d);
+    std::vector<std::string> blocked(labels.size());
+    bool any = false;
+    for (int src = 0; src < sourceCount(m); ++src) {
+      blocked[static_cast<std::size_t>(src)] = blockedReason(m, d, src);
+      any = any || !blocked[static_cast<std::size_t>(src)].empty();
+    }
+    if (!any) blocked.clear();
     Param p;
     p.info = ParamInfo{.id = routeParamId(m, d), .nativeId = std::format("mux/{:#05x}", portId(dst)),
                        .kind = ParamKind::Enum, .min = 0, .max = static_cast<double>(labels.size() - 1),
-                       .units = {}, .curve = Curve::Linear, .enumLabels = labels, .readOnly = false,
+                       .units = {}, .curve = Curve::Linear, .enumLabels = labels, .enumBlocked = std::move(blocked),
+                       .readOnly = false,
                        .label = destinationName(m, dst), .group = groupName(dst.type)};
     p.value = 0.0f;
     dm.params.insert_or_assign(p.info.id, std::move(p));
@@ -136,7 +158,7 @@ DeviceModel makeDeviceModel(const Model& m, std::string_view serial, std::uint32
   auto toggle = [&](std::string_view id, std::string nativeId, bool readOnly, std::string label) {
     Param p;
     p.info = ParamInfo{.id = std::string(id), .nativeId = std::move(nativeId), .kind = ParamKind::Toggle,
-                       .min = 0, .max = 1, .units = {}, .curve = Curve::Linear, .enumLabels = {}, .readOnly = readOnly,
+                       .min = 0, .max = 1, .units = {}, .curve = Curve::Linear, .enumLabels = {}, .enumBlocked = {}, .readOnly = readOnly,
                        .label = std::move(label), .group = "Device"};
     p.value = 0.0f;
     dm.params.insert_or_assign(p.info.id, std::move(p));
@@ -169,6 +191,7 @@ std::expected<Change, std::string> changeFor(const Model& m, std::string_view pa
   if (auto d = routeDestination(m, paramId)) {
     const auto src = enumIndex(*f, static_cast<std::size_t>(sourceCount(m)));
     if (!src) return std::unexpected("no sources");
+    if (auto why = blockedReason(m, *d, static_cast<int>(*src)); !why.empty()) return std::unexpected(why);
     return Change{.route = std::pair{*d, static_cast<int>(*src)}, .standalone = std::nullopt};
   }
   if (paramId == kStandalone) return Change{.route = std::nullopt, .standalone = *f >= 0.5f};

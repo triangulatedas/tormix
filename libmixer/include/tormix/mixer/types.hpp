@@ -32,6 +32,8 @@ struct ParamInfo {
   std::string units;     // "dB", "gain", ...
   Curve curve = Curve::Linear;
   std::vector<std::string> enumLabels;
+  // Choices the device won't take here, with why: empty, or one entry per label ("" = fine).
+  std::vector<std::string> enumBlocked;
   bool readOnly = false;
   std::string label;     // for generic lists (routing, settings): "ADAT out 3"; "" = not listed
   std::string group;     // the list it belongs in: "ADAT outputs"

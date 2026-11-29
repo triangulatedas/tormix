@@ -203,7 +203,7 @@ TEST_CASE("scarlett2 model: inputs, parameters and values") {
   CHECK(adat3->info.kind == ParamKind::Enum);
   CHECK(adat3->info.enumLabels.size() == 49);
   CHECK(adat3->info.enumLabels[0] == "Off");
-  CHECK(formatValue(*adat3) == "Analogue in 3");
+  CHECK(formatValue(*adat3) == "In 3");
   CHECK(enumIndex(*adat3) == static_cast<std::size_t>(src(PortType::Analogue, 2)));
   CHECK(formatValue(*dm.find("route.mixer.1")) == "Off");
   CHECK(formatValue(*dm.find("device.standalone")) == "on");
@@ -226,6 +226,26 @@ TEST_CASE("scarlett2 model: set() values become changes") {
   CHECK_FALSE(changeFor(m, "device.clock.locked", 1.0f));
   CHECK_FALSE(changeFor(m, "route.adat.1", std::string("x")));
   CHECK_FALSE(changeFor(m, "input.1.gain", 0.5f));
+}
+
+TEST_CASE("scarlett2 model: which routes are allowed") {
+  const auto& m = m18i20();
+  const auto mixA = static_cast<std::size_t>(src(PortType::Mix, 0));
+  const auto in1 = static_cast<std::size_t>(src(PortType::Analogue, 0));
+  // One input may feed every destination.
+  for (int d = 0; d < destinationCount(m); ++d) CHECK(changeFor(m, routeParamId(m, d), enumValue(in1, 49)));
+  // A mix may feed outputs, not the mixer (a loop).
+  CHECK(changeFor(m, "route.line.1", enumValue(mixA, 49)));
+  const auto loop = changeFor(m, "route.mixer.3", enumValue(mixA, 49));
+  REQUIRE_FALSE(loop);
+  CHECK(loop.error().find("feed back") != std::string::npos);
+
+  const auto dm = makeDeviceModel(m, "X", 1, DeviceState{});
+  const auto& mixerIn = dm.find("route.mixer.3")->info;
+  REQUIRE(mixerIn.enumBlocked.size() == mixerIn.enumLabels.size());
+  CHECK_FALSE(mixerIn.enumBlocked[mixA].empty());
+  CHECK(mixerIn.enumBlocked[in1].empty());
+  CHECK(dm.find("route.adat.1")->info.enumBlocked.empty());  // nothing blocked: no list
 }
 
 TEST_CASE("scarlett2 model: meters per input and per destination") {
@@ -260,7 +280,7 @@ TEST_CASE("scarlett2 backend: connects, routes, confirms, and reports a lost dev
   REQUIRE(conn);
   const auto& model = std::get<ConnectedEvent>(*conn).model;
   CHECK(model.info.id == "scarlett2-TEST1");
-  CHECK(formatValue(*model.find("route.adat.3")) == "Analogue in 3");
+  CHECK(formatValue(*model.find("route.adat.3")) == "In 3");
 
   // Levels arrive.
   REQUIRE(evs.until([](const BackendEvent& e) {

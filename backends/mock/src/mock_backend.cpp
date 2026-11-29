@@ -20,7 +20,7 @@ void addParam(DeviceModel& m, std::string id, ParamKind kind, float value, doubl
               std::string units = {}, Curve curve = Curve::Linear) {
   Param p;
   p.info = ParamInfo{.id = id, .nativeId = id, .kind = kind, .min = min, .max = max, .units = std::move(units),
-                     .curve = curve, .enumLabels = {}, .readOnly = false};
+                     .curve = curve, .enumLabels = {}, .enumBlocked = {}, .readOnly = false};
   p.value = value;
   m.params.insert_or_assign(std::move(id), std::move(p));
 }
