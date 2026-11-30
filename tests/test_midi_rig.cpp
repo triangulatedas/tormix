@@ -300,7 +300,7 @@ TEST_CASE("instrument file round trip") {
 
 TEST_CASE("every embedded device profile loads") {
   Rig rig;
-  for (auto id : {"integra-7", "mc-101", "se-02", "td-25"}) {
+  for (auto id : {"integra-7", "mc-101", "se-02", "td-25", "d-05", "gr-55"}) {
     CAPTURE(id);
     CHECK(rig.profile(id) != nullptr);
   }
@@ -316,10 +316,21 @@ TEST_CASE("every embedded device profile loads") {
   const auto* td25 = rig.profile("td-25");
   REQUIRE(td25);
   CHECK(td25->patches.size() == 36);
-  CHECK(td25->patches[6].name == "Rock Stage");  // program 7
-  CHECK(td25->patches[6].program == 6);
+  // Grouped by style; program = (variation - 1) * 6 + style, as checked on the unit.
+  CHECK(td25->patches[0].name == "Custom Maple");
+  CHECK(td25->patches[0].program == 0);
+  CHECK(td25->patches[1].name == "Pop");
+  CHECK(td25->patches[1].program == 6);
+  CHECK(td25->patches[6].name == "Rock Stage");
+  CHECK(td25->patches[6].program == 1);
+  CHECK(td25->patches[14].name == "Metal Live");
+  CHECK(td25->patches[14].program == 14);
   CHECK(td25->patches[35].name == "User Kit (Electro 6)");
+  CHECK(td25->patches[35].program == 35);
   CHECK(td25->patches[0].drums);
+  CHECK(td25->drumNotes.at(36) == "Kick");  // the V-Drums map, confirmed on the unit
+  CHECK(td25->drumNotes.at(26) == "HH Open Edge");
+  CHECK(td25->ccNames.at(4) == "HH Pedal");
 
   const auto* mc101 = rig.profile("mc-101");
   REQUIRE(mc101);

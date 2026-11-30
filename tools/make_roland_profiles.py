@@ -10,7 +10,11 @@ from Roland's documents (downloaded to vendor-docs/, not in the repo):
           preset patches (A-C) and 128 user patches, shown by number only.
   TD-25   TD-25_MIDI_Implementation_Chart_e01_W.pdf: program change 0-35 (v1.10 and later)
           selects the kit; TD-25_SoundList_e01_W.pdf: 6 styles x 6 variations, variations
-          4-6 are user kits.
+          4-6 are user kits. Program = (variation - 1) * 6 + style: all styles' variation 1
+          first (PC 0 Custom Maple, 1 Rock Stage, ..., 6 Pop), checked on the unit. Pad notes: Roland's V-Drums default note map (the Parameter
+          Guide lists the pads but not the numbers); 12 of them confirmed on the user's
+          TD-25 (2026-11-30, USB, channel 10), which also sent CC 4 (hi-hat pedal) and
+          CC 16/17/18 (snare/ride/AUX strike position).
 
     python3 tools/make_roland_profiles.py libmidi/profiles
 """
@@ -86,19 +90,35 @@ def se02():
     }
 
 
+# Roland's V-Drums default note map. Confirmed on the unit: 36 38 40 43 44 45 46 48 51 52 55 26.
+TD25_NOTES = {
+    36: "Kick", 38: "Snare Head", 40: "Snare Rim", 37: "Snare XStick", 23: "Snare Brush",
+    48: "Tom1 Head", 50: "Tom1 Rim", 45: "Tom2 Head", 47: "Tom2 Rim", 43: "Tom3 Head", 58: "Tom3 Rim",
+    46: "HH Open Bow", 26: "HH Open Edge", 42: "HH Close Bow", 22: "HH Close Edge", 44: "HH Pedal",
+    49: "Crash1 Bow", 55: "Crash1 Edge", 57: "Crash2 Bow", 52: "Crash2 Edge",
+    51: "Ride Bow", 59: "Ride Edge", 53: "Ride Bell", 27: "AUX Head", 28: "AUX Rim",
+}
+TD25_CC = {4: "HH Pedal", 16: "Snare Position", 17: "Ride Position", 18: "AUX Position"}
+
+
 def td25():
     patches = []
     for s, (style, presets) in enumerate(TD25_STYLES):
         for v in range(6):
             name = presets[v] if v < 3 else f"User Kit ({style.title()} {v + 1})"
-            patches.append([-1, -1, s * 6 + v, name, style.title()])
+            patches.append([-1, -1, v * 6 + s, name, style.title()])  # program: variation-major
+    groups = [{"name": style.title(), "drums": True, "patches": [p for p in patches if p[4] == style.title()]}
+              for style, _ in TD25_STYLES]
     return {
         "format": "tormix-instrument", "version": 1,
         "id": "td-25", "name": "Roland TD-25", "manufacturer": "Roland",
         "ports": ["TD-25"],
         "volumeCc": False, "panCc": False, "programChange": True, "bank": "none",
-        "source": "TD-25 MIDI Implementation Chart (program 0-35, v1.10+) and Sound List (kit order)",
-        "groups": [{"name": "Kits", "drums": True, "patches": patches}],
+        "source": "TD-25 MIDI Implementation Chart (program 0-35, v1.10+) and Sound List; program = (variation-1)*6 + style; "
+                  "V-Drums default notes; kit order and notes confirmed on the unit (USB, ch 10)",
+        "drumNotes": {str(k): v for k, v in sorted(TD25_NOTES.items())},
+        "ccNames": {str(k): v for k, v in TD25_CC.items()},
+        "groups": groups,
     }
 
 
