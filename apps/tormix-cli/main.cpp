@@ -18,6 +18,8 @@
 //   tormix-cli audio tone [--device NAME] [--pair 1/2] [--level -20] [--seconds 3] [--buffer 128]
 //                                             a test tone into an output pair
 //   tormix-cli plugins list [--all] [--rescan]  VST3 instruments found on this computer (--all: effects too)
+//   tormix-cli plugins play NAME [--in KEYBOARD] [--device NAME] [--pair 5/6] [--buffer 128] [--seconds N]
+//                                             play a VST3 instrument from a MIDI input
 //   tormix-cli scarlett probe [--meters]      the Focusrite Scarlett's settings, routing and mixes over USB (read-only)
 //
 // Common options: --backend quantum|scarlett2|mock (default quantum), --host H, --port P
@@ -52,6 +54,7 @@
 #include "tormix/version.hpp"
 #include "tormix/backends/registry.hpp"
 #include "tormix/audio/output.hpp"
+#include "tormix/audio/instrument.hpp"
 #include "tormix/audio/plugins.hpp"
 #include "tormix/audio/tone.hpp"
 #include "tormix/midi/cubase.hpp"
@@ -94,6 +97,7 @@ struct Options {
   unsigned buffer = 128;     // audio tone --buffer (frames)
   bool all = false;          // plugins list --all
   bool rescan = false;       // plugins list --rescan
+  std::string preset;        // plugins play/test --preset
 };
 
 void usage() {
@@ -134,6 +138,9 @@ void usage() {
                "       plugins list [--all] [--rescan]\n"
                "                                  VST3 instruments on this computer (--all: effects too); new or\n"
                "                                  changed files are read, each in a process of its own\n"
+               "       plugins play NAME [--in KEYBOARD] [--device NAME] [--pair 5/6] [--buffer 128] [--seconds N]\n"
+               "                                  load a VST3 instrument and play it from a MIDI input (the one\n"
+               "                                  whose name contains KEYBOARD) into an output pair; Ctrl-C stops\n"
                "       scarlett probe [--meters]    the Focusrite Scarlett's settings, routing and mixes, read over\n"
                "                                  USB (read-only: sends no command that changes the device);\n"
                "                                  --meters also shows levels for 5 s (or --seconds N)");
@@ -201,6 +208,10 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       auto v = value();
       if (!v) return std::nullopt;
       o.buffer = static_cast<unsigned>(std::stoul(*v));
+    } else if (a == "--preset") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.preset = *v;
     } else if (a == "--all") {
       o.all = true;
     } else if (a == "--rescan") {
@@ -1369,6 +1380,190 @@ int cmdAudio(const Options& o) {
 }
 
 // ---------- plugins ----------
+
+std::optional<tormix::audio::plugins::Plugin> findInstrument(const std::string& name) {
+  namespace plugins = tormix::audio::plugins;
+  plugins::Cache cache;
+  if (std::ifstream in(tormix::platform::prefDir() / "plugins.json"); in) {
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    if (auto c = plugins::cacheFromJson(text)) cache = std::move(*c);
+  }
+  for (const auto& p : plugins::all(cache))
+    if (p.instrument() && lower(p.name) == lower(name)) return p;
+  for (const auto& p : plugins::all(cache))
+    if (p.instrument() && lower(p.name).contains(lower(name))) return p;
+  return std::nullopt;
+}
+
+// --preset TEXT: the instrument's first preset whose path contains TEXT; without it, its first
+// preset (many instruments are silent until a sound is loaded).
+bool loadPresetFor(tormix::audio::Instrument& inst, const std::string& text) {
+  const auto all = inst.presets();
+  for (const auto& p : all) {
+    if (!text.empty() && !lower(p.string()).contains(lower(text))) continue;
+    if (auto r = inst.loadPreset(p); !r) {
+      std::println(stderr, "{}", r.error());
+      return false;
+    }
+    std::println("preset: {}", p.stem().string());
+    return true;
+  }
+  if (!text.empty()) std::println(stderr, "no preset matches \"{}\" ({} presets)", text, all.size());
+  return all.empty() && text.empty();
+}
+
+// Silent self-test: no audio device. Renders at the real pace on a thread of its own, plays
+// middle C after the plug-in had time to load, and reports the level.
+int cmdPluginTest(const Options& o) {
+  namespace audio = tormix::audio;
+  if (o.args.size() != 2) return usage(), 2;
+  const auto plugin = findInstrument(o.args[1]);
+  if (!plugin) {
+    std::println(stderr, "no instrument \"{}\"", o.args[1]);
+    return 1;
+  }
+  constexpr int kFrames = 128, kCh = 2;
+  auto inst = audio::Instrument::load(plugin->file, plugin->id, 48000.0, kFrames);
+  if (!inst) {
+    std::println(stderr, "{}", inst.error());
+    return 1;
+  }
+  const int wait = o.seconds > 0 ? o.seconds : 3;
+  std::atomic<bool> stop{false};
+  std::jthread renderer([&] {
+    std::vector<float> buf(kFrames * kCh);
+    auto next = std::chrono::steady_clock::now();
+    while (!stop) {
+      std::fill(buf.begin(), buf.end(), 0.0f);
+      (*inst)->process(buf.data(), kCh, kFrames, 0);
+      next += std::chrono::microseconds(kFrames * 1000000 / 48000);
+      std::this_thread::sleep_until(next);
+    }
+  });
+  auto pump = [&](double seconds, const char* what) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+    while (std::chrono::steady_clock::now() < end) audio::runLoop(50);
+    const float p = (*inst)->takePeak();
+    std::println("  {:<22} {}", what, p > 0.0f ? std::format("{:.1f} dBFS", 20.0 * std::log10(p)) : std::string("silent"));
+  };
+  std::println("{} ({} outputs on its main bus, {} presets)", (*inst)->name(), (*inst)->outputChannels(), (*inst)->presets().size());
+  if (!loadPresetFor(**inst, o.preset)) return 1;
+  pump(wait, "while loading:");
+  const std::uint8_t on[] = {0x90, 60, 100}, off[] = {0x80, 60, 0};
+  (*inst)->send(on);
+  pump(1.0, "middle C, held 1 s:");
+  (*inst)->send(off);
+  pump(1.0, "after release:");
+  stop = true;
+  renderer.join();
+  std::println("  {} failed blocks", (*inst)->failed());
+  return 0;
+}
+
+int cmdPluginPlay(const Options& o) {
+  namespace audio = tormix::audio;
+  namespace plugins = tormix::audio::plugins;
+  if (o.args.size() != 2) return usage(), 2;
+  // The instrument, by name, from the scan's cache (run "plugins list" first).
+  plugins::Cache cache;
+  if (std::ifstream in(tormix::platform::prefDir() / "plugins.json"); in) {
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    if (auto c = plugins::cacheFromJson(text)) cache = std::move(*c);
+  }
+  std::optional<plugins::Plugin> plugin;
+  for (const auto& p : plugins::all(cache))
+    if (p.instrument() && lower(p.name) == lower(o.args[1])) plugin = p;
+  if (!plugin)
+    for (const auto& p : plugins::all(cache))
+      if (p.instrument() && lower(p.name).contains(lower(o.args[1]))) plugin = p;
+  if (!plugin) {
+    std::println(stderr, "no instrument \"{}\" (tormix-cli plugins list shows them)", o.args[1]);
+    return 1;
+  }
+  int first = 4;  // 5/6
+  if (o.pair != "1/2") {  // the option's default means "not given"
+    int n = 0;
+    const auto r = std::from_chars(o.pair.data(), o.pair.data() + o.pair.size(), n);
+    if (r.ec != std::errc{} || n < 1) return usage(), 2;
+    first = n - 1;
+  }
+
+  // Audio first (the plug-in runs at its rate), then the plug-in, then MIDI.
+  audio::Output out;
+  std::atomic<audio::Instrument*> playing{nullptr};
+  auto opened = out.open({o.device.empty() ? std::string("Quantum") : o.device, o.buffer},
+                         [&](float* buf, int channels, int frames) {
+                           if (auto* i = playing.load(std::memory_order_acquire)) i->process(buf, channels, frames, first);
+                         });
+  if (!opened) {
+    std::println(stderr, "{}", opened.error());
+    return 1;
+  }
+  if (first + 1 >= out.channels()) {
+    std::println(stderr, "{} has {} outputs: no pair {}", out.device(), out.channels(), audio::pairName(first));
+    return 2;
+  }
+  std::println("loading {} ...", plugin->name);
+  const auto t0 = std::chrono::steady_clock::now();
+  auto inst = audio::Instrument::load(plugin->file, plugin->id, out.rate(), static_cast<int>(out.bufferFrames()));
+  if (!inst) {
+    std::println(stderr, "{}", inst.error());
+    return 1;
+  }
+  const auto loadMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+  if (!loadPresetFor(**inst, o.preset)) return 1;
+  playing.store(inst->get(), std::memory_order_release);
+  std::println("{} loaded in {} ms; {} Hz, buffer {} frames, latency {:.1f} ms, into {} outputs {}", (*inst)->name(), loadMs,
+               out.rate(), out.bufferFrames(), out.latencyMs(), out.device(), audio::pairName(first));
+
+  using namespace tormix::midi;
+  Ports ports;
+  std::vector<PortEvent> events;
+  ports.poll(events);
+  const std::string want = lower(o.midiIn.empty() ? std::string("KeyLab mkII 88 MIDI") : o.midiIn);
+  std::unique_ptr<Input> input;
+  for (const auto& e : events)
+    if (e.port.direction == Direction::In && !input && lower(e.port.ref.label()).contains(want)) {
+      auto* target = inst->get();
+      auto in = ports.openInput(e.port.ref, {.sysex = false}, [target](const Message& m) { target->send(m.bytes); });
+      if (!in) {
+        std::println(stderr, "{}", in.error());
+        return 1;
+      }
+      input = std::move(*in);
+      std::println("playing from {}; Ctrl-C to stop", e.port.ref.label());
+    }
+  if (!input) {
+    std::println(stderr, "no MIDI input matches \"{}\"", want);
+    return 1;
+  }
+  std::signal(SIGINT, [](int) { gStop = 1; });
+  const auto start = std::chrono::steady_clock::now();
+  auto lastReport = start;
+  std::uint64_t lastNotes = 0;
+  while (!gStop && (o.seconds <= 0 || std::chrono::steady_clock::now() - start < std::chrono::seconds(o.seconds))) {
+    tormix::audio::runLoop(100);  // plug-ins may need the main thread's run loop (timers)
+    if (const auto now = std::chrono::steady_clock::now(); now - lastReport >= 2s) {
+      lastReport = now;
+      const auto notes = (*inst)->notesIn();
+      const float peak = (*inst)->takePeak();
+      if (notes != lastNotes || peak > 0.0f)
+        std::println("{:5.0f} s  notes in: {}  level out: {}", std::chrono::duration<double>(now - start).count(), notes,
+                     peak > 0.0f ? std::format("{:.1f} dBFS", 20.0 * std::log10(peak)) : std::string("silent"));
+      lastNotes = notes;
+      std::fflush(stdout);
+    }
+  }
+  input.reset();
+  (*inst)->panic();
+  std::this_thread::sleep_for(50ms);
+  playing.store(nullptr, std::memory_order_release);
+  out.close();
+  std::println("stopped; {} late blocks, {} failed blocks, {} dropped messages", out.underruns(), (*inst)->failed(),
+               (*inst)->dropped());
+  return 0;
+}
+
 int cmdPlugins(const Options& o) {
   namespace plugins = tormix::audio::plugins;
   const std::string sub = o.args.empty() ? "list" : o.args[0];
@@ -1383,6 +1578,8 @@ int cmdPlugins(const Options& o) {
     std::println("{}", plugins::toJson(*found));
     return 0;
   }
+  if (sub == "play") return cmdPluginPlay(o);
+  if (sub == "test") return cmdPluginTest(o);
   if (sub != "list") return usage(), 2;
   const auto cacheFile = tormix::platform::prefDir() / "plugins.json";
   plugins::Cache cache;

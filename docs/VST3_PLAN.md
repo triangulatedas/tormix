@@ -13,8 +13,19 @@ pairs by their playback strips, and not put instruments there by default.
 
 Step 2 done (2026-11-30): the VST3 SDK 3.8.1 (hosting parts), the scanner (each file read
 in a child process with a time limit; cached in plugins.json), `tormix-cli plugins list`.
-This Mac: 11 instruments, 0 failures, 3 s for a full scan. Quantum pair 3/4 is the
-user's wireless output; step 3 plays into **5/6**.
+This Mac: 11 instruments, 0 failures, 3 s for a full scan.
+
+Found in step 3 (2026-11-30): the Quantum's mixer mode limits the pairs. In "Analog + ADAT"
+(the user's: ADAT brings the Scarlett's 8 channels) its DSP mixes only USB 1-4; USB 5-10
+are "disabled" (their meters move, nothing is heard, UC doesn't show them). So instruments
+play into **3/4** (free; Cubase uses it too, and Tormix releases the interface while Cubase
+runs); 1/2 is Spotify. Tormix must offer only pairs the interface can mix (the inputs'
+`disabled` flags and `global/mixerMode`). Plug-ins such as The Grand 3 and HALion Sonic are
+silent until a preset is loaded: Tormix loads one (`.vstpreset`, Library/Audio/Presets).
+
+Step 3 done (2026-11-30): The Grand 3 plays from the KeyLab into Quantum 3/4 at 2.7 ms,
+no late blocks. `Instrument` (load, preset, MIDI queue, IMidiMapping), `tormix-cli plugins
+play|test` (test: silent, no audio device). Retrologue and CS-80 V4 play too.
 
 ## Goal
 

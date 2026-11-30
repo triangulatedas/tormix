@@ -29,15 +29,20 @@ add_library(tormix_vst3sdk STATIC
   ${V}/public.sdk/source/vst/hosting/plugprovider.cpp
   ${V}/public.sdk/source/vst/hosting/processdata.cpp
   ${V}/public.sdk/source/vst/utility/stringconvert.cpp
+  ${V}/public.sdk/source/vst/vstinitiids.cpp
   ${V}/public.sdk/source/vst/vstpresetfile.cpp)
 if(APPLE)
-  target_sources(tormix_vst3sdk PRIVATE ${V}/public.sdk/source/vst/hosting/module_mac.mm)
-  set_source_files_properties(${V}/public.sdk/source/vst/hosting/module_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_sources(tormix_vst3sdk PRIVATE ${V}/public.sdk/source/vst/hosting/module_mac.mm
+                                        ${V}/public.sdk/source/common/threadchecker_mac.mm)
+  set_source_files_properties(${V}/public.sdk/source/vst/hosting/module_mac.mm ${V}/public.sdk/source/common/threadchecker_mac.mm
+                              PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
   target_link_libraries(tormix_vst3sdk PUBLIC "-framework Cocoa")
 elseif(WIN32)
-  target_sources(tormix_vst3sdk PRIVATE ${V}/public.sdk/source/vst/hosting/module_win32.cpp)
+  target_sources(tormix_vst3sdk PRIVATE ${V}/public.sdk/source/vst/hosting/module_win32.cpp
+                                        ${V}/public.sdk/source/common/threadchecker_win32.cpp)
 else()
-  target_sources(tormix_vst3sdk PRIVATE ${V}/public.sdk/source/vst/hosting/module_linux.cpp)
+  target_sources(tormix_vst3sdk PRIVATE ${V}/public.sdk/source/vst/hosting/module_linux.cpp
+                                        ${V}/public.sdk/source/common/threadchecker_linux.cpp)
   target_link_libraries(tormix_vst3sdk PUBLIC dl)
 endif()
 target_include_directories(tormix_vst3sdk SYSTEM PUBLIC "${V}")
@@ -48,6 +53,7 @@ add_library(tormix_audio STATIC
   src/output.cpp
   src/tone.cpp
   src/plugins.cpp
-  src/plugin_scan.cpp)
+  src/plugin_scan.cpp
+  src/instrument.cpp)
 target_include_directories(tormix_audio PUBLIC include)
 target_link_libraries(tormix_audio PRIVATE rtaudio tormix_vst3sdk nlohmann_json::nlohmann_json tormix_warnings)

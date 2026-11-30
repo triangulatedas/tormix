@@ -76,3 +76,23 @@ TEST_CASE("plugins: cache and probe output survive JSON, listed by vendor and na
   CHECK_FALSE(pluginsFromJson("Segmentation fault"));
   CHECK_FALSE(cacheFromJson("[]"));
 }
+
+#include "tormix/audio/midi_queue.hpp"
+
+TEST_CASE("audio: MIDI queue keeps order and refuses when full") {
+  tormix::audio::MidiQueue<4> q;
+  tormix::audio::ShortMessage m;
+  CHECK_FALSE(q.pop(m));
+  for (std::uint8_t i = 0; i < 4; ++i) CHECK(q.push({0x90, i, 100}));
+  CHECK_FALSE(q.push({0x90, 9, 100}));
+  for (std::uint8_t i = 0; i < 4; ++i) {
+    REQUIRE(q.pop(m));
+    CHECK(m.data1 == i);
+  }
+  CHECK_FALSE(q.pop(m));
+  for (std::uint8_t i = 0; i < 10; ++i) {  // around the ring
+    CHECK(q.push({0x80, i, 0}));
+    REQUIRE(q.pop(m));
+    CHECK(m.data1 == i);
+  }
+}
