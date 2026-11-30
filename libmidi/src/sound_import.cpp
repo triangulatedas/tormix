@@ -191,6 +191,33 @@ std::map<int, std::string> gr55Names(std::span<const Message> messages) {
   return out;
 }
 
+// ---- Alesis MidiVerb 4 -------------------------------------------------------------------
+constexpr std::array<std::uint8_t, 5> kMv4Header{0xF0, 0x00, 0x00, 0x0E, 0x11};
+constexpr std::size_t kMv4Program = 42;  // bytes per program
+constexpr std::size_t kMv4NameAt = 2, kMv4NameLen = 8;
+constexpr int kMv4Programs = 128;
+
+// The 128 User program names in a "Send MIDI Sysex: All" dump; empty if there is none.
+std::vector<std::string> midiverb4Names(std::span<const Message> messages) {
+  for (const auto& m : messages) {
+    const auto& b = m.bytes;
+    if (b.size() != 7 + kMv4Programs * kMv4Program + 1 || !std::equal(kMv4Header.begin(), kMv4Header.end(), b.begin()) ||
+        b[6] != 0x03 || b.back() != 0xF7)
+      continue;
+    std::vector<std::string> names;
+    for (int k = 0; k < kMv4Programs; ++k) {
+      const std::size_t at = 7 + static_cast<std::size_t>(k) * kMv4Program + kMv4NameAt;
+      std::string name;
+      for (std::size_t i = at; i < at + kMv4NameLen; ++i)
+        name += b[i] >= 0x20 && b[i] < 0x7F ? static_cast<char>(b[i]) : ' ';
+      while (!name.empty() && name.back() == ' ') name.pop_back();
+      names.push_back(std::move(name));
+    }
+    return names;
+  }
+  return {};
+}
+
 std::string gr55Number(int k) { return std::format("{:02}-{}", k / 3 + 1, k % 3 + 1); }
 
 std::string gx700Name(const Gx700Dump& d, int patch) {
@@ -210,6 +237,8 @@ std::optional<Found> recognise(std::span<const Message> messages) {
     f.bankQuestion = "Which user bank did you dump? (the group selected on the D-05)";
     return f;
   }
+  if (!midiverb4Names(messages).empty())
+    return Found{"Alesis MidiVerb 4", "the 128 User programs", "midiverb-4", {}, {}};
   if (const auto n = gr55Names(messages); !n.empty())
     return Found{"Roland GR-55", std::format("{} of the {} user patch names", n.size(), kGr55User), "gr-55", {}, {}};
   if (const auto g = gx700(messages); !g.names.empty() || !g.map.empty()) {
@@ -258,6 +287,17 @@ std::expected<InstrumentProfile, std::string> read(std::span<const Message> mess
     p.patches.insert(pos, bank.begin(), bank.end());
     return p;
   }
+  if (const auto names = midiverb4Names(messages); !names.empty()) {
+    if (!existing || existing->id != "midiverb-4") return std::unexpected("the built-in MidiVerb 4 list is missing");
+    // Rename the User bank (bank select 1); the Preset bank stays.
+    InstrumentProfile p = *existing;
+    for (auto& x : p.patches)
+      if (x.bankMsb == 1 && x.program >= 0 && x.program < kMv4Programs) {
+        const auto& n = names[static_cast<std::size_t>(x.program)];
+        x.name = n.empty() ? std::format("User {:03}", x.program) : std::format("{:03} {}", x.program, n);
+      }
+    return p;
+  }
   if (const auto names = gr55Names(messages); !names.empty()) {
     if (!existing || existing->id != "gr-55") return std::unexpected("the built-in GR-55 list is missing");
     // Rename the USER patches (bank MSB 0-2) that the dump names; the rest stays.
@@ -299,7 +339,8 @@ std::expected<InstrumentProfile, std::string> read(std::span<const Message> mess
   const auto patches = u110Patches(messages);
   if (patches.empty())
     return std::unexpected(
-        "no sounds this version of Tormix can read (supported: Roland U-110 and D-05, Boss GX-700 dumps)");
+        "no sounds this version of Tormix can read (supported: Roland U-110, D-05 and GR-55, Boss GX-700, "
+        "Alesis MidiVerb 4 dumps)");
   // A U-110 patch is the whole module's setup (its parts, their tones and channels): chosen
   // with a program change on the control channel (16 unless changed on the unit). A program
   // change on a part's channel picks that part's tone instead.
@@ -352,6 +393,10 @@ std::vector<DeviceType> deviceTypes() {
                       sysex::rolandRequest(0, gx, 0x02000000, 0x0000027F)}}},
       DeviceType{"gr-55", "Roland GR-55",
                  "The GR-55 can't send its patches from the panel: let Tormix ask it.", {}, gr55Ask()},
+      DeviceType{"midiverb-4", "Alesis MidiVerb 4",
+                 "On the MidiVerb 4: UTIL, then EDIT/PAGE to page 6 (Send MIDI Sysex); choose All, press the "
+                 "flashing UTIL.",
+                 {}, std::nullopt},
       DeviceType{"d-05", "Roland D-05",
                  "On the D-05: FUNCTION, B.Dump, then SHIFT+F1 (BulkDump.O). It sends the user bank selected now.",
                  {}, std::nullopt},

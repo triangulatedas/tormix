@@ -53,6 +53,7 @@ std::string manufacturerName(std::span<const std::uint8_t> b, std::size_t& idLen
         if (b[2] == 0x20 && b[3] == 0x6B) return "Arturia";
         if (b[2] == 0x21 && b[3] == 0x09) return "Native Instruments";
         if (b[2] == 0x01 && b[3] == 0x06) return "PreSonus";
+        if (b[2] == 0x00 && b[3] == 0x0E) return "Alesis";
         return std::format("id 00 {:02X} {:02X}", b[2], b[3]);
       }
       return "?";

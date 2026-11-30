@@ -22,6 +22,9 @@
 //   Roland GR-55: DT1, model 00 00 53, 4-byte addresses. User patch n (0-296, 01-1..99-3) at
 //   20+n/128 n%128 00 00; its 16-character name at offset 00 01 (Tormix asks for the names
 //   only). Builds on the built-in GR-55 list (presets and program changes), renaming USER.
+//   Alesis MidiVerb 4: "Send MIDI Sysex: All" (UTIL page 6) sends F0 00 00 0E 11 <channel-1>
+//   03, then the 128 User programs, 42 bytes each, the 8-character name at bytes 2-9 (as
+//   seen in a dump: the format isn't documented). Renames the User bank of the built-in list.
 
 #include <cstddef>
 #include <expected>

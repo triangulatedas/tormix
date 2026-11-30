@@ -348,7 +348,7 @@ TEST_CASE("sound import: a Boss GX-700 dump becomes its 128 programs, named afte
 
 TEST_CASE("sound import: device types; asking a GX-700 (read-only requests on device id 00)") {
   const auto list = soundimport::deviceTypes();
-  REQUIRE(list.size() == 4);
+  REQUIRE(list.size() == 5);
   CHECK(list[0].name == "Boss GX-700");
   REQUIRE(list[0].ask);
   REQUIRE(list[0].ask->requests.size() == 3);
@@ -356,7 +356,8 @@ TEST_CASE("sound import: device types; asking a GX-700 (read-only requests on de
         std::vector<std::uint8_t>{0xF0, 0x41, 0x00, 0x79, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x63, 0x0D, 0x7F, 0x11, 0xF7});
   CHECK(list[0].ask->requests[2].bytes[5] == 0x02);
   CHECK(list[1].name == "Roland GR-55");
-  CHECK_FALSE(list[2].ask);  // D-05: dumped from its panel
+  CHECK(list[2].name == "Alesis MidiVerb 4");
+  CHECK_FALSE(list[2].ask);  // dumped from its panel
 }
 
 namespace {
@@ -414,4 +415,38 @@ TEST_CASE("sound import: GR-55 user patch names rename USER in the built-in list
   CHECK(user(296) == "99-3 Gladiator");
   CHECK(prof->patches.front().name == "01-1 Metal Synth Lead");  // presets kept
   CHECK_FALSE(soundimport::read(dump, nullptr));
+}
+
+TEST_CASE("sound import: a MidiVerb 4 dump of all User programs renames the User bank") {
+  // F0 00 00 0E 11 <channel-1> 03, then 128 x 42 bytes, the name at bytes 2-9, F7.
+  Message all;
+  all.bytes = {0xF0, 0x00, 0x00, 0x0E, 0x11, 0x0D, 0x03};
+  for (int k = 0; k < 128; ++k) {
+    std::vector<std::uint8_t> prog(42, 0);
+    prog[0] = 0x0F;
+    const std::string name = k == 0 ? "Defeat" : k == 17 ? "BigHall" : "BlankPrg";
+    for (std::size_t i = 0; i < 8; ++i) prog[2 + i] = static_cast<std::uint8_t>(i < name.size() ? name[i] : ' ');
+    all.bytes.insert(all.bytes.end(), prog.begin(), prog.end());
+  }
+  all.bytes.push_back(0xF7);
+  Message buffer;  // the edit buffer (02) comes along; not a location, so not used
+  buffer.bytes = {0xF0, 0x00, 0x00, 0x0E, 0x11, 0x0D, 0x02, 0x00, 0x03, 'C', 'l', 'a', 's', 's', 'i', 'c', 'l', 0xF7};
+  const std::vector dump{buffer, all};
+
+  auto found = soundimport::recognise(dump);
+  REQUIRE(found);
+  CHECK(found->device == "Alesis MidiVerb 4");
+  CHECK(found->profileId == "midiverb-4");
+
+  const InstrumentProfile* builtin = nullptr;
+  for (const auto& p : builtinProfiles())
+    if (p.id == "midiverb-4") builtin = &p;
+  REQUIRE(builtin);
+  auto prof = soundimport::read(dump, builtin);
+  REQUIRE(prof);
+  CHECK(prof->patches[128].name == "000 Defeat");  // User 000: bank select 1
+  CHECK(prof->patches[128].bankMsb == 1);
+  CHECK(prof->patches[145].name == "017 BigHall");
+  CHECK(prof->patches[18].name == "018 Large Hl");  // presets kept
+  CHECK_FALSE(soundimport::read(std::vector{buffer}, builtin));
 }

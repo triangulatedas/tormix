@@ -300,7 +300,7 @@ TEST_CASE("instrument file round trip") {
 
 TEST_CASE("every embedded device profile loads") {
   Rig rig;
-  for (auto id : {"integra-7", "mc-101", "se-02", "td-25", "d-05", "gr-55"}) {
+  for (auto id : {"integra-7", "mc-101", "se-02", "td-25", "d-05", "gr-55", "midiverb-4"}) {
     CAPTURE(id);
     CHECK(rig.profile(id) != nullptr);
   }
@@ -331,6 +331,15 @@ TEST_CASE("every embedded device profile loads") {
   CHECK(td25->drumNotes.at(36) == "Kick");  // the V-Drums map, confirmed on the unit
   CHECK(td25->drumNotes.at(26) == "HH Open Edge");
   CHECK(td25->ccNames.at(4) == "HH Pedal");
+
+  const auto* mv4 = rig.profile("midiverb-4");
+  REQUIRE(mv4);
+  CHECK(mv4->patches.size() == 256);
+  CHECK(mv4->bank == InstrumentProfile::Bank::Msb);
+  CHECK(mv4->patches[18].name == "018 Large Hl");  // Preset bank: CC0 0
+  CHECK(mv4->patches[18].bankMsb == 0);
+  CHECK(mv4->patches[128].bankMsb == 1);  // User bank: CC0 1
+  CHECK(mv4->patches[255].name == "User 127");
 
   const auto* mc101 = rig.profile("mc-101");
   REQUIRE(mc101);

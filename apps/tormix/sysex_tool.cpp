@@ -512,7 +512,7 @@ void SysexTool::drawOpen() {
   ImGui::TextDisabled("%s", amount(file_).c_str());
   ImGui::Spacing();
   if (midi::soundimport::recognise(file_)) drawImport("##importFile", file_, {});
-  else ImGui::TextDisabled("Tormix can't read these as sounds (supported: Boss GX-700, Roland D-05 and U-110 dumps).");
+  else ImGui::TextDisabled("Tormix can't read these as sounds (supported: Boss GX-700, Roland GR-55, D-05 and U-110, Alesis MidiVerb 4).");
 }
 
 void SysexTool::drawImport(const char* id, std::span<const midi::Message> msgs, const std::string& devicePort) {
