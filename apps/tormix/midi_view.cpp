@@ -257,6 +257,13 @@ void MidiView::update() {
   }
   if (started_) {
     soft_.update(rig_, engine_, audioTarget_, paused_);
+    // A preset Tormix chose itself (the plug-in's first): remember which, so its name shows.
+    for (auto& si : rig_.instruments)
+      if (si.preset.empty())
+        if (const auto p = soft_.loadedPreset(si.id); !p.empty()) {
+          si.preset = p.string();
+          changed();
+        }
     if (soft_.takeStatesChanged()) dirty_ = true;  // an editor closed or a preset loaded: save their sounds
     if (!soft_.status().empty() && soft_.status() != lastSoftStatus_) status_ = lastSoftStatus_ = soft_.status();
   }
@@ -2224,7 +2231,13 @@ void MidiView::drawSoundSection(midi::Track& t, float w) {
     const int ch = midi::setupChannel(t);
     const auto* sounds = soft_.soundList(it->id, ch);
     const bool numbers = !sounds && soft_.takesProgramChange(it->id, ch);
-    const std::string preset = it->preset.empty() ? std::string("its own") : std::filesystem::path(it->preset).stem().string();
+    // The preset it plays: the file Tormix loaded (the host's knowledge, as in Cubase); a sound
+    // picked in the plug-in's own browser can't be known by any host.
+    const std::filesystem::path file = it->preset;
+    const std::string preset = file.empty() ? std::string("Saved sound") : file.stem().string();
+    const std::string where = file.empty() ? std::string{}
+                                           : file.parent_path().parent_path().filename().string() + " / " +
+                                                 file.parent_path().filename().string();
     Card card("sound", "Sound", (sounds || numbers) && t.program >= 0 ? patchText(sounds, t) : preset, w);
     if (!card.open()) {
       drawPatchPopup(t, sounds);
@@ -2250,15 +2263,19 @@ void MidiView::drawSoundSection(midi::Track& t, float w) {
       drawPatchPopup(t, sounds);
     }
     const float rw = row("Preset", cw);
-    ImGui::SetNextItemWidth(rw);
-    if (ImGui::BeginCombo("##preset", fitText(preset, rw - 24).c_str(), ImGuiComboFlags_HeightLarge)) {
+    const float iw = ui::iconSegmentWidth();
+    ImGui::SetNextItemWidth(rw - iw - 4);
+    if (ImGui::BeginCombo("##preset", fitText(preset, rw - iw - 28).c_str(), ImGuiComboFlags_HeightLarge)) {
       if (soft_.presetItems(*it)) changed();
       ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s's presets: a whole sound with its settings", it->name.c_str());
-    (void)row("", cw);
-    if (ImGui::Button("Open its window", ImVec2(rw, 0))) soft_.openEditor(*it);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s's own window: every sound and setting it has", it->name.c_str());
+    if (ImGui::IsItemHovered()) {
+      if (file.empty()) ImGui::SetTooltip("The sound saved with your rig\nPick one of %s's presets", it->name.c_str());
+      else ImGui::SetTooltip("%s\n%s", preset.c_str(), where.c_str());
+    }
+    ImGui::SameLine(0, 4);
+    if (ui::iconSegment("##window", ui::Icon::OpenWindow, false, kNeutralOn, ui::Seg::Only)) soft_.openEditor(*it);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open %s's window", it->name.c_str());
     return;
   }
   const auto* profile = rig_.profile(t.profile);

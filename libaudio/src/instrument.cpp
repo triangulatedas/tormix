@@ -510,6 +510,21 @@ std::expected<std::unique_ptr<Instrument>, std::string> Instrument::load(const s
 
 const std::string& Instrument::name() const { return impl_->name; }
 const std::string& Instrument::vendor() const { return impl_->vendor; }
+std::vector<Instrument::Parameter> Instrument::parameters() const {
+  std::vector<Parameter> out;
+  auto& d = *impl_;
+  if (!d.controller) return out;
+  const int32 n = d.controller->getParameterCount();
+  for (int32 i = 0; i < n; ++i) {
+    ParameterInfo info{};
+    if (d.controller->getParameterInfo(i, info) != kResultOk) continue;
+    String128 text{};
+    d.controller->getParamStringByValue(info.id, d.controller->getParamNormalized(info.id), text);
+    out.push_back({info.id, Steinberg::Vst::StringConvert::convert(info.title), Steinberg::Vst::StringConvert::convert(text), info.stepCount, info.flags});
+  }
+  return out;
+}
+
 std::string Instrument::classId() const {
   char text[33] = {};
   impl_->classId.toString(text);

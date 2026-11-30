@@ -51,6 +51,7 @@ enum class Icon {
   Backup, Restore, Names, Firmware, File,             // SysEx: device data in/out, sound names, update, a file
   Back,                                               // a page back (arrow left)
   Rack,                                               // software instruments: stacked units
+  OpenWindow,                                         // a plug-in's own window (a window, an arrow out)
 };
 // A big square choice: an icon over a short title (tooltip for the rest). True when clicked.
 bool iconTile(const char* id, Icon icon, const char* title, bool selected, float size);

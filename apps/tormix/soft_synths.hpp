@@ -59,6 +59,7 @@ class SoftSynths {
   void detach(midi::Engine& engine);  // before the engine goes
 
   [[nodiscard]] bool loaded(const std::string& id) const { return rack_.has(id); }
+  [[nodiscard]] std::filesystem::path loadedPreset(const std::string& id) const { return rack_.loadedPreset(id); }
   [[nodiscard]] std::string problem(const std::string& id) const;  // why it isn't playing; "" = fine
   [[nodiscard]] std::string audioText() const;
   [[nodiscard]] std::string shortStatus() const;  // "Audio 2.7 ms · CPU 12%", or why there's none  // "Quantum HD 8 · 48 kHz · 2.7 ms", or why not

@@ -1693,6 +1693,24 @@ int cmdPlugins(const Options& o) {
   }
   if (sub == "play") return cmdPluginPlay(o);
   if (sub == "test") return cmdPluginTest(o);
+  if (sub == "params") {
+    // Its parameters with their values as text (silent: no audio device).
+    if (o.args.size() < 2) return usage(), 2;
+    const auto plugin = findInstrument(o.args[1]);
+    if (!plugin) return 1;
+    auto inst = tormix::audio::Instrument::load(plugin->file, plugin->id, 48000.0, 128);
+    if (!inst) {
+      std::println(stderr, "{}", inst.error());
+      return 1;
+    }
+    if (const auto presets = (*inst)->presets(); !presets.empty()) (void)(*inst)->loadPreset(presets.front());
+    for (int i = 0; i < 20; ++i) tormix::audio::runLoop(50);
+    const std::string want = o.args.size() > 2 ? lower(o.args[2]) : "";
+    for (const auto& prm : (*inst)->parameters())
+      if (want.empty() || lower(prm.name).contains(want))
+        std::println("{:>10} {:<32} {:<24} steps {:<4} flags {:#x}", prm.id, prm.name, prm.value, prm.steps, prm.flags);
+    return 0;
+  }
   if (sub != "list") return usage(), 2;
   const auto cacheFile = tormix::platform::prefDir() / "plugins.json";
   plugins::Cache cache;

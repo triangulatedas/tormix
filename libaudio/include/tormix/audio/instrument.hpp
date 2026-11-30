@@ -37,6 +37,16 @@ class Instrument {
   [[nodiscard]] const std::string& vendor() const;
   [[nodiscard]] std::string classId() const;  // 32 hex digits, as the scan lists it
 
+  // Its parameters as its editor shows them (main thread): name, value as text, steps (0 =
+  // continuous), and flags (VST3 ParameterInfo flags: list, read-only, hidden, program change).
+  struct Parameter {
+    std::uint32_t id = 0;
+    std::string name, value;
+    int steps = 0;
+    std::int32_t flags = 0;
+  };
+  [[nodiscard]] std::vector<Parameter> parameters() const;
+
   // Loads a .vstpreset (a sound, with the plug-in's settings). Main thread. Many instruments
   // start empty until one is loaded (Cubase loads a default one when it adds them).
   std::expected<void, std::string> loadPreset(const std::filesystem::path& file);

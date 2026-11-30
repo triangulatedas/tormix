@@ -51,14 +51,22 @@ std::expected<void, std::string> Rack::add(const Spec& spec) {
   // Its sound: what Tormix saved, else the preset chosen, else its first preset.
   std::error_code ec;
   std::expected<void, std::string> loaded{};
-  if (!spec.state.empty() && std::filesystem::exists(spec.state, ec)) loaded = (*inst)->loadPreset(spec.state);
-  else if (!spec.preset.empty() && std::filesystem::exists(spec.preset, ec)) loaded = (*inst)->loadPreset(spec.preset);
-  else if (const auto presets = (*inst)->presets(); !presets.empty()) loaded = (*inst)->loadPreset(presets.front());
+  std::filesystem::path preset;
+  if (!spec.state.empty() && std::filesystem::exists(spec.state, ec)) {
+    loaded = (*inst)->loadPreset(spec.state);
+  } else if (!spec.preset.empty() && std::filesystem::exists(spec.preset, ec)) {
+    loaded = (*inst)->loadPreset(spec.preset);
+    preset = spec.preset;
+  } else if (const auto presets = (*inst)->presets(); !presets.empty()) {
+    loaded = (*inst)->loadPreset(presets.front());
+    preset = presets.front();
+  }
   // A preset that doesn't load still leaves a working (maybe silent) instrument.
   remove(spec.id);
   auto e = std::make_unique<Entry>();
   e->instrument = std::move(*inst);
   e->pair = spec.pair;
+  if (loaded) e->preset = preset;
   {
     std::lock_guard lock(sendMutex_);
     entries_[spec.id] = std::move(e);
@@ -91,6 +99,11 @@ std::vector<std::string> Rack::ids() const {
   std::vector<std::string> out;
   for (const auto& [id, e] : entries_) out.push_back(id);
   return out;
+}
+
+std::filesystem::path Rack::loadedPreset(const std::string& id) const {
+  auto it = entries_.find(id);
+  return it == entries_.end() ? std::filesystem::path{} : it->second->preset;
 }
 
 Instrument* Rack::instrument(const std::string& id) {

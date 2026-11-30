@@ -625,6 +625,24 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col, ImU32 acc
       }
       break;
     }
+    case Icon::OpenWindow: {
+      // A window (title bar line), and an arrow out of its top-right corner.
+      const float l = c.x - s * 0.38f, t = c.y - s * 0.30f, r = c.x + s * 0.22f, b = c.y + s * 0.36f;
+      dl->PathLineTo(ImVec2(c.x - s * 0.02f, t));
+      dl->PathLineTo(ImVec2(l, t));
+      dl->PathLineTo(ImVec2(l, b));
+      dl->PathLineTo(ImVec2(r, b));
+      dl->PathLineTo(ImVec2(r, c.y + s * 0.04f));
+      dl->PathStroke(col, ImDrawFlags_None, th);
+      dl->AddLine(ImVec2(l, t + s * 0.16f), ImVec2(c.x - s * 0.02f, t + s * 0.16f), col, th * 0.8f);
+      const ImVec2 tip(c.x + s * 0.40f, c.y - s * 0.40f);
+      dl->AddLine(ImVec2(c.x - s * 0.02f, c.y - s * 0.02f), tip, accent, th);
+      dl->PathLineTo(ImVec2(tip.x - s * 0.20f, tip.y));
+      dl->PathLineTo(tip);
+      dl->PathLineTo(ImVec2(tip.x, tip.y + s * 0.20f));
+      dl->PathStroke(accent, ImDrawFlags_None, th);
+      break;
+    }
     case Icon::Help: {
       dl->AddCircle(c, s * 0.38f, col, 24, th * 0.8f);
       const char* q = "?";

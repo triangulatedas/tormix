@@ -54,6 +54,9 @@ class Rack {
   [[nodiscard]] bool has(const std::string& id) const;
   [[nodiscard]] std::vector<std::string> ids() const;
   [[nodiscard]] Instrument* instrument(const std::string& id);  // main thread
+  // The preset file add() loaded (the one given, or the plug-in's first); "" when it loaded
+  // Tormix's saved state or nothing.
+  [[nodiscard]] std::filesystem::path loadedPreset(const std::string& id) const;
   [[nodiscard]] const Instrument* instrument(const std::string& id) const;
   // Saves the instrument's sound and settings as a .vstpreset (the folder is made).
   std::expected<void, std::string> saveState(const std::string& id, const std::filesystem::path& file);
@@ -69,6 +72,7 @@ class Rack {
   struct Entry {
     std::unique_ptr<Instrument> instrument;
     std::atomic<int> pair{2};
+    std::filesystem::path preset;
   };
   struct Snapshot {
     std::vector<std::pair<Instrument*, const std::atomic<int>*>> list;
