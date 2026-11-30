@@ -529,6 +529,16 @@ int main(int argc, char** argv) {
         continue;
       }
       app.update();
+      switch (app.takeWindowRequest()) {
+        case tormix::desktop::App::WindowRequest::FullScreen:
+          SDL_SetWindowFullscreen(window, (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) == 0);
+          break;
+        case tormix::desktop::App::WindowRequest::Close:  // as the window's close button
+          if (app.keepRunning() && tray) hide();
+          else running = false;
+          break;
+        case tormix::desktop::App::WindowRequest::None: break;
+      }
       if (auto t = app.windowTitle(); t != title) {
         title = t;
         SDL_SetWindowTitle(window, title.c_str());

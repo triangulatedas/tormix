@@ -976,7 +976,7 @@ void App::drawPrefsWindow() {
                                      Page{Prefs::Audio, ui::Icon::Wave, "Audio"},
                                      Page{Prefs::Controller, ui::Icon::Controller, "Controller"},
                                      Page{Prefs::Daw, ui::Icon::Mixer, "When a DAW runs"},
-                                     Page{Prefs::Shortcuts, ui::Icon::Keyboard, "Keyboard shortcuts"}};
+                                     Page{Prefs::Shortcuts, ui::Icon::Keyboard, "Commands"}};
   // Left: the pages, an icon (the logo's colours) and a name each; the current one lit.
   ImGui::BeginChild("##prefpages", ImVec2(200, 0));
   auto* dl = ImGui::GetWindowDrawList();
@@ -1424,20 +1424,56 @@ std::string App::keyFor(const surface::CommandInfo& info) const {
 
 void App::handleShortcuts(const DeviceModel* m, surface::DeviceLayout* layout) {
   const auto& io = ImGui::GetIO();
-  if (!capturingCommand_.empty() || io.WantTextInput || io.KeyCtrl || io.KeySuper || io.KeyAlt) return;
+  if (!capturingCommand_.empty() || io.WantTextInput) return;
   for (const auto& info : surface::kCommands) {
-    const ImGuiKey key = keyFromName(keyFor(info));
-    if (key != ImGuiKey_None && ImGui::IsKeyPressed(key, false)) run(info.command, m, layout);
+    // "Cmd+Opt+L": exactly those modifiers held; a plain key: none.
+    std::string name = keyFor(info);
+    bool cmd = false, ctrl = false, opt = false, shift = false;
+    for (bool again = true; again;) {
+      again = false;
+      for (auto [prefix, flag] : {std::pair{"Cmd+", &cmd}, {"Ctrl+", &ctrl}, {"Opt+", &opt}, {"Shift+", &shift}})
+        if (name.starts_with(prefix)) {
+          name.erase(0, std::string_view(prefix).size());
+          *flag = again = true;
+        }
+    }
+    const ImGuiKey key = keyFromName(name);
+    if (key != ImGuiKey_None && cmd == io.KeySuper && ctrl == io.KeyCtrl && opt == io.KeyAlt && shift == io.KeyShift &&
+        ImGui::IsKeyPressed(key, false))
+      run(info.command, m, layout);
   }
 }
 
+namespace {
+// A key as the table shows it: "Page Up", "Up", "Cmd + Opt + L".
+std::string keyText(std::string name) {
+  std::string out;
+  for (bool again = true; again;) {
+    again = false;
+    for (const char* prefix : {"Cmd+", "Ctrl+", "Opt+", "Shift+"})
+      if (name.starts_with(prefix)) {
+        const std::string_view p(prefix);
+        out += std::string(p.substr(0, p.size() - 1)) + " + ";
+        name.erase(0, p.size());
+        again = true;
+      }
+  }
+  static const std::map<std::string, std::string, std::less<>> kNice{
+      {"PageUp", "Page Up"}, {"PageDown", "Page Down"}, {"LeftArrow", "Left"}, {"RightArrow", "Right"}, {"UpArrow", "Up"},
+      {"DownArrow", "Down"}, {"Minus", "-"},       {"Equal", "="},        {"Period", "."},     {"Comma", ","},
+      {"Slash", "/"},       {"Space", "Space"},      {"LeftBracket", "["},  {"RightBracket", "]"}};
+  const auto it = kNice.find(name);
+  return out + (it != kNice.end() ? it->second : name);
+}
+}  // namespace
+
 void App::drawShortcutsTable() {
-  caption("KEYBOARD SHORTCUTS");
-  ImGui::TextDisabled("Click a key to change it: press the new key, Backspace to clear, Esc to cancel.");
+  caption("COMMANDS");
+  ImGui::TextDisabled("Click a key, then press the one you want (with Cmd if you like). Backspace clears it, Esc cancels.");
   if (ImGui::BeginTable("##shortcuts", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
     ImGui::TableSetupColumn("Command");
-    ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthFixed, 110);
-    ImGui::TableSetupColumn("Controller", ImGuiTableColumnFlags_WidthFixed, 100);
+    ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthFixed, 120);
+    ImGui::TableSetupColumn("X-Touch button", ImGuiTableColumnFlags_WidthFixed, 110);
     ImGui::TableSetupColumn("##reset", ImGuiTableColumnFlags_WidthFixed, 60);
     ImGui::TableHeadersRow();
     for (const auto& info : surface::kCommands) {
@@ -1450,8 +1486,8 @@ void App::drawShortcutsTable() {
       ImGui::TableNextColumn();
       const bool capturing = capturingCommand_ == id;
       const std::string key = keyFor(info);
-      if (ui::toggle(capturing ? "press a key..." : key.empty() ? "(none)" : key.c_str(), capturing, ImVec2(-1, 0),
-                     theme::kStateDim))
+      const std::string shown = keyText(key);
+      if (ui::toggle(capturing ? "press a key..." : key.empty() ? "none" : shown.c_str(), capturing, ImVec2(-1, 0), theme::kStateDim))
         capturingCommand_ = capturing ? std::string{} : id;
       if (capturing) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
@@ -1464,7 +1500,9 @@ void App::drawShortcutsTable() {
           for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k) {
             const auto ik = static_cast<ImGuiKey>(k);
             if (!bindable(ik) || !ImGui::IsKeyPressed(ik, false)) continue;
-            const std::string name = ImGui::GetKeyName(ik);
+            const auto& kio = ImGui::GetIO();
+            const std::string name = std::string(kio.KeySuper ? "Cmd+" : "") + (kio.KeyCtrl ? "Ctrl+" : "") + (kio.KeyAlt ? "Opt+" : "") +
+                                     (kio.KeyShift ? "Shift+" : "") + ImGui::GetKeyName(ik);
             for (const auto& other : surface::kCommands)  // one key, one command
               if (other.id != info.id && keyFor(other) == name) layouts_.shortcuts[std::string(other.id)] = "";
             layouts_.shortcuts[id] = name;
@@ -1476,7 +1514,7 @@ void App::drawShortcutsTable() {
       }
       ImGui::TableNextColumn();
       ImGui::AlignTextToFramePadding();
-      ImGui::TextDisabled("X-Touch: later");
+      ImGui::TextDisabled("not yet");
       ImGui::TableNextColumn();
       if (ImGui::SmallButton("Reset")) {
         layouts_.shortcuts.erase(id);
@@ -1504,6 +1542,60 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
     case surface::Command::PerformancePrev: midi_->stepPerformance(-1); break;
     case surface::Command::PerformanceNext: midi_->stepPerformance(1); break;
     case surface::Command::PerformanceSave: midi_->savePerformance(); break;
+    case surface::Command::TrackPrev: midi_->stepTrack(-1); break;
+    case surface::Command::TrackNext: midi_->stepTrack(1); break;
+    case surface::Command::PlayModeToggle: midi_->togglePlayMode(); break;
+    case surface::Command::TrackMute: midi_->toggleMuteSelected(); break;
+    case surface::Command::TrackSolo: midi_->toggleSoloSelected(); break;
+    case surface::Command::TrackOctaveDown: midi_->transposeSelected(-12); break;
+    case surface::Command::TrackOctaveUp: midi_->transposeSelected(12); break;
+    case surface::Command::OpenInstrument: midi_->openSelectedInstrument(); break;
+    case surface::Command::MixNext:
+    case surface::Command::MixPrev: {
+      // Main L/R, then the aux mixes in use, round.
+      if (!mp || !lp) break;
+      std::vector<std::string> order{"main"};
+      for (const auto& mix : mp->mixes)
+        if (mix.id != "main" && lp->activeRoutes.contains(mix.id)) order.push_back(mix.id);
+      const auto it = std::ranges::find(order, lp->mix);
+      const auto i = it == order.end() ? 0 : static_cast<int>(it - order.begin());
+      const int n = static_cast<int>(order.size());
+      showMix(*lp, order[static_cast<std::size_t>((i + (command == surface::Command::MixNext ? 1 : n - 1)) % n)]);
+      break;
+    }
+    case surface::Command::MainMute:
+    case surface::Command::Dim: {
+      const char* id = command == surface::Command::MainMute ? "device.mute" : "device.dim";
+      if (session().param(id)) (void)session().set(id, session().getFloat(id).value_or(0.0f) >= 0.5f ? 0.0f : 1.0f);
+      break;
+    }
+    case surface::Command::ClearSolos:
+      if (midiView()) midi_->clearSolos();
+      else if (mp)
+        for (const auto& [id, p] : mp->params)
+          if (id.ends_with(".solo") && session().getFloat(id).value_or(0.0f) >= 0.5f) (void)session().set(id, 0.0f);
+      break;
+    case surface::Command::ViewNext:
+    case surface::Command::ViewPrev: {
+      if (!lp || lp->presets.empty()) break;
+      std::vector<std::string> names;
+      for (const auto& [name, set] : lp->presets) names.push_back(name);
+      const auto it = std::ranges::find(names, lp->activePreset);
+      const int n = static_cast<int>(names.size());
+      const int i = it == names.end() ? 0 : static_cast<int>(it - names.begin());
+      lp->applyPreset(names[static_cast<std::size_t>((i + (command == surface::Command::ViewNext ? 1 : n - 1)) % n)]);
+      status_ = std::format("Show: {}", surface::presetTitle(lp->activePreset));
+      markLayoutDirty();
+      break;
+    }
+    case surface::Command::DeviceNext:
+      if (devices_.size() > 1) focusDevice((focus_ + 1) % devices_.size());
+      break;
+    case surface::Command::ToggleTrackPanel: midi_->toggleTrackPanel(); break;
+    case surface::Command::ToggleRack: midi_->toggleRack(); break;
+    case surface::Command::ToggleKeyboard: midi_->toggleKeyboard(); break;
+    case surface::Command::FullScreen: windowRequest_ = WindowRequest::FullScreen; break;
+    case surface::Command::CloseWindow: windowRequest_ = WindowRequest::Close; break;
     case surface::Command::ToggleMainAux: {
       if (!mp || !lp || midiView()) break;
       const auto& m = *mp;
@@ -2556,15 +2648,18 @@ void App::drawDevicesPopup() {
           ImGui::SetNextItemWidth(b.b.x - namesX - 10);
           ImGui::PushID(id.c_str());
           const bool editing = ImGui::GetActiveID() == ImGui::GetID("##name");
-          if (!editing) {  // follow the device's name while not typing
+          if (!editing) {  // follow the device's name while not typing; the port's own when it has none
             buf.fill('\0');
-            std::copy_n(r.name.begin(), std::min(r.name.size(), buf.size() - 1), buf.begin());
+            const std::string& current = r.name.empty() ? r.hw : r.name;
+            std::copy_n(current.begin(), std::min(current.size(), buf.size() - 1), buf.begin());
           }
-          ImGui::InputTextWithHint("##name", "", buf.data(), buf.size());
+          ImGui::InputText("##name", buf.data(), buf.size());
           if (ImGui::IsItemDeactivatedAfterEdit() && b.device < devices_.size()) {
             // Into the device when it stores names (a pair gets "Name L" and "Name R", like the
             // strips write it); else Tormix keeps the name (the Scarlett 2nd gen stores none).
-            const std::string name = buf.data();
+            // The port's own name (or nothing) means no name of its own.
+            const std::string typed = buf.data();
+            const std::string name = typed == r.hw ? std::string{} : typed;
             auto& ses = *devices_[b.device].session;
             const bool onDevice = !r.nameIds.empty() && ses.param(r.nameIds.front()) && !ses.param(r.nameIds.front())->info.readOnly;
             const bool pair = r.nameIds.size() == 2 || r.channels.size() == 2;
@@ -2806,7 +2901,7 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
       anchorWindow(&showAbout_);
       Toolbar::popupBelowItem();
       if (ImGui::BeginPopup("##helpmenu")) {
-        if (ImGui::MenuItem("Keyboard shortcuts")) openPrefs(Prefs::Shortcuts);
+        if (ImGui::MenuItem("Commands and their keys")) openPrefs(Prefs::Shortcuts);
         if (ImGui::MenuItem("About Tormix", nullptr, showAbout_)) showAbout_ = !showAbout_;
         ImGui::EndPopup();
       }

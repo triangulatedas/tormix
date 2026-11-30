@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <imgui.h>
+#include <imgui_internal.h>  // GetActiveID: is a name field being typed in
 
 #include "daw_watch.hpp"
 #include "tormix/midi/cubase.hpp"
@@ -430,11 +431,13 @@ void MidiView::loadUiPrefs() {
     if (key == "settingsTextScale") settingsScale_ = std::clamp(v, 0.6f, 1.4f);
     else if (key == "instLoadOnPush") instLoadOnPush_ = v != 0.0f;
     else if (key == "showRack") showRack_ = v != 0.0f;
+    else if (key == "showTrackPanel") showInspector_ = v != 0.0f;
 }
 
 void MidiView::saveUiPrefs() {
   if (const auto f = uiPrefsFile(); !f.empty()) std::ofstream(f) << "settingsTextScale " << settingsScale_ << "\n" << "instLoadOnPush " << (instLoadOnPush_ ? 1 : 0) << "\n"
-                                                     << "showRack " << (showRack_ ? 1 : 0) << "\n";
+                                                     << "showRack " << (showRack_ ? 1 : 0) << "\n"
+                                                     << "showTrackPanel " << (showInspector_ ? 1 : 0) << "\n";
 }
 
 void MidiView::save() {
@@ -727,20 +730,21 @@ void MidiView::drawPerformances(Toolbar& tb) {
 }
 
 void MidiView::drawPerformanceSwitch() {
+  // One row: on/off, from which input, on which channel; what it does is in the tooltip.
   auto& sw = rig_.performanceSwitch;
   ImGui::Dummy(ImVec2(0, 8));
   caption("PERFORMANCE SWITCH");
-  ImGui::PushTextWrapPos(0.0f);
-  ImGui::TextDisabled("A pedal or controller sends program change N to recall performance N. These program changes don't reach your modules.");
-  ImGui::PopTextWrapPos();
-  if (ImGui::Checkbox("Switch performances by program change", &sw.enabled)) changed();
+  if (ImGui::Checkbox("##swon", &sw.enabled)) changed();
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("A pedal or controller recalls performance N by sending program change N.\n"
+                      "Those program changes don't reach your modules.");
   ImGui::BeginDisabled(!sw.enabled);
-  const float w = ImGui::GetContentRegionAvail().x;
-  const float lw = std::round(w * 0.25f);
+  ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
-  ImGui::TextDisabled("From");
-  ImGui::SameLine(lw);
-  ImGui::SetNextItemWidth(w - lw);
+  ImGui::TextUnformatted("From");
+  ImGui::SameLine();
+  const float w = ImGui::GetContentRegionAvail().x;
+  ImGui::SetNextItemWidth(std::max(160.0f, w - 220.0f));
   const std::string label = sourceLabel(rig_, sw.source);
   if (ImGui::BeginCombo("##swfrom", label.c_str(), ImGuiComboFlags_HeightLarge)) {
     for (const auto& g : rig_.groups)
@@ -757,13 +761,12 @@ void MidiView::drawPerformanceSwitch() {
       }
     ImGui::EndCombo();
   }
-  ImGui::AlignTextToFramePadding();
-  ImGui::TextDisabled("Channel");
-  ImGui::SameLine(lw);
-  if (channelCombo("##swch", &sw.channel, w - lw, "Any", "Program changes on any channel switch")) changed();
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("The input the pedal or controller is on");
+  ImGui::SameLine();
+  if (channelCombo("##swch", &sw.channel, 140.0f, "Any channel", "Program changes on any channel switch")) changed();
   ImGui::EndDisabled();
   if (sw.enabled && sw.source.kind == midi::Source::Kind::Group && sw.channel == 0)
-    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "Every program change from All MIDI In will switch.\nPick the pedal's port or a channel.");
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "Every program change from %s switches", label.c_str());
 }
 
 // ---- X-Touch -----------------------------------------------------------------------
@@ -851,6 +854,65 @@ void MidiView::stepPerformance(int by) {
 
 void MidiView::recallFromSurface(int index) {
   if (index >= 0 && index < static_cast<int>(rig_.performances.size())) recallPerformance(static_cast<std::size_t>(index));
+}
+
+void MidiView::stepTrack(int by) {
+  if (rig_.tracks.empty()) return;
+  auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
+  const int n = static_cast<int>(rig_.tracks.size());
+  const int i = it == rig_.tracks.end() ? 0 : std::clamp(static_cast<int>(it - rig_.tracks.begin()) + by, 0, n - 1);
+  selectTrack(rig_.tracks[static_cast<std::size_t>(i)].id, false);
+  commit();
+}
+
+void MidiView::togglePlayMode() {
+  using Mode = midi::Rig::PlayMode;
+  rig_.playMode = rig_.playMode == Mode::All ? Mode::Selected : Mode::All;
+  status_ = rig_.playMode == Mode::All ? "Play: all tracks" : "Play: the selected track";
+  changed();
+  commit();
+}
+
+void MidiView::toggleMuteSelected() {
+  auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
+  if (it == rig_.tracks.end()) return;
+  it->mute = !it->mute;
+  status_ = std::format("{} {}", it->name, it->mute ? "muted" : "playing");
+  changed();
+  commit();
+}
+
+void MidiView::toggleSoloSelected() {
+  auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
+  if (it == rig_.tracks.end()) return;
+  it->solo = !it->solo;
+  status_ = std::format("{} {}", it->name, it->solo ? "soloed" : "not soloed");
+  changed();
+  commit();
+}
+
+void MidiView::transposeSelected(int semitones) {
+  auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
+  if (it == rig_.tracks.end()) return;
+  it->transpose = std::clamp(it->transpose + semitones, -48, 48);
+  status_ = std::format("{}: transpose {}", it->name, transposeText(it->transpose));
+  changed();
+  commit();
+}
+
+void MidiView::openSelectedInstrument() {
+  auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
+  if (it == rig_.tracks.end() || it->out.isPort()) return;
+  if (const auto* si = rig_.instrument(it->out.instrument)) soft_.openEditor(*si);
+}
+
+void MidiView::clearSolos() {
+  bool any = false;
+  for (auto& t : rig_.tracks) any |= std::exchange(t.solo, false);
+  if (!any) return;
+  status_ = "No track soloed";
+  changed();
+  commit();
 }
 
 void MidiView::savePerformance() {
@@ -1019,8 +1081,10 @@ void MidiView::drawBody(float height) {
     rig_.selected = {selected_};
     changed();
   }
-  drawInspector(height);
-  ImGui::SameLine();
+  if (showInspector_) {
+    drawInspector(height);
+    ImGui::SameLine();
+  }
   const float kbH = showKeyboard_ ? keyboardHeight() : 0.0f;
   // The rack takes the right edge; strips and keyboard the rest.
   const float rackW = showRack_ ? std::round(ImGui::GetFrameHeight() * 13.0f) : 0.0f;
@@ -1608,78 +1672,124 @@ void MidiView::drawWindows() {
 }
 
 void MidiView::drawMidiSettings() {
-  caption("MIDI INPUTS");
-  ImGui::TextDisabled("Ticked inputs make up \"All MIDI In\"");
-  ImGui::Separator();
-
   auto* all = const_cast<midi::InputGroup*>(rig_.group(midi::kAllInputs));
-  // Connected inputs, then saved members that are not connected now.
-  std::vector<midi::PortRef> rows;
-  for (const auto& p : engine_.inputs()) rows.push_back(p.ref);
+  // Connected inputs, then saved members that are not connected now; outputs the same way.
+  std::vector<midi::PortRef> ins, outs;
+  for (const auto& p : engine_.inputs()) ins.push_back(p.ref);
   if (all)
     for (const auto& m : all->members)
-      if (!connected(m, engine_.inputs())) rows.push_back(m);
-
-  const float lightW = ImGui::GetFrameHeight() * 0.7f;
-  for (const auto& ref : rows) {
-    ImGui::PushID(("in" + ref.label()).c_str());
-    const bool isConnected = connected(ref, engine_.inputs());
-    light(isConnected && lit("in:" + ref.label(), engine_.inputActivity(ref)), lightW, nullptr);
-    ImGui::SameLine(0, 2);
-    bool member = all && all->members.contains(ref);
-    if (!isConnected) ImGui::BeginDisabled();
-    if (ImGui::Checkbox("##all", &member) && all) {
-      if (member) all->members.insert(ref);
-      else all->members.erase(ref);
-      changed();
-    }
-    if (!isConnected) ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-      ImGui::SetTooltip(member ? "Part of All MIDI In: untick to leave it out" : "Tick to add it to All MIDI In");
-    ImGui::SameLine();
-    portLabel(midi::Direction::In, ref, isConnected,
-              midi::isControlSurfacePort(ref.name)
-                  ? "\nA control port (DAW remote, mixer or control surface):\nleft out of All MIDI In unless you tick it"
-                  : "");
-    ImGui::PopID();
-  }
-  if (rows.empty()) ImGui::TextDisabled("No MIDI inputs connected");
-
-  ImGui::Dummy(ImVec2(0, 8));
-  caption("MIDI OUTPUTS");
-  ImGui::TextDisabled("Right-click to name the instrument");
-  ImGui::Separator();
-  std::vector<midi::PortRef> outs;
+      if (!connected(m, engine_.inputs())) ins.push_back(m);
   for (const auto& p : engine_.outputs()) outs.push_back(p.ref);
   for (const auto& t : rig_.tracks)  // outputs the tracks use but that are not connected now
-    if (!t.out.port.name.empty() && !connected(t.out.port, engine_.outputs()) && !std::ranges::contains(outs, t.out.port))
+    if (t.out.isPort() && !t.out.port.name.empty() && !connected(t.out.port, engine_.outputs()) && !std::ranges::contains(outs, t.out.port))
       outs.push_back(t.out.port);
-  for (const auto& ref : outs) {
-    ImGui::PushID(("out" + ref.label()).c_str());
-    ImGui::Dummy(ImVec2(lightW + 2 + ImGui::GetFrameHeight(), ImGui::GetFrameHeight()));
-    ImGui::SameLine();
+
+  // One layout for inputs and outputs: light, the port's own name (aligned), a field with the
+  // name you give it, and (inputs) the All MIDI In tick last.
+  const float cardW = ImGui::GetContentRegionAvail().x;
+  const float lightW = ImGui::GetFrameHeight() * 0.7f, tickW = ImGui::GetFrameHeight() + 40.0f;
+  float portW = ImGui::CalcTextSize("Port name").x;
+  for (const auto& r : ins) portW = std::max(portW, ImGui::CalcTextSize(r.label().c_str()).x);
+  for (const auto& r : outs) portW = std::max(portW, ImGui::CalcTextSize(r.label().c_str()).x);
+  portW += 16.0f;
+  const float x0 = ImGui::GetCursorPosX() + kCardPad;  // inside the cards
+  const float fieldX = x0 + lightW + 6.0f + portW;
+  const float fieldW = std::max(140.0f, cardW - 2 * kCardPad - (fieldX - x0) - tickW - 8.0f);
+  auto header = [&](bool tick) {
+    ImGui::SetCursorPosX(x0 + lightW + 6.0f);
+    ImGui::TextDisabled("Port name");
+    ImGui::SameLine(fieldX);
+    ImGui::TextDisabled("Label");
+    if (tick) {
+      ImGui::SameLine(fieldX + fieldW + 8.0f);
+      ImGui::TextDisabled("All MIDI In");
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ticked inputs make up \"All MIDI In\", the input new tracks listen to");
+    }
+  };
+  auto row = [&](midi::Direction d, const midi::PortRef& ref, bool isConnected, bool* member) {
+    const bool in = d == midi::Direction::In;
+    ImGui::PushID(((in ? "in" : "out") + ref.label()).c_str());
+    ImGui::SetCursorPosX(x0);
+    light(in && isConnected && lit("in:" + ref.label(), engine_.inputActivity(ref)), lightW, nullptr);
+    ImGui::SameLine(x0 + lightW + 6.0f);
     ImGui::AlignTextToFramePadding();
-    portLabel(midi::Direction::Out, ref, connected(ref, engine_.outputs()), "");
+    if (isConnected) ImGui::TextUnformatted(ref.label().c_str());
+    else ImGui::TextDisabled("%s", ref.label().c_str());
+    if (ImGui::IsItemHovered()) {
+      std::string tip = ref.label() + (isConnected ? "" : "\n(not connected)");
+      if (in && midi::isControlSurfacePort(ref.name))
+        tip += "\nA control port (DAW remote, mixer or control surface):\nleft out of All MIDI In unless you tick it";
+      ImGui::SetTooltip("%s", tip.c_str());
+    }
+    // The name field: follows the rig while not being typed in.
+    ImGui::SameLine(fieldX);
+    auto& buf = portNameBufs_[(in ? "in/" : "out/") + ref.label()];
+    ImGui::SetNextItemWidth(fieldW);
+    const bool typing = ImGui::GetActiveID() == ImGui::GetID("##name");
+    if (!typing) {  // its label, else the port's own name
+      buf.fill('\0');
+      const auto current = rig_.portName(d, ref);
+      const std::string& shown = current.empty() ? ref.label() : current;
+      std::copy_n(shown.begin(), std::min(shown.size(), buf.size() - 1), buf.begin());
+    }
+    ImGui::InputText("##name", buf.data(), buf.size());
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+      // The port's own name (or nothing) means no label of its own.
+      const std::string text = buf.data();
+      rig_.setPortName(d, ref, text == ref.label() ? std::string{} : text);
+      changed();
+    }
+    if (ImGui::IsItemHovered() && !typing)
+      ImGui::SetTooltip("The name tracks and lists show for %s: the instrument on it, e.g. U-110", ref.label().c_str());
+    if (member) {
+      // Centred under its heading.
+      ImGui::SameLine(fieldX + fieldW + 8.0f + (ImGui::CalcTextSize("All MIDI In").x - ImGui::GetFrameHeight()) * 0.5f);
+      if (!isConnected) ImGui::BeginDisabled();
+      if (ImGui::Checkbox("##all", member) && all) {
+        if (*member) all->members.insert(ref);
+        else all->members.erase(ref);
+        changed();
+      }
+      if (!isConnected) ImGui::EndDisabled();
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip(*member ? "Part of All MIDI In: untick to leave it out" : "Tick to add it to All MIDI In");
+    }
     ImGui::PopID();
+  };
+
+  {
+    Card card("midiins", "MIDI inputs", std::format("{} ports", ins.size()), cardW, true, ui::Icon::Midi);
+    if (card.open()) {
+      header(true);
+      for (const auto& ref : ins) {
+        bool member = all && all->members.contains(ref);
+        row(midi::Direction::In, ref, connected(ref, engine_.inputs()), &member);
+      }
+      if (ins.empty()) ImGui::TextDisabled("No MIDI inputs connected");
+    }
   }
-  if (outs.empty()) ImGui::TextDisabled("No MIDI outputs connected");
+  {
+    Card card("midiouts", "MIDI outputs", std::format("{} ports", outs.size()), cardW, true, ui::Icon::Out);
+    if (card.open()) {
+      header(false);
+      for (const auto& ref : outs) row(midi::Direction::Out, ref, connected(ref, engine_.outputs()), nullptr);
+      if (outs.empty()) ImGui::TextDisabled("No MIDI outputs connected");
+    }
+  }
 
   drawPerformanceSwitch();
 
 
-  // Port names: right-click a port above, or take the names given in Cubase.
+  // Labels to and from Cubase (Studio > MIDI Port Setup).
   ImGui::Dummy(ImVec2(0, 8));
-  caption("PORT NAMES");
-  ImGui::PushTextWrapPos(0.0f);
-  ImGui::TextDisabled("Name each port after the instrument on it: right-click it above, or use the names you gave them in Cubase.");
-  ImGui::PopTextWrapPos();
+  caption("PORT LABELS");
   const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-  if (ImGui::Button("From Cubase...", ImVec2(half, 0))) ImGui::OpenPopup("##cubaseFrom");
+  if (ImGui::Button("Import from Cubase...", ImVec2(half, 0))) ImGui::OpenPopup("##cubaseFrom");
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Take the names given in Cubase (Studio > MIDI Port Setup, \"Show As\")");
   Toolbar::popupBelowItem();
   drawCubaseFrom();
   ImGui::SameLine();
-  if (ImGui::Button("To Cubase...", ImVec2(-FLT_MIN, 0))) ImGui::OpenPopup("##cubaseTo");
+  if (ImGui::Button("Export to Cubase...", ImVec2(-FLT_MIN, 0))) ImGui::OpenPopup("##cubaseTo");
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Write the names given here into Cubase's MIDI Port Setup");
   Toolbar::popupBelowItem();
   drawCubaseTo();

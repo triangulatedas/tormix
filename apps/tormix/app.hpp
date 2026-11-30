@@ -54,6 +54,9 @@ class App {
   }
   // Closing the window leaves Tormix running in the menu bar.
   [[nodiscard]] bool keepRunning() const { return layouts_.keepRunning; }
+  // Commands for the window itself, done by the main loop (it owns the window).
+  enum class WindowRequest { None, FullScreen, Close };
+  WindowRequest takeWindowRequest() { return std::exchange(windowRequest_, WindowRequest::None); }
   void openSysex();
   void openInstruments();
   void openAddDevice();
@@ -133,6 +136,7 @@ class App {
   void drawDawPrefs();
   void drawShortcutsTable();
   bool showPrefs_ = false;
+  WindowRequest windowRequest_ = WindowRequest::None;
   bool deviceSettings_ = false;  // the toolbar's gear: the shown device's own settings
   Prefs prefsPage_ = Prefs::General;
   std::size_t prefsDevice_ = 0;  // Prefs::Hardware: whose settings

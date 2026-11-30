@@ -66,6 +66,17 @@ class MidiView {
   void stepPerformance(int by);              // asks first when there are unsaved changes
   void recallFromSurface(int index);         // at once, like a pedal (the SAVE LED warns)
   void savePerformance();                    // Update, when there are changes
+  // Commands (keys, controller buttons) on the selected track.
+  void stepTrack(int by);
+  void togglePlayMode();
+  void toggleMuteSelected();
+  void toggleSoloSelected();
+  void transposeSelected(int semitones);
+  void openSelectedInstrument();  // its instrument's own window (software instruments)
+  void clearSolos();
+  void toggleTrackPanel() { showInspector_ = !showInspector_; saveUiPrefs(); }
+  void toggleRack() { showRack_ = !showRack_; saveUiPrefs(); }
+  void toggleKeyboard() { showKeyboard_ = !showKeyboard_; }
   [[nodiscard]] const std::string& status() const { return status_; }
   // For the status bar: the software instruments' audio ("Audio 2.7 ms · CPU 12%"); "" without any.
   [[nodiscard]] std::string audioStatus() const { return rig_.instruments.empty() ? std::string{} : soft_.shortStatus(); }
@@ -143,6 +154,7 @@ class MidiView {
   std::array<char, 64> search_{};
   std::array<char, 32> nameEdit_{};
   std::array<char, 40> portNameEdit_{};
+  std::map<std::string, std::array<char, 40>> portNameBufs_;  // Settings > MIDI: the name fields
   int surfaceFirst_ = 0, surfaceCount_ = 0;
   // INST encoder: the sounds a track steps through (patches whose expansion is loaded, or
   // Studio Sets), where it is, and a sound turned to but not loaded yet (when loading
@@ -155,6 +167,7 @@ class MidiView {
   bool instLoadOnPush_ = false;             // X-Touch INST: false = change the sound right away
   bool showKeyboard_ = true;
   bool showRack_ = true;  // the software instruments' rack, right of the strips
+  bool showInspector_ = true;  // the track settings panel, left
   float settingsScale_ = 0.9f;  // text size of the settings panel
   [[nodiscard]] std::filesystem::path uiPrefsFile() const;
   void loadUiPrefs();
