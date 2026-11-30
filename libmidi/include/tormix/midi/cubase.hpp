@@ -1,6 +1,6 @@
 #pragma once
 // Port names from Cubase (or Nuendo): its Studio > MIDI Port Setup "Show As" names,
-// stored in "Port Setup.xml" in its preferences folder. Each MIDI port there is keyed by
+// stored in "Port Setup.xml" in its preferences folder; read, and written back. Each MIDI port there is keyed by
 // the CoreMIDI endpoint unique id ("I|MIDI System|837604492"), so twin interfaces match exactly.
 
 #include <cstdint>
@@ -41,5 +41,20 @@ std::expected<std::vector<CubasePortName>, std::string> loadCubasePortSetup(cons
 // `replace` also overwrites names the rig already has. Returns how many names were set.
 int importCubaseNames(Rig& rig, const std::vector<CubasePortName>& names, const std::vector<PortInfo>& inputs,
                       const std::vector<PortInfo>& outputs, bool replace);
+
+// Writing the rig's names back into Port Setup.xml. Only the UserName of MIDI ports that
+// Cubase already lists and that are connected now with a name in the rig changes; the rest
+// of the file (audio ports, hidden flags, other ports) stays byte for byte. Ports Cubase
+// has never seen are listed in `unknown`: Cubase adds them itself the next time it runs.
+struct CubaseExport {
+  std::string xml;                   // the new file
+  int changed = 0;                   // names written
+  std::vector<std::string> unknown;  // "MC-101 (MIDISPORT 2 B, out)": not in Cubase's file
+};
+[[nodiscard]] CubaseExport exportCubaseNames(std::string_view xml, const Rig& rig, const std::vector<PortInfo>& inputs,
+                                             const std::vector<PortInfo>& outputs);
+// Replaces the file in one step, after copying the old one to "<file>.tormix-backup".
+// Cubase must not be running: it writes this file when it quits.
+std::expected<void, std::string> writeCubasePortSetup(const std::filesystem::path& file, std::string_view xml);
 
 }  // namespace tormix::midi

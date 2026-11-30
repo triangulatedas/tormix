@@ -379,9 +379,12 @@ TEST_CASE("Cubase Port Setup.xml") {
          <string name="UserName" value="SE-02 &amp; friends" wide="true"/>         <int name="Hidden" value="1"/>      </item>
       <item>         <string name="ID" value="I|MIDI System|-238293546"/>         <string name="Type" value="midi"/>
          <string name="SysName" value="INTEGRA-7" wide="true"/>         <string name="UserName" value="" wide="true"/>      </item>
+      <item>         <string name="ID" value="O|MIDI System|1496707415"/>         <string name="UserName" value="U-110" wide="true"/>      </item>
    </list></PortSetup>)";
   const auto names = parseCubasePortSetup(xml);
-  REQUIRE(names.size() == 3);
+  REQUIRE(names.size() == 4);
+  CHECK(names[3].userName == "U-110");  // Cubase 14's short form: only ID and UserName
+  CHECK(names[3].direction == Direction::Out);
   CHECK(names[0].direction == Direction::In);
   CHECK(names[0].uniqueId == 837604492);
   CHECK(names[0].systemName == "MIDISPORT 2x2 Anniv A");
@@ -407,6 +410,51 @@ TEST_CASE("Cubase Port Setup.xml") {
   CHECK(rig.portName(Direction::In, ins[0].ref) == "My U-110");
   CHECK(importCubaseNames(rig, names, ins, outs, true) == 1);
   CHECK(rig.portName(Direction::In, ins[0].ref) == "U110");
+}
+
+TEST_CASE("Cubase Port Setup.xml: writing the rig's names back") {
+  const std::string xml = R"(<?xml version="1.0" encoding="utf-8"?><PortSetup>   <list name="PortDescriptors" type="list">
+      <item>         <string name="ID" value="O|626C746E|Built-in Audio 1"/>         <string name="Type" value="audio"/>
+         <string name="UserName" value="1" wide="true"/>      </item>
+      <item>         <string name="ID" value="I|MIDI System|837604492"/>         <string name="Type" value="midi"/>
+         <string name="SysName" value="MIDISPORT 1 B " wide="true"/>
+         <string name="UserName" value="MC-101" wide="true"/>         <int name="Hidden" value="1"/>      </item>
+      <item>         <string name="ID" value="O|MIDI System|-1881898466"/>         <string name="Type" value="midi"/>
+         <string name="SysName" value="Quantum HD 8 MIDI" wide="true"/>      </item>
+      <item>         <string name="ID" value="I|MIDI System|-238293546"/>         <string name="Type" value="midi"/>
+         <string name="SysName" value="INTEGRA-7" wide="true"/>         <string name="UserName" value="Integra" wide="true"/>      </item>
+   </list></PortSetup>)";
+  std::vector<PortInfo> ins{{{"MIDISPORT 1 B", 0, 5}, Direction::In, {}, {}, true, 837604492},
+                            {{"INTEGRA-7", 0, 6}, Direction::In, {}, {}, true, -238293546},
+                            {{"iRig MIDI 2", 0, 8}, Direction::In, {}, {}, true, 555}};
+  std::vector<PortInfo> outs{{{"Quantum HD 8 MIDI", 0, 7}, Direction::Out, {}, {}, true, -1881898466}};
+  Rig rig;
+  rig.setPortName(Direction::In, ins[0].ref, "MidiVerb 4");
+  rig.setPortName(Direction::Out, outs[0].ref, "SE-02 & co");
+  rig.setPortName(Direction::In, ins[2].ref, "GX-700");  // Cubase hasn't seen it
+
+  const auto ex = exportCubaseNames(xml, rig, ins, outs);
+  CHECK(ex.changed == 2);
+  // Renamed in place; the Hidden flag and everything around it stay.
+  CHECK(ex.xml.find(R"(<string name="UserName" value="MidiVerb 4" wide="true"/>         <int name="Hidden" value="1"/>)") !=
+        std::string::npos);
+  // A port without a UserName gets one after its SysName, escaped.
+  CHECK(ex.xml.find(R"(value="Quantum HD 8 MIDI" wide="true"/><string name="UserName" value="SE-02 &amp; co" wide="true"/>)") !=
+        std::string::npos);
+  // No name in the rig: Cubase's name stays; the audio port too.
+  CHECK(ex.xml.find(R"(value="Integra")") != std::string::npos);
+  CHECK(ex.xml.find(R"(value="O|626C746E|Built-in Audio 1"/>)") != std::string::npos);
+  REQUIRE(ex.unknown.size() == 1);
+  CHECK(ex.unknown[0] == "GX-700 (iRig MIDI 2, in)");
+  // It reads back as written; writing again changes nothing.
+  const auto back = parseCubasePortSetup(ex.xml);
+  CHECK(back[0].userName == "MidiVerb 4");
+  CHECK(back[0].hidden);
+  CHECK(back[1].userName == "SE-02 & co");
+  CHECK(exportCubaseNames(ex.xml, rig, ins, outs).changed == 0);
+  // Only the two names differ from the original.
+  CHECK(ex.xml.size() == xml.size() + std::string_view("MidiVerb 4").size() - std::string_view("MC-101").size() +
+                             std::string_view(R"(<string name="UserName" value="SE-02 &amp; co" wide="true"/>)").size());
 }
 
 TEST_CASE("Cubase names: fallback by system name when the port got a new id") {

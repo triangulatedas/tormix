@@ -6,11 +6,13 @@
 #include <format>
 #include <fstream>
 #include <set>
+#include <sstream>
 #include <utility>
 #include <vector>
 
 #include <imgui.h>
 
+#include "daw_watch.hpp"
 #include "tormix/midi/cubase.hpp"
 #include "tormix/midi/integra.hpp"
 #include "tormix/midi/profiles.hpp"
@@ -1495,22 +1497,31 @@ void MidiView::drawPortsWindow() {
   ImGui::PushTextWrapPos(0.0f);
   ImGui::TextDisabled("Name each port after the instrument on it: right-click it above, or use the names you gave them in Cubase.");
   ImGui::PopTextWrapPos();
-  if (ImGui::Button("Import from Cubase...", ImVec2(-FLT_MIN, 0))) ImGui::OpenPopup("##cubase");
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cubase: Studio > MIDI Port Setup, the \"Show As\" names");
+  const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+  if (ImGui::Button("From Cubase...", ImVec2(half, 0))) ImGui::OpenPopup("##cubaseFrom");
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Take the names given in Cubase (Studio > MIDI Port Setup, \"Show As\")");
   Toolbar::popupBelowItem();
-  drawCubaseMenu();
+  drawCubaseFrom();
+  ImGui::SameLine();
+  if (ImGui::Button("To Cubase...", ImVec2(-FLT_MIN, 0))) ImGui::OpenPopup("##cubaseTo");
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Write the names given here into Cubase's MIDI Port Setup");
+  Toolbar::popupBelowItem();
+  drawCubaseTo();
   ImGui::End();
 }
 
-void MidiView::drawCubaseMenu() {
-  if (!ImGui::BeginPopup("##cubase")) return;
+void MidiView::drawCubaseFrom() {
+  if (!ImGui::BeginPopup("##cubaseFrom")) return;
   static std::vector<midi::CubaseSetup> setups;
   if (ImGui::IsWindowAppearing()) setups = midi::findCubaseSetups();
+  ImGui::TextUnformatted("Take port names FROM Cubase");
+  ImGui::TextDisabled("Tormix's names change; Cubase stays as it is.");
+  ImGui::Separator();
   if (setups.empty()) ImGui::TextDisabled("No Cubase or Nuendo found");
   for (const auto& s : setups) {
     ImGui::TextDisabled("%s", s.app.c_str());
     for (bool replace : {false, true}) {
-      if (!ImGui::MenuItem(std::format("{}##{}{}", replace ? "Replace all port names" : "Fill in missing port names",
+      if (!ImGui::MenuItem(std::format("{}##{}{}", replace ? "Replace all names with Cubase's" : "Fill in missing names",
                                        s.app, replace).c_str()))
         continue;
       auto names = midi::loadCubasePortSetup(s.file);
@@ -1518,14 +1529,58 @@ void MidiView::drawCubaseMenu() {
         status_ = names.error();
         continue;
       }
+      auto before = rig_.portNames;
       const int n = midi::importCubaseNames(rig_, *names, engine_.inputs(), engine_.outputs(), replace);
       status_ = n == 0 ? std::format("{}: no new port names", s.app)
-                       : std::format("{}: {} port name{} imported", s.app, n, n == 1 ? "" : "s");
-      if (n > 0) changed();
+                       : std::format("{}: {} port name{} taken over (From Cubase > Undo puts them back)", s.app, n,
+                                     n == 1 ? "" : "s");
+      if (n > 0) {
+        namesBeforeImport_ = std::move(before);
+        changed();
+      }
     }
   }
+  if (namesBeforeImport_) {
+    ImGui::Separator();
+    if (ImGui::MenuItem("Undo the last import")) {
+      rig_.portNames = *std::exchange(namesBeforeImport_, std::nullopt);
+      status_ = "Port names as they were before the import";
+      changed();
+    }
+  }
+  ImGui::EndPopup();
+}
+
+void MidiView::drawCubaseTo() {
+  if (!ImGui::BeginPopup("##cubaseTo")) return;
+  static std::vector<midi::CubaseSetup> setups;
+  if (ImGui::IsWindowAppearing()) setups = midi::findCubaseSetups();
+  ImGui::TextUnformatted("Write port names TO Cubase");
+  ImGui::TextDisabled("Cubase's MIDI Port Setup gets the names given here. Only names change;\n"
+                      "Cubase must be closed. The old file is kept next to it as a backup.");
   ImGui::Separator();
-  ImGui::TextDisabled("Names from Cubase's Studio > MIDI Port Setup (\"Show As\")");
+  if (setups.empty()) ImGui::TextDisabled("No Cubase or Nuendo found");
+  for (const auto& s : setups) {
+    // Not while Cubase runs: it writes the file itself when it quits, which would undo this.
+    if (!ImGui::MenuItem(std::format("Write into {}##to{}", s.app, s.app).c_str())) continue;
+    const auto daw = findRunningDaw();
+    if (daw.starts_with("Cubase") || daw.starts_with("Nuendo")) {
+      status_ = std::format("Quit {} first: it saves its port names when it quits", daw);
+      continue;
+    }
+    std::ifstream in(s.file);
+    std::stringstream text;
+    text << in.rdbuf();
+    const auto ex = midi::exportCubaseNames(text.str(), rig_, engine_.inputs(), engine_.outputs());
+    if (ex.changed == 0) status_ = std::format("{} already has these names", s.app);
+    else if (auto w = midi::writeCubasePortSetup(s.file, ex.xml); !w) status_ = w.error();
+    else
+      status_ = std::format("{}: {} port name{} written (the old file is kept as \"Port Setup.xml.tormix-backup\")",
+                            s.app, ex.changed, ex.changed == 1 ? "" : "s");
+    if (!ex.unknown.empty())
+      status_ += std::format("; {} port{} Cubase hasn't seen yet: open Cubase with them connected, then write again",
+                             ex.unknown.size(), ex.unknown.size() == 1 ? "" : "s");
+  }
   ImGui::EndPopup();
 }
 

@@ -12,6 +12,7 @@
 //   tormix-cli midi patches [--profile ID | --out NAME] [TEXT]   search an instrument's patch list
 //   tormix-cli midi panic [--out NAME]        all notes and sound off
 //   tormix-cli midi cubase                    port names set in Cubase (MIDI Port Setup), matched to connected ports
+//   tormix-cli midi cubase export [--rig F]   what writing the rig's port names back to Cubase would change (dry run)
 //   tormix-cli midi integra                   which expansions (SRX, ExSN, ExPCM) are loaded in the INTEGRA-7 (read-only)
 //   tormix-cli scarlett probe [--meters]      the Focusrite Scarlett's settings, routing and mixes over USB (read-only)
 //
@@ -103,6 +104,9 @@ void usage() {
                "       midi patches [--profile ID | --out NAME] [TEXT]\n"
                "                                  list instrument profiles, or search one's patches\n"
                "       midi cubase                  port names from Cubase's MIDI Port Setup, matched to connected ports\n"
+               "       midi cubase export [--rig FILE]\n"
+               "                                  what writing the rig's port names into Cubase would change\n"
+               "                                  (dry run; the app writes them: MIDI page > Port names)\n"
                "       midi integra                 which expansions are loaded in the INTEGRA-7 (asks it; read-only)\n"
                "       midi integra sets            its Studio Set names and the loaded one's parts (read-only)\n"
                "       midi panic [--out NAME]      all notes/sound off on the output (default: every output\n"
@@ -902,6 +906,35 @@ int cmdMidiCubase() {
   return 0;
 }
 
+// Dry run of writing the rig's port names into each Cubase's Port Setup.xml.
+int cmdMidiCubaseExport(const Options& o) {
+  using namespace tormix::midi;
+  const auto file = o.rigFile.empty() ? tormix::platform::prefDir() / "rig.json" : std::filesystem::path(o.rigFile);
+  auto rig = loadRig(file);
+  if (!rig) {
+    std::println(stderr, "{}", rig.error());
+    return 1;
+  }
+  Ports ports;
+  const auto ins = ports.inputs(), outs = ports.outputs();
+  for (const auto& s : findCubaseSetups()) {
+    std::ifstream in(s.file);
+    std::stringstream text;
+    text << in.rdbuf();
+    const auto before = parseCubasePortSetup(text.str());
+    const auto ex = exportCubaseNames(text.str(), *rig, ins, outs);
+    const auto after = parseCubasePortSetup(ex.xml);
+    std::println("{}: {} name{} would change", s.app, ex.changed, ex.changed == 1 ? "" : "s");
+    for (std::size_t i = 0; i < before.size() && i < after.size(); ++i)
+      if (before[i].userName != after[i].userName)
+        std::println("  {:<3} {:<18} {:>14} -> {}", before[i].direction == Direction::In ? "in" : "out",
+                     before[i].systemName, before[i].userName.empty() ? "(none)" : before[i].userName,
+                     after[i].userName);
+    for (const auto& u : ex.unknown) std::println("  not in Cubase yet: {}", u);
+  }
+  return 0;
+}
+
 // Asks the INTEGRA-7 which expansions are loaded (see tormix/midi/integra.hpp). Read-only.
 int cmdMidiIntegra(const Options& o) {
   using namespace tormix::midi;
@@ -1025,7 +1058,7 @@ int cmdMidi(const Options& o) {
   if (sub == "run") return cmdMidiRun(o);
   if (sub == "patches") return cmdMidiPatches(o);
   if (sub == "panic") return cmdMidiPanic(o);
-  if (sub == "cubase") return cmdMidiCubase();
+  if (sub == "cubase") return o.args.size() > 1 && o.args[1] == "export" ? cmdMidiCubaseExport(o) : cmdMidiCubase();
   if (sub == "integra") return o.args.size() > 1 && o.args[1] == "sets" ? cmdMidiIntegraSets(o) : cmdMidiIntegra(o);
   return usage(), 2;
 }

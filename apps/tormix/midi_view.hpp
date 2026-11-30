@@ -63,7 +63,9 @@ class MidiView {
   void drawPortsWindow();  // MIDI ports settings window: inputs (All MIDI In ticks) and outputs
   // The port's name, right-click to rename; greyed when not connected.
   void portLabel(midi::Direction d, const midi::PortRef& ref, bool isConnected, const std::string& extraTip);
-  void drawCubaseMenu();
+  void drawCubaseFrom();  // popup: take the port names from Cubase (with undo)
+  void drawCubaseTo();    // popup: write Tormix's port names into Cubase
+  std::optional<std::vector<midi::PortName>> namesBeforeImport_;  // to undo the last import
   void drawTrack(midi::Track& t, std::size_t index, std::size_t count, float height);
   void drawAddStrip(float height);
   void drawKeyboard(float height);  // shared 88-key keyboard with each track's key range

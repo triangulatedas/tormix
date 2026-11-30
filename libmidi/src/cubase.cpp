@@ -7,6 +7,7 @@
 #include <fstream>
 #include <map>
 #include <regex>
+#include <set>
 #include <sstream>
 
 namespace tormix::midi {
@@ -20,6 +21,20 @@ std::string decodeEntities(std::string s) {
     for (auto pos = s.find(from); pos != std::string::npos; pos = s.find(from, pos + to.size()))
       s.replace(pos, from.size(), to);
   return s;
+}
+
+std::string encodeEntities(std::string_view s) {
+  std::string out;
+  for (char c : s) {
+    switch (c) {
+      case '&': out += "&amp;"; break;
+      case '<': out += "&lt;"; break;
+      case '>': out += "&gt;"; break;
+      case '"': out += "&quot;"; break;
+      default: out += c;
+    }
+  }
+  return out;
 }
 
 std::string trim(std::string s) {
@@ -76,9 +91,10 @@ std::vector<CubasePortName> parseCubasePortSetup(std::string_view xml) {
     std::map<std::string, std::string> f;
     for (std::sregex_iterator it(block.begin(), block.end(), kField), last; it != last; ++it)
       f[(*it)[1].str()] = decodeEntities((*it)[2].str());
-    if (f["Type"] != "midi") continue;
-    // ID: "I|MIDI System|837604492" (in) or "O|MIDI System|-1932135858" (out).
+    // ID: "I|MIDI System|837604492" (in) or "O|MIDI System|-1932135858" (out). Cubase 14
+    // writes some MIDI ports with only ID and UserName (no Type or SysName).
     const auto& id = f["ID"];
+    if (f["Type"] != "midi" && id.find("|MIDI System|") == std::string::npos) continue;
     const auto bar = id.find_last_of('|');
     if (id.size() < 3 || (id[0] != 'I' && id[0] != 'O') || bar == std::string::npos) continue;
     CubasePortName n;
@@ -98,6 +114,80 @@ std::expected<std::vector<CubasePortName>, std::string> loadCubasePortSetup(cons
   std::stringstream ss;
   ss << in.rdbuf();
   return parseCubasePortSetup(ss.str());
+}
+
+CubaseExport exportCubaseNames(std::string_view xml, const Rig& rig, const std::vector<PortInfo>& inputs,
+                               const std::vector<PortInfo>& outputs) {
+  CubaseExport ex;
+  ex.xml.reserve(xml.size() + 256);
+  std::set<std::pair<Direction, std::int64_t>> listed;  // MIDI ports Cubase knows
+  static const std::regex kId(R"re(<string\s+name="ID"\s+value="([IO])\|MIDI System\|(-?\d+)")re");
+  static const std::regex kUser(R"re(<string\s+name="UserName"\s+value="[^"]*")re");
+  static const std::regex kSys(R"re(<string\s+name="SysName"[^>]*/>)re");
+  std::size_t pos = 0;
+  while (true) {
+    const auto start = xml.find("<item>", pos);
+    const auto end = start == std::string_view::npos ? start : xml.find("</item>", start);
+    if (end == std::string_view::npos) {
+      ex.xml.append(xml.substr(pos));
+      break;
+    }
+    ex.xml.append(xml.substr(pos, start - pos));
+    std::string block(xml.substr(start, end - start));
+    pos = end;
+    std::smatch id;
+    if (std::regex_search(block, id, kId)) {
+      const auto dir = id[1].str() == "I" ? Direction::In : Direction::Out;
+      std::int64_t uid = 0;
+      const auto num = id[2].str();
+      std::from_chars(num.data(), num.data() + num.size(), uid);
+      listed.insert({dir, uid});
+      const auto& list = dir == Direction::In ? inputs : outputs;
+      const auto it = std::ranges::find(list, uid, &PortInfo::uniqueId);
+      const auto name = it == list.end() ? std::string{} : rig.portName(dir, it->ref);
+      if (!name.empty()) {
+        const std::string attr = std::format(R"(<string name="UserName" value="{}")", encodeEntities(name));
+        std::smatch user;
+        if (std::regex_search(block, user, kUser)) {
+          if (user.str() != attr) {
+            block.replace(static_cast<std::size_t>(user.position()), static_cast<std::size_t>(user.length()), attr);
+            ++ex.changed;
+          }
+        } else if (std::smatch sys; std::regex_search(block, sys, kSys)) {
+          block.insert(static_cast<std::size_t>(sys.position() + sys.length()), attr + R"( wide="true"/>)");
+          ++ex.changed;
+        }
+      }
+    }
+    ex.xml += block;
+  }
+  // Named ports that Cubase hasn't seen yet.
+  for (auto [dir, list] : {std::pair{Direction::In, &inputs}, std::pair{Direction::Out, &outputs}})
+    for (const auto& p : *list) {
+      const auto name = rig.portName(dir, p.ref);
+      if (!name.empty() && p.uniqueId != 0 && !listed.contains({dir, p.uniqueId}))
+        ex.unknown.push_back(std::format("{} ({}, {})", name, p.ref.name, dir == Direction::In ? "in" : "out"));
+    }
+  return ex;
+}
+
+std::expected<void, std::string> writeCubasePortSetup(const std::filesystem::path& file, std::string_view xml) {
+  std::error_code ec;
+  auto backup = file;
+  backup += ".tormix-backup";
+  std::filesystem::copy_file(file, backup, std::filesystem::copy_options::overwrite_existing, ec);
+  if (ec) return std::unexpected(std::format("cannot back up {}: {}", file.string(), ec.message()));
+  auto temp = file;
+  temp += ".tormix-new";
+  {
+    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+    if (!out) return std::unexpected(std::format("cannot write {}", temp.string()));
+    out.write(xml.data(), static_cast<std::streamsize>(xml.size()));
+    if (!out) return std::unexpected(std::format("cannot write {}", temp.string()));
+  }
+  std::filesystem::rename(temp, file, ec);
+  if (ec) return std::unexpected(std::format("cannot replace {}: {}", file.string(), ec.message()));
+  return {};
 }
 
 int importCubaseNames(Rig& rig, const std::vector<CubasePortName>& names, const std::vector<PortInfo>& inputs,
