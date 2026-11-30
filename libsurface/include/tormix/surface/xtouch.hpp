@@ -91,6 +91,10 @@ class XTouch {
   // Messages that make the unit show `s`: everything after reset(), then only changes.
   std::vector<midi::Message> update(const SurfaceSnapshot& s);
   void reset();  // the unit was (re)connected: send everything again
+  // Shown on the 7-segment display for a few seconds after each reset(), e.g. "TOR  0.2.1"
+  // (assignment display blank, then the timecode display; see mackie::timecodeDisplay).
+  void setGreeting(std::string text) { greeting_ = std::move(text); }
+  static constexpr double kGreetingSeconds = 3.0;
   // Messages that leave the unit dark (names, colours, LEDs, rings), before letting go of
   // it; the faders stay where they are. Then reset().
   std::vector<midi::Message> blank();
@@ -127,6 +131,9 @@ class XTouch {
   std::vector<midi::Message> pending_;  // hand positions to send back, ahead of update()
   std::array<bool, mackie::kMaster + 1> handLeft_{};  // the unit has the hand's position (not the app's)
   double now_ = 0.0;
+  std::string greeting_;
+  bool greet_ = false;         // greet at the next update(): set by reset()
+  double greetUntil_ = -1.0;   // the greeting shows until then
 
   // What the unit shows now (to send only changes); empty after reset().
   struct Shown {

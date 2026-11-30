@@ -21,6 +21,7 @@
 #include "xtouch_link.hpp"
 #include "tormix/backends/registry.hpp"
 #include "tormix/surface/stereo.hpp"
+#include "tormix/version.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
 
@@ -712,6 +713,7 @@ void App::updateSurface() {
   } restore{focus_, focus_};
   focus_ = controllerDevice();
   if (xtouchLink_->poll()) {
+    xtouch_.setGreeting(std::format("TOR  {}", tormix::version()));
     xtouch_.reset();
     status_ = "X-Touch connected";
   }

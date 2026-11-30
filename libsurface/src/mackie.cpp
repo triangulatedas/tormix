@@ -79,10 +79,17 @@ std::vector<midi::Message> assignmentDisplay(std::string_view text, bool dot) {
 }
 
 std::vector<midi::Message> timecodeDisplay(std::string_view text) {
+  // Characters with their dots: a '.' after a character lights that character's dot.
+  std::vector<int> chars;
+  for (std::size_t i = 0; i < text.size() && chars.size() < 10; ++i) {
+    const bool dot = i + 1 < text.size() && text[i + 1] == '.' && text[i] != '.';
+    chars.push_back(segmentChar(text[i], dot));
+    if (dot) ++i;
+  }
   // CC 73 = leftmost .. CC 64 = rightmost.
   std::vector<midi::Message> out;
   for (int i = 0; i < 10; ++i)
-    out.push_back(midi::Message::cc(1, 73 - i, segmentChar(static_cast<std::size_t>(i) < text.size() ? text[static_cast<std::size_t>(i)] : ' ')));
+    out.push_back(midi::Message::cc(1, 73 - i, static_cast<std::size_t>(i) < chars.size() ? chars[static_cast<std::size_t>(i)] : segmentChar(' ')));
   return out;
 }
 

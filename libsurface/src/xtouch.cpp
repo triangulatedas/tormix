@@ -185,6 +185,7 @@ std::vector<midi::Message> XTouch::blank() {
 }
 
 void XTouch::reset() {
+  greet_ = !greeting_.empty();
   shown_ = {};
   touched_ = {};
   handUntil_ = {};
@@ -286,8 +287,10 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     const std::string num = valid ? std::format("{:02}", (shownPerf + 1) % 100) : std::string("--");
     std::string name = valid ? s.performances[static_cast<std::size_t>(shownPerf)] : std::string{};
     if (!browse_ && s.performanceModified && valid) name = name.substr(0, 9) + "*";
-    std::vector<midi::Message> seg = mackie::assignmentDisplay(num, browse_.has_value());
-    auto tc = mackie::timecodeDisplay(name);
+    if (std::exchange(greet_, false)) greetUntil_ = now_ + kGreetingSeconds;
+    const bool greeting = now_ < greetUntil_;
+    std::vector<midi::Message> seg = mackie::assignmentDisplay(greeting ? "" : num, !greeting && browse_.has_value());
+    auto tc = mackie::timecodeDisplay(greeting ? greeting_ : name);
     seg.insert(seg.end(), tc.begin(), tc.end());
     for (std::size_t k = 0; k < seg.size(); ++k) {
       auto& cur = shown_.segments[k];

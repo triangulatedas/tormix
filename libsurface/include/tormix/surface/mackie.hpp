@@ -60,7 +60,8 @@ midi::Message ring(int strip, float value, bool centred);
 midi::Message ringOff(int strip);
 
 // The 7-segment display: the 2-character "assignment" display and the 10-character
-// timecode display. Letters show as well as 7 segments allow; `dots` marks characters with
+// timecode display (a '.' in its text lights the dot of the character before it, as on a
+// clock: "0.2.1" takes three digits). Letters show as well as 7 segments allow; `dots` marks characters with
 // a dot after them. Index 0 is the leftmost character.
 std::vector<midi::Message> assignmentDisplay(std::string_view text, bool dot = false);
 std::vector<midi::Message> timecodeDisplay(std::string_view text);

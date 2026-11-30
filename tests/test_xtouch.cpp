@@ -284,4 +284,34 @@ TEST_CASE("mackie: 7-segment characters") {
   REQUIRE(tc.size() == 10);
   CHECK(tc[0] == Message::cc(1, 73, 0x0A));  // J, leftmost
   CHECK(tc[9] == Message::cc(1, 64, 0x20));  // blank, rightmost
+
+  // A '.' lights the dot of the character before it: "0.2.1" takes three digits.
+  const auto v = mackie::timecodeDisplay("TOR  0.2.1");
+  CHECK(v[0] == Message::cc(1, 73, mackie::segmentChar('T')));
+  CHECK(v[5] == Message::cc(1, 68, mackie::segmentChar('0', true)));
+  CHECK(v[6] == Message::cc(1, 67, mackie::segmentChar('2', true)));
+  CHECK(v[7] == Message::cc(1, 66, mackie::segmentChar('1')));
+  CHECK(v[8] == Message::cc(1, 65, 0x20));
+}
+
+TEST_CASE("xtouch: a greeting on the 7-segment display after connecting") {
+  XTouch x;
+  x.setGreeting("TOR  0.2.1");
+  x.setTime(100.0);
+  x.reset();
+  SurfaceSnapshot s;
+  s.performances = {"Jazz"};
+  s.currentPerformance = 0;
+  auto first = x.update(s);
+  CHECK(contains(first, Message::cc(1, 73, mackie::segmentChar('T'))));
+  CHECK(contains(first, Message::cc(1, 68, mackie::segmentChar('0', true))));
+  CHECK(contains(first, Message::cc(1, 75, 0x20)));  // assignment display blank
+  // Still greeting a moment later; then the performance (number and name).
+  x.setTime(102.0);
+  CHECK_FALSE(contains(x.update(s), Message::cc(1, 75, mackie::segmentChar('0'))));
+  x.setTime(103.5);
+  auto after = x.update(s);
+  CHECK(contains(after, Message::cc(1, 75, mackie::segmentChar('0'))));  // "01"
+  CHECK(contains(after, Message::cc(1, 74, mackie::segmentChar('1'))));
+  CHECK(contains(after, Message::cc(1, 73, mackie::segmentChar('J'))));
 }
