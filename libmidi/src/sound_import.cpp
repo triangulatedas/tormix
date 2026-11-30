@@ -166,6 +166,33 @@ std::vector<int> gx700Programs(const Gx700Dump& d) {
   return out;
 }
 
+// ---- Roland GR-55 ------------------------------------------------------------------------
+const std::vector<std::uint8_t> kGr55Model{0x00, 0x00, 0x53};
+constexpr int kGr55User = 297;
+constexpr std::size_t kGr55NameLen = 16;
+
+// User patch names in a dump, by index 0-296 (a name request's answer, or a whole patch).
+std::map<int, std::string> gr55Names(std::span<const Message> messages) {
+  std::map<int, std::string> out;
+  for (const auto& m : messages) {
+    const auto r = sysex::parseRoland(m);
+    if (!r || r->command != 0x12 || r->model != kGr55Model || r->addressSize != 4) continue;
+    const int a1 = static_cast<int>((r->address >> 24) & 0x7F), a2 = static_cast<int>((r->address >> 16) & 0x7F);
+    const int index = (a1 - 0x20) * 128 + a2;
+    if (a1 < 0x20 || index >= kGr55User || (r->address & 0xFFFF) > 1) continue;
+    const std::size_t at = 1 - (r->address & 0xFFFF);  // the name starts at offset 00 01
+    if (r->data.size() < at + kGr55NameLen) continue;
+    std::string name;
+    for (std::size_t i = at; i < at + kGr55NameLen; ++i)
+      name += r->data[i] >= 0x20 && r->data[i] < 0x7F ? static_cast<char>(r->data[i]) : ' ';
+    while (!name.empty() && name.back() == ' ') name.pop_back();
+    out[index] = name;
+  }
+  return out;
+}
+
+std::string gr55Number(int k) { return std::format("{:02}-{}", k / 3 + 1, k % 3 + 1); }
+
 std::string gx700Name(const Gx700Dump& d, int patch) {
   if (auto it = d.names.find(patch); it != d.names.end()) return it->second;
   if (patch > kGx700User) return std::string(kGx700Presets[static_cast<std::size_t>(patch - kGx700User - 1)]);
@@ -183,6 +210,8 @@ std::optional<Found> recognise(std::span<const Message> messages) {
     f.bankQuestion = "Which user bank did you dump? (the group selected on the D-05)";
     return f;
   }
+  if (const auto n = gr55Names(messages); !n.empty())
+    return Found{"Roland GR-55", std::format("{} of the {} user patch names", n.size(), kGr55User), "gr-55", {}, {}};
   if (const auto g = gx700(messages); !g.names.empty() || !g.map.empty()) {
     int user = 0, preset = 0;
     for (const auto& [n, _] : g.names) (n <= kGx700User ? user : preset)++;
@@ -227,6 +256,18 @@ std::expected<InstrumentProfile, std::string> read(std::span<const Message> mess
       return x.bankMsb != kD05BankMsb || x.bankLsb > options.bank;
     });
     p.patches.insert(pos, bank.begin(), bank.end());
+    return p;
+  }
+  if (const auto names = gr55Names(messages); !names.empty()) {
+    if (!existing || existing->id != "gr-55") return std::unexpected("the built-in GR-55 list is missing");
+    // Rename the USER patches (bank MSB 0-2) that the dump names; the rest stays.
+    InstrumentProfile p = *existing;
+    for (auto& x : p.patches) {
+      if (x.bankMsb < 0 || x.bankMsb > 2) continue;
+      const int k = x.bankMsb * 128 + x.program;
+      if (auto it = names.find(k); it != names.end())
+        x.name = it->second.empty() ? gr55Number(k) : std::format("{} {}", gr55Number(k), it->second);
+    }
     return p;
   }
   if (const auto g = gx700(messages); !g.names.empty() || !g.map.empty()) {
@@ -280,6 +321,22 @@ std::expected<InstrumentProfile, std::string> read(std::span<const Message> mess
   return p;
 }
 
+namespace {
+// The 297 user patch names, one request each (as the GR FloorBoard editor asks). Only these
+// addresses: a request past the user area (22 29 on) crashed a GR-55.
+Ask gr55Ask() {
+  Ask a{"the names of its 297 user patches", "about 30 seconds", {}};
+  for (int k = 0; k < kGr55User; ++k)
+    a.requests.push_back(sysex::rolandRequest(0x10, kGr55Model,
+                                              static_cast<std::uint32_t>((0x20 + k / 128) << 24 | (k % 128) << 16 | 1),
+                                              kGr55NameLen));
+  a.quietSeconds = 0.02;
+  a.timeoutSeconds = 0.5;
+  a.skipUnanswered = true;
+  return a;
+}
+}  // namespace
+
 std::vector<DeviceType> deviceTypes() {
   // The GX-700 answers requests on device id 00 (and 7F), whatever its MIDI channel; it
   // answers with whole patches whatever the size says: 00 63 0D 7F covers 100.
@@ -293,6 +350,8 @@ std::vector<DeviceType> deviceTypes() {
                      {sysex::rolandRequest(0, gx, 0x00000000, 0x00630D7F),
                       sysex::rolandRequest(0, gx, 0x01000000, 0x00630D7F),
                       sysex::rolandRequest(0, gx, 0x02000000, 0x0000027F)}}},
+      DeviceType{"gr-55", "Roland GR-55",
+                 "The GR-55 can't send its patches from the panel: let Tormix ask it.", {}, gr55Ask()},
       DeviceType{"d-05", "Roland D-05",
                  "On the D-05: FUNCTION, B.Dump, then SHIFT+F1 (BulkDump.O). It sends the user bank selected now.",
                  {}, std::nullopt},

@@ -127,17 +127,20 @@ void SysexTool::pump(midi::Engine& engine) {
     // The next request once the device has answered the last one and gone quiet.
     const double now = ImGui::GetTime();
     const bool answered = received_.size() > askReceivedAt_;
+    const bool skip = !answered && askSkip_ && now - askSentAt_ > askTimeout_;
     if (!out_) stopAsking("Stopped: the device isn't connected");
-    else if (answered && now - lastIn_ > 1.5) {
+    else if ((answered && now - lastIn_ > askQuiet_) || skip) {
+      if (skip) ++askSkipped_;
       asking_.erase(asking_.begin());
       if (asking_.empty()) {
-        status_ = std::format("Received {}", amount(received_));
+        status_ = askSkipped_ ? std::format("Received {}; {} requests got no answer", amount(received_), askSkipped_)
+                              : std::format("Received {}", amount(received_));
       } else {
         askReceivedAt_ = received_.size();
         askSentAt_ = now;
         engine.sendTo(*out_, asking_.front());
       }
-    } else if (!answered && now - askSentAt_ > 5.0) {
+    } else if (!answered && now - askSentAt_ > askTimeout_) {
       stopAsking("No answer. Check its MIDI cables (both ways) and receive channel");
     }
   }
@@ -392,6 +395,10 @@ void SysexTool::drawGet(midi::Engine& engine, const Device& dev) {
   } else if (type && type->ask && out_) {
     if (ImGui::Button(std::format("Ask the {}", type->name).c_str())) {
       asking_ = type->ask->requests;
+      askQuiet_ = type->ask->quietSeconds;
+      askTimeout_ = type->ask->timeoutSeconds;
+      askSkip_ = type->ask->skipUnanswered;
+      askSkipped_ = 0;
       askCount_ = asking_.size();
       askReceivedAt_ = received_.size();
       askSentAt_ = ImGui::GetTime();

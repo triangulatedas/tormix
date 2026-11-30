@@ -19,6 +19,9 @@
 //   patch (1-200) that program change n selects. The GX-700 has no bank select, so the list
 //   is the 128 programs, named after their patches. Preset names are ROM (built in), so a
 //   dump of the user patches alone is enough; without the map, the factory one (n = n).
+//   Roland GR-55: DT1, model 00 00 53, 4-byte addresses. User patch n (0-296, 01-1..99-3) at
+//   20+n/128 n%128 00 00; its 16-character name at offset 00 01 (Tormix asks for the names
+//   only). Builds on the built-in GR-55 list (presets and program changes), renaming USER.
 
 #include <cstddef>
 #include <expected>
@@ -61,6 +64,11 @@ struct Ask {
   std::string what;  // "all 200 patches and the program change map"
   std::string note;  // "takes about 2 minutes"
   std::vector<Message> requests;
+  // The next request goes out when the device has been quiet this long after answering.
+  double quietSeconds = 1.5;
+  // No answer within this long: stop (or, with skipUnanswered, go on with the next request).
+  double timeoutSeconds = 5.0;
+  bool skipUnanswered = false;
 };
 struct DeviceType {
   std::string id;          // the profile it fills: "gx-700"

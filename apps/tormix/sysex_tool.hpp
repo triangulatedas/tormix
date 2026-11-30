@@ -96,6 +96,9 @@ class SysexTool {
   std::size_t askCount_ = 0;           // how many requests in all
   std::size_t askReceivedAt_ = 0;      // received_.size() when the last request went out
   double askSentAt_ = 0;
+  double askQuiet_ = 1.5, askTimeout_ = 5.0;  // from the Ask
+  bool askSkip_ = false;
+  int askSkipped_ = 0;
   double lastIn_ = 0;                  // when the device last sent something
 
   // Sending a list, paced.

@@ -348,12 +348,70 @@ TEST_CASE("sound import: a Boss GX-700 dump becomes its 128 programs, named afte
 
 TEST_CASE("sound import: device types; asking a GX-700 (read-only requests on device id 00)") {
   const auto list = soundimport::deviceTypes();
-  REQUIRE(list.size() == 3);
+  REQUIRE(list.size() == 4);
   CHECK(list[0].name == "Boss GX-700");
   REQUIRE(list[0].ask);
   REQUIRE(list[0].ask->requests.size() == 3);
   CHECK(list[0].ask->requests[0].bytes ==
         std::vector<std::uint8_t>{0xF0, 0x41, 0x00, 0x79, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x63, 0x0D, 0x7F, 0x11, 0xF7});
   CHECK(list[0].ask->requests[2].bytes[5] == 0x02);
-  CHECK_FALSE(list[1].ask);
+  CHECK(list[1].name == "Roland GR-55");
+  CHECK_FALSE(list[2].ask);  // D-05: dumped from its panel
+}
+
+namespace {
+// A GR-55 answer to a name request: DT1 at 20+k/128 k%128 00 01, 16 characters.
+Message gr55Name(int k, const std::string& name) {
+  std::vector<std::uint8_t> body{static_cast<std::uint8_t>(0x20 + k / 128), static_cast<std::uint8_t>(k % 128), 0x00, 0x01};
+  for (std::size_t i = 0; i < 16; ++i) body.push_back(static_cast<std::uint8_t>(i < name.size() ? name[i] : ' '));
+  Message m;
+  m.bytes = {0xF0, 0x41, 0x10, 0x00, 0x00, 0x53, 0x12};
+  m.bytes.insert(m.bytes.end(), body.begin(), body.end());
+  m.bytes.push_back(rolandChecksum(body));
+  m.bytes.push_back(0xF7);
+  return m;
+}
+}  // namespace
+
+TEST_CASE("sound import: GR-55 user patch names rename USER in the built-in list") {
+  const InstrumentProfile* builtin = nullptr;
+  for (const auto& p : builtinProfiles())
+    if (p.id == "gr-55") builtin = &p;
+  REQUIRE(builtin);
+  REQUIRE(builtin->patches.size() == 657);  // 3 x 120 presets + 297 user
+  CHECK(builtin->patches.front().name == "01-1 Metal Synth Lead");
+  CHECK(builtin->patches.front().bankMsb == 16);
+  CHECK(builtin->patches.front().bankLsb == 0);
+  // OTHER 40-3: MSB 18, PC 103, as the unit sends it.
+  CHECK(builtin->patches[359].name == "40-3 BritishRaceTrack");
+  CHECK(builtin->patches[359].bankMsb == 18);
+  CHECK(builtin->patches[359].program == 103);
+
+  // The exact request: F0 41 10 00 00 53 11 20 00 00 01 00 00 00 10 sum F7; the last one at 22 28.
+  const auto ask = soundimport::deviceTypes()[1].ask;
+  REQUIRE(ask);
+  REQUIRE(ask->requests.size() == 297);
+  CHECK(ask->requests[0].bytes == std::vector<std::uint8_t>{0xF0, 0x41, 0x10, 0x00, 0x00, 0x53, 0x11, 0x20, 0x00, 0x00,
+                                                           0x01, 0x00, 0x00, 0x00, 0x10, 0x4F, 0xF7});
+  CHECK(ask->requests[296].bytes[7] == 0x22);
+  CHECK(ask->requests[296].bytes[8] == 0x28);
+  CHECK(ask->skipUnanswered);
+
+  std::vector<Message> dump{gr55Name(0, "Clean"), gr55Name(296, "Gladiator")};
+  auto found = soundimport::recognise(dump);
+  REQUIRE(found);
+  CHECK(found->device == "Roland GR-55");
+  CHECK(found->what == "2 of the 297 user patch names");
+  auto prof = soundimport::read(dump, builtin);
+  REQUIRE(prof);
+  auto user = [&](int k) {
+    for (const auto& p : prof->patches)
+      if (p.bankMsb == k / 128 && p.program == k % 128) return p.name;
+    return std::string{};
+  };
+  CHECK(user(0) == "01-1 Clean");
+  CHECK(user(1) == "01-2");  // not in the dump: as it was
+  CHECK(user(296) == "99-3 Gladiator");
+  CHECK(prof->patches.front().name == "01-1 Metal Synth Lead");  // presets kept
+  CHECK_FALSE(soundimport::read(dump, nullptr));
 }
