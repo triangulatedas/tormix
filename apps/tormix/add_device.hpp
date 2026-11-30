@@ -1,6 +1,6 @@
 #pragma once
 // "Add a device" (Instruments page): a sound list for a device Tormix doesn't know, from a
-// file (CSV or Cubase script), or, only when Cubase is installed, from Cubase's own library
+// file (CSV, Cubase script, Cakewalk .ins, MIDNAM), or, only when Cubase is installed, from Cubase's own library
 // of patch name scripts (read from its folders; Tormix ships none of them). Shows what
 // it holds, asks which port the device is on, and hands the list back to be saved.
 
@@ -30,7 +30,10 @@ class AddDeviceWindow {
   bool libraryRead_ = false;
   std::array<char, 64> search_{};
   std::string chosen_;  // the library entry or file shown in the preview
+  std::vector<midi::InstrumentProfile> found_;  // what the file holds
+  int which_ = 0;                                // the one shown
   std::optional<midi::InstrumentProfile> profile_;
+  void show(int index);
   std::string error_;
   std::array<char, 64> name_{};
   int port_ = -1;  // index into the ports; -1 = none yet

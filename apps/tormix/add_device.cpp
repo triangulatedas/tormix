@@ -14,8 +14,8 @@ namespace tormix::desktop {
 
 namespace {
 
-constexpr std::array<SDL_DialogFileFilter, 3> kFilter{
-    {{"Sound lists (Cubase scripts, CSV)", "txt;csv"}, {"CSV", "csv"}, {"All files", "*"}}};
+constexpr std::array<SDL_DialogFileFilter, 2> kFilter{
+    {{"Sound lists (Cubase scripts, Cakewalk .ins, MIDNAM, CSV)", "txt;ins;midnam;csv"}, {"All files", "*"}}};
 
 std::string lower(std::string s) {
   for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -25,14 +25,21 @@ std::string lower(std::string s) {
 }  // namespace
 
 void AddDeviceWindow::load(const std::filesystem::path& file) {
-  auto p = midi::soundfiles::readFile(file);
+  auto all = midi::soundfiles::readFile(file);
   profile_.reset();
+  found_.clear();
   error_.clear();
-  if (!p) {
-    error_ = p.error();
+  if (!all) {
+    error_ = all.error();
     return;
   }
-  profile_ = std::move(*p);
+  found_ = std::move(*all);
+  show(0);
+}
+
+void AddDeviceWindow::show(int index) {
+  which_ = std::clamp(index, 0, static_cast<int>(found_.size()) - 1);
+  profile_ = found_[static_cast<std::size_t>(which_)];
   name_.fill('\0');
   std::copy_n(profile_->name.begin(), std::min(profile_->name.size(), name_.size() - 1), name_.begin());
 }
@@ -90,9 +97,9 @@ std::optional<AddDeviceWindow::Result> AddDeviceWindow::draw(bool* open, const s
   } else {
     ImGui::TextUnformatted("A sound list file");
     ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextDisabled("A CSV file with a header line, e.g.");
+    ImGui::TextDisabled("Cakewalk instrument definitions (.ins), MIDNAM (.midnam: Pro Tools, Digital Performer, "
+                        "Ardour), a Cubase patch name script (.txt), or a CSV file with a header line, e.g.");
     ImGui::TextUnformatted("program,name,bank msb,bank lsb,group");
-    ImGui::TextDisabled("one sound per line; or a Cubase patch name script (.txt).");
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
   }
@@ -106,7 +113,8 @@ std::optional<AddDeviceWindow::Result> AddDeviceWindow::draw(bool* open, const s
         },
         this, nullptr, kFilter.data(), static_cast<int>(kFilter.size()), nullptr, false);
   if (ImGui::IsItemHovered())
-    ImGui::SetTooltip("A Cubase patch name script (.txt), or a CSV with a header line:\nbank msb, bank lsb, program, name, group");
+    ImGui::SetTooltip("Cakewalk instrument definitions (.ins), MIDNAM (.midnam), a Cubase patch name script (.txt),\n"
+                      "or a CSV with a header line: bank msb, bank lsb, program, name, group");
   ImGui::EndChild();
   ImGui::SameLine();
 
@@ -125,6 +133,19 @@ std::optional<AddDeviceWindow::Result> AddDeviceWindow::draw(bool* open, const s
       ImGui::TextDisabled("Open a file on the left to see its sounds.");
     ImGui::PopTextWrapPos();
   } else {
+    // A file with several instruments (.ins, MIDNAM): which one.
+    if (found_.size() > 1) {
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted("In file");
+      ImGui::SameLine(70);
+      ImGui::SetNextItemWidth(-FLT_MIN);
+      if (ImGui::BeginCombo("##which", found_[static_cast<std::size_t>(which_)].name.c_str(), ImGuiComboFlags_HeightLarge)) {
+        for (int i = 0; i < static_cast<int>(found_.size()); ++i)
+          if (ImGui::Selectable(std::format("{}##{}", found_[static_cast<std::size_t>(i)].name, i).c_str(), i == which_)) show(i);
+        ImGui::EndCombo();
+      }
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("This file holds %zu instruments", found_.size());
+    }
     auto& p = *profile_;
     std::set<std::string> groups;
     for (const auto& x : p.patches) groups.insert(x.group);

@@ -107,7 +107,7 @@ void usage() {
                "                                  list instrument profiles, or search one's patches\n"
                "       midi cubase                  port names from Cubase's MIDI Port Setup, matched to connected ports\n"
                "       midi library                 sound lists for other devices: Cubase's patch name scripts\n"
-               "       midi soundfile FILE          what a sound list file (Cubase script or CSV) holds\n"
+               "       midi soundfile FILE          what a sound list file holds (Cubase script, .ins, MIDNAM, CSV)\n"
                "       midi cubase export [--rig FILE]\n"
                "                                  what writing the rig's port names into Cubase would change\n"
                "                                  (dry run; the app writes them: MIDI page > Port names)\n"
@@ -920,18 +920,22 @@ int cmdMidiLibrary() {
 
 int cmdMidiSoundFile(const Options& o) {
   if (o.args.size() < 2) return usage(), 2;
-  auto p = tormix::midi::soundfiles::readFile(o.args[1]);
-  if (!p) {
-    std::println(stderr, "{}", p.error());
+  auto all = tormix::midi::soundfiles::readFile(o.args[1]);
+  if (!all) {
+    std::println(stderr, "{}", all.error());
     return 1;
   }
-  std::set<std::string> groups;
-  for (const auto& x : p->patches) groups.insert(x.group);
-  std::println("{} (id {}): {} sounds in {} groups, {} drum key names", p->name, p->id, p->patches.size(), groups.size(),
-               p->drumNotes.size());
-  for (std::size_t i = 0; i < p->patches.size() && i < 8; ++i) {
-    const auto& x = p->patches[i];
-    std::println("  {:>3} {:>3} {:>3}  {:<20} {}", x.bankMsb, x.bankLsb, x.program, x.name, x.group);
+  if (all->size() > 1) std::println("{} instruments", all->size());
+  for (const auto& p : *all) {
+    std::set<std::string> groups;
+    for (const auto& x : p.patches) groups.insert(x.group);
+    std::println("{} (id {}): {} sounds in {} groups, {} drum key names", p.name, p.id, p.patches.size(), groups.size(),
+                 p.drumNotes.size());
+    if (all->size() > 1) continue;
+    for (std::size_t i = 0; i < p.patches.size() && i < 8; ++i) {
+      const auto& x = p.patches[i];
+      std::println("  {:>3} {:>3} {:>3}  {:<20} {}", x.bankMsb, x.bankLsb, x.program, x.name, x.group);
+    }
   }
   return 0;
 }

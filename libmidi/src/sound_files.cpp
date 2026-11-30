@@ -7,6 +7,7 @@
 #include <format>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 
@@ -323,11 +324,362 @@ std::expected<InstrumentProfile, std::string> readCsv(std::string_view text, std
   return p;
 }
 
-std::expected<InstrumentProfile, std::string> readFile(const std::filesystem::path& file) {
+// ---- Cakewalk instrument definitions (.ins) ---------------------------------------------
+std::expected<std::vector<InstrumentProfile>, std::string> readIns(std::string_view text) {
+  // Sections: ".Patch Names", ".Note Names", ".Instrument Definitions" (others skipped), each
+  // with [Name] lists of key=value lines.
+  using List = std::map<std::string, std::string>;  // key -> value, as written
+  std::map<std::string, List> patchLists, noteLists;
+  struct Instrument {
+    std::string name;
+    std::vector<std::pair<std::string, std::string>> lines;  // key, value
+  };
+  std::vector<Instrument> instruments;
+  std::map<std::string, std::string> basedOn;  // patch/note list -> the list it extends
+  std::string section, list;
+  for (auto line : lines(text)) {
+    if (const auto semi = line.find(';'); semi != std::string_view::npos) line = line.substr(0, semi);
+    const auto t = trim(line);
+    if (t.empty()) continue;
+    if (t[0] == '.') {
+      section = lower(trim(std::string_view(t).substr(1)));
+      list.clear();
+      continue;
+    }
+    if (t[0] == '[') {
+      list = trim(std::string_view(t).substr(1, t.find(']') - 1));
+      if (section == "instrument definitions") instruments.push_back({list, {}});
+      continue;
+    }
+    const auto eq = t.find('=');
+    if (eq == std::string::npos || list.empty()) continue;
+    const auto key = trim(std::string_view(t).substr(0, eq)), value = trim(std::string_view(t).substr(eq + 1));
+    if (section == "patch names" || section == "note names") {
+      if (lower(key) == "basedon") basedOn[section + "/" + list] = value;
+      else (section == "patch names" ? patchLists : noteLists)[list][key] = value;
+    } else if (section == "instrument definitions" && !instruments.empty()) {
+      instruments.back().lines.emplace_back(key, value);
+    }
+  }
+  if (instruments.empty()) return std::unexpected("no instrument definitions in the file");
+  // A list with BasedOn= takes the base list's entries first, then its own.
+  auto resolved = [&](const std::map<std::string, List>& lists, const std::string& kind, const std::string& name) {
+    List out;
+    std::vector<std::string> chain;
+    for (std::string n = name; !n.empty() && chain.size() < 16; n = basedOn.contains(kind + "/" + n) ? basedOn.at(kind + "/" + n) : "")
+      chain.push_back(n);
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it)
+      if (auto l = lists.find(*it); l != lists.end())
+        for (const auto& [k, v] : l->second) out[k] = v;
+    return out;
+  };
+  // "Patch[10368]", "Key[*,0]": the numbers in brackets; -1 for "*".
+  auto args = [](const std::string& key) {
+    std::vector<int> out;
+    const auto open = key.find('['), close = key.find(']');
+    if (open == std::string::npos || close == std::string::npos) return out;
+    std::string_view rest = std::string_view(key).substr(open + 1, close - open - 1);
+    while (true) {
+      const auto comma = rest.find(',');
+      const auto part = trim(rest.substr(0, comma));
+      out.push_back(part == "*" ? -1 : number(part).value_or(-1));
+      if (comma == std::string_view::npos) break;
+      rest.remove_prefix(comma + 1);
+    }
+    return out;
+  };
+  std::vector<InstrumentProfile> out;
+  for (const auto& ins : instruments) {
+    InstrumentProfile p;
+    p.name = ins.name;
+    p.id = profileId("", ins.name);
+    int method = 0;  // BankSelMethod: 0 MSB+LSB, 1 MSB only, 2 LSB only, 3 patch select (none)
+    std::vector<std::pair<int, std::string>> banks;  // 14-bit bank (-1 = any), patch list
+    std::vector<std::pair<std::vector<int>, std::string>> keys;  // [bank, program] -> note list
+    std::set<std::pair<int, int>> drums;
+    for (const auto& [k, v] : ins.lines) {
+      const auto lk = lower(k);
+      if (lk == "bankselmethod") method = number(v).value_or(0);
+      else if (lk.starts_with("patch[")) {
+        const auto a = args(k);
+        if (!a.empty()) banks.emplace_back(a[0], v);
+      } else if (lk.starts_with("key[")) keys.emplace_back(args(k), v);
+      else if (lk.starts_with("drum[") && v == "1") {
+        const auto a = args(k);
+        if (a.size() >= 2) drums.insert({a[0], a[1]});
+      }
+    }
+    p.bank = method == 1 ? InstrumentProfile::Bank::Msb : method == 2 ? InstrumentProfile::Bank::Lsb
+           : method == 3 ? InstrumentProfile::Bank::None : InstrumentProfile::Bank::MsbLsb;
+    for (const auto& [bank, listName] : banks) {
+      // The list's programs in number order (as text, "10" would come before "2").
+      std::vector<std::pair<int, std::string>> entries;
+      for (const auto& [k, v] : resolved(patchLists, "patch names", listName))
+        if (const auto prog = number(k); prog && *prog >= 0 && *prog <= 127) entries.emplace_back(*prog, v);
+      std::ranges::sort(entries, {}, &std::pair<int, std::string>::first);
+      for (const auto& [prog, v] : entries) {
+        Patch x;
+        x.program = prog;
+        if (bank >= 0 && method != 3) {  // the bank number is MSB * 128 + LSB
+          if (method != 2) x.bankMsb = bank >> 7;
+          if (method != 1) x.bankLsb = bank & 0x7F;
+        }
+        x.name = v;
+        x.group = listName;
+        auto matches = [&](int b, int pr) { return (b < 0 || b == bank) && (pr < 0 || pr == x.program); };
+        for (const auto& [a, noteList] : keys)
+          if (a.size() >= 2 && matches(a[0], a[1])) {
+            x.drums = true;
+            if (p.drumNotes.empty())
+              for (const auto& [nk, nv] : resolved(noteLists, "note names", noteList))
+                if (const auto n = number(nk); n && *n >= 0 && *n <= 127) p.drumNotes[*n] = nv;
+          }
+        for (const auto& [b, pr] : drums)
+          if (matches(b, pr)) x.drums = true;
+        p.patches.push_back(std::move(x));
+      }
+    }
+    if (!p.patches.empty()) out.push_back(std::move(p));
+  }
+  if (out.empty()) return std::unexpected("the instruments in the file name no patches");
+  return out;
+}
+
+// ---- MIDNAM ----------------------------------------------------------------------------
+namespace {
+
+// A tiny XML reader, enough for MIDNAM: elements, attributes, text, entities; comments,
+// <?...?> and <!DOCTYPE> skipped.
+struct Xml {
+  std::string name;
+  std::map<std::string, std::string> attr;
+  std::vector<Xml> kids;
+  std::string text;
+  [[nodiscard]] const Xml* child(std::string_view n) const {
+    for (const auto& k : kids)
+      if (k.name == n) return &k;
+    return nullptr;
+  }
+  [[nodiscard]] std::string get(const std::string& a) const {
+    const auto it = attr.find(a);
+    return it == attr.end() ? std::string{} : it->second;
+  }
+};
+
+std::string entities(std::string_view s) {
+  std::string out;
+  for (std::size_t i = 0; i < s.size(); ++i) {
+    if (s[i] != '&') {
+      out += s[i];
+      continue;
+    }
+    const auto semi = s.find(';', i);
+    if (semi == std::string_view::npos) {
+      out += s[i];
+      continue;
+    }
+    const auto e = s.substr(i + 1, semi - i - 1);
+    if (e == "amp") out += '&';
+    else if (e == "lt") out += '<';
+    else if (e == "gt") out += '>';
+    else if (e == "quot") out += '"';
+    else if (e == "apos") out += '\'';
+    else if (e.starts_with('#')) {
+      unsigned cp = 0;
+      const bool hex = e.size() > 1 && (e[1] == 'x' || e[1] == 'X');
+      const auto digits = e.substr(hex ? 2 : 1);
+      std::from_chars(digits.data(), digits.data() + digits.size(), cp, hex ? 16 : 10);
+      if (cp < 0x80) out += static_cast<char>(cp);
+      else if (cp < 0x800) {
+        out += static_cast<char>(0xC0 | (cp >> 6));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+      } else {
+        out += static_cast<char>(0xE0 | (cp >> 12));
+        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+      }
+    } else out.append(s.substr(i, semi - i + 1));
+    i = semi;
+  }
+  return out;
+}
+
+std::optional<Xml> parseXml(std::string_view s) {
+  Xml root;
+  std::vector<Xml*> stack{&root};
+  std::size_t i = 0;
+  while (i < s.size()) {
+    const auto lt = s.find('<', i);
+    if (lt == std::string_view::npos) break;
+    stack.back()->text += entities(s.substr(i, lt - i));
+    if (s.substr(lt, 4) == "<!--") {
+      const auto end = s.find("-->", lt);
+      i = end == std::string_view::npos ? s.size() : end + 3;
+      continue;
+    }
+    if (s.substr(lt, 2) == "<?" || s.substr(lt, 2) == "<!") {
+      const auto end = s.find('>', lt);
+      i = end == std::string_view::npos ? s.size() : end + 1;
+      continue;
+    }
+    const auto gt = s.find('>', lt);
+    if (gt == std::string_view::npos) return std::nullopt;
+    auto tag = s.substr(lt + 1, gt - lt - 1);
+    i = gt + 1;
+    if (tag.starts_with('/')) {  // closing tag
+      if (stack.size() > 1) stack.pop_back();
+      continue;
+    }
+    const bool selfClosing = tag.ends_with('/');
+    if (selfClosing) tag.remove_suffix(1);
+    Xml node;
+    const auto sp = tag.find_first_of(" \t\r\n");
+    node.name = std::string(tag.substr(0, sp));
+    // Attributes: name="value" or name='value'.
+    std::size_t a = sp == std::string_view::npos ? tag.size() : sp;
+    while (a < tag.size()) {
+      const auto eq = tag.find('=', a);
+      if (eq == std::string_view::npos) break;
+      const auto key = trim(tag.substr(a, eq - a));
+      const auto q = tag.find_first_of("\"'", eq);
+      if (q == std::string_view::npos) break;
+      const auto qe = tag.find(tag[q], q + 1);
+      if (qe == std::string_view::npos) break;
+      node.attr[key] = entities(tag.substr(q + 1, qe - q - 1));
+      a = qe + 1;
+    }
+    stack.back()->kids.push_back(std::move(node));
+    if (!selfClosing) stack.push_back(&stack.back()->kids.back());
+  }
+  return root;
+}
+
+void bankCommands(const Xml* cmds, int& msb, int& lsb) {
+  if (!cmds) return;
+  for (const auto& c : cmds->kids)
+    if (c.name == "ControlChange") {
+      const int ctl = number(c.get("Control")).value_or(-1), val = number(c.get("Value")).value_or(-1);
+      if (ctl == 0) msb = val;
+      else if (ctl == 32) lsb = val;
+    }
+}
+
+}  // namespace
+
+std::expected<std::vector<InstrumentProfile>, std::string> readMidnam(std::string_view text, std::string_view fileName) {
+  const auto doc = parseXml(text);
+  const Xml* top = doc ? doc->child("MIDINameDocument") : nullptr;
+  if (!top) return std::unexpected("not a MIDNAM file (no <MIDINameDocument>)");
+  std::vector<InstrumentProfile> out;
+  for (const auto& dev : top->kids) {
+    const bool extending = dev.name == "ExtendingDeviceNames";
+    if (dev.name != "MasterDeviceNames" && !extending) continue;
+    const auto* man = dev.child("Manufacturer");
+    const auto* model = dev.child("Model");
+    const auto maker = makerName(man ? trim(man->text) : std::string{});
+    const auto modelName = model ? trim(model->text) : std::string{};
+    // Named lists, anywhere in the device (and its name sets).
+    std::map<std::string, const Xml*> patchLists, noteLists;
+    auto collect = [&](auto&& self, const Xml& n) -> void {
+      for (const auto& k : n.kids) {
+        if (k.name == "PatchNameList" && !k.get("Name").empty()) patchLists[k.get("Name")] = &k;
+        if (k.name == "NoteNameList" && !k.get("Name").empty()) noteLists[k.get("Name")] = &k;
+        self(self, k);
+      }
+    };
+    collect(collect, dev);
+    InstrumentProfile p;
+    p.manufacturer = maker;
+    p.name = extending ? (fileName.empty() ? fullName(maker, modelName) + " expansion" : std::string(fileName))
+                       : fullName(maker, modelName.empty() ? std::string(fileName) : modelName);
+    p.id = profileId("", p.name);
+    auto noteNames = [&](const Xml* uses) {
+      if (!uses || !p.drumNotes.empty()) return;
+      const auto it = noteLists.find(uses->get("Name"));
+      if (it == noteLists.end()) return;
+      auto add = [&](auto&& self, const Xml& n) -> void {
+        for (const auto& k : n.kids) {
+          if (k.name == "Note") {
+            const int num = number(k.get("Number")).value_or(-1);
+            if (num >= 0 && num <= 127) p.drumNotes[num] = k.get("Name");
+          }
+          self(self, k);  // inside NoteGroup
+        }
+      };
+      add(add, *it->second);
+    };
+    auto addList = [&](const Xml& list, const std::string& group, int msb, int lsb, bool listDrums) {
+      int index = 0;
+      for (const auto& pt : list.kids) {
+        if (pt.name != "Patch") continue;
+        Patch x;
+        x.name = pt.get("Name");
+        x.group = group;
+        x.bankMsb = msb;
+        x.bankLsb = lsb;
+        auto prog = number(pt.get("ProgramChange"));
+        if (const auto* pc = pt.child("PatchMIDICommands")) {
+          bankCommands(pc, x.bankMsb, x.bankLsb);
+          if (const auto* c = pc->child("ProgramChange")) prog = number(c->get("Number"));
+        }
+        x.program = prog.value_or(index);
+        ++index;
+        if (x.program < 0 || x.program > 127) continue;
+        if (const auto* u = pt.child("UsesNoteNameList")) {
+          x.drums = true;
+          noteNames(u);
+        }
+        x.drums = x.drums || listDrums || looksLikeDrums(group);
+        p.patches.push_back(std::move(x));
+      }
+    };
+    std::set<std::string> banksDone;
+    for (const auto& set : dev.kids) {
+      if (set.name != "ChannelNameSet") continue;
+      const bool setDrums = set.child("UsesNoteNameList") != nullptr;
+      if (setDrums) noteNames(set.child("UsesNoteNameList"));
+      for (const auto& bank : set.kids) {
+        if (bank.name != "PatchBank" || !banksDone.insert(bank.get("Name")).second) continue;
+        int msb = -1, lsb = -1;
+        bankCommands(bank.child("MIDICommands"), msb, lsb);
+        const Xml* list = bank.child("PatchNameList");
+        if (!list)
+          if (const auto* uses = bank.child("UsesPatchNameList"))
+            if (auto it = patchLists.find(uses->get("Name")); it != patchLists.end()) list = it->second;
+        if (list) addList(*list, bank.get("Name"), msb, lsb, setDrums);
+      }
+    }
+    // Expansion files (and devices with lists only): each list as a group, no bank select.
+    if (p.patches.empty())
+      for (const auto& [name, list] : patchLists) addList(*list, name, -1, -1, false);
+    if (p.patches.empty()) continue;
+    const bool m = std::ranges::any_of(p.patches, [](const Patch& x) { return x.bankMsb >= 0; });
+    const bool l = std::ranges::any_of(p.patches, [](const Patch& x) { return x.bankLsb >= 0; });
+    p.bank = m && l ? InstrumentProfile::Bank::MsbLsb : m ? InstrumentProfile::Bank::Msb : l ? InstrumentProfile::Bank::Lsb
+                                                                                           : InstrumentProfile::Bank::None;
+    out.push_back(std::move(p));
+  }
+  if (out.empty()) return std::unexpected("the file names no patches");
+  return out;
+}
+
+std::expected<std::vector<InstrumentProfile>, std::string> readFile(const std::filesystem::path& file) {
   const auto text = readText(file);
   if (text.empty()) return std::unexpected(std::format("can't read {}", file.filename().string()));
-  if (lower(trim(text.substr(0, 64))).starts_with("[cubase parse file]")) return readCubaseScript(text);
-  return readCsv(text, file.stem().string());
+  const auto head = lower(trim(text.substr(0, 512)));
+  auto one = [](std::expected<InstrumentProfile, std::string> p) -> std::expected<std::vector<InstrumentProfile>, std::string> {
+    if (!p) return std::unexpected(p.error());
+    return std::vector<InstrumentProfile>{std::move(*p)};
+  };
+  if (head.starts_with("[cubase parse file]")) return one(readCubaseScript(text));
+  if (head.contains("midinamedocument")) {
+    auto name = file.stem().string();  // "Alesis_Q_Cards" -> "Alesis Q Cards"
+    std::ranges::replace(name, '_', ' ');
+    return readMidnam(text, name);
+  }
+  if (lower(file.extension().string()) == ".ins" || head.contains(".patch names") || head.contains(".instrument definitions"))
+    return readIns(text);
+  return one(readCsv(text, file.stem().string()));
 }
 
 std::vector<Script> cubaseLibrary() {
