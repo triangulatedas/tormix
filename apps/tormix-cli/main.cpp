@@ -14,6 +14,9 @@
 //   tormix-cli midi cubase                    port names set in Cubase (MIDI Port Setup), matched to connected ports
 //   tormix-cli midi cubase export [--rig F]   what writing the rig's port names back to Cubase would change (dry run)
 //   tormix-cli midi integra                   which expansions (SRX, ExSN, ExPCM) are loaded in the INTEGRA-7 (read-only)
+//   tormix-cli audio devices                  audio outputs: channels, rate
+//   tormix-cli audio tone [--device NAME] [--pair 1/2] [--level -20] [--seconds 3] [--buffer 128]
+//                                             a test tone into an output pair
 //   tormix-cli scarlett probe [--meters]      the Focusrite Scarlett's settings, routing and mixes over USB (read-only)
 //
 // Common options: --backend quantum|scarlett2|mock (default quantum), --host H, --port P
@@ -47,6 +50,8 @@
 #include "tormix/midi/sysex.hpp"
 #include "tormix/version.hpp"
 #include "tormix/backends/registry.hpp"
+#include "tormix/audio/output.hpp"
+#include "tormix/audio/tone.hpp"
 #include "tormix/midi/cubase.hpp"
 #include "tormix/midi/engine.hpp"
 #include "tormix/midi/integra.hpp"
@@ -81,11 +86,15 @@ struct Options {
   std::string profile;  // midi route/patches --profile
   std::string saveFile; // midi route --save
   std::string rigFile;  // midi run --rig
+  std::string device;   // audio --device
+  std::string pair = "1/2";  // audio tone --pair
+  double level = -20.0;      // audio tone --level (dBFS)
+  unsigned buffer = 128;     // audio tone --buffer (frames)
 };
 
 void usage() {
   std::println(stderr,
-               "usage: tormix-cli [--version] <check|list|get|set|watch|meters|scenes|scene|midi|scarlett|sysex> [args] [--backend quantum|scarlett2|mock] [--host H] [--port P]\n"
+               "usage: tormix-cli [--version] <check|list|get|set|watch|meters|scenes|scene|midi|audio|scarlett|sysex> [args] [--backend quantum|scarlett2|mock] [--host H] [--port P]\n"
                "       list  [--params] [--filter text]\n"
                "       get   <param>...\n"
                "       set   <param> <value>     value: 0..1, on/off, or dB (e.g. 30dB, -6dB)\n"
@@ -115,6 +124,9 @@ void usage() {
                "       midi integra sets            its Studio Set names and the loaded one's parts (read-only)\n"
                "       midi panic [--out NAME]      all notes/sound off on the output (default: every output\n"
                "                                  except control surfaces)\n"
+               "       audio devices                audio outputs: channels and the rate each runs at\n"
+               "       audio tone [--device NAME] [--pair 1/2] [--level -20] [--seconds 3] [--buffer 128]\n"
+               "                                  a 440 Hz test tone into an output pair (default: the system output)\n"
                "       scarlett probe [--meters]    the Focusrite Scarlett's settings, routing and mixes, read over\n"
                "                                  USB (read-only: sends no command that changes the device);\n"
                "                                  --meters also shows levels for 5 s (or --seconds N)");
@@ -170,6 +182,18 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       auto v = value();
       if (!v) return std::nullopt;
       (a == "--patch" ? o.patch : a == "--profile" ? o.profile : a == "--save" ? o.saveFile : o.rigFile) = *v;
+    } else if (a == "--device" || a == "--pair") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      (a == "--device" ? o.device : o.pair) = *v;
+    } else if (a == "--level") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.level = std::stod(*v);
+    } else if (a == "--buffer") {
+      auto v = value();
+      if (!v) return std::nullopt;
+      o.buffer = static_cast<unsigned>(std::stoul(*v));
     } else if (a == "--clock") {
       o.clock = true;
     } else if (a == "--meters") {
@@ -1281,6 +1305,58 @@ int cmdSysex(const Options& o) {
   return 0;
 }
 
+// ---------- audio ----------
+int cmdAudio(const Options& o) {
+  namespace audio = tormix::audio;
+  const std::string sub = o.args.empty() ? "" : o.args[0];
+  if (sub == "devices") {
+    for (const auto& d : audio::outputDevices())
+      std::println("{}{}  {} out, {} in, {} Hz", d.name, d.isDefault ? " (system output)" : "", d.outputs, d.inputs, d.rate);
+    return 0;
+  }
+  if (sub != "tone") return usage(), 2;
+  // --pair 3/4 or 3: the pair's first output, 1-based.
+  int first = 0;
+  {
+    const auto& p = o.pair;
+    const auto r = std::from_chars(p.data(), p.data() + p.size(), first);
+    if (r.ec != std::errc{} || first < 1) {
+      std::println(stderr, "--pair: e.g. 1/2 or 3/4");
+      return 2;
+    }
+    first -= 1;
+  }
+  if (o.level > -6.0) {
+    std::println(stderr, "--level: at most -6 dBFS (it's a test tone)");
+    return 2;
+  }
+  const int seconds = o.seconds > 0 ? o.seconds : 3;
+  audio::Output out;
+  std::atomic<audio::Tone*> tone{nullptr};
+  auto opened = out.open({o.device, o.buffer}, [&](float* buf, int channels, int frames) {
+    if (auto* t = tone.load(std::memory_order_acquire)) t->render(buf, channels, frames, first);
+  });
+  if (!opened) {
+    std::println(stderr, "{}", opened.error());
+    return 1;
+  }
+  if (first + 1 >= out.channels()) {
+    std::println(stderr, "{} has {} outputs: no pair {}", out.device(), out.channels(), audio::pairName(first));
+    return 2;
+  }
+  std::println("{}: {} Hz, {} outputs, buffer {} frames, latency {:.1f} ms", out.device(), out.rate(), out.channels(),
+               out.bufferFrames(), out.latencyMs());
+  std::println("440 Hz at {} dBFS into outputs {} for {} s", o.level, audio::pairName(first), seconds);
+  audio::Tone t(out.rate(), 440.0, o.level, seconds);
+  tone.store(&t, std::memory_order_release);
+  while (!t.done()) std::this_thread::sleep_for(50ms);
+  std::this_thread::sleep_for(100ms);  // the last block leaves the interface
+  tone.store(nullptr, std::memory_order_release);
+  out.close();
+  std::println("done; {} late blocks", out.underruns());
+  return 0;
+}
+
 int main(int argc, char** argv) {
   auto opts = parseArgs(std::span(argv, static_cast<std::size_t>(argc)));
   if (!opts) {
@@ -1295,6 +1371,7 @@ int main(int argc, char** argv) {
   if (opts->command == "meters") return cmdMeters(*opts);
   if (opts->command == "scenes" || opts->command == "scene") return cmdScenes(*opts);
   if (opts->command == "midi") return cmdMidi(*opts);
+  if (opts->command == "audio") return cmdAudio(*opts);
   if (opts->command == "scarlett") return cmdScarlett(*opts);
   if (opts->command == "sysex") return cmdSysex(*opts);
   usage();

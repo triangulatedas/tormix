@@ -33,6 +33,19 @@ if(APPLE)
 endif()
 FetchContent_MakeAvailable(libremidi)
 
+# --- RtAudio: audio out for software instruments (CoreAudio on macOS; WASAPI/ASIO, ALSA/JACK later) ---
+FetchContent_Declare(rtaudio
+  URL https://github.com/thestk/rtaudio/archive/refs/tags/6.0.1.tar.gz
+  URL_HASH SHA256=7206c8b6cee43b474f43d64988fefaadfdcfc4264ed38d8de5f5d0e6ddb0a123
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  SYSTEM)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(RTAUDIO_BUILD_TESTING OFF CACHE INTERNAL "")
+set(RTAUDIO_API_JACK OFF CACHE INTERNAL "")
+set(RTAUDIO_API_PULSE OFF CACHE INTERNAL "")
+FetchContent_MakeAvailable(rtaudio)
+target_compile_options(rtaudio PRIVATE -w)  # its own warnings are not ours to fix
+
 # --- zlib: system copy where available (macOS SDK, Linux), otherwise built from source ---
 find_package(ZLIB QUIET)
 if(NOT ZLIB_FOUND)
