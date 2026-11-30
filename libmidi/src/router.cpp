@@ -68,9 +68,9 @@ void Router::route(const Rig& rig, const PortRef& from, const Message& m, std::v
     }
   }
   for (const auto& t : rig.tracks) {
-    if (!rig.plays(t) || t.out.port.name.empty() || !rig.sourceContains(t.in, from) || !passes(t.pass, type)) continue;
+    if (!rig.plays(t) || t.out.none() || !rig.sourceContains(t.in, from) || !passes(t.pass, type)) continue;
     // Never back into the device it came from: a module with MIDI Thru on would loop.
-    if (from == t.out.port) continue;
+    if (t.out.isPort() && from == t.out.port) continue;
     if (m.isChannel() && t.inChannel > 0 && t.inChannel != m.channel()) continue;
 
     if (!m.isChannel()) {  // sysex, clock, transport: no channel to change
@@ -189,7 +189,7 @@ void Router::rigChanged(const Rig& before, const Rig& after, std::vector<Routed>
 }
 
 void Router::setup(const Track& t, const InstrumentProfile* profile, std::vector<Routed>& out) {
-  if (!t.enabled || t.out.port.name.empty()) return;  // no output: nothing to set up
+  if (!t.enabled || t.out.none()) return;  // no output: nothing to set up
   const int ch = setupChannel(t);
   // A scene (Studio Set) is loaded on the module's control channel and replaces the
   // track's own program: its parts already have their sounds.

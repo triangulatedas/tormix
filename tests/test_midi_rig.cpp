@@ -690,3 +690,40 @@ TEST_CASE("rig: the sound lists each output device offers") {
   rig.setInstruments(integra, {});
   CHECK_FALSE(rig.instrumentsSetUp(integra));
 }
+
+TEST_CASE("rig: software instruments in the file, ids and names") {
+  Rig rig;
+  SoftInstrument grand{"the-grand-3", "Grand", "0123456789ABCDEF0123456789ABCDEF", "The Grand 3", "Steinberg Media Technologies",
+                       "/Library/Audio/Plug-Ins/VST3/Steinberg/The Grand 3.vst3", 2, "Instruments/the-grand-3.vstpreset",
+                       "/Library/Audio/Presets/Steinberg Media Technologies/The Grand 3/01 Yamaha C7/Player/Recital.vstpreset"};
+  rig.instruments.push_back(grand);
+  Track t;
+  t.id = "piano";
+  t.out = Sink::toInstrument("the-grand-3");
+  rig.tracks.push_back(t);
+  Track hw;
+  hw.id = "pad";
+  hw.out.port = {"INTEGRA-7", 0, 7};
+  rig.tracks.push_back(hw);
+
+  const auto back = rigFromJson(rigToJson(rig));
+  REQUIRE(back);
+  REQUIRE(back->instruments.size() == 1);
+  CHECK(back->instruments[0] == grand);
+  CHECK(back->tracks[0].out == Sink::toInstrument("the-grand-3"));
+  CHECK(back->tracks[1].out.port == PortRef{"INTEGRA-7", 0, 7});
+  CHECK(rigToJson(*back).contains("\"outputPair\": 3"));  // 1-based in the file: 3 = outputs 3/4
+
+  CHECK(rig.sinkName(rig.tracks[0].out) == "Grand");
+  CHECK(rig.sinkName(Sink::toInstrument("gone")) == "gone (missing)");
+  CHECK(rig.sinkName(Sink{}) == "No output");
+  CHECK(instrumentId("The Grand 3", rig.instruments) == "the-grand-3-2");
+  CHECK(instrumentId("CS-80 V4", rig.instruments) == "cs-80-v4");
+  CHECK(instrumentId("!!", {}) == "instrument");
+
+  // Connecting ports leaves instrument outputs alone.
+  Rig moved = rig;
+  CHECK(resolvePorts(moved, {}, {port("INTEGRA-7", 0, 9, Direction::Out)}));
+  CHECK(moved.tracks[0].out == Sink::toInstrument("the-grand-3"));
+  CHECK(moved.tracks[1].out.port.location == 9);
+}

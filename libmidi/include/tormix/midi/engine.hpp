@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -52,6 +53,13 @@ class Engine {
   // outputs the rig's tracks use (not every port: a control surface such as the X-Touch
   // would move its faders on pitch bend).
   void panic();
+
+  // Software instruments: where messages for them go (the audio side's queue). Called on
+  // the MIDI thread with the engine's lock held: it must be quick and must not call back.
+  using InstrumentSend = std::function<void(const std::string& instrument, const Message& m)>;
+  void setInstrumentSend(InstrumentSend send);
+  // An instrument (re)loaded: sends its tracks' setup (program, volume, pan) to it.
+  void instrumentReady(const std::string& instrument);
 
   // Sends one message straight to an output (e.g. a sysex request). False if it isn't open.
   bool sendTo(const PortRef& output, const Message& m);
@@ -102,6 +110,7 @@ class Engine {
   Rig rig_;
   Router router_;
   std::map<PortRef, std::unique_ptr<Output>> outputs_;
+  InstrumentSend instrumentSend_;
   std::vector<Routed> scratch_;
   std::map<std::string, std::uint32_t, std::less<>> trackCounts_;
   std::vector<Received> sysex_;

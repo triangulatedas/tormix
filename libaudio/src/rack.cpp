@@ -1,0 +1,117 @@
+#include "tormix/audio/rack.hpp"
+
+#include <chrono>
+#include <format>
+#include <thread>
+
+namespace tormix::audio {
+
+Rack::Rack() = default;
+
+Rack::~Rack() {
+  output_.close();
+  {
+    std::lock_guard lock(sendMutex_);
+    entries_.clear();
+  }
+  delete snapshot_.exchange(nullptr);
+}
+
+std::expected<void, std::string> Rack::open(const Output::Settings& settings) {
+  return output_.open(settings, [this](float* out, int channels, int frames) { render(out, channels, frames); });
+}
+
+void Rack::close() { output_.close(); }
+
+void Rack::render(float* out, int channels, int frames) {
+  if (const auto* s = snapshot_.load(std::memory_order_acquire))
+    for (const auto& [inst, pair] : s->list) inst->process(out, channels, frames, pair->load(std::memory_order_relaxed));
+  blocks_.fetch_add(1, std::memory_order_release);
+}
+
+void Rack::publish() {
+  auto* next = new Snapshot;
+  for (const auto& [id, e] : entries_) next->list.emplace_back(e->instrument.get(), &e->pair);
+  std::unique_ptr<Snapshot> old(snapshot_.exchange(next, std::memory_order_acq_rel));
+  // The audio thread may still be inside a block that started with the old snapshot: wait
+  // until it has finished one that started after the exchange (two more blocks) before the
+  // old one, and whatever left the list with it, goes.
+  if (old && output_.isOpen()) {
+    const auto seen = blocks_.load(std::memory_order_acquire);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    while (blocks_.load(std::memory_order_acquire) < seen + 2 && std::chrono::steady_clock::now() < until)
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+}
+
+std::expected<void, std::string> Rack::add(const Spec& spec) {
+  if (!output_.isOpen()) return std::unexpected("the audio output isn't open");
+  auto inst = Instrument::load(spec.file, spec.classId, output_.rate(), static_cast<int>(output_.bufferFrames()));
+  if (!inst) return std::unexpected(inst.error());
+  // Its sound: what Tormix saved, else the preset chosen, else its first preset.
+  std::error_code ec;
+  std::expected<void, std::string> loaded{};
+  if (!spec.state.empty() && std::filesystem::exists(spec.state, ec)) loaded = (*inst)->loadPreset(spec.state);
+  else if (!spec.preset.empty() && std::filesystem::exists(spec.preset, ec)) loaded = (*inst)->loadPreset(spec.preset);
+  else if (const auto presets = (*inst)->presets(); !presets.empty()) loaded = (*inst)->loadPreset(presets.front());
+  // A preset that doesn't load still leaves a working (maybe silent) instrument.
+  remove(spec.id);
+  auto e = std::make_unique<Entry>();
+  e->instrument = std::move(*inst);
+  e->pair = spec.pair;
+  {
+    std::lock_guard lock(sendMutex_);
+    entries_[spec.id] = std::move(e);
+  }
+  publish();
+  if (!loaded) return std::unexpected(loaded.error());
+  return {};
+}
+
+void Rack::remove(const std::string& id) {
+  std::unique_ptr<Entry> gone;
+  {
+    std::lock_guard lock(sendMutex_);
+    auto it = entries_.find(id);
+    if (it == entries_.end()) return;
+    gone = std::move(it->second);
+    entries_.erase(it);
+  }
+  publish();  // waits until the audio thread no longer uses it
+  // `gone` goes here, on the main thread.
+}
+
+void Rack::setPair(const std::string& id, int pair) {
+  if (auto it = entries_.find(id); it != entries_.end()) it->second->pair.store(pair, std::memory_order_relaxed);
+}
+
+bool Rack::has(const std::string& id) const { return entries_.contains(id); }
+
+std::vector<std::string> Rack::ids() const {
+  std::vector<std::string> out;
+  for (const auto& [id, e] : entries_) out.push_back(id);
+  return out;
+}
+
+Instrument* Rack::instrument(const std::string& id) {
+  auto it = entries_.find(id);
+  return it == entries_.end() ? nullptr : it->second->instrument.get();
+}
+
+std::expected<void, std::string> Rack::saveState(const std::string& id, const std::filesystem::path& file) {
+  auto* inst = instrument(id);
+  if (!inst) return std::unexpected(std::format("no instrument {}", id));
+  return inst->savePreset(file);
+}
+
+void Rack::send(const std::string& id, std::span<const std::uint8_t> bytes) {
+  std::lock_guard lock(sendMutex_);
+  if (auto it = entries_.find(id); it != entries_.end()) it->second->instrument->send(bytes);
+}
+
+void Rack::panic() {
+  std::lock_guard lock(sendMutex_);
+  for (auto& [id, e] : entries_) e->instrument->panic();
+}
+
+}  // namespace tormix::audio

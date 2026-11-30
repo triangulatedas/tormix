@@ -34,6 +34,8 @@ class Instrument {
   // Loads a .vstpreset (a sound, with the plug-in's settings). Main thread. Many instruments
   // start empty until one is loaded (Cubase loads a default one when it adds them).
   std::expected<void, std::string> loadPreset(const std::filesystem::path& file);
+  // Saves its current sound and settings as a .vstpreset (the folder is made). Main thread.
+  std::expected<void, std::string> savePreset(const std::filesystem::path& file) const;
   // The instrument's presets in the usual folders (macOS: /Library/Audio/Presets/<vendor>/
   // <name>/ and the same in ~/Library), sorted.
   [[nodiscard]] std::vector<std::filesystem::path> presets() const;

@@ -55,7 +55,7 @@ json trackToJson(const Track& t) {
   if (!t.color.empty()) j["color"] = t.color;
   j["in"] = sourceToJson(t.in);
   j["inChannel"] = t.inChannel;
-  j["out"] = {{"port", portToJson(t.out.port)}};
+  j["out"] = t.out.isPort() ? json{{"port", portToJson(t.out.port)}} : json{{"instrument", t.out.instrument}};
   j["outChannel"] = t.outChannel;
   if (!t.profile.empty()) j["profile"] = t.profile;
   j["volume"] = t.volume;
@@ -90,8 +90,10 @@ Track trackFromJson(const json& j) {
     t.in = sourceFromJson(*in);
   }
   t.inChannel = clamped(j, "inChannel", 0, 0, 16);
-  if (auto out = j.find("out"); out != j.end() && out->is_object() && out->contains("port"))
-    t.out.port = portFromJson(out->at("port"));
+  if (auto out = j.find("out"); out != j.end() && out->is_object()) {
+    if (out->contains("instrument")) t.out = Sink::toInstrument(out->value("instrument", ""));
+    else if (out->contains("port")) t.out.port = portFromJson(out->at("port"));
+  }
   t.outChannel = clamped(j, "outChannel", 0, 0, 16);
   t.profile = j.value("profile", "");
   t.volume = clamped(j, "volume", 100, -1, 127);
@@ -174,6 +176,17 @@ std::string rigToJson(const Rig& rig) {
     for (const auto& pc : rig.portChannels) list.push_back({{"port", portToJson(pc.port)}, {"channel", pc.channel}});
     root["portChannels"] = std::move(list);
   }
+  if (!rig.instruments.empty()) {
+    json list = json::array();
+    for (const auto& i : rig.instruments) {
+      json e{{"id", i.id},           {"name", i.name},     {"plugin", i.pluginId}, {"pluginName", i.pluginName},
+             {"vendor", i.vendor},   {"file", i.file},     {"outputPair", i.outputPair + 1}};
+      if (!i.state.empty()) e["state"] = i.state;
+      if (!i.preset.empty()) e["preset"] = i.preset;
+      list.push_back(std::move(e));
+    }
+    root["instruments"] = std::move(list);
+  }
   return root.dump(2) + "\n";
 }
 
@@ -212,6 +225,22 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
     if (auto pcs = root.find("portChannels"); pcs != root.end() && pcs->is_array())
       for (const auto& pc : *pcs)
         if (pc.is_object() && pc.contains("port")) rig.setPortChannel(portFromJson(pc.at("port")), pc.value("channel", 0));
+    if (auto is = root.find("instruments"); is != root.end() && is->is_array())
+      for (const auto& e : *is) {
+        if (!e.is_object()) continue;
+        SoftInstrument i;
+        i.id = e.value("id", "");
+        i.name = e.value("name", "");
+        i.pluginId = e.value("plugin", "");
+        i.pluginName = e.value("pluginName", "");
+        i.vendor = e.value("vendor", "");
+        i.file = e.value("file", "");
+        i.outputPair = std::max(1, e.value("outputPair", 3)) - 1;  // saved 1-based: "3" = 3/4
+        i.state = e.value("state", "");
+        i.preset = e.value("preset", "");
+        if (i.id.empty() || rig.instrument(i.id)) i.id = instrumentId(i.name.empty() ? i.pluginName : i.name, rig.instruments);
+        rig.instruments.push_back(std::move(i));
+      }
     if (auto ts = root.find("tracks"); ts != root.end() && ts->is_array()) {
       for (const auto& tj : *ts) {
         auto t = trackFromJson(tj);

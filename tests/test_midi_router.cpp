@@ -569,3 +569,30 @@ TEST_CASE("rig file: no input and no output survive a save") {
   CHECK(back->tracks[0].in.kind == Source::Kind::None);
   CHECK(back->tracks[0].out.port.name.empty());
 }
+
+TEST_CASE("router: software instruments are outputs like ports") {
+  const Sink grand = Sink::toInstrument("the-grand-3");
+  Fixture f;
+  f.add("piano", grand).highNote = 59;  // a split: piano below middle C
+  f.add("pad");                         // the INTEGRA-7 above
+  f.track("pad").lowNote = 60;
+  CHECK(f.send(Message::noteOn(1, 48, 90)) == std::vector{to(grand, Message::noteOn(1, 48, 90))});
+  CHECK(f.send(Message::noteOn(1, 72, 90)) == std::vector{to(kIntegra, Message::noteOn(1, 72, 90))});
+  // An instrument is never "the device it came from", whatever port the notes come in on.
+  CHECK(f.send(Message::noteOff(1, 48, 0), kPads).empty());  // held from the keys, not the pads
+  CHECK(f.send(Message::noteOff(1, 48, 0)) == std::vector{to(grand, Message::noteOff(1, 48, 0))});
+  // Muting the piano track releases what it holds on the instrument.
+  f.send(Message::noteOn(1, 50, 90));
+  const auto released = f.edit([](Rig& r) { std::ranges::find(r.tracks, "piano", &Track::id)->mute = true; });
+  CHECK(std::ranges::contains(released, to(grand, Message::noteOff(1, 50, 0))));
+  // Panic covers instruments too.
+  f.out.clear();
+  f.router.panic({grand}, f.out);
+  CHECK(std::ranges::contains(f.out, to(grand, Message::cc(1, 123, 0))));
+}
+
+TEST_CASE("router: a track to an instrument that isn't set sends nothing") {
+  Fixture f;
+  f.add("x", Sink::toInstrument(""));
+  CHECK(f.send(Message::noteOn(1, 60, 100)).empty());
+}

@@ -1,6 +1,7 @@
 #include "tormix/midi/rig.hpp"
 
 #include <algorithm>
+#include <format>
 #include <array>
 #include <cctype>
 #include <cmath>
@@ -207,6 +208,33 @@ std::optional<PortRef> resolve(const PortRef& saved, const std::vector<PortInfo>
 
 }  // namespace
 
+std::string instrumentId(std::string_view name, const std::vector<SoftInstrument>& taken) {
+  std::string base;
+  for (const char c : name) {
+    if (std::isalnum(static_cast<unsigned char>(c))) base += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    else if (!base.empty() && base.back() != '-') base += '-';
+  }
+  while (!base.empty() && base.back() == '-') base.pop_back();
+  if (base.empty()) base = "instrument";
+  auto isTaken = [&](const std::string& id) { return std::ranges::any_of(taken, [&](const SoftInstrument& i) { return i.id == id; }); };
+  std::string id = base;
+  for (int n = 2; isTaken(id); ++n) id = std::format("{}-{}", base, n);
+  return id;
+}
+
+const SoftInstrument* Rig::instrument(std::string_view id) const {
+  for (const auto& i : instruments)
+    if (i.id == id) return &i;
+  return nullptr;
+}
+
+std::string Rig::sinkName(const Sink& s) const {
+  if (s.none()) return "No output";
+  if (s.isPort()) return displayName(Direction::Out, s.port);
+  if (const auto* i = instrument(s.instrument)) return i->name;
+  return s.instrument + " (missing)";
+}
+
 bool resolvePorts(Rig& rig, const std::vector<PortInfo>& inputs, const std::vector<PortInfo>& outputs) {
   // How many different ports of each name the rig refers to, per direction.
   std::map<std::string, std::set<PortRef>> inNames, outNames;
@@ -214,14 +242,14 @@ bool resolvePorts(Rig& rig, const std::vector<PortInfo>& inputs, const std::vect
     for (const auto& m : g.members) inNames[m.name].insert(m);
   for (const auto& t : rig.tracks) {
     if (t.in.kind == Source::Kind::Port) inNames[t.in.port.name].insert(t.in.port);
-    outNames[t.out.port.name].insert(t.out.port);
+    if (t.out.isPort()) outNames[t.out.port.name].insert(t.out.port);
   }
   for (const auto& n : rig.portNames) (n.direction == Direction::In ? inNames : outNames)[n.port.name].insert(n.port);
   for (const auto& pc : rig.portChannels) outNames[pc.port.name].insert(pc.port);
   for (const auto& p : rig.performances)
     for (const auto& t : p.tracks) {
       if (t.in.kind == Source::Kind::Port) inNames[t.in.port.name].insert(t.in.port);
-      outNames[t.out.port.name].insert(t.out.port);
+      if (t.out.isPort()) outNames[t.out.port.name].insert(t.out.port);
     }
   if (rig.performanceSwitch.source.kind == Source::Kind::Port)
     inNames[rig.performanceSwitch.source.port.name].insert(rig.performanceSwitch.source.port);
@@ -245,7 +273,7 @@ bool resolvePorts(Rig& rig, const std::vector<PortInfo>& inputs, const std::vect
   }
   for (auto& t : rig.tracks) {
     if (t.in.kind == Source::Kind::Port) fix(t.in.port, inputs, inNames);
-    fix(t.out.port, outputs, outNames);
+    if (t.out.isPort()) fix(t.out.port, outputs, outNames);
   }
   for (auto& n : rig.portNames)
     fix(n.port, n.direction == Direction::In ? inputs : outputs, n.direction == Direction::In ? inNames : outNames);
@@ -253,7 +281,7 @@ bool resolvePorts(Rig& rig, const std::vector<PortInfo>& inputs, const std::vect
   for (auto& p : rig.performances)
     for (auto& t : p.tracks) {
       if (t.in.kind == Source::Kind::Port) fix(t.in.port, inputs, inNames);
-      fix(t.out.port, outputs, outNames);
+      if (t.out.isPort()) fix(t.out.port, outputs, outNames);
     }
   if (rig.performanceSwitch.source.kind == Source::Kind::Port) fix(rig.performanceSwitch.source.port, inputs, inNames);
   return changed;

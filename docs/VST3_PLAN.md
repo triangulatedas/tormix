@@ -27,6 +27,11 @@ Step 3 done (2026-11-30): The Grand 3 plays from the KeyLab into Quantum 3/4 at 
 no late blocks. `Instrument` (load, preset, MIDI queue, IMidiMapping), `tormix-cli plugins
 play|test` (test: silent, no audio device). Retrologue and CS-80 V4 play too.
 
+Step 4 done (2026-11-30): `SoftInstrument` in the rig and `Sink::Kind::Instrument`
+(rig.json: `instruments`, a track's `"out": {"instrument": id}`); the engine hands their
+messages to `audio::Rack` (instruments + output; lock-free snapshot for the audio thread).
+`tormix-cli midi route --out "The Grand 3"` / `midi run` play it through the real routing.
+
 ## Goal
 
 Play software instruments (VST3) from the keyboard exactly like the hardware modules: a
@@ -157,6 +162,9 @@ talks to it through queues and atomics only.
 4. **In the rig**: `Instrument` and `Sink::Kind::Instrument`, JSON, router dispatch to
    event queues with sample offsets, state files; tests.
 5. **In the app**: Add a device → Software instrument, Output dropdown, editor windows,
+   the output pair dropdown showing only pairs the interface can mix (read from the
+   Quantum: `global/mixerMode` and each USB playback channel's `disabled`; in Analog + ADAT
+   only USB 1-4) and named by their strips ("USB Spotify"),
    instruments loaded when the rig opens, audio released while a DAW runs, panic.
 6. **Sound names** from program lists; program change to plug-ins.
 7. **Settings and polish**: audio settings card (device, buffer, latency, CPU load),

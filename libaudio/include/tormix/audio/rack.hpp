@@ -1,0 +1,81 @@
+#pragma once
+// The software instruments that play: the audio output and the instruments loaded into it,
+// each into its stereo pair (docs/VST3_PLAN.md, step 4).
+//
+// Threads: everything on the main thread, except send() (the MIDI thread) and the audio
+// thread inside. Instruments can be added and removed while audio runs: the audio thread
+// works from a snapshot of the list, and an instrument is destroyed only after the audio
+// thread has moved past every snapshot that had it.
+
+#include <atomic>
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "tormix/audio/instrument.hpp"
+#include "tormix/audio/output.hpp"
+
+namespace tormix::audio {
+
+class Rack {
+ public:
+  Rack();
+  ~Rack();
+  Rack(const Rack&) = delete;
+  Rack& operator=(const Rack&) = delete;
+
+  // The audio output. Instruments are loaded at its rate and buffer; open it first. Closing
+  // it (a DAW wants the interface) keeps the instruments loaded; they don't run until it opens
+  // again (at the same rate; another rate needs them loaded again).
+  std::expected<void, std::string> open(const Output::Settings& settings);
+  void close();
+  [[nodiscard]] const Output& output() const { return output_; }
+
+  struct Spec {
+    std::string id;                 // the rig's id for it
+    std::filesystem::path file;     // .vst3
+    std::string classId;
+    int pair = 2;                   // first output, 0-based
+    std::filesystem::path state;    // load this .vstpreset if it exists ...
+    std::filesystem::path preset;   // ... else this one, else the plug-in's first preset
+  };
+  // Loads an instrument (replacing one with the same id). Needs the output open.
+  std::expected<void, std::string> add(const Spec& spec);
+  void remove(const std::string& id);
+  void setPair(const std::string& id, int pair);
+  [[nodiscard]] bool has(const std::string& id) const;
+  [[nodiscard]] std::vector<std::string> ids() const;
+  [[nodiscard]] Instrument* instrument(const std::string& id);  // main thread
+  // Saves the instrument's sound and settings as a .vstpreset (the folder is made).
+  std::expected<void, std::string> saveState(const std::string& id, const std::filesystem::path& file);
+
+  // MIDI thread: a message for an instrument; dropped when it isn't loaded.
+  void send(const std::string& id, std::span<const std::uint8_t> bytes);
+  void panic();
+
+ private:
+  struct Entry {
+    std::unique_ptr<Instrument> instrument;
+    std::atomic<int> pair{2};
+  };
+  struct Snapshot {
+    std::vector<std::pair<Instrument*, const std::atomic<int>*>> list;
+  };
+  void publish();  // main thread: a new snapshot for the audio thread; frees the old one once unused
+  void render(float* out, int channels, int frames);
+
+  Output output_;
+  std::map<std::string, std::unique_ptr<Entry>> entries_;  // main thread changes it under sendMutex_
+  mutable std::mutex sendMutex_;                           // the MIDI thread reads entries_ under it
+  std::atomic<Snapshot*> snapshot_{nullptr};
+  std::atomic<std::uint64_t> blocks_{0};                   // audio callbacks finished
+};
+
+}  // namespace tormix::audio

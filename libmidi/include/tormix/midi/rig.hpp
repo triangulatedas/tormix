@@ -33,12 +33,40 @@ struct Source {
   bool operator==(const Source&) const = default;
 };
 
-// Where a track sends its MIDI; an empty port name = no output (e.g. a controller-only
-// track). A VST3 instrument will become a second kind here.
+// Where a track sends its MIDI: a port (a hardware device), or a software instrument of the
+// rig (VST3, played by the audio side). An empty port name = no output (e.g. a
+// controller-only track).
 struct Sink {
-  PortRef port;
+  PortRef port;  // Kind::Port
+  enum class Kind : std::uint8_t { Port, Instrument } kind = Kind::Port;
+  std::string instrument;  // Kind::Instrument: the SoftInstrument's id
+
+  static Sink toInstrument(std::string id) { return {{}, Kind::Instrument, std::move(id)}; }
+  [[nodiscard]] bool none() const { return kind == Kind::Port ? port.name.empty() : instrument.empty(); }
+  [[nodiscard]] bool isPort() const { return kind == Kind::Port; }
   auto operator<=>(const Sink&) const = default;
 };
+
+// A software instrument in the rig: a VST3 plug-in, loaded once, that tracks send to (several
+// tracks can play one, on different channels). It plays into a stereo pair of the audio
+// interface's outputs.
+struct SoftInstrument {
+  std::string id;          // unique in the rig: "the-grand-3", "the-grand-3-2"
+  std::string name;        // shown: "The Grand 3" (the user's name for it)
+  std::string pluginId;    // the plug-in's class ID (32 hex digits)
+  std::string pluginName;  // the plug-in's own name and maker, for when it's missing
+  std::string vendor;
+  std::string file;        // the .vst3 file it was found in
+  int outputPair = 2;      // its pair's first output, 0-based: 2 = outputs 3/4
+  // Its sound and settings, saved by Tormix: a .vstpreset relative to the rig's folder
+  // ("Instruments/the-grand-3.vstpreset"); "" = none yet. `preset` is what loads when there
+  // is none (a preset file the plug-in came with).
+  std::string state;
+  std::string preset;
+  bool operator==(const SoftInstrument&) const = default;
+};
+// A new instrument's id: from its name, not one of `taken`.
+std::string instrumentId(std::string_view name, const std::vector<SoftInstrument>& taken);
 
 // Which kinds of message a track lets through.
 struct PassFilter {
@@ -147,6 +175,12 @@ struct Rig {
   // Which sound lists each output device offers, as set by the user. Saved.
   std::vector<PortInstruments> portInstruments;
   std::vector<PortChannel> portChannels;
+  std::vector<SoftInstrument> instruments;  // software instruments, in the order added
+
+  [[nodiscard]] const SoftInstrument* instrument(std::string_view id) const;
+  // What to show for a track's output: the port's name (as displayName), the instrument's
+  // name, or "No output".
+  [[nodiscard]] std::string sinkName(const Sink& s) const;
 
   // An imported profile, else a built-in one; nullptr for "" or an unknown id.
   [[nodiscard]] const InstrumentProfile* profile(std::string_view id) const;

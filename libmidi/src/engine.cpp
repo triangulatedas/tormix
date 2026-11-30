@@ -90,13 +90,13 @@ bool Engine::poll(std::vector<std::string>& log) {
     router_.rigChanged(rig_, resolved, scratch_);  // sends setup to outputs that changed
     for (const auto& t : resolved.tracks)
       if (const auto* old = rig_.track(t.id); old && old->out != t.out)
-        log.push_back(std::format("track {}: output is now {}", t.name.empty() ? t.id : t.name, t.out.port.label()));
+        log.push_back(std::format("track {}: output is now {}", t.name.empty() ? t.id : t.name, resolved.sinkName(t.out)));
   }
   // A module that was switched off has forgotten its program and volume.
   for (const auto& t : resolved.tracks) {
     const auto* old = rig_.track(t.id);
     const bool sentAbove = changed && old && old->out != t.out;
-    if (!sentAbove && std::ranges::contains(newOutputs, t.out.port)) Router::setup(t, resolved.profile(t.profile), scratch_);
+    if (!sentAbove && t.out.isPort() && std::ranges::contains(newOutputs, t.out.port)) Router::setup(t, resolved.profile(t.profile), scratch_);
   }
   if (changed) rig_ = std::move(resolved);
   sendLocked(scratch_);
@@ -122,8 +122,29 @@ void Engine::onMessage(const PortRef& from, const Message& m) {
   sendLocked(scratch_);
 }
 
+void Engine::setInstrumentSend(InstrumentSend send) {
+  std::lock_guard lock(mutex_);
+  instrumentSend_ = std::move(send);
+}
+
+void Engine::instrumentReady(const std::string& instrument) {
+  std::lock_guard lock(mutex_);
+  scratch_.clear();
+  for (const auto& t : rig_.tracks)
+    if (!t.out.isPort() && t.out.instrument == instrument) Router::setup(t, rig_.profile(t.profile), scratch_);
+  sendLocked(scratch_);
+}
+
 void Engine::sendLocked(const std::vector<Routed>& out) {
   for (const auto& r : out) {
+    if (!r.sink.isPort()) {
+      if (instrumentSend_ && !r.msg.isRealtime()) {
+        instrumentSend_(r.sink.instrument, r.msg);
+        sent_.fetch_add(1, std::memory_order_relaxed);
+      }
+      if (!r.track.empty()) ++trackCounts_[r.track];
+      continue;
+    }
     auto it = outputs_.find(r.sink.port);
     if (it != outputs_.end() && it->second->send(r.msg)) sent_.fetch_add(1, std::memory_order_relaxed);
     if (!r.track.empty() && !r.msg.isRealtime()) ++trackCounts_[r.track];  // lights: clock would keep them on

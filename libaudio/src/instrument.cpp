@@ -263,6 +263,23 @@ std::expected<void, std::string> Instrument::loadPreset(const std::filesystem::p
   return {};
 }
 
+std::expected<void, std::string> Instrument::savePreset(const std::filesystem::path& file) const {
+  auto& d = *impl_;
+  std::error_code ec;
+  std::filesystem::create_directories(file.parent_path(), ec);
+  // Written next to it, then moved over it: a crash while writing keeps the old one.
+  const auto tmp = std::filesystem::path(file.string() + ".tmp");
+  {
+    IPtr<IBStream> stream = owned(FileStream::open(tmp.string().c_str(), "wb"));
+    if (!stream) return std::unexpected(std::format("can't write {}", tmp.string()));
+    if (!PresetFile::savePreset(stream, d.classId, d.component, d.controller))
+      return std::unexpected(std::format("{} didn't give its settings", d.name));
+  }
+  std::filesystem::rename(tmp, file, ec);
+  if (ec) return std::unexpected(std::format("can't write {}: {}", file.string(), ec.message()));
+  return {};
+}
+
 std::vector<std::filesystem::path> Instrument::presets() const {
   std::vector<std::filesystem::path> roots;
 #if defined(__APPLE__)
