@@ -330,6 +330,7 @@ TEST_CASE("every embedded device profile loads") {
   CHECK(td25->patches[0].drums);
   CHECK(td25->drumNotes.at(36) == "Kick");  // the V-Drums map, confirmed on the unit
   CHECK(td25->drumNotes.at(26) == "HH Open Edge");
+  CHECK(td25->drumNotes.at(21) == "Crash2 Bow");  // the user's unit (Pad Note Number setting)
   CHECK(td25->ccNames.at(4) == "HH Pedal");
 
   const auto* mv4 = rig.profile("midiverb-4");

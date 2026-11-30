@@ -97,6 +97,9 @@ TD25_NOTES = {
     46: "HH Open Bow", 26: "HH Open Edge", 42: "HH Close Bow", 22: "HH Close Edge", 44: "HH Pedal",
     49: "Crash1 Bow", 55: "Crash1 Edge", 57: "Crash2 Bow", 52: "Crash2 Edge",
     51: "Ride Bow", 59: "Ride Edge", 53: "Ride Bell", 27: "AUX Head", 28: "AUX Rim",
+    # Not Roland's default: the user's unit sends 21 for Crash2 Bow (their Pad Note Number
+    # setting; a crash added on CRASH2). Harmless on default units, which never send 21.
+    21: "Crash2 Bow",
 }
 TD25_CC = {4: "HH Pedal", 16: "Snare Position", 17: "Ride Position", 18: "AUX Position"}
 

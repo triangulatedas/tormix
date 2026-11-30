@@ -11,7 +11,7 @@
   "programChange": true,
   "bank": "none",
   "source": "TD-25 MIDI Implementation Chart (program 0-35, v1.10+) and Sound List; program = (variation-1)*6 + style; V-Drums default notes; kit order and notes confirmed on the unit (USB, ch 10)",
-  "drumNotes": {"22": "HH Close Edge", "23": "Snare Brush", "26": "HH Open Edge", "27": "AUX Head", "28": "AUX Rim", "36": "Kick", "37": "Snare XStick", "38": "Snare Head", "40": "Snare Rim", "42": "HH Close Bow", "43": "Tom3 Head", "44": "HH Pedal", "45": "Tom2 Head", "46": "HH Open Bow", "47": "Tom2 Rim", "48": "Tom1 Head", "49": "Crash1 Bow", "50": "Tom1 Rim", "51": "Ride Bow", "52": "Crash2 Edge", "53": "Ride Bell", "55": "Crash1 Edge", "57": "Crash2 Bow", "58": "Tom3 Rim", "59": "Ride Edge"},
+  "drumNotes": {"21": "Crash2 Bow", "22": "HH Close Edge", "23": "Snare Brush", "26": "HH Open Edge", "27": "AUX Head", "28": "AUX Rim", "36": "Kick", "37": "Snare XStick", "38": "Snare Head", "40": "Snare Rim", "42": "HH Close Bow", "43": "Tom3 Head", "44": "HH Pedal", "45": "Tom2 Head", "46": "HH Open Bow", "47": "Tom2 Rim", "48": "Tom1 Head", "49": "Crash1 Bow", "50": "Tom1 Rim", "51": "Ride Bow", "52": "Crash2 Edge", "53": "Ride Bell", "55": "Crash1 Edge", "57": "Crash2 Bow", "58": "Tom3 Rim", "59": "Ride Edge"},
   "ccNames": {"4": "HH Pedal", "16": "Snare Position", "17": "Ride Position", "18": "AUX Position"},
   "groups": [
     {"name": "Standard", "drums": true, "patches": [
