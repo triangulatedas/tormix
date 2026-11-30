@@ -1,24 +1,29 @@
 #pragma once
 // SysEx utility (Tools > SysEx), a wizard:
-//   1 What: get data from a device, send data to one, or open a .syx file.
-//   2 Port: the MIDI port the device is on (its in and out, by name).
-//   3 Device: which device it is (known ones: how to start their dump, and the requests
-//     Tormix can send to ask for it), or Unlisted.
-//   4 Get: ask the device or start a dump on it; what arrives is kept while the window is
-//     open; then import it as an instrument and/or save it as a .syx file.
-//     Send: choose the file (or what was received), paced so slow devices keep up.
+//   1 What: back up a device, restore a backup to it, read its sound names, update its
+//     firmware, or open a .syx file.
+//   Back up: port, device (known ones: how to start their dump, or Tormix asks), get it;
+//     then "Save backup" (Backups/<device>/<date>.syx next to the rig).
+//   Sound names: the same, for the devices Tormix can read; then import them.
+//   Restore: port, device; one of its backups (or any .syx file), after a confirmation.
+//   Firmware: the update file (known ones say how to start the device's update mode, the
+//     port it then shows and the pace), then the update, guarded: confirmed first, sent on
+//     a thread of its own at an exact pace (minimizing the window doesn't pause it), and
+//     stopping asks first.
 //   Advanced (folded): the messages, a request typed in hex, the pace.
-// The groundwork for sound import: get a device's data in, keep it, send it back.
-
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
+#include <thread>
 #include <string>
 #include <vector>
 
+#include "tormix/midi/backups.hpp"
 #include "tormix/midi/engine.hpp"
 #include "tormix/midi/profiles.hpp"
 
@@ -42,6 +47,10 @@ class SysexTool {
   // The instrument profile with this id as it is now (imported or built in), or null: an
   // import builds on it (e.g. one D-05 user bank, keeping the rest).
   std::function<const midi::InstrumentProfile*(std::string_view id)> profileById;
+  // Where backups go (a folder per device); empty: no backups.
+  std::filesystem::path backupsDir;
+  // Whether a firmware update is being sent (the app leaves that device alone meanwhile).
+  [[nodiscard]] bool updatingFirmware() const { return sender_ && sender_->running && sender_->firmware; }
 
  private:
   // A MIDI device: an input and/or output port with the same name.
@@ -56,11 +65,22 @@ class SysexTool {
   void send(midi::Engine& engine, std::vector<midi::Message> msgs, std::string what);
   void setRequest(const std::string& text);
   void drawDetails(midi::Engine& engine);
-  enum class Mode : std::uint8_t { Get, Send, Open };
-  void drawSteps(bool busy);
-  void drawWhat();
-  void drawPort(const std::vector<Device>& list);
-  void drawType();
+  // Backup and Sounds both get data from a device; they end differently (keep it, or
+  // import its sound names).
+  enum class Mode : std::uint8_t { Backup, Sounds, Send, Firmware, Open };
+  [[nodiscard]] bool getting() const { return mode_ == Mode::Backup || mode_ == Mode::Sounds; }
+  void drawFirmwareFile();
+  void drawFirmware(midi::Engine& engine, const std::vector<Device>& list);
+  // The name backups are kept under: the device type's, else the port's.
+  [[nodiscard]] std::string backupName(const Device& dev) const;
+  // Sends a list on a thread of its own, `gapMs` between messages.
+  void startSend(midi::Engine& engine, const midi::PortRef& out, std::vector<midi::Message> msgs, int gapMs,
+                 std::string what, bool firmware);
+  [[nodiscard]] bool sending() const { return sender_ && sender_->running; }
+  void drawProgress(const char* stopId);
+  void drawJobs();                 // the first page: a tile per job
+  void drawHeader(bool busy);      // back, the job's icon and name
+  void drawTarget(const std::vector<Device>& list);  // port and device dropdowns
   void drawGet(midi::Engine& engine, const Device& dev);
   void drawSend(midi::Engine& engine, const Device& dev);
   void drawOpen();
@@ -70,8 +90,8 @@ class SysexTool {
   // "Roland U-110: 64 patches  [Import as instrument...]" when a reader knows these messages.
   void drawImport(const char* id, std::span<const midi::Message> msgs, const std::string& devicePort);
 
-  Mode mode_ = Mode::Get;
-  int step_ = 0;         // 0 What, 1 Port (Open: File), 2 Device, 3 Get/Send
+  Mode mode_ = Mode::Backup;
+  int step_ = 0;         // 0 the jobs, 1 the chosen job's page
   int type_ = -1;        // index into soundimport::deviceTypes(); -1 = unlisted
   std::string device_;   // the chosen device's port name (PortRef::name)
   std::optional<midi::PortRef> in_, out_;  // its ports, as of the last frame
@@ -101,10 +121,34 @@ class SysexTool {
   int askSkipped_ = 0;
   double lastIn_ = 0;                  // when the device last sent something
 
-  // Sending a list, paced.
-  std::vector<midi::Message> queue_;
-  std::size_t sent_ = 0;
-  double nextAt_ = 0;
+  // Sending a list, paced, on its own thread.
+  struct Sender {
+    std::atomic<std::size_t> sent{0};
+    std::size_t total = 0;
+    std::atomic<bool> running{true};
+    std::atomic<bool> lost{false};  // the device went away
+    std::atomic<bool> stopped{false};
+    bool firmware = false;
+    bool reported = false;  // its end is in the status line
+    std::string what;
+    double startedAt = 0;
+    std::jthread thread;  // last: joined first when the Sender goes
+  };
+  std::unique_ptr<Sender> sender_;
+
+  // Restore: the device's backups (read again when the device changes or a backup is saved).
+  std::vector<midi::backups::Backup> backupList_;
+  std::string backupListFor_;
+  std::string chosenBackup_;  // the file shown (a backup or a .syx file)
+
+  // Firmware.
+  std::vector<midi::Message> fw_;
+  std::string fwName_;
+  std::optional<midi::backups::Firmware> fwKind_;
+  std::string fwPort_;   // unknown firmware: the port the user chose
+  int fwGapMs_ = 100;    // unknown firmware: the pace the user chose
+  bool fwReady_ = false; // "I've followed the steps"
+  bool fileForFirmware_ = false;  // the open dialog is for a firmware file
 
   // File dialogs answer on another thread; their result is picked up in draw().
   std::mutex dialogMutex_;

@@ -48,9 +48,9 @@ Tormix knows the sounds of many instruments out of the box, and for most of them
 | Alesis MidiVerb 4 | 128 presets | all 128 user programs |
 | General MIDI, GS, XG | the standard sound sets | |
 
-There's also a friendly **SysEx tool** that walks you through getting data out of a device and back in, step by step.
+**Back up your gear**: Tormix saves what a device sends (its sounds, its settings) as dated backups, one folder per device, and sends them back when you want them restored. It can also **update firmware** that comes as a SysEx file (the Behringer X-Touch, for one), with the steps shown and a safe, steady pace.
 
-**Gear Tormix doesn't know?** Add it from a sound list file: a simple CSV (`program,name,bank msb,bank lsb,group`) or a Cubase patch name script. If Cubase is installed, Tormix also offers the lists that come with it (about 150 synths and modules).
+**Gear Tormix doesn't know?** Add it from a sound list file: a simple CSV (`program,name,bank msb,bank lsb,group`), a Cubase patch name script, a Cakewalk/REAPER `.ins` file or a MIDNAM file (Pro Tools, Digital Performer, Ardour). If Cubase is installed, Tormix also offers the lists that come with it (about 150 synths and modules).
 
 ### Hands on: Behringer X-Touch
 Use a Behringer X-Touch as a real control surface: motorized faders, mute/solo/select, scribble strips with names and colors, encoders for pan and sends, and the transport section to step through performances. When a DAW starts, Tormix politely steps aside and hands the controller over.

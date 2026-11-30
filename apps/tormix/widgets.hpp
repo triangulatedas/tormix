@@ -48,7 +48,11 @@ enum class Icon {
   Controller,                                         // a hardware control surface
   Interface,                                          // an audio interface (rack unit with jacks)
   Tools,                                              // utilities (a wrench)
+  Backup, Restore, Names, Firmware, File,             // SysEx: device data in/out, sound names, update, a file
+  Back,                                               // a page back (arrow left)
 };
+// A big square choice: an icon over a short title (tooltip for the rest). True when clicked.
+bool iconTile(const char* id, Icon icon, const char* title, bool selected, float size);
 // An icon as a group's label in a toolbar without captions: dim, not clickable.
 void iconLabel(Icon icon);
 // Draws `icon` centred on `c` within about `size` px.

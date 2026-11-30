@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <format>
 #include <fstream>
 #include <iterator>
@@ -109,10 +110,67 @@ void SysexTool::send(midi::Engine& engine, std::vector<midi::Message> msgs, std:
     status_ = engine.sendTo(*out_, msgs.front()) ? std::format("Sent {}", what) : "Not sent: the device isn't connected";
     return;
   }
-  queue_ = std::move(msgs);
-  sent_ = 0;
-  nextAt_ = ImGui::GetTime();
-  status_ = std::format("Sending {}...", what);
+  startSend(engine, *out_, std::move(msgs), delayMs_, std::move(what), false);
+}
+
+void SysexTool::startSend(midi::Engine& engine, const midi::PortRef& out, std::vector<midi::Message> msgs, int gapMs,
+                          std::string what, bool firmware) {
+  sender_ = std::make_unique<Sender>();
+  auto* s = sender_.get();
+  s->total = msgs.size();
+  s->firmware = firmware;
+  s->what = std::move(what);
+  s->startedAt = ImGui::GetTime();
+  status_ = std::format("Sending {}...", s->what);
+  // Exact pace, independent of the window's frames: each message at least gapMs after the
+  // one before. Stopping is checked between messages.
+  s->thread = std::jthread([s, &engine, out, msgs = std::move(msgs), gapMs](std::stop_token stop) {
+    auto next = std::chrono::steady_clock::now();
+    for (const auto& m : msgs) {
+      while (std::chrono::steady_clock::now() < next) {
+        if (stop.stop_requested()) break;
+        std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(next - std::chrono::steady_clock::now(),
+                                                                                    std::chrono::milliseconds(20)));
+      }
+      if (stop.stop_requested()) {
+        s->stopped = true;
+        break;
+      }
+      if (!engine.sendTo(out, m)) {
+        s->lost = true;
+        break;
+      }
+      ++s->sent;
+      next = std::chrono::steady_clock::now() + std::chrono::milliseconds(gapMs);
+    }
+    s->running = false;
+  });
+}
+
+void SysexTool::drawProgress(const char* stopId) {
+  if (!sender_) return;
+  auto& s = *sender_;
+  const auto sent = s.sent.load();
+  const double secs = ImGui::GetTime() - s.startedAt;
+  ImGui::ProgressBar(s.total ? static_cast<float>(sent) / static_cast<float>(s.total) : 0.0f, ImVec2(-90, 0),
+                     std::format("{} / {}   {:.0f} s", sent, s.total, secs).c_str());
+  ImGui::SameLine();
+  if (ImGui::Button(std::format("Stop##{}", stopId).c_str(), ImVec2(-FLT_MIN, 0))) {
+    if (s.firmware) ImGui::OpenPopup("Stop the update?");
+    else s.thread.request_stop();
+  }
+  if (ImGui::BeginPopupModal("Stop the update?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::TextUnformatted("The device has only part of its new firmware now.");
+    ImGui::TextUnformatted("It may not start normally until the update is sent again from the start.");
+    ImGui::Spacing();
+    if (ImGui::Button("Keep updating", ImVec2(160, 0))) ImGui::CloseCurrentPopup();
+    ImGui::SameLine();
+    if (ImGui::Button("Stop anyway", ImVec2(160, 0))) {
+      s.thread.request_stop();
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+  }
 }
 
 void SysexTool::pump(midi::Engine& engine) {
@@ -144,24 +202,17 @@ void SysexTool::pump(midi::Engine& engine) {
       stopAsking("No answer. Check its MIDI cables (both ways) and receive channel");
     }
   }
-  if (sent_ >= queue_.size() || !out_) return;
-  const double now = ImGui::GetTime();
-  while (sent_ < queue_.size() && now >= nextAt_) {
-    if (!engine.sendTo(*out_, queue_[sent_])) {
-      status_ = std::format("Stopped after {} of {}: the device isn't connected", sent_, queue_.size());
-      queue_.clear();
-      sent_ = 0;
-      return;
-    }
-    ++sent_;
-    nextAt_ += delayMs_ / 1000.0;
-    if (nextAt_ < now) nextAt_ = now;  // a slow frame: don't burst to catch up
+  // A list sent on its thread: say how it ended, once.
+  if (sender_ && !sender_->running && !sender_->reported) {
+    auto& s = *sender_;
+    s.reported = true;
+    const auto sent = s.sent.load();
+    if (s.lost) status_ = std::format("Stopped after {} of {}: the device isn't connected", sent, s.total);
+    else if (s.stopped) status_ = std::format("Stopped after {} of {}", sent, s.total);
+    else if (s.firmware) status_ = std::format("Update sent: {} messages. The device should now restart by itself", sent);
+    else status_ = std::format("Sent {}: {} messages", s.what, sent);
   }
-  if (sent_ == queue_.size()) {
-    status_ = std::format("Sent {}", amount(queue_));
-    queue_.clear();
-    sent_ = 0;
-  }
+  (void)engine;
 }
 
 void SysexTool::stopAsking(std::string why) {
@@ -181,8 +232,17 @@ void SysexTool::openFile(const std::string& path) {
     status_ = std::format("That isn't a SysEx file: {}", msgs.error());
     return;
   }
+  if (std::exchange(fileForFirmware_, false)) {
+    fw_ = std::move(*msgs);
+    fwName_ = path.substr(path.find_last_of('/') + 1);
+    fwKind_ = midi::backups::recogniseFirmware(fw_);
+    fwReady_ = false;
+    status_ = {};
+    return;
+  }
   file_ = std::move(*msgs);
   fileName_ = path.substr(path.find_last_of('/') + 1);
+  chosenBackup_ = path;
   status_ = {};
 }
 
@@ -209,58 +269,53 @@ void SysexTool::draw(bool* open, midi::Engine& engine, const PortName& portName)
     if (d.in.value_or(d.out.value_or(midi::PortRef{})).name == device_) dev = &d;
   in_ = dev ? dev->in : std::nullopt;
   out_ = dev ? dev->out : std::nullopt;
-  const bool busy = !queue_.empty() || !asking_.empty();
-  if (step_ >= 3 && !dev) step_ = 1;  // the port went away
+  const bool busy = sending() || !asking_.empty();
 
   // As tall as its content; the width is the user's.
   ImGui::SetNextWindowSize(ImVec2(width_, 0.0f));
-  if (!ImGui::Begin("SysEx: get and send device data", open, ImGuiWindowFlags_NoCollapse)) {
+  if (!ImGui::Begin("Device data: back up, restore, update###sysex", open, ImGuiWindowFlags_NoCollapse)) {
     ImGui::End();
     return;
   }
   width_ = std::max(480.0f, ImGui::GetWindowWidth());
 
-  drawSteps(busy);
-  ImGui::Spacing();
-  ImGui::Separator();
-  ImGui::Spacing();
-  if (step_ == 0) drawWhat();
-  else if (mode_ == Mode::Open) drawOpen();
-  else if (step_ == 1) drawPort(list);
-  else if (step_ == 2) drawType();
-  else if (dev && mode_ == Mode::Get) drawGet(engine, *dev);
-  else if (dev) drawSend(engine, *dev);
+  if (step_ == 0) {
+    drawJobs();
+  } else {
+    drawHeader(busy);
+    ImGui::Spacing();
+    if (mode_ == Mode::Open) drawOpen();
+    else if (mode_ == Mode::Firmware) {
+      drawFirmwareFile();
+      if (!fw_.empty()) {
+        ImGui::Separator();
+        drawFirmware(engine, list);
+      }
+    } else {
+      ImGui::BeginDisabled(busy);
+      drawTarget(list);
+      ImGui::EndDisabled();
+      ImGui::Spacing();
+      if (dev) {
+        ImGui::Separator();
+        ImGui::Spacing();
+        if (getting()) drawGet(engine, *dev);
+        else drawSend(engine, *dev);
+      }
+    }
+  }
 
   if (!status_.empty()) {
     ImGui::Spacing();
     ImGui::TextDisabled("%s", status_.c_str());
   }
   ImGui::Spacing();
-  if (ImGui::CollapsingHeader("Advanced: messages, a request in hex, pace")) drawDetails(engine);
+  if (ImGui::CollapsingHeader("Advanced")) drawDetails(engine);
   ImGui::End();
 }
 
 namespace {
 
-// A choice on a wizard page: a full-width row with a title and a line of explanation.
-bool choiceRow(const char* id, const std::string& title, const std::string& detail, bool selected) {
-  const ImVec2 pad = ImGui::GetStyle().FramePadding;
-  const float line = ImGui::GetTextLineHeight();
-  const ImVec2 at = ImGui::GetCursorScreenPos();
-  ImGui::PushStyleColor(ImGuiCol_Header, theme::kControlRowActive);
-  ImGui::PushStyleColor(ImGuiCol_HeaderHovered, theme::kControlRowHover);
-  const bool clicked = ImGui::Selectable(id, selected, 0, ImVec2(0, 2 * line + 2 * pad.y));
-  ImGui::PopStyleColor(2);
-  auto* dl = ImGui::GetWindowDrawList();
-  dl->AddText(ImVec2(at.x + pad.x, at.y + pad.y), theme::kText, title.c_str());
-  dl->AddText(ImVec2(at.x + pad.x, at.y + pad.y + line), theme::kTextMuted, detail.c_str());
-  return clicked;
-}
-
-void question(const char* text) {
-  ImGui::TextUnformatted(text);
-  ImGui::Spacing();
-}
 
 }  // namespace
 
@@ -270,100 +325,113 @@ std::string SysexTool::typeName() const {
                                                               : std::string("device");
 }
 
-void SysexTool::drawSteps(bool busy) {
-  std::vector<std::string> labels{"1  What"};
-  if (mode_ == Mode::Open) labels.emplace_back("2  File");
-  else {
-    labels.emplace_back("2  Port");
-    labels.emplace_back("3  Device");
-    labels.emplace_back(mode_ == Mode::Get ? "4  Get" : "4  Send");
+namespace {
+struct Job {
+  ui::Icon icon;
+  const char* title;
+  const char* tip;
+};
+}  // namespace
+
+void SysexTool::drawJobs() {
+  using M = Mode;
+  static const std::array<std::pair<M, Job>, 5> kJobs{{
+      {M::Backup, {ui::Icon::Backup, "Back up", "Keep all of a device's data, to restore it later"}},
+      {M::Send, {ui::Icon::Restore, "Restore", "Send a backup (or a .syx file) back to a device"}},
+      {M::Sounds, {ui::Icon::Names, "Sound names", "Read a device's own sound names, to pick them on its tracks"}},
+      {M::Firmware, {ui::Icon::Firmware, "Firmware", "Update a device with the maker's update file"}},
+      {M::Open, {ui::Icon::File, "Open file", "See what a .syx file holds"}},
+  }};
+  const float gap = ImGui::GetStyle().ItemSpacing.x;
+  const float size = std::clamp((ImGui::GetContentRegionAvail().x - gap * 4.0f) / 5.0f, 90.0f, 130.0f);
+  for (std::size_t k = 0; k < kJobs.size(); ++k) {
+    const auto& [mode, job] = kJobs[k];
+    if (k) ImGui::SameLine();
+    if (ui::iconTile(std::format("##job{}", k).c_str(), job.icon, job.title, false, size)) {
+      mode_ = mode;
+      step_ = 1;
+      backupListFor_.clear();
+      if (mode == M::Sounds && type_ < 0) type_ = 0;
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", job.tip);
   }
+}
+
+void SysexTool::drawHeader(bool busy) {
+  static const std::map<Mode, std::pair<ui::Icon, const char*>> kTitles{
+      {Mode::Backup, {ui::Icon::Backup, "Back up a device"}},     {Mode::Send, {ui::Icon::Restore, "Restore a device"}},
+      {Mode::Sounds, {ui::Icon::Names, "Read sound names"}},      {Mode::Firmware, {ui::Icon::Firmware, "Update firmware"}},
+      {Mode::Open, {ui::Icon::File, "Open a .syx file"}}};
+  const auto& [icon, title] = kTitles.at(mode_);
   ImGui::BeginDisabled(busy);
-  for (std::size_t i = 0; i < labels.size(); ++i) {
-    if (i) ImGui::SameLine(0, 1);
-    const bool reachable = static_cast<int>(i) <= step_;
-    ImGui::BeginDisabled(!reachable);
-    if (ui::segment(std::format("{}##step", labels[i]).c_str(), static_cast<int>(i) == step_, theme::kControlOn,
-                    segPos(i, labels.size())))
-      step_ = static_cast<int>(i);
-    ImGui::EndDisabled();
-  }
+  if (ui::iconToggle("##back", ui::Icon::Back, false, ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight()), theme::kControlOn))
+    step_ = 0;
   ImGui::EndDisabled();
-  if (step_ > 0 && !busy) {
-    ImGui::SameLine();
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - buttonWidth("Back"));
-    if (ImGui::Button("Back")) --step_;
-  }
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Back to the choices");
+  ImGui::SameLine();
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  const float h = ImGui::GetFrameHeight();
+  ui::drawIcon(ImGui::GetWindowDrawList(), icon, ImVec2(p.x + h * 0.5f, p.y + h * 0.5f), h * 0.85f, theme::kText);
+  ImGui::Dummy(ImVec2(h, h));
+  ImGui::SameLine();
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(title);
 }
 
-void SysexTool::drawWhat() {
-  question("What do you want to do?");
-  if (choiceRow("##get", "Get data from a device",
-                "Tormix asks for it, or you start a dump on the device; then import it as an instrument or save it",
-                mode_ == Mode::Get && step_ > 0)) {
-    mode_ = Mode::Get;
-    step_ = 1;
-  }
-  if (choiceRow("##send", "Send data to a device", "A .syx file, or what was just received, back to the device",
-                mode_ == Mode::Send && step_ > 0)) {
-    mode_ = Mode::Send;
-    step_ = 1;
-  }
-  if (choiceRow("##open", "Open a .syx file", "See what a saved dump holds and import its sounds as an instrument",
-                mode_ == Mode::Open && step_ > 0)) {
-    mode_ = Mode::Open;
-    step_ = 1;
-  }
-}
-
-void SysexTool::drawPort(const std::vector<Device>& list) {
-  question(mode_ == Mode::Get ? "Which MIDI port is the device on? (Tormix needs its MIDI out, and its MIDI in to ask)"
-                              : "Which MIDI port is the device on?");
-  int shown = 0;
-  for (const auto& d : list) {
-    if (mode_ == Mode::Get ? !d.in : !d.out) continue;
-    ++shown;
-    const auto& key = d.in.value_or(d.out.value_or(midi::PortRef{})).name;
-    const std::string detail = d.in && d.out ? "in and out" : d.in ? "in only: Tormix can't ask, start the dump on the device"
-                                                                    : "out only";
-    ImGui::PushID(key.c_str());
-    if (choiceRow("##port", d.name + (d.hardware ? "" : "   (software)"), detail, key == device_)) {
-      if (key != device_) {
+void SysexTool::drawTarget(const std::vector<Device>& list) {
+  // The port (a dropdown), then which device is on it (preset from the port's name).
+  const float labelW = 60.0f, w = 260.0f;
+  const Device* dev = nullptr;
+  for (const auto& d : list)
+    if (d.in.value_or(d.out.value_or(midi::PortRef{})).name == device_) dev = &d;
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted("Port");
+  ImGui::SameLine(labelW);
+  ImGui::SetNextItemWidth(w);
+  if (ImGui::BeginCombo("##port", dev ? dev->name.c_str() : "choose", ImGuiComboFlags_HeightLarge)) {
+    for (const auto& d : list) {
+      if (getting() ? !d.in : !d.out) continue;
+      const auto& key = d.in.value_or(d.out.value_or(midi::PortRef{})).name;
+      if (ImGui::Selectable(d.name.c_str(), key == device_) && key != device_) {
+        device_ = key;
         received_.clear();
         identity_.clear();
         selected_ = -1;
         status_.clear();
+        backupListFor_.clear();
+        // A known device named like the port ("GX-700" -> "Boss GX-700").
+        const auto types = midi::soundimport::deviceTypes();
+        auto low = [](std::string x) {
+          for (auto& c : x) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+          return x;
+        };
+        for (std::size_t t = 0; t < types.size(); ++t)
+          if (low(types[t].name).contains(low(d.name))) type_ = static_cast<int>(t);
       }
-      device_ = key;
-      step_ = 2;
     }
-    ImGui::PopID();
+    ImGui::EndCombo();
   }
-  if (shown == 0) ImGui::TextDisabled("No MIDI ports found. Is the interface plugged in?");
-}
-
-void SysexTool::drawType() {
-  question("Which device is it?");
   const auto types = midi::soundimport::deviceTypes();
-  for (std::size_t i = 0; i < types.size(); ++i) {
-    const auto& t = types[i];
-    std::string detail = mode_ == Mode::Send ? (t.receiveHow.empty() ? "Receives data any time" : t.receiveHow)
-                         : t.ask         ? std::format("Tormix asks it for {}", t.ask->what)
-                                         : "You start the dump on the device; Tormix shows how";
-    ImGui::PushID(static_cast<int>(i));
-    if (choiceRow("##type", t.name, detail, type_ == static_cast<int>(i))) {
-      type_ = static_cast<int>(i);
-      step_ = 3;
+  ImGui::SameLine();
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted("Device");
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(-FLT_MIN);
+  const char* shown = type_ >= 0 && type_ < static_cast<int>(types.size()) ? types[static_cast<std::size_t>(type_)].name.c_str()
+                                                                           : "Other device";
+  if (ImGui::BeginCombo("##type", shown)) {
+    for (std::size_t t = 0; t < types.size(); ++t)
+      if (ImGui::Selectable(types[t].name.c_str(), type_ == static_cast<int>(t))) {
+        type_ = static_cast<int>(t);
+        backupListFor_.clear();
+      }
+    if (mode_ != Mode::Sounds && ImGui::Selectable("Other device", type_ < 0)) {
+      type_ = -1;
+      backupListFor_.clear();
     }
-    ImGui::PopID();
+    ImGui::EndCombo();
   }
-  if (choiceRow("##unlisted", "Unlisted device",
-                mode_ == Mode::Get ? "Any other: start its dump yourself; Tormix keeps what it sends"
-                                   : "Any other device",
-                type_ < 0)) {
-    type_ = -1;
-    step_ = 3;
-  }
+  if (mode_ == Mode::Sounds && type_ < 0) type_ = 0;  // only devices Tormix can read
 }
 
 void SysexTool::chooseFile() {
@@ -380,8 +448,6 @@ void SysexTool::chooseFile() {
 void SysexTool::drawGet(midi::Engine& engine, const Device& dev) {
   const auto types = midi::soundimport::deviceTypes();
   const auto* type = type_ >= 0 && type_ < static_cast<int>(types.size()) ? &types[static_cast<std::size_t>(type_)] : nullptr;
-  ImGui::Text("Get data from the %s on %s", type ? type->name.c_str() : "device", dev.name.c_str());
-  ImGui::Spacing();
 
   // 1. Ask it, or start the dump on it.
   ImGui::PushTextWrapPos(0.0f);
@@ -438,8 +504,29 @@ void SysexTool::drawGet(midi::Engine& engine, const Device& dev) {
   }
   ImGui::Text("Received %s", amount(received_).c_str());
   if (!asking_.empty()) return;
-  if (midi::soundimport::recognise(received_)) drawImport("##importGet", received_, dev.name);
-  else ImGui::TextDisabled("Tormix can't read these as sounds; save them to keep them.");
+  if (mode_ == Mode::Sounds) {
+    if (midi::soundimport::recognise(received_)) drawImport("##importGet", received_, dev.name);
+    else ImGui::TextDisabled("No sound names in it that Tormix can read. Is it the right dump?");
+    if (ImGui::Button("Clear")) {
+      received_.clear();
+      selected_ = -1;
+      status_.clear();
+    }
+    return;
+  }
+  // The backup: a dated file in the device's backup folder, no questions.
+  ImGui::BeginDisabled(backupsDir.empty());
+  if (ImGui::Button("Save backup")) {
+    const auto name = backupName(dev);
+    if (auto f = midi::backups::save(backupsDir, name, received_))
+      status_ = std::format("Backed up: {} / {}", name, f->stem().string());
+    else status_ = f.error();
+    backupListFor_.clear();
+  }
+  ImGui::EndDisabled();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ImGui::SetTooltip("Kept in Tormix's Backups folder under the device's name, by date: restore it from here later");
+  ImGui::SameLine();
   if (ImGui::Button("Save as .syx file..."))
     SDL_ShowSaveFileDialog(
         [](void* self, const char* const* files, int) {
@@ -459,51 +546,148 @@ void SysexTool::drawGet(midi::Engine& engine, const Device& dev) {
   }
 }
 
+std::string SysexTool::backupName(const Device& dev) const {
+  const auto types = midi::soundimport::deviceTypes();
+  return type_ >= 0 && type_ < static_cast<int>(types.size()) ? types[static_cast<std::size_t>(type_)].name : dev.name;
+}
+
 void SysexTool::drawSend(midi::Engine& engine, const Device& dev) {
   const auto types = midi::soundimport::deviceTypes();
   const auto* type = type_ >= 0 && type_ < static_cast<int>(types.size()) ? &types[static_cast<std::size_t>(type_)] : nullptr;
-  ImGui::Text("Send data to the %s on %s", type ? type->name.c_str() : "device", dev.name.c_str());
-  ImGui::Spacing();
-  if (type && !type->receiveHow.empty()) {
-    ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextDisabled("First, %s", type->receiveHow.c_str());
-    ImGui::PopTextWrapPos();
-    ImGui::Spacing();
-  }
-  const bool busy = !queue_.empty();
-  if (busy) {
-    ImGui::ProgressBar(static_cast<float>(sent_) / static_cast<float>(queue_.size()), ImVec2(-70, 0),
-                       std::format("{} / {}", sent_, queue_.size()).c_str());
-    ImGui::SameLine();
-    if (ImGui::Button("Stop", ImVec2(-FLT_MIN, 0))) {
-      status_ = std::format("Stopped after {} of {}", sent_, queue_.size());
-      queue_.clear();
-      sent_ = 0;
-    }
+  const auto who = type ? type->name : dev.name;
+  if (sending()) {
+    drawProgress("send");
     return;
   }
-  question("Which file?");
-  if (ImGui::Button(file_.empty() ? "Choose .syx file..." : "Choose another file...")) chooseFile();
+  // Its backups, newest first (read again when the device changes).
+  const auto name = backupName(dev);
+  if (backupListFor_ != name) {
+    backupList_ = backupsDir.empty() ? std::vector<midi::backups::Backup>{} : midi::backups::list(backupsDir, name);
+    backupListFor_ = name;
+  }
+  if (backupList_.empty()) ImGui::TextDisabled("No backups of it yet.");
+  else if (ImGui::BeginChild("##backups", ImVec2(0, std::min<float>(6.0f, static_cast<float>(backupList_.size())) *
+                                                    ImGui::GetTextLineHeightWithSpacing() + 8.0f),
+                             ImGuiChildFlags_Borders)) {
+    for (const auto& b : backupList_)
+      if (ImGui::Selectable(b.when.c_str(), chosenBackup_ == b.file.string())) openFile(b.file.string());
+  }
+  if (!backupList_.empty()) ImGui::EndChild();
+  if (ImGui::Button("Or a .syx file...")) chooseFile();
   if (!file_.empty()) {
-    ImGui::SameLine();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(fileName_.c_str());
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", amount(file_).c_str());
+    ImGui::Spacing();
+    ImGui::TextUnformatted(std::format("{}   {}", fileName_, amount(file_)).c_str());
     if (const auto found = midi::soundimport::recognise(file_))
       ImGui::TextDisabled("%s: %s", found->device.c_str(), found->what.c_str());
-    if (ImGui::Button(std::format("Send it to the {}", type ? type->name : dev.name).c_str())) send(engine, file_, fileName_);
+    if (type && !type->receiveHow.empty()) {
+      ImGui::PushTextWrapPos(0.0f);
+      ImGui::TextDisabled("First, %s", type->receiveHow.c_str());
+      ImGui::PopTextWrapPos();
+    }
+    if (ImGui::Button(std::format("Restore it to the {}...", who).c_str())) ImGui::OpenPopup("Restore?");
+    if (ImGui::BeginPopupModal("Restore?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+      ImGui::TextUnformatted(std::format("Send {} to the {}?", fileName_, who).c_str());
+      ImGui::TextUnformatted("It replaces what is stored on the device now.");
+      ImGui::TextDisabled("Back it up first if you might want today's data back.");
+      ImGui::Spacing();
+      if (ImGui::Button("Restore", ImVec2(120, 0))) {
+        send(engine, file_, fileName_);
+        ImGui::CloseCurrentPopup();
+      }
+      ImGui::SameLine();
+      if (ImGui::Button("Cancel", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
+      ImGui::EndPopup();
+    }
   }
-  if (!received_.empty()) {
+}
+
+void SysexTool::drawFirmwareFile() {
+  if (ImGui::Button(fw_.empty() ? "Choose the update file..." : "Another file...")) {
+    fileForFirmware_ = true;
+    chooseFile();
+  }
+  if (fw_.empty()) return;
+  ImGui::Spacing();
+  ImGui::TextUnformatted(std::format("{}   {}", fwName_, amount(fw_)).c_str());
+  if (fwKind_) {
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateOnText), "%s: %s", fwKind_->device.c_str(),
+                       fwKind_->what.c_str());
+  } else {
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s",
+                       "Tormix doesn't know this file. You can still send it, but you choose the port and the pace: "
+                       "follow the maker's instructions exactly.");
+    ImGui::PopTextWrapPos();
+  }
+}
+
+void SysexTool::drawFirmware(midi::Engine& engine, const std::vector<Device>& list) {
+  if (fw_.empty()) return;
+  const bool known = fwKind_.has_value();
+  ImGui::Spacing();
+  if (sending()) {
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s",
+                       "Updating. Keep the device switched on and connected until it restarts.");
+    drawProgress("fw");
+    return;
+  }
+  // 1. The device's steps.
+  ImGui::PushTextWrapPos(0.0f);
+  if (known) ImGui::TextUnformatted(fwKind_->steps.c_str());
+  else ImGui::TextUnformatted("Put the device into its update mode as the maker's instructions say.");
+  ImGui::PopTextWrapPos();
+  ImGui::Spacing();
+  // 2. The port: a known device's update port shows up by itself; else the user picks one.
+  const Device* port = nullptr;
+  if (known && !fwKind_->port.empty()) {
+    for (const auto& d : list)
+      if (d.out && d.out->name.contains(fwKind_->port)) port = &d;
+    if (port) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateOnText), "Found its update port: %s", port->out->name.c_str());
+    else ImGui::TextDisabled("Waiting for its update port \"%s\" to appear...", fwKind_->port.c_str());
+  } else {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Port");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(260);
+    if (ImGui::BeginCombo("##fwport", fwPort_.empty() ? "choose" : fwPort_.c_str())) {
+      for (const auto& d : list)
+        if (d.out && ImGui::Selectable(d.name.c_str(), d.out->name == fwPort_)) fwPort_ = d.out->name;
+      ImGui::EndCombo();
+    }
+    for (const auto& d : list)
+      if (d.out && d.out->name == fwPort_) port = &d;
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(200);
+    ImGui::SliderInt("##fwgap", &fwGapMs_, 20, 500, "%d ms between messages");
+  }
+  const int gap = known ? fwKind_->gapMs : fwGapMs_;
+  ImGui::TextDisabled("%zu messages, %d ms apart: about %.0f seconds", fw_.size(), gap,
+                      midi::backups::sendSeconds(fw_, gap));
+  ImGui::Spacing();
+  // 3. Confirm, then send.
+  ImGui::Checkbox("I've done the steps above; the device stays on and connected until it restarts", &fwReady_);
+  ImGui::BeginDisabled(!port || !fwReady_);
+  if (ImGui::Button("Start the update...", ImVec2(180, 0))) ImGui::OpenPopup("Update the firmware?");
+  ImGui::EndDisabled();
+  if (ImGui::BeginPopupModal("Update the firmware?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::TextUnformatted(std::format("Send {} to {}?", fwName_, port ? port->name : std::string("?")).c_str());
+    ImGui::TextUnformatted("Don't switch the device off or unplug it while it updates.");
+    if (!known) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s",
+                                   "Tormix doesn't know this firmware: you answer for the port and the pace.");
     ImGui::Spacing();
-    if (ImGui::Button(std::format("Send back what was received ({})", amount(received_)).c_str()))
-      send(engine, received_, amount(received_));
+    if (ImGui::Button("Update", ImVec2(120, 0)) && port) {
+      startSend(engine, *port->out, fw_, gap, fwName_, true);
+      fwReady_ = false;
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
   }
 }
 
 void SysexTool::drawOpen() {
-  question("Which file?");
-  if (ImGui::Button(file_.empty() ? "Choose .syx file..." : "Choose another file...")) chooseFile();
+  if (ImGui::Button(file_.empty() ? "Choose a .syx file..." : "Another file...")) chooseFile();
   if (file_.empty()) return;
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
@@ -512,7 +696,7 @@ void SysexTool::drawOpen() {
   ImGui::TextDisabled("%s", amount(file_).c_str());
   ImGui::Spacing();
   if (midi::soundimport::recognise(file_)) drawImport("##importFile", file_, {});
-  else ImGui::TextDisabled("Tormix can't read these as sounds (supported: Boss GX-700, Roland GR-55, D-05 and U-110, Alesis MidiVerb 4).");
+  else ImGui::TextDisabled("No sound names in it that Tormix can read.");
 }
 
 void SysexTool::drawImport(const char* id, std::span<const midi::Message> msgs, const std::string& devicePort) {
@@ -521,7 +705,7 @@ void SysexTool::drawImport(const char* id, std::span<const midi::Message> msgs, 
   ImGui::PushID(id);
   ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateOnText), "%s: %s", found->device.c_str(),
                      found->what.c_str());
-  if (ImGui::Button("Import as instrument...")) {
+  if (ImGui::Button("Import the sound names...")) {
     importBank_ = -1;
     ImGui::OpenPopup("##import");
   }
@@ -588,8 +772,8 @@ void SysexTool::drawDetails(midi::Engine& engine) {
   const bool enter = ImGui::InputText("##req", request_.data(), request_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("A SysEx message in hex, F0 ... F7: e.g. a dump request from the manual");
   ImGui::SameLine();
-  ImGui::BeginDisabled(!out_ || !queue_.empty());
-  if (ImGui::Button("Send", ImVec2(-FLT_MIN, 0)) || (enter && out_ && queue_.empty())) {
+  ImGui::BeginDisabled(!out_ || sending());
+  if (ImGui::Button("Send", ImVec2(-FLT_MIN, 0)) || (enter && out_ && !sending())) {
     auto bytes = midi::sysex::parseHex(request_.data());
     if (!bytes) status_ = bytes.error();
     else if (bytes->size() < 2 || bytes->front() != 0xF0 || bytes->back() != 0xF7)

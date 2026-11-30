@@ -33,6 +33,7 @@ add_library(tormix_midi STATIC
   src/sysex.cpp
   src/sound_import.cpp
   src/sound_files.cpp
+  src/backups.cpp
   src/profiles.cpp
   src/profile_file.cpp
   src/router.cpp

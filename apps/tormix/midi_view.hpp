@@ -35,6 +35,8 @@ class MidiView {
   void showSysex() { showSysex_ = true; }
   void showInstruments() { showInstruments_ = true; }
   void showAddDevice() { showInstruments_ = showAddDevice_ = true; }
+  // A firmware update is being sent (Tools > SysEx): leave the controller alone meanwhile.
+  [[nodiscard]] bool updatingFirmware() const { return sysex_.updatingFirmware(); }
   void drawToolbar(Toolbar& tb);
   void drawBody(float height);
   void panic();

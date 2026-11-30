@@ -1442,6 +1442,7 @@ void MidiView::drawWindows() {
       if (!midi::isControlSurfacePort(o.ref.name)) ports.push_back(rig_.displayName(midi::Direction::Out, o.ref));
     if (auto r = addDevice_.draw(&showAddDevice_, ports)) importInstrument(std::move(r->profile), r->port);
   }
+  sysex_.backupsDir = rigFile_.empty() ? std::filesystem::path{} : rigFile_.parent_path() / "Backups";
   if (showSysex_)
     sysex_.draw(&showSysex_, engine_,
                 [this](midi::Direction d, const midi::PortRef& r) { return rig_.displayName(d, r); });

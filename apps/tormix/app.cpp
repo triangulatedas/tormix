@@ -713,6 +713,8 @@ void App::updateSurface() {
     ~Restore() { focus = screen; }
   } restore{focus_, focus_};
   focus_ = controllerDevice();
+  // While a firmware update is sent (it may be the X-Touch's own), send it nothing.
+  if (midi_ && midi_->updatingFirmware()) return;
   if (xtouchLink_->poll()) {
     xtouch_.setGreeting(std::format("TOR  {}", tormix::version()));
     xtouch_.reset();
@@ -2211,7 +2213,7 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
     if (!settingRows(*m).empty())
       items.push_back({"##settings", ui::Icon::Gear, &showSettings_, std::format("Settings: the {}'s own settings", name)});
   }
-  items.push_back({"##tools", ui::Icon::Tools, &toolsMenu_, "Tools: instruments per device, SysEx (device dumps)"});
+  items.push_back({"##tools", ui::Icon::Tools, &toolsMenu_, "Tools: instruments per device, SysEx (backups, firmware)"});
   items.push_back({"##help", ui::Icon::Help, &helpMenu_, "Help: keyboard shortcuts, about Tormix"});
   tb.beginRightGroup(controllerButtonsWidth() + ImGui::GetStyle().ItemSpacing.x +
                      ui::iconSegmentWidth() * static_cast<float>(items.size()) + static_cast<float>(items.size() - 1));
@@ -2230,7 +2232,7 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
       Toolbar::popupBelowItem();
       if (ImGui::BeginPopup("##toolsmenu")) {
         if (ImGui::MenuItem("Instruments: sound lists per device...")) midi_->showInstruments();
-        if (ImGui::MenuItem("SysEx: get and send device data...")) midi_->showSysex();
+        if (ImGui::MenuItem("SysEx: back up, restore, update firmware...")) midi_->showSysex();
         ImGui::Separator();
         if (ImGui::MenuItem("Show frame rate (fps)", nullptr, layouts_.showFps)) {
           layouts_.showFps = !layouts_.showFps;

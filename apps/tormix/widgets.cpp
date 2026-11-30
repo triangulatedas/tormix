@@ -545,6 +545,66 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col) {
       dl->AddLine(ImVec2(head.x - d, head.y + d), ImVec2(c.x - s * 0.30f, c.y + s * 0.30f), col, th * 1.2f);
       break;
     }
+    case Icon::Backup:
+    case Icon::Restore: {
+      // A tray with an arrow: down into it (a backup keeps the data), up out of it (a restore
+      // sends it back).
+      const ImVec2 a(c.x - s * 0.40f, c.y + s * 0.06f), b(c.x + s * 0.40f, c.y + s * 0.40f);
+      dl->PathLineTo(ImVec2(a.x, a.y));
+      dl->PathLineTo(ImVec2(a.x, b.y));
+      dl->PathLineTo(ImVec2(b.x, b.y));
+      dl->PathLineTo(ImVec2(b.x, a.y));
+      dl->PathStroke(col, 0, th);
+      const bool down = icon == Icon::Backup;
+      const float top = c.y - s * 0.40f, bottom = c.y + s * 0.20f;
+      dl->AddLine(ImVec2(c.x, top), ImVec2(c.x, bottom), col, th * 1.2f);
+      const float tip = down ? bottom : top, back = down ? -1.0f : 1.0f;
+      dl->AddLine(ImVec2(c.x, tip), ImVec2(c.x - s * 0.16f, tip + back * s * 0.16f), col, th * 1.2f);
+      dl->AddLine(ImVec2(c.x, tip), ImVec2(c.x + s * 0.16f, tip + back * s * 0.16f), col, th * 1.2f);
+      break;
+    }
+    case Icon::Names: {
+      // A list: a dot and a line per row.
+      for (int i = 0; i < 4; ++i) {
+        const float y = c.y - s * 0.30f + static_cast<float>(i) * s * 0.20f;
+        dl->AddCircleFilled(ImVec2(c.x - s * 0.32f, y), s * 0.055f, col, 8);
+        dl->AddLine(ImVec2(c.x - s * 0.18f, y), ImVec2(c.x + s * (i == 3 ? 0.14f : 0.38f), y), col, th);
+      }
+      break;
+    }
+    case Icon::Firmware: {
+      // A chip: a square with pins on each side, a dot for pin 1.
+      const float r = s * 0.24f;
+      dl->AddRect(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), col, 2.0f, 0, th);
+      for (int i = -1; i <= 1; ++i) {
+        const float o = static_cast<float>(i) * s * 0.13f;
+        dl->AddLine(ImVec2(c.x + o, c.y - r), ImVec2(c.x + o, c.y - r - s * 0.12f), col, th * 0.8f);
+        dl->AddLine(ImVec2(c.x + o, c.y + r), ImVec2(c.x + o, c.y + r + s * 0.12f), col, th * 0.8f);
+        dl->AddLine(ImVec2(c.x - r, c.y + o), ImVec2(c.x - r - s * 0.12f, c.y + o), col, th * 0.8f);
+        dl->AddLine(ImVec2(c.x + r, c.y + o), ImVec2(c.x + r + s * 0.12f, c.y + o), col, th * 0.8f);
+      }
+      dl->AddCircleFilled(ImVec2(c.x - r * 0.5f, c.y - r * 0.5f), s * 0.05f, col, 8);
+      break;
+    }
+    case Icon::File: {
+      // A page with a folded corner.
+      const float w = s * 0.30f, h = s * 0.40f, f = s * 0.16f;
+      dl->PathLineTo(ImVec2(c.x - w, c.y - h));
+      dl->PathLineTo(ImVec2(c.x + w - f, c.y - h));
+      dl->PathLineTo(ImVec2(c.x + w, c.y - h + f));
+      dl->PathLineTo(ImVec2(c.x + w, c.y + h));
+      dl->PathLineTo(ImVec2(c.x - w, c.y + h));
+      dl->PathStroke(col, ImDrawFlags_Closed, th);
+      dl->AddLine(ImVec2(c.x + w - f, c.y - h), ImVec2(c.x + w - f, c.y - h + f), col, th * 0.8f);
+      dl->AddLine(ImVec2(c.x + w - f, c.y - h + f), ImVec2(c.x + w, c.y - h + f), col, th * 0.8f);
+      break;
+    }
+    case Icon::Back: {
+      const float d = s * 0.26f;
+      dl->AddLine(ImVec2(c.x + d * 0.4f, c.y - d), ImVec2(c.x - d * 0.6f, c.y), col, th * 1.2f);
+      dl->AddLine(ImVec2(c.x - d * 0.6f, c.y), ImVec2(c.x + d * 0.4f, c.y + d), col, th * 1.2f);
+      break;
+    }
     case Icon::Help: {
       dl->AddCircle(c, s * 0.38f, col, 24, th * 0.8f);
       const char* q = "?";
@@ -553,6 +613,22 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col) {
       break;
     }
   }
+}
+
+bool iconTile(const char* id, Icon icon, const char* title, bool selected, float size) {
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  const bool clicked = ImGui::InvisibleButton(id, ImVec2(size, size));
+  const bool hot = ImGui::IsItemHovered();
+  auto* dl = ImGui::GetWindowDrawList();
+  const ImU32 bg = selected ? theme::kControlOn : hot ? theme::kSurfaceCardHover : theme::kSurfaceCard;
+  const ImU32 fg = selected ? theme::kTextOnLit : theme::kText;
+  dl->AddRectFilled(p, ImVec2(p.x + size, p.y + size), bg, 8.0f);
+  dl->AddRect(p, ImVec2(p.x + size, p.y + size), theme::kBorder, 8.0f);
+  const float iconSize = size * 0.42f;
+  drawIcon(dl, icon, ImVec2(p.x + size * 0.5f, p.y + size * 0.40f), iconSize, fg);
+  const ImVec2 ts = ImGui::CalcTextSize(title);
+  dl->AddText(ImVec2(p.x + (size - ts.x) * 0.5f, p.y + size * 0.74f), fg, title);
+  return clicked;
 }
 
 float iconSegmentWidth() { return std::round(ImGui::GetFrameHeight() * 1.45f); }
