@@ -5,6 +5,7 @@
   "name": "Roland GR-55",
   "manufacturer": "Roland",
   "ports": ["GR-55"],
+  "channel": 1,
   "volumeCc": false,
   "panCc": false,
   "programChange": true,

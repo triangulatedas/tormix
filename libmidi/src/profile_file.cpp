@@ -5,6 +5,7 @@
 //   "id": "integra-7", "name": "Roland INTEGRA-7", "manufacturer": "Roland",
 //   "ports": ["INTEGRA-7"],                       // default profile for these outputs
 //   "volumeCc": true, "panCc": true, "programChange": true,
+//   "channel": 10,                                 // optional: the channel the device listens on
 //   "bank": "msb+lsb",                            // none | msb | lsb | msb+lsb
 //   "groups": [
 //     {"name": "SRX / SRX-07: Ultimate Keys", "drums": false,
@@ -76,6 +77,7 @@ std::expected<InstrumentProfile, std::string> profileFromJson(std::string_view t
       for (const auto& n : *ports)
         if (n.is_string()) p.ports.push_back(n.get<std::string>());
     p.volumeCc = root.value("volumeCc", true);
+    p.channel = std::clamp(root.value("channel", 0), 0, 16);
     p.panCc = root.value("panCc", true);
     p.programChange = root.value("programChange", true);
     p.bank = bankFrom(root.value("bank", "msb+lsb"));
@@ -115,6 +117,7 @@ std::string profileToJson(const InstrumentProfile& p) {
   json root{{"format", "tormix-instrument"}, {"version", kVersion}, {"id", p.id}, {"name", p.name}};
   if (!p.manufacturer.empty()) root["manufacturer"] = p.manufacturer;
   root["ports"] = p.ports;
+  if (p.channel > 0) root["channel"] = p.channel;
   root["volumeCc"] = p.volumeCc;
   root["panCc"] = p.panCc;
   root["programChange"] = p.programChange;

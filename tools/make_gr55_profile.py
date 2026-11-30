@@ -56,7 +56,7 @@ def gr55(midi_xml):
     return {
         "format": "tormix-instrument", "version": 1,
         "id": "gr-55", "name": "Roland GR-55", "manufacturer": "Roland",
-        "ports": ["GR-55"],
+        "ports": ["GR-55"], "channel": 1,
         "volumeCc": False, "panCc": False, "programChange": True, "bank": "msb+lsb",
         "source": "Preset names: GR FloorBoard midi.xml, checked against GR-55_PA.pdf; "
                   "bank MSB + PC on an index: user 0-296, presets 2048-2407 (captured from the unit)",

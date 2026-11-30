@@ -105,6 +105,12 @@ struct PortInstruments {
   std::vector<std::string> profiles;  // profile ids, in order
 };
 
+// The channel the device on an output port listens on, as the user set it (GX-700: 14).
+struct PortChannel {
+  PortRef port;
+  int channel = 0;  // 1..16
+};
+
 // A saved MIDI setup ("song"): the tracks with everything about them, and the play mode.
 // Recalling one replaces the rig's tracks.
 struct Performance {
@@ -140,6 +146,7 @@ struct Rig {
   std::vector<InstrumentProfile> profiles;
   // Which sound lists each output device offers, as set by the user. Saved.
   std::vector<PortInstruments> portInstruments;
+  std::vector<PortChannel> portChannels;
 
   // An imported profile, else a built-in one; nullptr for "" or an unknown id.
   [[nodiscard]] const InstrumentProfile* profile(std::string_view id) const;
@@ -152,6 +159,11 @@ struct Rig {
   [[nodiscard]] bool instrumentsSetUp(const PortRef& out) const;
   // Sets the port's lists (empty: back to the defaults).
   void setInstruments(const PortRef& out, std::vector<std::string> profileIds);
+  // The channel the device on this output listens on: the user's setting for the port, else
+  // its default sound list's channel; 0 = not known (new tracks then use "same as input").
+  [[nodiscard]] int channelFor(const PortRef& out) const;
+  [[nodiscard]] int portChannel(const PortRef& out) const;  // the user's setting only; 0 = none
+  void setPortChannel(const PortRef& out, int channel);     // 0 = back to the list's default
   // All profiles: imported, then built in.
   [[nodiscard]] std::vector<const InstrumentProfile*> allInstruments() const;
 

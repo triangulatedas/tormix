@@ -90,6 +90,22 @@ std::vector<const InstrumentProfile*> Rig::instrumentsFor(const PortRef& out) co
   return list;
 }
 
+int Rig::portChannel(const PortRef& out) const {
+  const auto it = std::ranges::find(portChannels, out, &PortChannel::port);
+  return it == portChannels.end() ? 0 : it->channel;
+}
+
+void Rig::setPortChannel(const PortRef& out, int channel) {
+  std::erase_if(portChannels, [&](const PortChannel& p) { return p.port == out; });
+  if (channel >= 1 && channel <= 16) portChannels.push_back({out, channel});
+}
+
+int Rig::channelFor(const PortRef& out) const {
+  if (const int c = portChannel(out)) return c;
+  const auto list = instrumentsFor(out);
+  return list.empty() ? 0 : list.front()->channel;
+}
+
 void Rig::setInstruments(const PortRef& out, std::vector<std::string> profileIds) {
   std::erase_if(portInstruments, [&](const PortInstruments& p) { return p.port == out; });
   if (!profileIds.empty()) portInstruments.push_back({out, std::move(profileIds)});
@@ -201,6 +217,7 @@ bool resolvePorts(Rig& rig, const std::vector<PortInfo>& inputs, const std::vect
     outNames[t.out.port.name].insert(t.out.port);
   }
   for (const auto& n : rig.portNames) (n.direction == Direction::In ? inNames : outNames)[n.port.name].insert(n.port);
+  for (const auto& pc : rig.portChannels) outNames[pc.port.name].insert(pc.port);
   for (const auto& p : rig.performances)
     for (const auto& t : p.tracks) {
       if (t.in.kind == Source::Kind::Port) inNames[t.in.port.name].insert(t.in.port);
@@ -232,6 +249,7 @@ bool resolvePorts(Rig& rig, const std::vector<PortInfo>& inputs, const std::vect
   }
   for (auto& n : rig.portNames)
     fix(n.port, n.direction == Direction::In ? inputs : outputs, n.direction == Direction::In ? inNames : outNames);
+  for (auto& pc : rig.portChannels) fix(pc.port, outputs, outNames);
   for (auto& p : rig.performances)
     for (auto& t : p.tracks) {
       if (t.in.kind == Source::Kind::Port) fix(t.in.port, inputs, inNames);

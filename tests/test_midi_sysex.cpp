@@ -319,6 +319,7 @@ TEST_CASE("sound import: a Boss GX-700 dump becomes its 128 programs, named afte
   REQUIRE(prof);
   CHECK(prof->bank == InstrumentProfile::Bank::None);
   CHECK_FALSE(prof->volumeCc);
+  CHECK(prof->channel == 14);  // its MIDI CHANNEL setting, from the system block
   REQUIRE(prof->patches.size() == 128);
   CHECK(prof->patches[0].name == "1 VAI ECHO");
   CHECK(prof->patches[0].category == "User patch 1");
@@ -448,5 +449,6 @@ TEST_CASE("sound import: a MidiVerb 4 dump of all User programs renames the User
   CHECK(prof->patches[128].bankMsb == 1);
   CHECK(prof->patches[145].name == "017 BigHall");
   CHECK(prof->patches[18].name == "018 Large Hl");  // presets kept
+  CHECK(prof->channel == 14);                       // from the dump's header (0D = channel 14)
   CHECK_FALSE(soundimport::read(std::vector{buffer}, builtin));
 }

@@ -5,6 +5,7 @@
   "name": "Roland TD-25",
   "manufacturer": "Roland",
   "ports": ["TD-25"],
+  "channel": 10,
   "volumeCc": false,
   "panCc": false,
   "programChange": true,

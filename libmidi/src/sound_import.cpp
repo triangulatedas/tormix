@@ -218,6 +218,14 @@ std::vector<std::string> midiverb4Names(std::span<const Message> messages) {
   return {};
 }
 
+// The MIDI channel in a MidiVerb 4 dump's header (byte 5 = channel - 1); 0 if none.
+int midiverb4Channel(std::span<const Message> messages) {
+  for (const auto& m : messages)
+    if (m.bytes.size() > 6 && std::equal(kMv4Header.begin(), kMv4Header.end(), m.bytes.begin()) && m.bytes[5] < 16)
+      return m.bytes[5] + 1;
+  return 0;
+}
+
 std::string gr55Number(int k) { return std::format("{:02}-{}", k / 3 + 1, k % 3 + 1); }
 
 std::string gx700Name(const Gx700Dump& d, int patch) {
@@ -291,6 +299,7 @@ std::expected<InstrumentProfile, std::string> read(std::span<const Message> mess
     if (!existing || existing->id != "midiverb-4") return std::unexpected("the built-in MidiVerb 4 list is missing");
     // Rename the User bank (bank select 1); the Preset bank stays.
     InstrumentProfile p = *existing;
+    p.channel = midiverb4Channel(messages);
     for (auto& x : p.patches)
       if (x.bankMsb == 1 && x.program >= 0 && x.program < kMv4Programs) {
         const auto& n = names[static_cast<std::size_t>(x.program)];
@@ -326,6 +335,7 @@ std::expected<InstrumentProfile, std::string> read(std::span<const Message> mess
     p.bank = InstrumentProfile::Bank::None;
     p.volumeCc = false;
     p.panCc = false;
+    if (!g.omni) p.channel = g.channel;  // its MIDI CHANNEL setting, if the dump has the system block
     for (int n = 0; n < kGx700Programs; ++n) {
       const int patch = programs[static_cast<std::size_t>(n)];
       Patch x;

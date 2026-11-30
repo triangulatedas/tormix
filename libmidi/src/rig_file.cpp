@@ -169,6 +169,11 @@ std::string rigToJson(const Rig& rig) {
     for (const auto& pi : rig.portInstruments) list.push_back({{"port", portToJson(pi.port)}, {"instruments", pi.profiles}});
     root["portInstruments"] = std::move(list);
   }
+  if (!rig.portChannels.empty()) {
+    json list = json::array();
+    for (const auto& pc : rig.portChannels) list.push_back({{"port", portToJson(pc.port)}, {"channel", pc.channel}});
+    root["portChannels"] = std::move(list);
+  }
   return root.dump(2) + "\n";
 }
 
@@ -204,6 +209,9 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
         rig.setInstruments(portFromJson(pi.at("port")), std::move(ids));
       }
     }
+    if (auto pcs = root.find("portChannels"); pcs != root.end() && pcs->is_array())
+      for (const auto& pc : *pcs)
+        if (pc.is_object() && pc.contains("port")) rig.setPortChannel(portFromJson(pc.at("port")), pc.value("channel", 0));
     if (auto ts = root.find("tracks"); ts != root.end() && ts->is_array()) {
       for (const auto& tj : *ts) {
         auto t = trackFromJson(tj);

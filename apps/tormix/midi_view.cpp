@@ -449,6 +449,7 @@ void MidiView::addTrack() {
       break;
     }
   if (const auto valid = rig_.instrumentsFor(t.out.port); !valid.empty()) t.profile = valid.front()->id;
+  t.outChannel = rig_.channelFor(t.out.port);  // the channel the device listens on, when known
   const std::string id = t.id;
   rig_.tracks.push_back(std::move(t));
   selectTrack(id, false);
@@ -1298,7 +1299,13 @@ std::vector<midi::InstrumentProfile> MidiView::loadInstruments() {
   if (dir.empty() || !std::filesystem::is_directory(dir, ec)) return out;
   for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
     if (e.path().extension() != ".json") continue;
-    if (auto p = midi::loadProfile(e.path())) out.push_back(std::move(*p));
+    if (auto p = midi::loadProfile(e.path())) {
+      // Lists imported before lists had a channel: take the built-in one's (GR-55: 1).
+      if (p->channel == 0)
+        for (const auto& b : midi::builtinProfiles())
+          if (b.id == p->id) p->channel = b.channel;
+      out.push_back(std::move(*p));
+    }
     else status_ = std::format("Instrument {} ignored: {}", e.path().filename().string(), p.error());
   }
   std::ranges::sort(out, {}, &midi::InstrumentProfile::name);
@@ -1346,12 +1353,14 @@ void MidiView::drawInstrumentsWindow() {
     return;
   }
   ImGui::PushTextWrapPos(0.0f);
-  ImGui::TextDisabled("Which sound lists each device offers on its tracks. The first is the default for new tracks.");
+  ImGui::TextDisabled("Which sound lists each device offers on its tracks, and the channel it listens on. "
+                      "New tracks to a device start with its first list and its channel.");
   ImGui::PopTextWrapPos();
   ImGui::Spacing();
-  if (ImGui::BeginTable("##instr", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
+  if (ImGui::BeginTable("##instr", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
     ImGui::TableSetupColumn("Device", ImGuiTableColumnFlags_WidthFixed, 150);
     ImGui::TableSetupColumn("Sound lists");
+    ImGui::TableSetupColumn("Channel", ImGuiTableColumnFlags_WidthFixed, 110);
     ImGui::TableSetupColumn("##edit", ImGuiTableColumnFlags_WidthFixed, 80);
     ImGui::TableHeadersRow();
     for (const auto& o : engine_.outputs()) {
@@ -1370,6 +1379,21 @@ void MidiView::drawInstrumentsWindow() {
       for (const auto* p : list) text += (text.empty() ? "" : ", ") + p->name;
       if (rig_.instrumentsSetUp(o.ref)) ImGui::TextUnformatted(text.empty() ? "none (numbers only)" : text.c_str());
       else ImGui::TextDisabled("%s  (default)", text.c_str());
+      // The channel the device listens on: set here, else its first list's (shown as "List: 10").
+      ImGui::TableNextColumn();
+      {
+        int ch = rig_.portChannel(o.ref);
+        const int fromList = list.empty() ? 0 : list.front()->channel;
+        const std::string zero = fromList ? std::format("List: {}", fromList) : std::string("Not set");
+        if (channelCombo("##ch", &ch, ImGui::GetContentRegionAvail().x, zero.c_str(),
+                         fromList ? "The channel its sound list says" : "Not known: new tracks send on the channel played"))
+          {
+            rig_.setPortChannel(o.ref, ch);
+            changed();
+          }
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("The MIDI channel this device listens on (its own setting).\nNew tracks to it send on this channel.");
+      }
       ImGui::TableNextColumn();
       if (ImGui::Button("Choose...")) ImGui::OpenPopup("##choose");
       if (ImGui::BeginPopup("##choose")) {
@@ -1854,6 +1878,7 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
           if (control) item += "  (control port)";
           if (ImGui::Selectable(item.c_str(), t.out.port == p.ref)) {
             t.out.port = p.ref;
+            if (const int ch = rig_.channelFor(p.ref)) t.outChannel = ch;  // the device listens there
             // Keep the instrument if it is valid for this device, else take the device's default.
             const auto valid = rig_.instrumentsFor(p.ref);
             if (!valid.empty() && std::ranges::none_of(valid, [&](const auto* v) { return v->id == t.profile; })) {

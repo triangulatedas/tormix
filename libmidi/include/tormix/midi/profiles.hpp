@@ -33,6 +33,7 @@ struct InstrumentProfile {
   std::string name;
   std::string manufacturer;
   std::vector<std::string> ports;  // output port names this profile is the default for
+  int channel = 0;  // the channel the device listens on (1..16: TD-25 10), for new tracks; 0 = not fixed
   bool volumeCc = true;       // responds to CC7
   bool panCc = true;          // responds to CC10
   bool programChange = true;

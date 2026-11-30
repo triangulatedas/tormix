@@ -347,6 +347,33 @@ TEST_CASE("every embedded device profile loads") {
   CHECK(mc101->bank == InstrumentProfile::Bank::None);
 }
 
+TEST_CASE("device channels: the user's per port, else the sound list's; saved") {
+  Rig rig;
+  const PortRef td25{"TD-25", 0, 3}, other{"MIDISPORT 1 B", 0, 4};
+  CHECK(rig.channelFor(td25) == 10);   // the built-in TD-25 list (by port name)
+  CHECK(rig.channelFor(other) == 0);   // GM and friends: not fixed
+  rig.setPortChannel(other, 14);
+  CHECK(rig.channelFor(other) == 14);
+  rig.setPortChannel(td25, 9);         // the user's setting wins over the list's
+  CHECK(rig.channelFor(td25) == 9);
+  rig.setPortChannel(td25, 0);         // back to the list's
+  CHECK(rig.channelFor(td25) == 10);
+
+  auto back = rigFromJson(rigToJson(rig));
+  REQUIRE(back);
+  CHECK(back->portChannel(other) == 14);
+  CHECK(back->portChannel(td25) == 0);
+
+  // A profile file keeps its channel.
+  InstrumentProfile p;
+  p.id = "x";
+  p.name = "X";
+  p.channel = 14;
+  auto again = profileFromJson(profileToJson(p));
+  REQUIRE(again);
+  CHECK(again->channel == 14);
+}
+
 TEST_CASE("port names: per direction, saved, and used for display") {
   Rig rig;
   const PortRef a{"MIDISPORT 1 A", 0, 0x123000};

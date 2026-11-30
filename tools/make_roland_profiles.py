@@ -112,7 +112,7 @@ def td25():
     return {
         "format": "tormix-instrument", "version": 1,
         "id": "td-25", "name": "Roland TD-25", "manufacturer": "Roland",
-        "ports": ["TD-25"],
+        "ports": ["TD-25"], "channel": 10,
         "volumeCc": False, "panCc": False, "programChange": True, "bank": "none",
         "source": "TD-25 MIDI Implementation Chart (program 0-35, v1.10+) and Sound List; program = (variation-1)*6 + style; "
                   "V-Drums default notes; kit order and notes confirmed on the unit (USB, ch 10)",
