@@ -972,6 +972,71 @@ void MidiView::saveControlName() {
   engine_.setLearning(true);  // the next one
 }
 
+std::string MidiView::controllerTag(const midi::PortRef& port) const {
+  if (port.name.starts_with("X-Touch")) return "X-Touch driver";
+  if (const auto* p = midi::controllerFor(controllers_, port.name)) return std::format("{} profile", p->shortName);
+  return {};
+}
+
+void MidiView::drawSupportedControllers(bool xtouchConnected) {
+  // One row each: connected light, name, what Tormix has for it.
+  struct Known {
+    std::string name, kind, what;
+    bool connected;
+    bool checked;
+  };
+  std::vector<Known> known{{"Behringer X-Touch", "Built-in driver", "Mackie Control: faders, displays, encoders, lights",
+                            xtouchConnected, true}};
+  for (const auto& p : controllers_) {
+    const bool on = std::ranges::any_of(engine_.inputs(), [&](const midi::PortInfo& i) { return std::ranges::contains(p.ports, i.ref.name); });
+    known.push_back({std::format("{} {}", p.maker, p.name), p.builtIn ? "Built-in profile" : "Your profile",
+                     std::format("{} controls named{}{}", p.controls.size(), p.suggest.empty() ? "" : ", suggested commands",
+                                 p.rgbSysex.empty() && std::ranges::none_of(p.controls, [](const auto& c) { return !c.light.empty(); }) ? "" : ", lights"),
+                     on, p.verified});
+  }
+  // On the page: only what is connected now (a handful); all that Tormix knows behind a
+  // searchable dropdown, however many there are.
+  auto row = [](const Known& k) {
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(k.name.c_str());
+    ImGui::TableNextColumn();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kBrandElectric), "%s", k.kind.c_str());
+  };
+  const bool anyConnected = std::ranges::any_of(known, &Known::connected);
+  if (anyConnected && ImGui::BeginTable("##connected", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
+    for (const auto& k : known)
+      if (k.connected) row(k);
+    ImGui::EndTable();
+  }
+  if (!anyConnected) ImGui::TextDisabled("None of the controllers Tormix knows is connected");
+  if (ImGui::Button(std::format("All supported controllers ({})", known.size()).c_str())) {
+    supportedSearch_.fill('\0');
+    ImGui::OpenPopup("##supported");
+  }
+  Toolbar::popupBelowItem();
+  ImGui::SetNextWindowSizeConstraints(ImVec2(560, 0), ImVec2(720, 420));
+  if (ImGui::BeginPopup("##supported")) {
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputTextWithHint("##find", "Search maker or model", supportedSearch_.data(), supportedSearch_.size());
+    std::string want = supportedSearch_.data();
+    for (auto& c : want) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (ImGui::BeginTable("##all", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY,
+                          ImVec2(0, std::min(360.0f, ImGui::GetFrameHeightWithSpacing() * static_cast<float>(known.size() + 1))))) {
+      for (const auto& k : known) {
+        std::string name = k.name;
+        for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (want.empty() || name.contains(want)) row(k);
+      }
+      ImGui::EndTable();
+    }
+    ImGui::EndPopup();
+  }
+}
+
 bool MidiView::midiCommandOn(std::string_view command) const {
   const auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
   const bool sel = it != rig_.tracks.end();
@@ -1960,8 +2025,12 @@ void MidiView::drawMidiSettings() {
   const float cardW = ImGui::GetContentRegionAvail().x;
   const float lightW = ImGui::GetFrameHeight() * 0.7f, tickW = ImGui::GetFrameHeight() + 40.0f;
   float portW = ImGui::CalcTextSize("Port name").x;
-  for (const auto& r : ins) portW = std::max(portW, ImGui::CalcTextSize(r.label().c_str()).x);
-  for (const auto& r : outs) portW = std::max(portW, ImGui::CalcTextSize(r.label().c_str()).x);
+  auto withTag = [&](const midi::PortRef& r) {
+    const auto tag = controllerTag(r);
+    return ImGui::CalcTextSize(r.label().c_str()).x + (tag.empty() ? 0.0f : ImGui::CalcTextSize(tag.c_str()).x * 0.78f + 20.0f);
+  };
+  for (const auto& r : ins) portW = std::max(portW, withTag(r));
+  for (const auto& r : outs) portW = std::max(portW, withTag(r));
   portW += 16.0f;
   const float x0 = ImGui::GetCursorPosX() + kCardPad;  // inside the cards
   const float fieldX = x0 + lightW + 6.0f + portW;
@@ -1986,6 +2055,16 @@ void MidiView::drawMidiSettings() {
     ImGui::AlignTextToFramePadding();
     if (isConnected) ImGui::TextUnformatted(ref.label().c_str());
     else ImGui::TextDisabled("%s", ref.label().c_str());
+    // What Tormix has for it: a small tag after the name, inside the port column.
+    if (const auto tag = controllerTag(ref); !tag.empty()) {
+      const ImVec2 a = ImGui::GetItemRectMax();
+      const ImVec2 ts = ImGui::CalcTextSize(tag.c_str());
+      auto* tdl = ImGui::GetWindowDrawList();
+      const float h = ts.y * 0.78f + 4.0f, x = a.x + 8.0f, y = ImGui::GetItemRectMin().y + (ImGui::GetItemRectSize().y - h) * 0.5f;
+      const float scale = 0.78f;
+      tdl->AddRectFilled(ImVec2(x, y), ImVec2(x + ts.x * scale + 10.0f, y + h), theme::kControlHover, h * 0.5f);
+      tdl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * scale, ImVec2(x + 5.0f, y + 2.0f), theme::kBrandElectric, tag.c_str());
+    }
     if (ImGui::IsItemHovered()) {
       std::string tip = ref.label() + (isConnected ? "" : "\n(not connected)");
       if (in && midi::isControlSurfacePort(ref.name))

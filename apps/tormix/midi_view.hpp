@@ -85,6 +85,11 @@ class MidiView {
   [[nodiscard]] std::string triggerShort(const midi::MidiTrigger& t) const;
   // Settings > Controller: controllers with a profile, and naming the controls of any input.
   void drawControllerProfiles();
+  // What Tormix has for a port's controller: "X-Touch driver", "MPC profile"; "" for none.
+  [[nodiscard]] std::string controllerTag(const midi::PortRef& port) const;
+  // Settings > Controller: the controllers Tormix knows, connected or not.
+  void drawSupportedControllers(bool xtouchConnected);
+  std::array<char, 40> supportedSearch_{};
   // Lights on profiled controllers: a control with a learned command glows dim, lit when its
   // command is on (the app answers for its own commands; MIDI ones here).
   std::function<bool(std::string_view command)> commandIsOn;

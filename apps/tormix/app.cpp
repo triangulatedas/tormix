@@ -888,7 +888,10 @@ void App::drawControllerPrefs() {
     ImGui::SameLine(lw);
     ImGui::SetNextItemWidth(w);
   };
-  caption("CONTROLLER");
+  caption("CONNECTED CONTROLLERS");
+  midi_->drawSupportedControllers(xtouchLink_->connected());
+  ImGui::Dummy(ImVec2(0, 10));
+  caption("THE CONTROLLER FOR THE MIXER");
   row("Unit");
   if (ImGui::BeginCombo("##unit", cs.unit == "xtouch" ? "Behringer X-Touch (Mackie Control)" : "None")) {
     if (ImGui::Selectable("None", cs.unit.empty())) cs.unit.clear();

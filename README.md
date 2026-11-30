@@ -73,7 +73,8 @@ Use a Behringer X-Touch as a real control surface: motorized faders, mute/solo/s
 | | Tested with |
 |---|---|
 | Audio interface mixer | Fender/PreSonus **Quantum HD 8** (through Universal Control's background service, so Universal Control must be installed), Focusrite **Scarlett 18i20 2nd gen** |
-| Control surface | Behringer **X-Touch** |
+| Control surface | Behringer **X-Touch** (built-in driver: Mackie Control with its scribble-strip colours) |
+| Controllers | Akai **MPC Studio Mk2** (built-in profile: named controls, button and pad lights, suggested commands); any other controller's buttons, pads and pedals by MIDI learn, named with Tormix's assistant |
 | MIDI | anything that shows up as a MIDI port: USB instruments, MIDI interfaces (M-Audio MIDISPORT, iRig MIDI 2, …) |
 
 Other gear may well work; device-specific features need someone to add them.
