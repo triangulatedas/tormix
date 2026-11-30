@@ -357,7 +357,9 @@ bool stereoWidth(const char* id, float* v, float width) {
 }
 
 
-void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col) {
+void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col) { drawIcon(dl, icon, c, s, col, col); }
+
+void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col, ImU32 accent) {
   const float th = std::max(1.5f, s * 0.10f);
   switch (icon) {
     case Icon::Power: {
@@ -547,27 +549,32 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col) {
     }
     case Icon::Backup:
     case Icon::Restore: {
-      // A tray with an arrow: down into it (a backup keeps the data), up out of it (a restore
-      // sends it back).
-      const ImVec2 a(c.x - s * 0.40f, c.y + s * 0.06f), b(c.x + s * 0.40f, c.y + s * 0.40f);
-      dl->PathLineTo(ImVec2(a.x, a.y));
-      dl->PathLineTo(ImVec2(a.x, b.y));
-      dl->PathLineTo(ImVec2(b.x, b.y));
-      dl->PathLineTo(ImVec2(b.x, a.y));
-      dl->PathStroke(col, 0, th);
+      // A box with an arrow through its top: down into it (a backup keeps the data), up out
+      // of it (a restore sends it back). The top edges run in from the corners to the arrow.
+      const float x0 = c.x - s * 0.42f, x1 = c.x + s * 0.42f, y0 = c.y - s * 0.02f, y1 = c.y + s * 0.40f;
+      const float shaft = th * 1.2f, gap = shaft * 0.5f + th * 0.6f;
+      dl->PathLineTo(ImVec2(c.x - gap, y0));
+      dl->PathLineTo(ImVec2(x0, y0));
+      dl->PathLineTo(ImVec2(x0, y1));
+      dl->PathLineTo(ImVec2(x1, y1));
+      dl->PathLineTo(ImVec2(x1, y0));
+      dl->PathLineTo(ImVec2(c.x + gap, y0));
+      dl->PathStroke(col, ImDrawFlags_None, th);
+      // A solid, pointed head on a straight shaft.
       const bool down = icon == Icon::Backup;
-      const float top = c.y - s * 0.40f, bottom = c.y + s * 0.20f;
-      dl->AddLine(ImVec2(c.x, top), ImVec2(c.x, bottom), col, th * 1.2f);
-      const float tip = down ? bottom : top, back = down ? -1.0f : 1.0f;
-      dl->AddLine(ImVec2(c.x, tip), ImVec2(c.x - s * 0.16f, tip + back * s * 0.16f), col, th * 1.2f);
-      dl->AddLine(ImVec2(c.x, tip), ImVec2(c.x + s * 0.16f, tip + back * s * 0.16f), col, th * 1.2f);
+      const float head = s * 0.22f, half = s * 0.20f;
+      const float tip = down ? c.y + s * 0.24f : c.y - s * 0.46f;
+      const float base = down ? tip - head : tip + head;
+      const float tail = down ? c.y - s * 0.46f : c.y + s * 0.24f;
+      dl->AddLine(ImVec2(c.x, tail), ImVec2(c.x, base), accent, shaft);
+      dl->AddTriangleFilled(ImVec2(c.x, tip), ImVec2(c.x - half, base), ImVec2(c.x + half, base), accent);
       break;
     }
     case Icon::Names: {
       // A list: a dot and a line per row.
       for (int i = 0; i < 4; ++i) {
         const float y = c.y - s * 0.30f + static_cast<float>(i) * s * 0.20f;
-        dl->AddCircleFilled(ImVec2(c.x - s * 0.32f, y), s * 0.055f, col, 8);
+        dl->AddCircleFilled(ImVec2(c.x - s * 0.32f, y), s * 0.065f, accent, 8);
         dl->AddLine(ImVec2(c.x - s * 0.18f, y), ImVec2(c.x + s * (i == 3 ? 0.14f : 0.38f), y), col, th);
       }
       break;
@@ -583,7 +590,7 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col) {
         dl->AddLine(ImVec2(c.x - r, c.y + o), ImVec2(c.x - r - s * 0.12f, c.y + o), col, th * 0.8f);
         dl->AddLine(ImVec2(c.x + r, c.y + o), ImVec2(c.x + r + s * 0.12f, c.y + o), col, th * 0.8f);
       }
-      dl->AddCircleFilled(ImVec2(c.x - r * 0.5f, c.y - r * 0.5f), s * 0.05f, col, 8);
+      dl->AddCircleFilled(ImVec2(c.x - r * 0.45f, c.y - r * 0.45f), s * 0.07f, accent, 8);
       break;
     }
     case Icon::File: {
@@ -595,14 +602,17 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col) {
       dl->PathLineTo(ImVec2(c.x + w, c.y + h));
       dl->PathLineTo(ImVec2(c.x - w, c.y + h));
       dl->PathStroke(col, ImDrawFlags_Closed, th);
-      dl->AddLine(ImVec2(c.x + w - f, c.y - h), ImVec2(c.x + w - f, c.y - h + f), col, th * 0.8f);
-      dl->AddLine(ImVec2(c.x + w - f, c.y - h + f), ImVec2(c.x + w, c.y - h + f), col, th * 0.8f);
+      const ImVec2 fold[] = {{c.x + w - f, c.y - h}, {c.x + w, c.y - h + f}, {c.x + w - f, c.y - h + f}};
+      dl->AddConvexPolyFilled(fold, 3, accent);
       break;
     }
     case Icon::Back: {
       const float d = s * 0.26f;
-      dl->AddLine(ImVec2(c.x + d * 0.4f, c.y - d), ImVec2(c.x - d * 0.6f, c.y), col, th * 1.2f);
-      dl->AddLine(ImVec2(c.x - d * 0.6f, c.y), ImVec2(c.x + d * 0.4f, c.y + d), col, th * 1.2f);
+      // One joined stroke, so the point is sharp.
+      dl->PathLineTo(ImVec2(c.x + d * 0.4f, c.y - d));
+      dl->PathLineTo(ImVec2(c.x - d * 0.6f, c.y));
+      dl->PathLineTo(ImVec2(c.x + d * 0.4f, c.y + d));
+      dl->PathStroke(col, ImDrawFlags_None, th * 1.2f);
       break;
     }
     case Icon::Help: {
@@ -623,9 +633,11 @@ bool iconTile(const char* id, Icon icon, const char* title, bool selected, float
   const ImU32 bg = selected ? theme::kControlOn : hot ? theme::kSurfaceCardHover : theme::kSurfaceCard;
   const ImU32 fg = selected ? theme::kTextOnLit : theme::kText;
   dl->AddRectFilled(p, ImVec2(p.x + size, p.y + size), bg, 8.0f);
-  dl->AddRect(p, ImVec2(p.x + size, p.y + size), theme::kBorder, 8.0f);
+  dl->AddRect(p, ImVec2(p.x + size, p.y + size), hot ? theme::kBrandElectric : theme::kBorder, 8.0f, 0, hot ? 1.5f : 1.0f);
   const float iconSize = size * 0.42f;
-  drawIcon(dl, icon, ImVec2(p.x + size * 0.5f, p.y + size * 0.40f), iconSize, fg);
+  // The logo's colours: the shape in brand-electric, its moving part in brand-spark.
+  if (selected) drawIcon(dl, icon, ImVec2(p.x + size * 0.5f, p.y + size * 0.40f), iconSize, fg);
+  else drawIcon(dl, icon, ImVec2(p.x + size * 0.5f, p.y + size * 0.40f), iconSize, theme::kBrandElectric, theme::kBrandSpark);
   const ImVec2 ts = ImGui::CalcTextSize(title);
   dl->AddText(ImVec2(p.x + (size - ts.x) * 0.5f, p.y + size * 0.74f), fg, title);
   return clicked;

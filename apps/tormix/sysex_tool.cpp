@@ -371,7 +371,7 @@ void SysexTool::drawHeader(bool busy) {
   ImGui::SameLine();
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const float h = ImGui::GetFrameHeight();
-  ui::drawIcon(ImGui::GetWindowDrawList(), icon, ImVec2(p.x + h * 0.5f, p.y + h * 0.5f), h * 0.85f, theme::kText);
+  ui::drawIcon(ImGui::GetWindowDrawList(), icon, ImVec2(p.x + h * 0.5f, p.y + h * 0.5f), h * 0.85f, theme::kBrandElectric, theme::kBrandSpark);
   ImGui::Dummy(ImVec2(h, h));
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();

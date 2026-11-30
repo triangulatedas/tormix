@@ -57,6 +57,9 @@ bool iconTile(const char* id, Icon icon, const char* title, bool selected, float
 void iconLabel(Icon icon);
 // Draws `icon` centred on `c` within about `size` px.
 void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 color);
+// Two colours, like the logo: the shape in `color`, its moving part (an arrow, list dots, a
+// folded corner) in `accent`. Icons without such a part draw all in `color`.
+void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 color, ImU32 accent);
 // A segment (see below) showing an icon; dark icon on the colour when on.
 bool iconSegment(const char* id, Icon icon, bool on, ImU32 onColor, Seg pos);
 float iconSegmentWidth();
