@@ -188,7 +188,9 @@ void drawAboutWindow(bool* open) {
   } else {
     ImGui::TextUnformatted("Triangulated AS");
   }
-  ImGui::TextDisabled("\xC2\xA9 2026 Triangulated AS. All rights reserved.");
+  ImGui::TextDisabled("\xC2\xA9 2026 Triangulated AS.");
+  ImGui::TextDisabled("Tormix is free software under the GNU General Public License v3.0 or later:");
+  ImGui::TextDisabled("use, study, share and change it; a changed version you share keeps that license.");
   ImGui::Spacing();
   ImGui::Separator();
   ImGui::Spacing();
