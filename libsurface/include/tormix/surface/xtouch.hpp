@@ -19,6 +19,10 @@
 
 namespace tormix::surface {
 
+// What the X-Touch's built-in layout does with a button (its Mackie Control note); "" for
+// buttons it leaves free. For warnings when a command is learned onto one.
+std::string_view xtouchButtonUse(int note);
+
 enum class SurfacePage : std::uint8_t { Inputs, MidiTracks };
 
 // What the 8 encoders do (Encoder Assign buttons). Each page decides what a mode means

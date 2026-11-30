@@ -12,6 +12,7 @@
 #include <set>
 #include <string>
 
+#include "tormix/midi/controllers.hpp"
 #include "tormix/midi/engine.hpp"
 #include "add_device.hpp"
 #include "soft_synths.hpp"
@@ -72,6 +73,19 @@ class MidiView {
   void toggleMuteSelected();
   void toggleSoloSelected();
   void transposeSelected(int semitones);
+  // MIDI learn for commands (Settings > Commands).
+  void startLearn() { engine_.setLearning(true); }
+  void stopLearn() { engine_.setLearning(false); }
+  std::optional<midi::MidiTrigger> takeLearned() { return engine_.takeLearned(); }
+  [[nodiscard]] const midi::MidiTrigger* trigger(std::string_view command) const;
+  void setTrigger(const std::string& command, std::optional<midi::MidiTrigger> t);  // nullopt: none
+  [[nodiscard]] std::string triggerLabel(const midi::MidiTrigger& t) const;
+  // Short, for a table cell: the control's name from its controller's profile ("MPC: Track
+  // Select"), else the message ("C#0 · ch 1").
+  [[nodiscard]] std::string triggerShort(const midi::MidiTrigger& t) const;
+  // Settings > Controller: controllers with a profile, and naming the controls of any input.
+  void drawControllerProfiles();
+  std::vector<std::string> takeCommandRequests() { return engine_.takeCommandRequests(); }
   void openSelectedInstrument();  // its instrument's own window (software instruments)
   void clearSolos();
   void toggleTrackPanel() { showInspector_ = !showInspector_; saveUiPrefs(); }
@@ -155,6 +169,17 @@ class MidiView {
   std::array<char, 32> nameEdit_{};
   std::array<char, 40> portNameEdit_{};
   std::map<std::string, std::array<char, 40>> portNameBufs_;  // Settings > MIDI: the name fields
+  // Controller profiles: built in, then the user's (Controllers/ next to the rig).
+  std::vector<midi::ControllerProfile> controllers_;
+  [[nodiscard]] std::filesystem::path controllersDir() const;
+  void loadControllerProfiles();
+  // The naming assistant.
+  bool naming_ = false;
+  midi::PortRef namingPort_;
+  std::optional<midi::MidiTrigger> namingControl_;
+  std::array<char, 40> namingName_{}, namingGroup_{};
+  int namingKind_ = 0;
+  void saveControlName();
   int surfaceFirst_ = 0, surfaceCount_ = 0;
   // INST encoder: the sounds a track steps through (patches whose expansion is loaded, or
   // Studio Sets), where it is, and a sound turned to but not loaded yet (when loading

@@ -165,6 +165,27 @@ struct PerformanceSwitch {
   bool operator==(const PerformanceSwitch&) const = default;
 };
 
+// MIDI learn: a message that triggers a command (a pedal, a pad, a free controller button),
+// from that port and on that channel only. Its messages never reach the tracks.
+struct MidiTrigger {
+  std::string command;  // the command's id ("performance.next")
+  PortRef port;
+  enum class Kind : std::uint8_t { Note, Control, Program } kind = Kind::Note;
+  int channel = 1;  // 1..16
+  int number = 0;   // note, controller or program number
+  bool operator==(const MidiTrigger&) const = default;
+};
+// The message as a trigger when it can be one: a note pressed (Note On), a controller going
+// up (value 64 or more), a program change. Not: note off, a controller going down, clock,
+// sysex, bend, aftertouch. (command is left empty.)
+std::optional<MidiTrigger> triggerFrom(const PortRef& port, const Message& m);
+// What the message does to a trigger: presses it, lets go of it (Note Off, the controller
+// below 64), or nothing.
+enum class TriggerHit : std::uint8_t { None, Press, Release };
+TriggerHit hit(const MidiTrigger& t, const PortRef& from, const Message& m);
+// "MIDISPORT 1 A · ch 1 · CC 64"; without a port name (""): "CC 64 · ch 1".
+std::string triggerText(const MidiTrigger& t, std::string_view portName);
+
 struct Rig {
   std::vector<InputGroup> groups;
   std::vector<Track> tracks;
@@ -183,6 +204,7 @@ struct Rig {
   std::vector<PortInstruments> portInstruments;
   std::vector<PortChannel> portChannels;
   std::vector<SoftInstrument> instruments;  // software instruments, in the order added
+  std::vector<MidiTrigger> triggers;        // MIDI learn: messages that run commands
   AudioSettings audio;
 
   [[nodiscard]] const SoftInstrument* instrument(std::string_view id) const;

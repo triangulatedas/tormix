@@ -749,3 +749,72 @@ TEST_CASE("rig: audio settings in the file; older files get the defaults") {
   REQUIRE(odd);
   CHECK(odd->audio.bufferFrames == 16);
 }
+
+TEST_CASE("MIDI learn: what can be a trigger, and what presses and releases it") {
+  const PortRef pedal{"MIDISPORT 1 A", 0, 42}, keys{"KeyLab mkII 88 MIDI", 0, 7};
+  // Can be one: note on, a controller going up, a program change.
+  auto t = triggerFrom(pedal, Message::cc(1, 64, 127));
+  REQUIRE(t);
+  CHECK(t->kind == MidiTrigger::Kind::Control);
+  CHECK(t->channel == 1);
+  CHECK(t->number == 64);
+  CHECK(triggerFrom(pedal, Message::noteOn(10, 36, 100))->kind == MidiTrigger::Kind::Note);
+  CHECK(triggerFrom(pedal, Message::programChange(2, 5))->kind == MidiTrigger::Kind::Program);
+  // Can't: a controller going down, note off, clock, sysex, bend.
+  CHECK_FALSE(triggerFrom(pedal, Message::cc(1, 64, 0)));
+  CHECK_FALSE(triggerFrom(pedal, Message::noteOff(1, 36, 0)));
+  CHECK_FALSE(triggerFrom(pedal, Message{0xF8}));
+  CHECK_FALSE(triggerFrom(pedal, Message{0xF0, 0x7E, 0x7F, 0xF7}));
+  CHECK_FALSE(triggerFrom(pedal, Message{0xE0, 0, 64}));
+
+  t->command = "performance.next";
+  CHECK(hit(*t, pedal, Message::cc(1, 64, 127)) == TriggerHit::Press);
+  CHECK(hit(*t, pedal, Message::cc(1, 64, 0)) == TriggerHit::Release);
+  CHECK(hit(*t, pedal, Message::cc(2, 64, 127)) == TriggerHit::None);  // another channel
+  CHECK(hit(*t, keys, Message::cc(1, 64, 127)) == TriggerHit::None);   // the keyboard's sustain pedal
+  CHECK(hit(*t, pedal, Message::cc(1, 65, 127)) == TriggerHit::None);
+  CHECK(triggerText(*t, "Pedal") == "Pedal · ch 1 · CC 64");
+
+  MidiTrigger n{"midi.panic", pedal, MidiTrigger::Kind::Note, 10, 36};
+  CHECK(hit(n, pedal, Message::noteOn(10, 36, 1)) == TriggerHit::Press);
+  CHECK(hit(n, pedal, Message::noteOff(10, 36, 0)) == TriggerHit::Release);
+  CHECK(triggerText(n, "Pads") == "Pads · ch 10 · note C2");  // middle C = C4, as on the keyboard
+  CHECK(triggerText(n, "") == "C2 · ch 10");                   // short, for a table cell
+  CHECK(triggerText(*t, "") == "CC 64 · ch 1");
+
+  // In the rig file.
+  Rig rig;
+  rig.triggers = {*t, n};
+  const auto back = rigFromJson(rigToJson(rig));
+  REQUIRE(back);
+  CHECK(back->triggers == rig.triggers);
+}
+
+#include "tormix/midi/controllers.hpp"
+
+TEST_CASE("controllers: the built-in MPC Studio Mk2 names its controls") {
+  auto all = builtinControllers();
+  const PortRef pub{"MPC Studio MPC Public", 0, 1};
+  const auto* mpc = controllerFor(all, pub.name);
+  REQUIRE(mpc);
+  CHECK(mpc->shortName == "MPC");
+  CHECK(mpc->verified);  // checked on a unit, 2026-12-01
+  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 1, 13}) == "MPC: Track Select");
+  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 1, 82}) == "MPC: Play");
+  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 10, 37}) == "MPC: Pad 1");  // pads on channel 10
+  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 10, 82}) == "MPC: Pad 4");  // not Play: another channel
+  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 1, 83}) == "MPC: Play Start");
+  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 2, 13}).empty());  // another channel
+  CHECK(controlText(all, {"", {"MPC Studio MPC Private", 0, 1}, MidiTrigger::Kind::Note, 1, 13}).empty());
+
+  // The user's own names win over the built-in ones; the rest still come from it.
+  ControllerProfile mine{"mpc-mine", "My MPC", "MPC", "", {"MPC Studio MPC Public"}, "", true, false,
+                         {{"Next song", "Mine", ControllerControl::Kind::Button, MidiTrigger::Kind::Note, 1, 13, ""}}};
+  all.push_back(mine);
+  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 1, 13}) == "MPC: Next song");
+  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 1, 82}) == "MPC: Play");
+
+  const auto back = controllerFromJson(controllerToJson(mine));
+  REQUIRE(back);
+  CHECK(*back == mine);
+}

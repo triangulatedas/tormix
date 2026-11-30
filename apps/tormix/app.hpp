@@ -223,6 +223,7 @@ class App {
   std::array<char, 64> sceneName_{};
   std::array<std::array<char, 32>, 2> nameEdit_{};  // header menu text fields
   std::string capturingCommand_;     // shortcuts window: command waiting for a key
+  std::string learningCommand_;      // ... command waiting for a MIDI message (learn)
   std::string status_;
   struct MeterState {
     float db = -120.0f;

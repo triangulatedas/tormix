@@ -176,6 +176,16 @@ std::string rigToJson(const Rig& rig) {
     for (const auto& pc : rig.portChannels) list.push_back({{"port", portToJson(pc.port)}, {"channel", pc.channel}});
     root["portChannels"] = std::move(list);
   }
+  if (!rig.triggers.empty()) {
+    json list = json::array();
+    for (const auto& t : rig.triggers)
+      list.push_back({{"command", t.command},
+                      {"port", portToJson(t.port)},
+                      {"kind", t.kind == MidiTrigger::Kind::Note ? "note" : t.kind == MidiTrigger::Kind::Control ? "cc" : "program"},
+                      {"channel", t.channel},
+                      {"number", t.number}});
+    root["triggers"] = std::move(list);
+  }
   if (!rig.instruments.empty()) {
     json list = json::array();
     for (const auto& i : rig.instruments) {
@@ -231,6 +241,18 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
     if (auto pcs = root.find("portChannels"); pcs != root.end() && pcs->is_array())
       for (const auto& pc : *pcs)
         if (pc.is_object() && pc.contains("port")) rig.setPortChannel(portFromJson(pc.at("port")), pc.value("channel", 0));
+    if (auto ts = root.find("triggers"); ts != root.end() && ts->is_array())
+      for (const auto& e : *ts) {
+        if (!e.is_object() || !e.contains("port")) continue;
+        MidiTrigger t;
+        t.command = e.value("command", "");
+        t.port = portFromJson(e.at("port"));
+        const auto kind = e.value("kind", "note");
+        t.kind = kind == "cc" ? MidiTrigger::Kind::Control : kind == "program" ? MidiTrigger::Kind::Program : MidiTrigger::Kind::Note;
+        t.channel = clamped(e, "channel", 1, 1, 16);
+        t.number = clamped(e, "number", 0, 0, 127);
+        if (!t.command.empty()) rig.triggers.push_back(std::move(t));
+      }
     if (auto is = root.find("instruments"); is != root.end() && is->is_array())
       for (const auto& e : *is) {
         if (!e.is_object()) continue;

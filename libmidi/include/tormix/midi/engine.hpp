@@ -9,6 +9,8 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -75,6 +77,14 @@ class Engine {
   // Program changes from the performance switch (see Rig::performanceSwitch) since the
   // last call: the program numbers, 0-based. The UI recalls the performance.
   std::vector<int> takePerformanceRequests();
+  // MIDI learn: while learning, the next message from any input that can be a trigger (see
+  // triggerFrom) is kept for takeLearned() instead of being played. Learned triggers
+  // (Rig::triggers) run commands: takeCommandRequests() gives their ids; their messages,
+  // press and release, never reach the tracks.
+  void setLearning(bool on);
+  [[nodiscard]] bool learning() const;
+  std::optional<MidiTrigger> takeLearned();
+  std::vector<std::string> takeCommandRequests();
 
   // Ports as of the last poll().
   [[nodiscard]] const std::vector<PortInfo>& inputs() const { return inputList_; }
@@ -119,6 +129,10 @@ class Engine {
   std::vector<Received> sysex_;
   std::vector<Received> noteOns_;
   std::vector<int> performanceRequests_;
+  bool learning_ = false;
+  std::optional<MidiTrigger> learned_;
+  std::vector<std::string> commandRequests_;
+  std::set<std::string> triggersDown_;  // commands whose trigger is held (a press fires once)
   bool paused_ = false;
 
   std::atomic<std::uint64_t> received_{0};

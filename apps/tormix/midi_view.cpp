@@ -225,6 +225,7 @@ std::string curveText(int c) { return c == 0 ? "Linear" : c > 0 ? std::format("S
 MidiView::MidiView(std::filesystem::path rigFile, bool midi)
     : soft_(rigFile.empty() ? std::filesystem::path{} : rigFile.parent_path(), midi), rigFile_(std::move(rigFile)) {
   engine_.setEnabled(midi);
+  loadControllerProfiles();
   soft_.openAudioSettings = [this] {
     if (openSettings) openSettings(SettingsPage::Audio);
   };
@@ -898,6 +899,184 @@ void MidiView::transposeSelected(int semitones) {
   status_ = std::format("{}: transpose {}", it->name, transposeText(it->transpose));
   changed();
   commit();
+}
+
+const midi::MidiTrigger* MidiView::trigger(std::string_view command) const {
+  for (const auto& t : rig_.triggers)
+    if (t.command == command) return &t;
+  return nullptr;
+}
+
+void MidiView::setTrigger(const std::string& command, std::optional<midi::MidiTrigger> t) {
+  std::erase_if(rig_.triggers, [&](const midi::MidiTrigger& x) {
+    // One trigger per command, one command per message.
+    return x.command == command || (t && x.port == t->port && x.kind == t->kind && x.channel == t->channel && x.number == t->number);
+  });
+  if (t) {
+    t->command = command;
+    rig_.triggers.push_back(std::move(*t));
+  }
+  changed();
+  commit();
+}
+
+std::string MidiView::triggerLabel(const midi::MidiTrigger& t) const {
+  const auto control = midi::controlText(controllers_, t);
+  const auto text = midi::triggerText(t, rig_.displayName(midi::Direction::In, t.port));
+  return control.empty() ? text : std::format("{}\n{}", control, text);
+}
+
+std::string MidiView::triggerShort(const midi::MidiTrigger& t) const {
+  const auto control = midi::controlText(controllers_, t);
+  return control.empty() ? midi::triggerText(t, "") : control;
+}
+
+std::filesystem::path MidiView::controllersDir() const {
+  return rigFile_.empty() ? std::filesystem::path{} : rigFile_.parent_path() / "Controllers";
+}
+
+void MidiView::loadControllerProfiles() {
+  controllers_ = midi::builtinControllers();
+  for (auto& p : midi::loadControllers(controllersDir())) controllers_.push_back(std::move(p));
+}
+
+void MidiView::saveControlName() {
+  if (!namingControl_ || !namingName_[0]) return;
+  // Into the user's own profile for this port (made when needed; a built-in one stays as it
+  // is and is filled in by this one).
+  const std::string port = namingPort_.name;
+  auto own = std::ranges::find_if(controllers_, [&](const midi::ControllerProfile& p) { return !p.builtIn && std::ranges::contains(p.ports, port); });
+  if (own == controllers_.end()) {
+    midi::ControllerProfile p;
+    std::string id = "user-";
+    for (const char c : port) id += std::isalnum(static_cast<unsigned char>(c)) ? static_cast<char>(std::tolower(static_cast<unsigned char>(c))) : '-';
+    p.id = id;
+    const auto* builtin = midi::controllerFor(controllers_, port);
+    p.name = builtin ? builtin->name : port;
+    p.shortName = builtin ? builtin->shortName : rig_.displayName(midi::Direction::In, namingPort_);
+    p.ports = {port};
+    p.source = "Named in Tormix";
+    p.verified = true;
+    controllers_.push_back(std::move(p));
+    own = std::prev(controllers_.end());
+  }
+  midi::ControllerControl c{namingName_.data(), namingGroup_.data(), static_cast<midi::ControllerControl::Kind>(namingKind_),
+                            namingControl_->kind, namingControl_->channel, namingControl_->number, ""};
+  std::erase_if(own->controls, [&](const midi::ControllerControl& x) { return x.message == c.message && x.channel == c.channel && x.number == c.number; });
+  own->controls.push_back(std::move(c));
+  if (auto r = midi::saveController(controllersDir(), *own); !r) status_ = r.error();
+  else status_ = std::format("{}: {} named", own->shortName, namingName_.data());
+  namingControl_.reset();
+  engine_.setLearning(true);  // the next one
+}
+
+void MidiView::drawControllerProfiles() {
+  // Controllers with a profile among the connected inputs.
+  std::vector<std::pair<const midi::ControllerProfile*, midi::PortRef>> found;
+  for (const auto& p : engine_.inputs())
+    if (const auto* prof = midi::controllerFor(controllers_, p.ref.name)) found.emplace_back(prof, p.ref);
+  for (const auto& [prof, ref] : found) {
+    std::size_t named = 0;
+    for (const auto& q : controllers_)
+      if (std::ranges::contains(q.ports, ref.name)) named += q.controls.size();
+    ImGui::TextUnformatted(std::format("{} {}", prof->maker, prof->name).c_str());
+    ImGui::SameLine();
+    ImGui::TextDisabled("%zu controls named", named);
+    if (!prof->verified) {
+      ImGui::SameLine();
+      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "not checked on a unit yet");
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", prof->source.c_str());
+    }
+  }
+  if (found.empty()) ImGui::TextDisabled("No controller with a profile is connected");
+  if (ImGui::Button("Name its controls...")) {
+    naming_ = true;
+    namingControl_.reset();
+    ImGui::OpenPopup("Name a controller's controls");
+  }
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Press each control on a MIDI controller and give it a name:\nlearned commands then show it (\"MPC: Play\")");
+
+  ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_Appearing);
+  if (ImGui::BeginPopupModal("Name a controller's controls", &naming_, ImGuiWindowFlags_AlwaysAutoResize)) {
+    // Which input.
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("Controller");
+    ImGui::SameLine(110);
+    ImGui::SetNextItemWidth(360);
+    if (ImGui::BeginCombo("##ctlport", namingPort_.name.empty() ? "Choose its input" : rig_.displayName(midi::Direction::In, namingPort_).c_str())) {
+      for (const auto& p : engine_.inputs())
+        if (ImGui::Selectable(rig_.displayName(midi::Direction::In, p.ref).c_str(), p.ref == namingPort_)) {
+          namingPort_ = p.ref;
+          namingControl_.reset();
+          engine_.setLearning(true);
+        }
+      ImGui::EndCombo();
+    }
+    if (!namingPort_.name.empty()) {
+      // The control pressed (only from this input; others are ignored).
+      if (!namingControl_) {
+        if (auto got = engine_.takeLearned()) {
+          if (got->port == namingPort_) {
+            namingControl_ = got;
+            const auto* known = midi::controlFor(controllers_, *got);
+            namingName_.fill('\0');
+            namingGroup_.fill('\0');
+            if (known) {
+              std::copy_n(known->name.begin(), std::min(known->name.size(), namingName_.size() - 1), namingName_.begin());
+              std::copy_n(known->group.begin(), std::min(known->group.size(), namingGroup_.size() - 1), namingGroup_.begin());
+              namingKind_ = static_cast<int>(known->kind);
+            }
+          } else {
+            engine_.setLearning(true);
+          }
+        }
+      }
+      ImGui::Dummy(ImVec2(0, 6));
+      if (!namingControl_) {
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kBrandElectric), "Press a button, pad or knob on it...");
+      } else {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("It sends");
+        ImGui::SameLine(110);
+        ImGui::TextUnformatted(midi::triggerText(*namingControl_, "").c_str());
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("Name");
+        ImGui::SameLine(110);
+        ImGui::SetNextItemWidth(220);
+        if (ImGui::IsWindowAppearing() || !ImGui::IsAnyItemActive()) ImGui::SetKeyboardFocusHere();
+        const bool enter = ImGui::InputTextWithHint("##ctlname", "e.g. Play, Pad 1", namingName_.data(), namingName_.size(),
+                                                    ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        static constexpr std::array kKindNames{"Button", "Pad", "Knob", "Encoder", "Fader", "Strip"};
+        ImGui::SetNextItemWidth(120);
+        ImGui::Combo("##ctlkind", &namingKind_, kKindNames.data(), static_cast<int>(kKindNames.size()));
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("Group");
+        ImGui::SameLine(110);
+        ImGui::SetNextItemWidth(220);
+        ImGui::InputTextWithHint("##ctlgroup", "e.g. Transport", namingGroup_.data(), namingGroup_.size());
+        ImGui::BeginDisabled(!namingName_[0]);
+        if (ImGui::Button("Save, next control", ImVec2(180, 0)) || (enter && namingName_[0])) saveControlName();
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("Skip")) {
+          namingControl_.reset();
+          engine_.setLearning(true);
+        }
+      }
+    }
+    ImGui::Dummy(ImVec2(0, 6));
+    if (ImGui::Button("Done", ImVec2(120, 0))) {
+      naming_ = false;
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+  }
+  if (!naming_ && (namingControl_ || !namingPort_.name.empty())) {  // closed: stop listening
+    engine_.setLearning(false);
+    namingControl_.reset();
+    namingPort_ = {};
+  }
 }
 
 void MidiView::openSelectedInstrument() {

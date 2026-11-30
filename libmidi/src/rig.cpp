@@ -208,6 +208,48 @@ std::optional<PortRef> resolve(const PortRef& saved, const std::vector<PortInfo>
 
 }  // namespace
 
+std::optional<MidiTrigger> triggerFrom(const PortRef& port, const Message& m) {
+  if (m.bytes.empty() || !m.isChannel()) return std::nullopt;
+  MidiTrigger t{{}, port, MidiTrigger::Kind::Note, m.channel(), m.data1()};
+  switch (m.type()) {
+    case Type::NoteOn: t.kind = MidiTrigger::Kind::Note; break;
+    case Type::ControlChange:
+      if (m.data2() < 64) return std::nullopt;  // going down: the release
+      t.kind = MidiTrigger::Kind::Control;
+      break;
+    case Type::ProgramChange: t.kind = MidiTrigger::Kind::Program; break;
+    default: return std::nullopt;
+  }
+  return t;
+}
+
+TriggerHit hit(const MidiTrigger& t, const PortRef& from, const Message& m) {
+  if (!(from == t.port) || m.bytes.empty() || !m.isChannel() || m.channel() != t.channel || m.data1() != t.number) return TriggerHit::None;
+  switch (t.kind) {
+    case MidiTrigger::Kind::Note:
+      if (m.type() == Type::NoteOn) return TriggerHit::Press;
+      if (m.type() == Type::NoteOff) return TriggerHit::Release;
+      return TriggerHit::None;
+    case MidiTrigger::Kind::Control:
+      if (m.type() != Type::ControlChange) return TriggerHit::None;
+      return m.data2() >= 64 ? TriggerHit::Press : TriggerHit::Release;
+    case MidiTrigger::Kind::Program: return m.type() == Type::ProgramChange ? TriggerHit::Press : TriggerHit::None;
+  }
+  return TriggerHit::None;
+}
+
+std::string triggerText(const MidiTrigger& t, std::string_view portName) {
+  static constexpr std::array kNames{"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+  std::string what;
+  switch (t.kind) {
+    case MidiTrigger::Kind::Note: what = std::format("note {}{}", kNames[static_cast<std::size_t>(t.number % 12)], t.number / 12 - 1); break;
+    case MidiTrigger::Kind::Control: what = std::format("CC {}", t.number); break;
+    case MidiTrigger::Kind::Program: what = std::format("program {}", t.number + 1); break;
+  }
+  if (portName.empty()) return std::format("{} · ch {}", t.kind == MidiTrigger::Kind::Note ? what.substr(5) : what, t.channel);
+  return std::format("{} · ch {} · {}", portName, t.channel, what);
+}
+
 std::string instrumentId(std::string_view name, const std::vector<SoftInstrument>& taken) {
   std::string base;
   for (const char c : name) {
@@ -253,6 +295,7 @@ bool resolvePorts(Rig& rig, const std::vector<PortInfo>& inputs, const std::vect
     }
   if (rig.performanceSwitch.source.kind == Source::Kind::Port)
     inNames[rig.performanceSwitch.source.port.name].insert(rig.performanceSwitch.source.port);
+  for (const auto& t : rig.triggers) inNames[t.port.name].insert(t.port);
   bool changed = false;
   auto fix = [&](PortRef& ref, const std::vector<PortInfo>& live, const std::map<std::string, std::set<PortRef>>& names) {
     const auto it = names.find(ref.name);
@@ -284,6 +327,7 @@ bool resolvePorts(Rig& rig, const std::vector<PortInfo>& inputs, const std::vect
       if (t.out.isPort()) fix(t.out.port, outputs, outNames);
     }
   if (rig.performanceSwitch.source.kind == Source::Kind::Port) fix(rig.performanceSwitch.source.port, inputs, inNames);
+  for (auto& t : rig.triggers) fix(t.port, inputs, inNames);
   return changed;
 }
 

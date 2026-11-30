@@ -6,6 +6,29 @@
 
 namespace tormix::surface {
 
+std::string_view xtouchButtonUse(int n) {
+  using namespace mackie::note;
+  if (n >= Solo && n < Solo + 8) return "solo on its strip";
+  if (n >= Mute && n < Mute + 8) return "mute on its strip";
+  if (n >= Select && n < Select + 8) return "select on its strip";
+  if (n >= EncoderPush && n < EncoderPush + 8) return "its encoder's push";
+  if (n >= F1 && n < F1 + 8) return "recall a performance (with Shift: a scene)";
+  switch (n) {
+    case AssignTrack: case AssignSend: case AssignPan: case AssignPlugin: case AssignEq: case AssignInst: return "what the encoders do";
+    case BankLeft: case BankRight: case ChannelLeft: case ChannelRight: return "moving the faders along";
+    case Flip: return "faders: Main L/R or the last aux mix";
+    case GlobalView: case MidiTracks: case Inputs: return "what the faders show";
+    case NameValue: return "what the scribble strips show";
+    case Shift: return "Shift";
+    case Save: return "saving the performance";
+    case Cancel: case Enter: return "browsing the setlist";
+    case Rewind: return "the previous performance";
+    case Forward: return "the next performance";
+    case Stop: return "panic";
+    default: return "";
+  }
+}
+
 namespace {
 
 namespace note = mackie::note;

@@ -141,6 +141,23 @@ void Engine::onMessage(const PortRef& from, const Message& m) {
     if (sysex_.size() >= 256) sysex_.erase(sysex_.begin());
     sysex_.push_back({from, m});
   }
+  // MIDI learn, and learned triggers: their messages run commands instead of playing.
+  if (learning_)
+    if (auto t = triggerFrom(from, m)) {
+      learned_ = std::move(t);
+      learning_ = false;
+      return;
+    }
+  for (const auto& t : rig_.triggers) {
+    const auto h = hit(t, from, m);
+    if (h == TriggerHit::None) continue;
+    if (h == TriggerHit::Press) {
+      if (t.kind == MidiTrigger::Kind::Program || triggersDown_.insert(t.command).second) commandRequests_.push_back(t.command);
+    } else {
+      triggersDown_.erase(t.command);
+    }
+    return;
+  }
   if (paused_) return;  // a DAW has the devices: no routing, no switching, no learning
   if (rig_.isPerformanceSwitch(from, m)) {
     performanceRequests_.push_back(m.data1());
@@ -261,6 +278,27 @@ void Engine::panic() {
   scratch_.clear();
   router_.panic({used.begin(), used.end()}, scratch_);
   sendLocked(scratch_);
+}
+
+void Engine::setLearning(bool on) {
+  std::lock_guard lock(mutex_);
+  learning_ = on;
+  if (on) learned_.reset();
+}
+
+bool Engine::learning() const {
+  std::lock_guard lock(mutex_);
+  return learning_;
+}
+
+std::optional<MidiTrigger> Engine::takeLearned() {
+  std::lock_guard lock(mutex_);
+  return std::exchange(learned_, std::nullopt);
+}
+
+std::vector<std::string> Engine::takeCommandRequests() {
+  std::lock_guard lock(mutex_);
+  return std::exchange(commandRequests_, {});
 }
 
 Engine::Stats Engine::stats() const {

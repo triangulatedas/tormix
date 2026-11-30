@@ -429,6 +429,10 @@ void App::draw() {
   ImGui::End();
 
   handleShortcuts(model ? &*model : nullptr, layout);
+  // Commands from learned MIDI triggers (a pedal, a pad, a free controller button).
+  for (const auto& id : midi_->takeCommandRequests())
+    for (const auto& info : surface::kCommands)
+      if (info.id == id) run(info.command, model ? &*model : nullptr, layout);
   if (showPrefs_) drawPrefsWindow();
   // ⌘, opens Settings, as everywhere on macOS.
   if (ImGui::GetIO().KeySuper && ImGui::IsKeyPressed(ImGuiKey_Comma, false)) openPrefs(prefsPage_);
@@ -904,8 +908,39 @@ void App::drawControllerPrefs() {
   else ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "not found (switched on, in MC mode, USB?)");
   ImGui::EndDisabled();
   ImGui::Dummy(ImVec2(0, 8));
-  caption("ITS ENCODERS");
+  caption("X-TOUCH ENCODERS");
   midi_->drawControllerOptions();
+  ImGui::Dummy(ImVec2(0, 8));
+  caption("X-TOUCH BUTTONS");
+  ImGui::TextDisabled("Built in. Free buttons (Marker, Nudge, Cycle, Click ...) can run commands: Settings > Commands > MIDI.");
+  if (ImGui::BeginTable("##xtouchmap", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
+    static constexpr std::array<std::pair<const char*, const char*>, 13> kMap{{
+        {"Faders, Mute, Solo, Select, encoders", "the strips"},
+        {"Bank / Channel", "move the faders along"},
+        {"Pan, Track, Send, Inst, Plug-in, EQ", "what the encoders do"},
+        {"Inputs, MIDI Tracks, Global View", "what the faders show"},
+        {"F1 - F8", "recall performances 1-8 (with Shift: scenes)"},
+        {"Rewind / Forward", "previous / next performance"},
+        {"Jog wheel, Enter, Cancel", "browse the setlist"},
+        {"Flip", "faders: Main L/R or the last aux mix"},
+        {"Stop", "panic"},
+        {"Save", "save the performance"},
+        {"Name/Value", "what the scribble strips show"},
+        {"Shift", "with F1 - F8: scenes"},
+        {"Master fader", "the level of the mix the faders control"},
+    }};
+    for (const auto& [button, what] : kMap) {
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(button);
+      ImGui::TableNextColumn();
+      ImGui::TextDisabled("%s", what);
+    }
+    ImGui::EndTable();
+  }
+  ImGui::Dummy(ImVec2(0, 10));
+  caption("OTHER CONTROLLERS");
+  midi_->drawControllerProfiles();
   if (cs != before) markLayoutDirty();
 }
 
@@ -1469,11 +1504,13 @@ std::string keyText(std::string name) {
 
 void App::drawShortcutsTable() {
   caption("COMMANDS");
-  ImGui::TextDisabled("Click a key, then press the one you want (with Cmd if you like). Backspace clears it, Esc cancels.");
+  ImGui::PushTextWrapPos(0.0f);
+  ImGui::TextDisabled("Click a key or MIDI cell, then press the key, or a button or pedal on any MIDI device. Backspace clears, Esc cancels.");
+  ImGui::PopTextWrapPos();
   if (ImGui::BeginTable("##shortcuts", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
     ImGui::TableSetupColumn("Command");
-    ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthFixed, 120);
-    ImGui::TableSetupColumn("X-Touch button", ImGuiTableColumnFlags_WidthFixed, 110);
+    ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthFixed, 110);
+    ImGui::TableSetupColumn("MIDI", ImGuiTableColumnFlags_WidthFixed, 170);
     ImGui::TableSetupColumn("##reset", ImGuiTableColumnFlags_WidthFixed, 60);
     ImGui::TableHeadersRow();
     for (const auto& info : surface::kCommands) {
@@ -1487,8 +1524,13 @@ void App::drawShortcutsTable() {
       const bool capturing = capturingCommand_ == id;
       const std::string key = keyFor(info);
       const std::string shown = keyText(key);
-      if (ui::toggle(capturing ? "press a key..." : key.empty() ? "none" : shown.c_str(), capturing, ImVec2(-1, 0), theme::kStateDim))
+      if (ui::toggle(capturing ? "press a key..." : key.empty() ? "none" : shown.c_str(), capturing, ImVec2(-1, 0), theme::kStateDim)) {
         capturingCommand_ = capturing ? std::string{} : id;
+        if (!learningCommand_.empty()) {
+          midi_->stopLearn();
+          learningCommand_.clear();
+        }
+      }
       if (capturing) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
           capturingCommand_.clear();
@@ -1512,12 +1554,54 @@ void App::drawShortcutsTable() {
           }
         }
       }
+      // MIDI learn: the next button, pad or pedal pressed on any MIDI input.
       ImGui::TableNextColumn();
-      ImGui::AlignTextToFramePadding();
-      ImGui::TextDisabled("not yet");
+      {
+        const bool learning = learningCommand_ == id;
+        const auto* t = midi_->trigger(id);
+        // Short in the cell (the message and channel); the port in the tooltip.
+        const std::string label = t ? midi_->triggerShort(*t) : std::string("learn");
+        const std::string full = t ? midi_->triggerLabel(*t) : std::string{};
+        std::string use;  // what the X-Touch's own layout does with that button
+        if (t && t->port.name.starts_with("X-Touch") && t->kind == midi::MidiTrigger::Kind::Note)
+          use = std::string(surface::xtouchButtonUse(t->number));
+        if (ui::toggle(learning ? "press a button..." : fitText(label, 160).c_str(), learning, ImVec2(-1, 0), theme::kStateDim)) {
+          if (learning) {
+            midi_->stopLearn();
+            learningCommand_.clear();
+          } else {
+            capturingCommand_.clear();
+            learningCommand_ = id;
+            midi_->startLearn();
+          }
+        }
+        if (ImGui::IsItemHovered()) {
+          if (!use.empty()) ImGui::SetTooltip("%s\nThe X-Touch also uses this button for %s", full.c_str(), use.c_str());
+          else if (t) ImGui::SetTooltip("%s\nOnly from this input and channel; it doesn't reach your tracks", full.c_str());
+          else ImGui::SetTooltip("Click, then press a button, pad or pedal on any MIDI device");
+        }
+        if (!use.empty() && !learning) {
+          const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+          ImGui::GetWindowDrawList()->AddRect(a, b, theme::kStateWarning, theme::kRadiusFrame);
+        }
+        if (learning) {
+          if (auto got = midi_->takeLearned()) {
+            midi_->setTrigger(id, std::move(*got));
+            learningCommand_.clear();
+          } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            midi_->stopLearn();
+            learningCommand_.clear();
+          } else if (ImGui::IsKeyPressed(ImGuiKey_Backspace, false) || ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
+            midi_->stopLearn();
+            midi_->setTrigger(id, std::nullopt);
+            learningCommand_.clear();
+          }
+        }
+      }
       ImGui::TableNextColumn();
-      if (ImGui::SmallButton("Reset")) {
+      if (ImGui::SmallButton("Reset")) {  // its default key, and no MIDI trigger
         layouts_.shortcuts.erase(id);
+        midi_->setTrigger(id, std::nullopt);
         markLayoutDirty();
       }
       ImGui::PopID();

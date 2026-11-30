@@ -131,6 +131,7 @@ void usage() {
                "                                  (dry run; the app writes them: MIDI page > Port names)\n"
                "       midi integra                 which expansions are loaded in the INTEGRA-7 (asks it; read-only)\n"
                "       midi integra sets            its Studio Set names and the loaded one's parts (read-only)\n"
+               "       midi send --out NAME BYTES   one message (hex bytes, e.g. B0 52 02) to one output\n"
                "       midi panic [--out NAME]      all notes/sound off on the output (default: every output\n"
                "                                  except control surfaces)\n"
                "       audio devices                audio outputs: channels and the rate each runs at\n"
@@ -966,6 +967,34 @@ int cmdMidiPatches(const Options& o) {
   return 0;
 }
 
+// midi send --out NAME B0 52 02: one message, as given, to one output.
+int cmdMidiSend(const Options& o) {
+  using namespace tormix::midi;
+  if (o.midiOut.empty() || o.args.size() < 2) return usage(), 2;
+  Message m;
+  for (std::size_t i = 1; i < o.args.size(); ++i) {
+    unsigned v = 0;
+    const auto& a = o.args[i];
+    if (std::from_chars(a.data(), a.data() + a.size(), v, 16).ec != std::errc{} || v > 0xFF) {
+      std::println(stderr, "not a byte: {}", a);
+      return 2;
+    }
+    m.bytes.push_back(static_cast<std::uint8_t>(v));
+  }
+  Ports ports;
+  auto ref = findPort(ports.outputs(), o.midiOut, "output");
+  if (!ref) return 1;
+  auto out = ports.openOutput(*ref);
+  if (!out) {
+    std::println(stderr, "cannot open {}", out.error());
+    return 1;
+  }
+  (*out)->send(m);
+  std::this_thread::sleep_for(50ms);  // let it leave before the port closes
+  std::println("sent {} to {}", m.describe(), ref->label());
+  return 0;
+}
+
 int cmdMidiPanic(const Options& o) {
   using namespace tormix::midi;
   Ports ports;
@@ -1211,6 +1240,7 @@ int cmdMidi(const Options& o) {
   if (sub == "run") return cmdMidiRun(o);
   if (sub == "patches") return cmdMidiPatches(o);
   if (sub == "panic") return cmdMidiPanic(o);
+  if (sub == "send") return cmdMidiSend(o);
   if (sub == "library") return cmdMidiLibrary();
   if (sub == "soundfile") return cmdMidiSoundFile(o);
   if (sub == "cubase") return o.args.size() > 1 && o.args[1] == "export" ? cmdMidiCubaseExport(o) : cmdMidiCubase();

@@ -1,0 +1,754 @@
+{
+ "id": "akai-mpc-studio-mk2",
+ "name": "MPC Studio Mk2",
+ "short": "MPC",
+ "maker": "Akai",
+ "ports": [
+  "MPC Studio MPC Public"
+ ],
+ "source": "From bcrowe306's community chart (github.com/bcrowe306/MPC-Studio-Mk2-Midi-Sysex-Charts), checked on a unit (2026-12-01): buttons on channel 1 (Track Select 13, Play 82, Play Start 83; a button's light is the CC with its number), pads on channel 10 (pad 1 = 37, pad 4 = 82), touch strip (note 78, position CC 33 + CC 34), jog wheel CC 100.",
+ "verified": true,
+ "lights": {
+  "cc": {
+   "off": 0,
+   "dim": 1,
+   "on": 2
+  },
+  "rgb": {
+   "sysex": "F0 47 47 4A 65 00 04 {pad} {r} {g} {b} F7"
+  }
+ },
+ "controls": [
+  {
+   "name": "Touch Strip (position: CC 33 + 34)",
+   "group": "Buttons",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 0,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 0
+   }
+  },
+  {
+   "name": "Quantize",
+   "group": "Buttons",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 12,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 12
+   }
+  },
+  {
+   "name": "Track Select",
+   "group": "Buttons",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 13,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 13
+   }
+  },
+  {
+   "name": "Program Select",
+   "group": "Buttons",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 14,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 14
+   }
+  },
+  {
+   "name": "TC On/Off",
+   "group": "Buttons",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 15,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 15
+   }
+  },
+  {
+   "name": "Sample Start",
+   "group": "Buttons",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 33,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 33
+   }
+  },
+  {
+   "name": "Sample End",
+   "group": "Buttons",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 34,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 34
+   }
+  },
+  {
+   "name": "Sample Select",
+   "group": "Buttons",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 42,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 42
+   }
+  },
+  {
+   "name": "Shift",
+   "group": "Buttons",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 49,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 49
+   }
+  },
+  {
+   "name": "Browse",
+   "group": "Buttons",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 50,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 50
+   }
+  },
+  {
+   "name": "Main",
+   "group": "Buttons",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 52,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 52
+   }
+  },
+  {
+   "name": "+",
+   "group": "Buttons",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 54,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 54
+   }
+  },
+  {
+   "name": "-",
+   "group": "Buttons",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 55,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 55
+   }
+  },
+  {
+   "name": "Zoom",
+   "group": "Buttons",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 66,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 66
+   }
+  },
+  {
+   "name": "Undo",
+   "group": "Buttons",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 67,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 67
+   }
+  },
+  {
+   "name": "<",
+   "group": "Buttons",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 68,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 68
+   }
+  },
+  {
+   "name": ">",
+   "group": "Buttons",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 69,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 69
+   }
+  },
+  {
+   "name": "Tune",
+   "group": "Buttons",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 79,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 79
+   }
+  },
+  {
+   "name": "Jog Wheel",
+   "group": "Buttons",
+   "kind": "encoder",
+   "message": "cc",
+   "channel": 1,
+   "number": 100
+  },
+  {
+   "name": "Jog Wheel push",
+   "group": "Buttons",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 111
+  },
+  {
+   "name": "Mode",
+   "group": "Buttons",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 114,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 114
+   }
+  },
+  {
+   "name": "Pad Mute",
+   "group": "Pads",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 4,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 4
+   }
+  },
+  {
+   "name": "Erase",
+   "group": "Pads",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 9,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 9
+   }
+  },
+  {
+   "name": "Note Repeat",
+   "group": "Pads",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 11,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 11
+   }
+  },
+  {
+   "name": "Pad Bank A/E",
+   "group": "Pads",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 35,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 35
+   }
+  },
+  {
+   "name": "Pad Bank B/F",
+   "group": "Pads",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 36,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 36
+   }
+  },
+  {
+   "name": "Pad Bank C/G",
+   "group": "Pads",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 37,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 37
+   }
+  },
+  {
+   "name": "Pad Bank D/H",
+   "group": "Pads",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 38,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 38
+   }
+  },
+  {
+   "name": "Full Level",
+   "group": "Pads",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 39,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 39
+   }
+  },
+  {
+   "name": "16 Level",
+   "group": "Pads",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 40,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 40
+   }
+  },
+  {
+   "name": "Copy",
+   "group": "Pads",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 122,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 122
+   }
+  },
+  {
+   "name": "Pad 2",
+   "group": "Pads",
+   "kind": "pad",
+   "message": "note",
+   "channel": 10,
+   "number": 36,
+   "light": {
+    "type": "rgb",
+    "pad": 1
+   }
+  },
+  {
+   "name": "Pad 1",
+   "group": "Pads",
+   "kind": "pad",
+   "message": "note",
+   "channel": 10,
+   "number": 37,
+   "light": {
+    "type": "rgb",
+    "pad": 0
+   }
+  },
+  {
+   "name": "Pad 6",
+   "group": "Pads",
+   "kind": "pad",
+   "message": "note",
+   "channel": 10,
+   "number": 38,
+   "light": {
+    "type": "rgb",
+    "pad": 5
+   }
+  },
+  {
+   "name": "Pad 5",
+   "group": "Pads",
+   "kind": "pad",
+   "message": "note",
+   "channel": 10,
+   "number": 40,
+   "light": {
+    "type": "rgb",
+    "pad": 4
+   }
+  },
+  {
+   "name": "Pad 3",
+   "group": "Pads",
+   "kind": "pad",
+   "message": "note",
+   "channel": 10,
+   "number": 42,
+   "light": {
+    "type": "rgb",
+    "pad": 2
+   }
+  },
+  {
+   "name": "Pad 12",
+   "group": "Pads",
+   "kind": "pad",
+   "message": "note",
+   "channel": 10,
+   "number": 43,
+   "light": {
+    "type": "rgb",
+    "pad": 11
+   }
+  },
+  {
+   "name": "Pad 8",
+   "group": "Pads",
+   "kind": "pad",
+   "message": "note",
+   "channel": 10,
+   "number": 44,
+   "light": {
+    "type": "rgb",
+    "pad": 7
+   }
+  },
+  {
+   "name": "Pad 11",
+   "group": "Pads",
+   "kind": "pad",
+   "message": "note",
+   "channel": 10,
+   "number": 45,
+   "light": {
+    "type": "rgb",
+    "pad": 10
+   }
+  },
+  {
+   "name": "Pad 7",
+   "group": "Pads",
+   "kind": "pad",
+   "message": "note",
+   "channel": 10,
+   "number": 46,
+   "light": {
+    "type": "rgb",
+    "pad": 6
+   }
+  },
+  {
+   "name": "Pad 10",
+   "group": "Pads",
+   "kind": "pad",
+   "message": "note",
+   "channel": 10,
+   "number": 47,
+   "light": {
+    "type": "rgb",
+    "pad": 9
+   }
+  },
+  {
+   "name": "Pad 9",
+   "group": "Pads",
+   "kind": "pad",
+   "message": "note",
+   "channel": 10,
+   "number": 48,
+   "light": {
+    "type": "rgb",
+    "pad": 8
+   }
+  },
+  {
+   "name": "Pad 13",
+   "group": "Pads",
+   "kind": "pad",
+   "message": "note",
+   "channel": 10,
+   "number": 49,
+   "light": {
+    "type": "rgb",
+    "pad": 12
+   }
+  },
+  {
+   "name": "Pad 15",
+   "group": "Pads",
+   "kind": "pad",
+   "message": "note",
+   "channel": 10,
+   "number": 51,
+   "light": {
+    "type": "rgb",
+    "pad": 14
+   }
+  },
+  {
+   "name": "Pad 16",
+   "group": "Pads",
+   "kind": "pad",
+   "message": "note",
+   "channel": 10,
+   "number": 53,
+   "light": {
+    "type": "rgb",
+    "pad": 15
+   }
+  },
+  {
+   "name": "Pad 14",
+   "group": "Pads",
+   "kind": "pad",
+   "message": "note",
+   "channel": 10,
+   "number": 55,
+   "light": {
+    "type": "rgb",
+    "pad": 13
+   }
+  },
+  {
+   "name": "Pad 4",
+   "group": "Pads",
+   "kind": "pad",
+   "message": "note",
+   "channel": 10,
+   "number": 82,
+   "light": {
+    "type": "rgb",
+    "pad": 3
+   }
+  },
+  {
+   "name": "Touch Strip (position: CC 33 + 34)",
+   "group": "Touch strip",
+   "kind": "strip",
+   "message": "cc",
+   "channel": 1,
+   "number": 33
+  },
+  {
+   "name": "Touch Strip touch",
+   "group": "Touch strip",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 78
+  },
+  {
+   "name": "Tap Tempo",
+   "group": "Transport",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 53,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 53
+   }
+  },
+  {
+   "name": "Locate",
+   "group": "Transport",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 70,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 70
+   }
+  },
+  {
+   "name": "<<",
+   "group": "Transport",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 71,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 71
+   }
+  },
+  {
+   "name": ">>",
+   "group": "Transport",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 72,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 72
+   }
+  },
+  {
+   "name": "Record",
+   "group": "Transport",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 73,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 73
+   }
+  },
+  {
+   "name": "Read/Write",
+   "group": "Transport",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 75,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 75
+   }
+  },
+  {
+   "name": "Overdub",
+   "group": "Transport",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 80,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 80
+   }
+  },
+  {
+   "name": "Stop",
+   "group": "Transport",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 81,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 81
+   }
+  },
+  {
+   "name": "Play",
+   "group": "Transport",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 82,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 82
+   }
+  },
+  {
+   "name": "Play Start",
+   "group": "Transport",
+   "kind": "button",
+   "message": "note",
+   "channel": 1,
+   "number": 83,
+   "light": {
+    "type": "cc",
+    "channel": 1,
+    "number": 83
+   }
+  }
+ ]
+}
