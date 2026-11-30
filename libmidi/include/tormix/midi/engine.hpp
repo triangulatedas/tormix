@@ -81,6 +81,8 @@ class Engine {
   // triggerFrom) is kept for takeLearned() instead of being played. Learned triggers
   // (Rig::triggers) run commands: takeCommandRequests() gives their ids; their messages,
   // press and release, never reach the tracks.
+  // A note played on the on-screen keyboard: routed like any input (see kScreenKeyboard).
+  void playFromScreen(const Message& m);
   void setLearning(bool on);
   [[nodiscard]] bool learning() const;
   std::optional<MidiTrigger> takeLearned();

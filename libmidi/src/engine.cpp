@@ -280,6 +280,12 @@ void Engine::panic() {
   sendLocked(scratch_);
 }
 
+void Engine::playFromScreen(const Message& m) {
+  Message timed = m;
+  timed.time = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  onMessage(PortRef{std::string(kScreenKeyboard), 0, 0}, timed);
+}
+
 void Engine::setLearning(bool on) {
   std::lock_guard lock(mutex_);
   learning_ = on;

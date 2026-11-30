@@ -616,3 +616,14 @@ TEST_CASE("router: a track to an instrument that isn't set sends nothing") {
   f.add("x", Sink::toInstrument(""));
   CHECK(f.send(Message::noteOn(1, 60, 100)).empty());
 }
+
+TEST_CASE("router: the on-screen keyboard plays every track that has an input") {
+  Fixture f;
+  f.add("all");                                                // All MIDI In
+  f.add("pads").in = Source{Source::Kind::Port, kPads, {}};    // one port
+  f.track("pads").out = kJv;
+  f.add("none").in = Source{Source::Kind::None, {}, {}};       // no input: never
+  const PortRef screen{std::string(kScreenKeyboard), 0, 0};
+  const auto out = f.send(Message::noteOn(1, 60, 90), screen);
+  CHECK(out == std::vector{to(kIntegra, Message::noteOn(1, 60, 90)), to(kJv, Message::noteOn(1, 60, 90))});
+}

@@ -16,6 +16,9 @@
 namespace tormix::midi {
 
 inline constexpr std::string_view kAllInputs = "all";  // id of the "All MIDI In" group
+// The on-screen keyboard as an input: it plays every track that has an input (any port, any
+// group), as if played on the track's own keyboard.
+inline constexpr std::string_view kScreenKeyboard = "Tormix screen keyboard";
 
 // A named set of input ports. "All MIDI In" is the group with id kAllInputs.
 struct InputGroup {

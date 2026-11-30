@@ -209,6 +209,7 @@ class MidiView {
   std::map<std::string, int> instPending_;  // track id -> step index waiting for a push
   bool instLoadOnPush_ = false;             // X-Touch INST: false = change the sound right away
   bool showKeyboard_ = true;
+  int screenNote_ = -1;  // the on-screen key being played (-1: none)
   bool showRack_ = true;  // the software instruments' rack, right of the strips
   bool showInspector_ = true;  // the track settings panel, left
   float settingsScale_ = 0.9f;  // text size of the settings panel

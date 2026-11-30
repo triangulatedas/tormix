@@ -1648,15 +1648,28 @@ void MidiView::drawKeyboard(float height) {
     dl->AddRectFilled(a, b, theme::kKeyBlack, 2.0f);
     tintStripes(a, b, tracksOn(n), 220);
   }
-  // Drag across the keys: the selected track plays that range (and becomes a split).
-  if (auto sel = std::ranges::find(rig_.tracks, selected_, &midi::Track::id); sel != rig_.tracks.end()) {
+  // Click a key: it plays (through the tracks, like the keyboard), softer near the top of the
+  // key, louder near the bottom; drag for a glissando. Shift-drag: the selected track's range.
+  {
     const ImVec2 m = ImGui::GetIO().MousePos;
-    const int n = std::clamp(g.noteAt(m.x, m.y < ky0 + blackH), kFirstKey, kLastKey);
+    const bool onBlack = m.y < ky0 + blackH;
+    const int n = std::clamp(g.noteAt(m.x, onBlack), kFirstKey, kLastKey);
+    auto velocity = [&] {
+      const float keyBottom = onBlack ? ky0 + blackH : ky1;
+      const float f = std::clamp((m.y - ky0) / (keyBottom - ky0), 0.0f, 1.0f);
+      return std::clamp(static_cast<int>(std::lround(30.0f + 97.0f * f)), 1, 127);
+    };
+    auto sel = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
     if (ImGui::IsItemActivated()) {
-      dragFrom_ = n;
-      if (learn_.track == sel->id) learn_ = {};
+      if (ImGui::GetIO().KeyShift && sel != rig_.tracks.end()) {
+        dragFrom_ = n;  // setting a range
+        if (learn_.track == sel->id) learn_ = {};
+      } else {
+        screenNote_ = n;
+        engine_.playFromScreen(midi::Message::noteOn(1, n, velocity()));
+      }
     }
-    if (ImGui::IsItemActive() && dragFrom_ >= 0) {
+    if (ImGui::IsItemActive() && dragFrom_ >= 0 && sel != rig_.tracks.end()) {
       const int lo = std::min(dragFrom_, n), hi = std::max(dragFrom_, n);
       if (lo != sel->lowNote || hi != sel->highNote) {
         sel->lowNote = lo;
@@ -1665,7 +1678,20 @@ void MidiView::drawKeyboard(float height) {
         changed();
       }
     }
-    if (ImGui::IsItemDeactivated()) dragFrom_ = -1;
+    if (ImGui::IsItemActive() && screenNote_ >= 0 && n != screenNote_) {  // a glissando
+      engine_.playFromScreen(midi::Message::noteOff(1, screenNote_, 0));
+      screenNote_ = n;
+      engine_.playFromScreen(midi::Message::noteOn(1, n, velocity()));
+    }
+    if (ImGui::IsItemDeactivated()) {
+      dragFrom_ = -1;
+      if (screenNote_ >= 0) engine_.playFromScreen(midi::Message::noteOff(1, screenNote_, 0));
+      screenNote_ = -1;
+    }
+    if (screenNote_ >= 0) {  // the key being played, lit
+      const ImVec2 a(g.left(screenNote_), ky0), b(g.right(screenNote_), isBlack(screenNote_) ? ky0 + blackH : ky1);
+      dl->AddRectFilled(a, b, (theme::kBrandElectric & 0x00FFFFFF) | 0x66000000u, 2.0f);
+    }
   }
   if (learn_.first >= kFirstKey && learn_.first <= kLastKey) {  // first key of a range being played
     const int n = learn_.first;
@@ -1675,7 +1701,7 @@ void MidiView::drawKeyboard(float height) {
   if (hovered && dragFrom_ < 0) {
     const ImVec2 m = ImGui::GetIO().MousePos;
     const int n = g.noteAt(m.x, m.y < ky0 + blackH);
-    std::string tip = std::format("{} (note {})\nDrag across keys to set the selected track's range", midi::noteName(n), n);
+    std::string tip = std::format("{} (note {})\nClick to play  |  Shift-drag to set the selected track's range", midi::noteName(n), n);
     for (const auto& t : rig_.tracks)
       if (rig_.plays(t) && n >= t.lowNote && n <= t.highNote) {
         const int out = n + t.transpose;
@@ -2618,8 +2644,8 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
           ImGui::SetTooltip(learning ? "Click to stop" : "Click, then play the lowest and the highest key of the range");
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + cw);
-        ImGui::TextWrapped(showKeyboard_ ? "Click and play two keys, or drag across the keyboard below the tracks."
-                                         : "Click and play two keys, or show the Keyboard (toolbar) and drag across it.");
+        ImGui::TextWrapped(showKeyboard_ ? "Click and play two keys, or Shift-drag across the keyboard below the tracks."
+                                         : "Click and play two keys, or show the Keyboard (toolbar) and Shift-drag across it.");
         ImGui::PopTextWrapPos();
         ImGui::PopStyleColor();
       }
