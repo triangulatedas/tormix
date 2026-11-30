@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstring>
 #include <format>
 
@@ -38,13 +39,28 @@ struct Output::Impl {
   unsigned frames = 0;
   int channels = 0;
   std::atomic<std::uint64_t> underruns{0};
+  std::atomic<unsigned> blockRate{0};  // the rate, for the audio thread
+  std::atomic<float> load{0.0f}, peakLoad{0.0f};
 
   static int callback(void* out, void*, unsigned frames, double, RtAudioStreamStatus status, void* data) {
     auto* self = static_cast<Impl*>(data);
-    if (status & RTAUDIO_OUTPUT_UNDERFLOW) self->underruns.fetch_add(1, std::memory_order_relaxed);
+    const auto start = std::chrono::steady_clock::now();
+    const bool underflow = (status & RTAUDIO_OUTPUT_UNDERFLOW) != 0;
+    if (underflow) self->underruns.fetch_add(1, std::memory_order_relaxed);
     auto* buf = static_cast<float*>(out);
     std::memset(buf, 0, sizeof(float) * frames * static_cast<unsigned>(self->channels));
     if (self->render) self->render(buf, self->channels, static_cast<int>(frames));
+    // The block's share of its own time; late when over all of it (and the device didn't say so).
+    const unsigned rate = self->blockRate.load(std::memory_order_relaxed);
+    if (rate > 0 && frames > 0) {
+      const double spent = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+      const double lasts = static_cast<double>(frames) / rate;
+      const auto l = static_cast<float>(spent / lasts);
+      if (l > 1.0f && !underflow) self->underruns.fetch_add(1, std::memory_order_relaxed);
+      const float a = std::min(1.0f, static_cast<float>(lasts));  // follows over about a second
+      self->load.store(self->load.load(std::memory_order_relaxed) * (1.0f - a) + l * a, std::memory_order_relaxed);
+      if (l > self->peakLoad.load(std::memory_order_relaxed)) self->peakLoad.store(l, std::memory_order_relaxed);
+    }
     return 0;
   }
 };
@@ -91,6 +107,9 @@ std::expected<void, std::string> Output::open(const Settings& settings, Render r
   impl_->render = std::move(render);
   impl_->channels = static_cast<int>(info.outputChannels);
   impl_->underruns = 0;
+  impl_->load = 0.0f;
+  impl_->peakLoad = 0.0f;
+  impl_->blockRate = rate;
   if (rt.openStream(&params, nullptr, RTAUDIO_FLOAT32, rate, &frames, &Impl::callback, impl_.get(), &options) != RTAUDIO_NO_ERROR)
     return std::unexpected(std::format("can't open {}: {}", info.name, rt.getErrorText()));
   if (rt.startStream() != RTAUDIO_NO_ERROR) {
@@ -117,6 +136,8 @@ unsigned Output::rate() const { return impl_->rate; }
 unsigned Output::bufferFrames() const { return impl_->frames; }
 int Output::channels() const { return impl_->channels; }
 std::uint64_t Output::underruns() const { return impl_->underruns.load(std::memory_order_relaxed); }
+float Output::load() const { return impl_->load.load(std::memory_order_relaxed); }
+float Output::takePeakLoad() { return impl_->peakLoad.exchange(0.0f, std::memory_order_relaxed); }
 
 double Output::latencyMs() const {
   if (!isOpen() || impl_->rate == 0) return 0.0;

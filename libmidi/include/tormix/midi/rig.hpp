@@ -68,6 +68,13 @@ struct SoftInstrument {
 // A new instrument's id: from its name, not one of `taken`.
 std::string instrumentId(std::string_view name, const std::vector<SoftInstrument>& taken);
 
+// The audio output software instruments play through (docs/VST3_PLAN.md, step 7).
+struct AudioSettings {
+  std::string device;      // the audio device's name; "" = the interface Tormix shows (the Quantum)
+  int bufferFrames = 128;  // 64, 128, 256 or 512: smaller plays sooner, larger is safer
+  bool operator==(const AudioSettings&) const = default;
+};
+
 // Which kinds of message a track lets through.
 struct PassFilter {
   bool notes = true;
@@ -176,6 +183,7 @@ struct Rig {
   std::vector<PortInstruments> portInstruments;
   std::vector<PortChannel> portChannels;
   std::vector<SoftInstrument> instruments;  // software instruments, in the order added
+  AudioSettings audio;
 
   [[nodiscard]] const SoftInstrument* instrument(std::string_view id) const;
   // What to show for a track's output: the port's name (as displayName), the instrument's

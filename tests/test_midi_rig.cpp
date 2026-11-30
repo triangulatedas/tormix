@@ -727,3 +727,25 @@ TEST_CASE("rig: software instruments in the file, ids and names") {
   CHECK(moved.tracks[0].out == Sink::toInstrument("the-grand-3"));
   CHECK(moved.tracks[1].out.port.location == 9);
 }
+
+TEST_CASE("rig: audio settings in the file; older files get the defaults") {
+  Rig rig;
+  CHECK_FALSE(rigToJson(rig).contains("\"audio\""));  // defaults aren't written
+  const auto old = rigFromJson(R"({"version": 1, "tracks": []})");
+  REQUIRE(old);
+  CHECK(old->audio == AudioSettings{});
+  CHECK(old->audio.bufferFrames == 128);
+  CHECK(old->audio.device.empty());
+
+  rig.audio = {"MacBook Pro Speakers", 256};
+  auto back = rigFromJson(rigToJson(rig));
+  REQUIRE(back);
+  CHECK(back->audio == rig.audio);
+  rig.audio = {"", 64};  // the mixer's interface, a smaller buffer
+  back = rigFromJson(rigToJson(rig));
+  REQUIRE(back);
+  CHECK(back->audio == rig.audio);
+  const auto odd = rigFromJson(R"({"audio": {"buffer": 1}})");
+  REQUIRE(odd);
+  CHECK(odd->audio.bufferFrames == 16);
+}

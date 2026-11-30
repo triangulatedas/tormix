@@ -86,13 +86,17 @@ class SoftSynths {
   void startScan(bool rescan);
   void closeEditor(const std::string& id);
   bool pairCombo(const char* id, int& first, const AudioTarget& target, float width);
+  // Device, buffer, latency, how busy the audio thread is. True when a setting changed.
+  bool drawAudioSettings(midi::Rig& rig, const AudioTarget& target);
 
   audio::Rack rack_;
   std::filesystem::path rigFolder_;
   bool enabled_ = true;
   bool attached_ = false;
   bool wasPaused_ = false;
-  unsigned loadedRate_ = 0;
+  unsigned loadedRate_ = 0, loadedFrames_ = 0;  // what the loaded instruments are set up for
+  audio::Output::Settings opened_;                // what the output was opened with
+  std::map<std::string, std::filesystem::path> reloadState_;  // sounds saved to load back
   std::string device_;
   std::chrono::steady_clock::time_point retryAudioAt_{};
   std::string audioError_;
@@ -121,6 +125,11 @@ class SoftSynths {
   void forgetSounds(const std::string& id) {
     std::erase_if(soundLists_, [&](const auto& s) { return s.first.first == id; });
   }
+
+  // The audio settings card.
+  std::vector<audio::DeviceInfo> devices_;  // read when its list opens
+  float shownPeak_ = 0.0f;                  // the busiest block of the last second
+  std::chrono::steady_clock::time_point peakAt_{};
 
   std::map<std::string, PluginWindow*> editors_;
   std::vector<PluginWindow*> closed_;  // closed by the user, to free

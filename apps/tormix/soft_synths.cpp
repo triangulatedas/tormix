@@ -88,26 +88,37 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
     return;
   }
   const auto now = std::chrono::steady_clock::now();
+  // The user's device, else the interface whose mixer Tormix shows, else the system output.
+  const audio::Output::Settings wanted{rig.audio.device.empty() ? target.device : rig.audio.device,
+                                       static_cast<unsigned>(std::max(16, rig.audio.bufferFrames))};
+  if (rack_.output().isOpen() && wanted != opened_) {
+    rack_.close();  // opened again below with the new settings
+    retryAudioAt_ = {};
+  }
   if (!rack_.output().isOpen()) {
     if (now < retryAudioAt_) return;
-    if (auto r = rack_.open({target.device, 128}); !r) {
+    opened_ = wanted;
+    if (auto r = rack_.open(wanted); !r) {
       audioError_ = r.error();
       retryAudioAt_ = now + std::chrono::seconds(5);
       return;
     }
     audioError_.clear();
     device_ = rack_.output().device();
-    // At another rate than they were loaded at: load them again (their sound is saved first).
-    if (loadedRate_ && loadedRate_ != rack_.output().rate()) {
+    // Plug-ins are set up for one rate and buffer: at others, load them again (their sound
+    // is saved first and loaded back).
+    if ((loadedRate_ && loadedRate_ != rack_.output().rate()) || (loadedFrames_ && loadedFrames_ != rack_.output().bufferFrames())) {
       for (const auto& id : rack_.ids()) {
         closeEditor(id);
-        if (const auto* si = rig.instrument(id)) (void)rack_.saveState(id, rigFolder_ / "Plugins" / (si->id + ".vstpreset"));
+        const auto file = rigFolder_ / "Plugins" / (id + ".vstpreset");
+        if (rack_.saveState(id, file)) reloadState_[id] = file;
         forgetSounds(id);
         rack_.remove(id);
       }
       failed_.clear();
     }
     loadedRate_ = rack_.output().rate();
+    loadedFrames_ = rack_.output().bufferFrames();
   }
   for (const auto& si : rig.instruments) {
     if (rack_.has(si.id)) {
@@ -116,8 +127,12 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
     }
     const auto key = specKey(si);
     if (auto f = failed_.find(si.id); f != failed_.end() && f->second.key == key) continue;
-    const audio::Rack::Spec spec{si.id, si.file, si.pluginId, si.outputPair,
-                                 si.state.empty() ? std::filesystem::path{} : rigFolder_ / si.state, si.preset};
+    audio::Rack::Spec spec{si.id, si.file, si.pluginId, si.outputPair,
+                           si.state.empty() ? std::filesystem::path{} : rigFolder_ / si.state, si.preset};
+    if (auto s = reloadState_.find(si.id); s != reloadState_.end()) {
+      spec.state = s->second;  // as it was a moment ago
+      reloadState_.erase(s);
+    }
     forgetSounds(si.id);
     const auto r = rack_.add(spec);
     if (!rack_.has(si.id)) {
@@ -332,7 +347,7 @@ std::optional<midi::SoftInstrument> SoftSynths::drawAddWindow(bool* open, const 
 
 std::optional<std::string> SoftSynths::drawList(midi::Rig& rig, const AudioTarget& target, bool* changed) {
   std::optional<std::string> remove;
-  ImGui::TextDisabled("%s", audioText().c_str());
+  if (drawAudioSettings(rig, target)) *changed = true;
   for (auto& si : rig.instruments) {
     ImGui::PushID(si.id.c_str());
     ImGui::Separator();
@@ -390,6 +405,105 @@ const midi::InstrumentProfile* SoftSynths::soundList(const std::string& id, int 
 bool SoftSynths::takesProgramChange(const std::string& id, int channel) const {
   const auto* inst = rack_.instrument(id);
   return inst && channel >= 1 && channel <= 16 && inst->currentProgram(channel - 1) >= 0;
+}
+
+bool SoftSynths::drawAudioSettings(midi::Rig& rig, const AudioTarget& target) {
+  bool changed = false;
+  constexpr float kLabel = 90.0f;
+  auto label = [](const char* text) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s", text);
+    ImGui::SameLine(kLabel);
+  };
+  ImGui::PushID("audio");
+
+  // Device: the interface whose mixer Tormix shows, unless the user picked another.
+  label("Plays on");
+  const std::string automatic =
+      target.device.empty() ? std::string("The Mac's sound output") : std::format("{} (the mixer's)", target.device);
+  ImGui::SetNextItemWidth(320);
+  if (ImGui::BeginCombo("##device", rig.audio.device.empty() ? automatic.c_str() : rig.audio.device.c_str())) {
+    if (ImGui::IsWindowAppearing()) devices_ = audio::outputDevices();
+    if (ImGui::Selectable(automatic.c_str(), rig.audio.device.empty()) && !rig.audio.device.empty()) {
+      rig.audio.device.clear();
+      changed = true;
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Follows the audio interface shown in the mixer view");
+    ImGui::Separator();
+    for (const auto& d : devices_) {
+      const auto text = std::format("{}   {} outputs{}", d.name, d.outputs, d.isDefault ? ", the Mac's output" : "");
+      if (ImGui::Selectable(text.c_str(), rig.audio.device == d.name) && rig.audio.device != d.name) {
+        rig.audio.device = d.name;
+        changed = true;
+      }
+    }
+    if (devices_.empty()) ImGui::TextDisabled("No audio outputs found");
+    ImGui::EndCombo();
+  }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("The audio device the software instruments play into.\n"
+                      "Tormix uses it at the rate it already runs at (set in Universal Control or the DAW)");
+
+  // Buffer: how many samples the audio thread makes at a time.
+  label("Buffer");
+  static constexpr std::array kFrames{64, 128, 256, 512};
+  const unsigned rate = rack_.output().isOpen() ? rack_.output().rate() : 48000;
+  for (std::size_t i = 0; i < kFrames.size(); ++i) {
+    if (i > 0) ImGui::SameLine(0, 1);
+    const auto pos = i == 0 ? ui::Seg::First : i + 1 == kFrames.size() ? ui::Seg::Last : ui::Seg::Middle;
+    if (ui::segment(std::to_string(kFrames[i]).c_str(), rig.audio.bufferFrames == kFrames[i], kNeutralOn, pos) &&
+        rig.audio.bufferFrames != kFrames[i]) {
+      rig.audio.bufferFrames = kFrames[i];
+      changed = true;
+    }
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("%d samples: %.1f ms a block at %.0f kHz\n%s\nChanging it reloads the instruments (a moment of silence)",
+                        kFrames[i], 1000.0 * kFrames[i] / rate, rate / 1000.0,
+                        kFrames[i] <= 64    ? "Plays soonest; needs the most from the computer"
+                        : kFrames[i] <= 128 ? "Quick, and safe for most instruments (the default)"
+                                            : "Safer for heavy instruments; a little later to sound");
+  }
+
+  // What it does now.
+  label("Now");
+  auto& out = rack_.output();
+  if (!out.isOpen()) {
+    ImGui::TextDisabled("%s", audioText().c_str());
+  } else {
+    // The busiest block of the last second, so short peaks stay visible.
+    const auto now = std::chrono::steady_clock::now();
+    if (now - peakAt_ > std::chrono::seconds(1)) {
+      shownPeak_ = rack_.takePeakLoad();
+      peakAt_ = now;
+    }
+    const float load = out.load();
+    ImGui::Text("%.0f kHz · %.1f ms", out.rate() / 1000.0, out.latencyMs());
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("%s at %u Hz, %u-sample blocks.\nFrom a key press to the sound leaving the interface: about %.1f ms",
+                        out.device().c_str(), out.rate(), out.bufferFrames(), out.latencyMs());
+    ImGui::SameLine(0, 16);
+    const ImU32 color = shownPeak_ >= 0.9f ? theme::kMeterRed : shownPeak_ >= 0.6f ? theme::kMeterYellow : theme::kMeterGreen;
+    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, color);
+    ImGui::ProgressBar(std::clamp(load, 0.0f, 1.0f), ImVec2(90, 0), std::format("CPU {:.0f}%", 100.0f * load).c_str());
+    ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("How busy the audio thread is: the time it takes to make a block, of the time the block lasts.\n"
+                        "Busiest block in the last second: %.0f%%. Near 100%% it clicks: choose a larger buffer.",
+                        100.0f * shownPeak_);
+    ImGui::SameLine(0, 16);
+    const auto late = out.underruns();
+    if (late == 0) {
+      ImGui::TextDisabled("no late blocks");
+    } else {
+      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%llu late block%s",
+                         static_cast<unsigned long long>(late), late == 1 ? "" : "s");
+    }
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("Blocks that weren't ready in time since the audio started (each one a click).\n"
+                        "If they keep coming, choose a larger buffer.");
+  }
+  ImGui::PopID();
+  return changed;
 }
 
 bool SoftSynths::presetItems(midi::SoftInstrument& si) {

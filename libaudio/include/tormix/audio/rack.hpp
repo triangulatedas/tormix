@@ -37,6 +37,7 @@ class Rack {
   std::expected<void, std::string> open(const Output::Settings& settings);
   void close();
   [[nodiscard]] const Output& output() const { return output_; }
+  float takePeakLoad() { return output_.takePeakLoad(); }
 
   struct Spec {
     std::string id;                 // the rig's id for it

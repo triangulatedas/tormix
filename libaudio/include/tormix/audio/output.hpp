@@ -42,6 +42,7 @@ class Output {
   struct Settings {
     std::string device;          // its name, or part of it ("Quantum"); "" = the system output
     unsigned bufferFrames = 128;
+    bool operator==(const Settings&) const = default;
   };
   Output();
   ~Output();
@@ -60,8 +61,14 @@ class Output {
   // From a key press to the sound leaving the interface, roughly: the buffer plus what the
   // device reports, in milliseconds.
   [[nodiscard]] double latencyMs() const;
-  // Blocks the audio thread didn't deliver in time (clicks), since open().
+  // Blocks the audio thread didn't deliver in time (clicks), since open(): the ones the device
+  // reported, and the ones whose rendering took longer than they last.
   [[nodiscard]] std::uint64_t underruns() const;
+  // How busy the audio thread is: the time spent rendering a block over the time the block
+  // lasts (1 = all of it; above that it clicks). Averaged over about a second; and the
+  // highest single block since the last takePeakLoad().
+  [[nodiscard]] float load() const;
+  float takePeakLoad();
 
  private:
   struct Impl;

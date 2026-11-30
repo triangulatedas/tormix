@@ -52,6 +52,14 @@ Tormix knows the sounds of many instruments out of the box, and for most of them
 
 **Gear Tormix doesn't know?** Add it from a sound list file: a simple CSV (`program,name,bank msb,bank lsb,group`), a Cubase patch name script, a Cakewalk/REAPER `.ins` file or a MIDNAM file (Pro Tools, Digital Performer, Ardour). If Cubase is installed, Tormix also offers the lists that come with it (about 150 synths and modules).
 
+### Software instruments too (VST3)
+Your plug-in synths and pianos play from the keyboard just like the hardware, still without a DAW. Add one under **Tools > Instruments** (Tormix finds the VST3 instruments on your computer: HALion Sonic, The Grand, Retrologue, Arturia, …), then pick it as a track's output. Splits, layers, transpose, velocity and performances all work the same.
+
+- **Its sound plays through your interface's mixer**: each instrument goes to a pair of the interface's USB channels, so it gets a fader, sends and meters in the mixer view, like any other strip.
+- **Choose its sound**: from its presets, or by name when the plug-in tells Tormix its sound list; or open the plug-in's own window and dial in anything. Tormix remembers each instrument's sound with your setup.
+- **Quick to play**: choose the buffer (64 to 512 samples); Tormix shows the delay in milliseconds and how busy the computer is, and warns when it can't keep up.
+- **Cubase comes first**: when a DAW starts, Tormix lets go of the audio interface; when it quits, your instruments play again.
+
 ### Hands on: Behringer X-Touch
 Use a Behringer X-Touch as a real control surface: motorized faders, mute/solo/select, scribble strips with names and colors, encoders for pan and sends, and the transport section to step through performances. When a DAW starts, Tormix politely steps aside and hands the controller over.
 

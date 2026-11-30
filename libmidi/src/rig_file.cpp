@@ -187,6 +187,12 @@ std::string rigToJson(const Rig& rig) {
     }
     root["instruments"] = std::move(list);
   }
+  if (rig.audio != AudioSettings{}) {
+    json a = json::object();
+    if (!rig.audio.device.empty()) a["device"] = rig.audio.device;
+    a["buffer"] = rig.audio.bufferFrames;
+    root["audio"] = std::move(a);
+  }
   return root.dump(2) + "\n";
 }
 
@@ -241,6 +247,10 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
         if (i.id.empty() || rig.instrument(i.id)) i.id = instrumentId(i.name.empty() ? i.pluginName : i.name, rig.instruments);
         rig.instruments.push_back(std::move(i));
       }
+    if (auto a = root.find("audio"); a != root.end() && a->is_object()) {
+      rig.audio.device = a->value("device", "");
+      rig.audio.bufferFrames = std::clamp(a->value("buffer", 128), 16, 4096);
+    }
     if (auto ts = root.find("tracks"); ts != root.end() && ts->is_array()) {
       for (const auto& tj : *ts) {
         auto t = trackFromJson(tj);

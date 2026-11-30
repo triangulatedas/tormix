@@ -1,6 +1,6 @@
 # VST3 instruments: plan
 
-Status: **plan** (2026-11-30). Nothing built yet.
+Status: **steps 1-7 done** (2026-11-30). Next: the "Later" list below.
 
 Decided (2026-11-30): the first instrument to test with is **Steinberg The Grand 3**.
 **Cubase comes first:** when Cubase (or another DAW) starts, Tormix lets go of the audio
@@ -53,6 +53,16 @@ none publishes names out of the box. HALion Sonic and HALion 7 switch programs p
 (their program table, empty until filled in their window, then its names show); CS-80 V4
 switches by number (names are placeholders); The Grand 3, Retrologue, Padshop, Backbone,
 Groove Agent (SE), Phoscyon 2 and Omnivocal have no program change: presets only.
+
+Step 7 done (2026-11-30): audio settings under Tools > Instruments > SOFTWARE INSTRUMENTS:
+**Plays on** (the mixer's interface by default, or any output device), **Buffer**
+64/128/256/512 (default 128), and **Now**: rate, latency in ms, CPU load of the audio
+thread (time rendering a block over the block's length, averaged over about a second; the
+bar's colour follows the busiest block of the last second) and late blocks (the device's
+underflows plus blocks that took longer than they last). Saved in rig.json (`"audio":
+{"device", "buffer"}`, written only when not the defaults; older files load with them).
+A change reopens the output; at another rate or buffer the instruments are saved and loaded
+again with their sound. README: a "Software instruments too (VST3)" section.
 
 ## Goal
 
