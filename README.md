@@ -1,0 +1,101 @@
+<p align="center">
+  <img src="design/logo/tormix-icon-1024.png" alt="Tormix logo" width="120">
+</p>
+
+<h1 align="center">Tormix</h1>
+
+<p align="center"><b>One app for the whole home studio: mix, route and play your hardware without starting a DAW.</b></p>
+
+---
+
+You have a keyboard, a few synths and sound modules, an audio interface with a built-in mixer, maybe a fader controller. Each device comes with its own app, its own menus and its own idea of what a "patch" is. To simply *play*, you end up opening a full DAW project just to get MIDI from the keyboard to the right synth with the right sound.
+
+**Tormix puts all of that in one window.** Turn it on, and:
+
+- your audio interface's mixer is right there, with faders, mutes, meters and sends;
+- your keyboard plays whichever synths you choose, split or layered, with each one's **real sound names** to pick from;
+- a hardware fader controller moves along with everything, motorized faders included.
+
+No DAW, no project files, no hunting through tiny displays.
+
+![The Tormix mixer](docs/images/mixer.png)
+
+## What it does
+
+### A mixer for your audio interface
+Control the mixer inside your interface from the screen instead of the vendor's app: input gain, 48V, pad, pan, stereo links, sends, mutes and solos, with live meters. Save views ("Tracking", "Mixing", "Minimal") so you see only the channels you need right now, and recall the interface's own scenes.
+
+### Play your hardware without a DAW
+Tormix is a MIDI router built for live playing. Every **track** takes a keyboard (or all of them) and sends it to a synth or module:
+
+- **pick sounds by name**: "Full Grand 1" instead of "bank 89, program 0";
+- **split and layer**: piano on the left hand, strings on the right, pads underneath;
+- **transpose, velocity curves, key ranges**, and filters for what gets through;
+- **performances**: save the whole setup as a "song" and recall it with one click, from the controller, or with a foot switch.
+
+### Real sound lists for real gear
+Tormix knows the sounds of many instruments out of the box, and for most of them it can **read your own edited sounds straight from the device**:
+
+| Device | Built in | Reads your own sounds |
+|---|---|---|
+| Roland INTEGRA-7 | all 6,000+ presets; knows which expansions are loaded | Studio Sets |
+| Roland D-05 | all 896 patches | user banks (bulk dump) |
+| Roland U-110 | | all 64 patches |
+| Roland GR-55 | 360 presets | all 297 user patch names |
+| Roland TD-25 | 36 kits, pad names | |
+| Roland MC-101, SE-02 | clips, patches, knob names | |
+| Boss GX-700 | | all 200 patches + its program change map |
+| Alesis MidiVerb 4 | 128 presets | all 128 user programs |
+| General MIDI, GS, XG | the standard sound sets | |
+
+There's also a friendly **SysEx tool** that walks you through getting data out of a device and back in, step by step.
+
+### Hands on: Behringer X-Touch
+Use a Behringer X-Touch as a real control surface: motorized faders, mute/solo/select, scribble strips with names and colors, encoders for pan and sends, and the transport section to step through performances. When a DAW starts, Tormix politely steps aside and hands the controller over.
+
+### Everything else
+- **Focusrite Scarlett 18i20 (2nd gen)**: routing matrix and its internal mixer, straight over USB.
+- **Name your ports once**: "MIDISPORT 1 B" becomes "MidiVerb 4". Tormix can take these names from Cubase's MIDI Port Setup, and write them back.
+- **A command-line tool** (`tormix-cli`) for scripting and testing: watch MIDI, list sounds, set mixer values.
+
+## Supported hardware
+
+| | Tested with |
+|---|---|
+| Audio interface mixer | Fender/PreSonus **Quantum HD 8** (through Universal Control's background service, so Universal Control must be installed), Focusrite **Scarlett 18i20 2nd gen** |
+| Control surface | Behringer **X-Touch** |
+| MIDI | anything that shows up as a MIDI port: USB instruments, MIDI interfaces (M-Audio MIDISPORT, iRig MIDI 2, …) |
+
+Other gear may well work; device-specific features need someone to add them.
+
+## Status
+
+Tormix is a personal project, built for one real studio and growing one device at a time. It's **early (0.2.x)**: it works every day on **macOS**, while Windows and Linux are planned but not tested. Things will change, and saved files may change with them until 1.0.
+
+## Getting it
+
+There are no downloads yet, so you build it yourself. You need **CMake 3.28+** and a **C++23** compiler (Xcode's clang on macOS). All libraries are fetched automatically.
+
+```sh
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+open build/apps/tormix/Tormix.app        # macOS
+```
+
+To keep a copy in your Applications folder that updates with every build, add `-DTORMIX_INSTALL_APP_DIR=$HOME/Applications` to the first command.
+
+Try it without any hardware: `tormix --backend mock` shows a pretend mixer.
+
+## The name
+
+**Tor** is Norwegian for Thor: the god of thunder, and a fair description of a loud rehearsal room. Quietly, it also stands for **T**he **O**pen **R**ig **Mix**er.
+
+## Credits
+
+Built with [Dear ImGui](https://github.com/ocornut/imgui), [SDL3](https://github.com/libsdl-org/SDL), [libremidi](https://github.com/celtera/libremidi), [nlohmann/json](https://github.com/nlohmann/json) and [zlib](https://zlib.net); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Some sound names come from the open-source [GR FloorBoard](https://sourceforge.net/projects/grfloorboard/) editor and from the manufacturers' own sound lists.
+
+Tormix is not affiliated with Fender, PreSonus, Focusrite, Behringer, Roland, Boss or Alesis. Their product names are trademarks of their owners.
+
+## License
+
+Tormix is free software under the [GNU General Public License v3.0](LICENSE) or later: you may use, study, share and change it. If you share a changed version, share its source under the same license.
