@@ -1,7 +1,8 @@
 #include "tormix/midi/sound_import.hpp"
 
-#include <format>
 #include <algorithm>
+#include <array>
+#include <format>
 #include <map>
 
 #include "tormix/midi/sysex.hpp"
@@ -83,6 +84,94 @@ std::map<int, std::string> d05Names(std::span<const Message> messages) {
   return out;
 }
 
+// ---- Boss GX-700 ------------------------------------------------------------------------
+constexpr std::uint8_t kGx700Model = 0x79;
+constexpr int kGx700Patches = 200;
+constexpr int kGx700User = 100;
+constexpr std::size_t kGx700NameAt = 0x0E;  // in a patch's first message (pp 00 00 00)
+constexpr std::size_t kGx700NameLen = 12;
+constexpr int kGx700Programs = 128;
+constexpr std::uint32_t kGx700MapAt = 0x02000100;  // 02 00 01 00: the program change map
+
+// Presets 101-200 (ROM): read from a GX-700 on 2026-11-30.
+constexpr std::array<std::string_view, 100> kGx700Presets{
+    "STUDIO SPACE", "TUBE STACK", "SPACE OCTAVE", "EDDIES CH", "WAH SHIFTER", "METAL BOTTOM", "CLEAN CUTTIN",
+    "1s:2s DELAY", "SUPER PHASER", "ANALOG OC", "JC-120 CLEAN", "VINTAGE TWIN", "MATCH DRIVE", "FAT BG DRIVE",
+    "MS STACK", "SLDN LEAD", "5150 STEREO", "CRUNCH TWIN1", "BG 3VOICE", "OU812 STACK", "VINTAGE OD", "TURBO OD",
+    "BLUES DRIVE", "DISTORTION", "TURBO DIST", "METAL ZONE", "FUZZzz...", "LIGHT CRUNCH", "CHORD DRIVE",
+    "SIZZLE DIST", "SUBOCTAVE", "1NOTE CHORD", "FLANGE DRIVE", "MUTE PHASE", "AUTO VIBRATO", "INTE-RINGMOD",
+    "IYA CRUNCH", "ROTARY", "SUPER CH", "STEP PHASER", "JAZZ TONE", "MID CUTTIN'", "COOL FUSION", "GRAYDON",
+    "LANDAU JUICE", "LARRY'S 335", "RITE CHORUS", "LEE'S 335", "N RODGERS?", "HOLLOW BODY", "GATE SOLO",
+    "LAUGHING", "PANNING WAH", "BIYO DRIVE", "NO RING", "CRUNCH TWIN2", "BG POWER STK", "SHARP DETUNE",
+    "BLUES ECHO", "TREMOLO", "OD VINTAGE", "UK CRUNCH", "LUKE SPREAD", "HARD RIFF", "TEXAS FLOOD", "SLASH ZONE",
+    "HARD SOLO", "DUB DRIVE", "METALLIC DS", "GRUNGE ECHO", "CLN ARPEGGIO", "ANALOG DELAY", "CARNIVAL",
+    "ACOUSTICRISP", "TEMPO DELAY", "DRY BLUES", "INST MELODY", "VAI ECHO", "MIDRANGE DS", "TREBLE DRIVE",
+    "RETRO TREMO", "'60s BK BEAT", "SURF MUSIC", "AMERICAN PH", "MODERN JIMI", "KOSS STACK", "RAY SLIDE",
+    "VINTAGE", "VINTAGE SOLO", "BRIAN ECHO", "STRAT STACK", "STEREO DRIVE", "AUTO UP WAH", "TALKING MOD",
+    "WINDOWS", "CAN'T STOP", "PEDAL WAH", "EXP HUMANIZE", "EXP P.SHIFT", "EXP DlyTIME"
+};
+
+constexpr std::uint32_t kGx700ChannelAt = 0x11;  // in the system block: receive channel - 1
+constexpr std::uint32_t kGx700OmniAt = 0x12;     // 1 = omni on
+
+struct Gx700Dump {
+  std::map<int, std::string> names;      // patch 1-200 -> name
+  int channel = 0;                       // receive channel 1-16, 0 = not in the dump
+  bool omni = false;
+  std::map<std::uint32_t, std::uint8_t> map;  // program change map bytes, by offset (0-255)
+};
+
+Gx700Dump gx700(std::span<const Message> messages) {
+  Gx700Dump d;
+  for (const auto& m : messages) {
+    const auto r = sysex::parseRoland(m);
+    if (!r || r->command != 0x12 || r->model != std::vector<std::uint8_t>{kGx700Model} || r->addressSize != 4) continue;
+    const int area = static_cast<int>((r->address >> 24) & 0x7F);
+    const int pp = static_cast<int>((r->address >> 16) & 0x7F);
+    if ((area == 0 || area == 1) && pp < kGx700User && (r->address & 0xFFFF) == 0 &&
+        r->data.size() >= kGx700NameAt + kGx700NameLen) {
+      std::string name;
+      for (std::size_t i = kGx700NameAt; i < kGx700NameAt + kGx700NameLen; ++i)
+        name += r->data[i] >= 0x20 && r->data[i] < 0x7F ? static_cast<char>(r->data[i]) : ' ';
+      while (!name.empty() && name.back() == ' ') name.pop_back();
+      d.names[area * kGx700User + pp + 1] = name;
+    } else if (area == 2 && ((r->address >> 16) & 0x7F) == 0) {
+      // System block: keep what falls in the map (02 00 01 00 - 02 00 02 7F).
+      const auto at = linear(r->address & 0xFFFFFF);
+      if (at <= kGx700ChannelAt && at + r->data.size() > kGx700ChannelAt)
+        d.channel = (r->data[kGx700ChannelAt - at] & 0x0F) + 1;
+      if (at <= kGx700OmniAt && at + r->data.size() > kGx700OmniAt) d.omni = r->data[kGx700OmniAt - at] != 0;
+      const auto mapAt = linear(kGx700MapAt & 0xFFFFFF);
+      for (std::size_t i = 0; i < r->data.size(); ++i) {
+        const auto a = at + static_cast<std::uint32_t>(i);
+        if (a >= mapAt && a < mapAt + 2 * kGx700Programs) d.map[a - mapAt] = r->data[i];
+      }
+    }
+  }
+  return d;
+}
+
+// Program n (0-127) -> patch (1-200); the factory map (n + 1) without a complete map.
+std::vector<int> gx700Programs(const Gx700Dump& d) {
+  std::vector<int> out(kGx700Programs);
+  const bool haveMap = d.map.size() == 2 * kGx700Programs;
+  for (int n = 0; n < kGx700Programs; ++n) {
+    int patch = n + 1;
+    if (haveMap) {
+      const auto k = static_cast<std::uint32_t>(2 * n);
+      patch = (d.map.at(k) & 0x0F) << 4 | (d.map.at(k + 1) & 0x0F);
+    }
+    out[static_cast<std::size_t>(n)] = patch >= 1 && patch <= kGx700Patches ? patch : n + 1;
+  }
+  return out;
+}
+
+std::string gx700Name(const Gx700Dump& d, int patch) {
+  if (auto it = d.names.find(patch); it != d.names.end()) return it->second;
+  if (patch > kGx700User) return std::string(kGx700Presets[static_cast<std::size_t>(patch - kGx700User - 1)]);
+  return {};
+}
+
 }  // namespace
 
 std::optional<Found> recognise(std::span<const Message> messages) {
@@ -93,6 +182,15 @@ std::optional<Found> recognise(std::span<const Message> messages) {
     for (int u = 1; u <= 8; ++u) f.banks.push_back(std::format("U{}", u));
     f.bankQuestion = "Which user bank did you dump? (the group selected on the D-05)";
     return f;
+  }
+  if (const auto g = gx700(messages); !g.names.empty() || !g.map.empty()) {
+    int user = 0, preset = 0;
+    for (const auto& [n, _] : g.names) (n <= kGx700User ? user : preset)++;
+    std::string what = std::format("{} user and {} preset patches", user, preset);
+    what += g.map.size() == 2 * kGx700Programs ? ", program change map" : ", no program change map (the factory one is used)";
+    if (g.channel > 0)
+      what += g.omni ? "; it receives on every channel (omni)" : std::format("; it receives on channel {}", g.channel);
+    return Found{"Boss GX-700", what, "gx-700", {}, {}};
   }
   return std::nullopt;
 }
@@ -131,9 +229,36 @@ std::expected<InstrumentProfile, std::string> read(std::span<const Message> mess
     p.patches.insert(pos, bank.begin(), bank.end());
     return p;
   }
+  if (const auto g = gx700(messages); !g.names.empty() || !g.map.empty()) {
+    const auto programs = gx700Programs(g);
+    int missing = 0;
+    for (int patch : programs)
+      if (patch <= kGx700User && !g.names.contains(patch)) ++missing;
+    if (missing > 0)
+      return std::unexpected(std::format("{} of the programs select user patches the dump doesn't have; get all user patches",
+                                         missing));
+    // An effects unit: program change only (no bank select, no CC7/CC10 volume or pan).
+    InstrumentProfile p;
+    p.id = "gx-700";
+    p.name = "Boss GX-700";
+    p.manufacturer = "Boss";
+    p.bank = InstrumentProfile::Bank::None;
+    p.volumeCc = false;
+    p.panCc = false;
+    for (int n = 0; n < kGx700Programs; ++n) {
+      const int patch = programs[static_cast<std::size_t>(n)];
+      Patch x;
+      x.program = n;
+      x.name = std::format("{} {}", patch, gx700Name(g, patch));
+      x.category = std::format("{} patch {}", patch <= kGx700User ? "User" : "Preset", patch);
+      p.patches.push_back(std::move(x));
+    }
+    return p;
+  }
   const auto patches = u110Patches(messages);
   if (patches.empty())
-    return std::unexpected("no sounds this version of Tormix can read (supported: Roland U-110 and D-05 dumps)");
+    return std::unexpected(
+        "no sounds this version of Tormix can read (supported: Roland U-110 and D-05, Boss GX-700 dumps)");
   // A U-110 patch is the whole module's setup (its parts, their tones and channels): chosen
   // with a program change on the control channel (16 unless changed on the unit). A program
   // change on a part's channel picks that part's tone instead.
@@ -153,6 +278,27 @@ std::expected<InstrumentProfile, std::string> read(std::span<const Message> mess
   if (patches.size() < static_cast<std::size_t>(kU110Patches))
     return std::unexpected(std::format("the dump has {} of the {} patches; dump all of them", patches.size(), kU110Patches));
   return p;
+}
+
+std::vector<DeviceType> deviceTypes() {
+  // The GX-700 answers requests on device id 00 (and 7F), whatever its MIDI channel; it
+  // answers with whole patches whatever the size says: 00 63 0D 7F covers 100.
+  const std::array<std::uint8_t, 1> gx{kGx700Model};
+  return {
+      DeviceType{"gx-700", "Boss GX-700",
+                 "On the GX-700: TUNER/UTILITY, then PARAMETER to BULK DUMP; set start and end, press WRITE.",
+                 "On the GX-700: TUNER/UTILITY, then PARAMETER to MIDI BULK LOAD; it waits for the data.",
+                 Ask{"all 200 patches and the program change map",
+                     "about 2 minutes: the GX-700 sends slowly",
+                     {sysex::rolandRequest(0, gx, 0x00000000, 0x00630D7F),
+                      sysex::rolandRequest(0, gx, 0x01000000, 0x00630D7F),
+                      sysex::rolandRequest(0, gx, 0x02000000, 0x0000027F)}}},
+      DeviceType{"d-05", "Roland D-05",
+                 "On the D-05: FUNCTION, B.Dump, then SHIFT+F1 (BulkDump.O). It sends the user bank selected now.",
+                 {}, std::nullopt},
+      DeviceType{"u-110", "Roland U-110", "On the U-110: start a bulk dump of its patches (see its manual).", {},
+                 std::nullopt},
+  };
 }
 
 }  // namespace tormix::midi::soundimport

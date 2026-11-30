@@ -12,6 +12,13 @@
 //   address units apart; the name is 18 characters at the patch's offset 00-03-00, in the
 //   D-50's code (0 space, 1-26 A-Z, 27-52 a-z, 53-61 1-9, 62 0, 63 -). The dump doesn't
 //   say which user bank (U1-U8) it is: the user picks. Built on the built-in D-05 list.
+//   Boss GX-700: DT1, model 79, 4-byte addresses. Patches 1-100 (user) at 00 pp 00 00 and
+//   101-200 (preset) at 01 pp 00 00, 14 messages each (pp ss 00 00, ss = 00-0D); the name is
+//   12 ASCII characters at offset 0E of the first. The system block at 02 00 00 00 holds the
+//   program change map at 02 00 01 00: 128 entries of two 4-bit halves (high first), each the
+//   patch (1-200) that program change n selects. The GX-700 has no bank select, so the list
+//   is the 128 programs, named after their patches. Preset names are ROM (built in), so a
+//   dump of the user patches alone is enough; without the map, the factory one (n = n).
 
 #include <cstddef>
 #include <expected>
@@ -46,5 +53,22 @@ struct Options {
 [[nodiscard]] std::expected<InstrumentProfile, std::string> read(std::span<const Message> messages,
                                                                  const InstrumentProfile* existing = nullptr,
                                                                  Options options = {});
+
+// Devices Tormix knows how to get sounds from: how to start a dump on each, and the read
+// requests Tormix can send itself (sent one after another, each when the device has gone
+// quiet after answering the last).
+struct Ask {
+  std::string what;  // "all 200 patches and the program change map"
+  std::string note;  // "takes about 2 minutes"
+  std::vector<Message> requests;
+};
+struct DeviceType {
+  std::string id;          // the profile it fills: "gx-700"
+  std::string name;        // "Boss GX-700"
+  std::string dumpHow;     // how to start a dump on the device
+  std::string receiveHow;  // what to do on the device before sending it data ("" = nothing)
+  std::optional<Ask> ask;  // when Tormix can ask for it
+};
+[[nodiscard]] std::vector<DeviceType> deviceTypes();
 
 }  // namespace tormix::midi::soundimport

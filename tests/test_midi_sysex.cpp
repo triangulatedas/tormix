@@ -263,3 +263,97 @@ TEST_CASE("sysex: the Roland handshake (D-50/D-05 bulk dump)") {
   dt.bytes[4] = 0x12;
   CHECK_FALSE(parseHandshake(dt));
 }
+
+namespace {
+// A Boss GX-700 DT1 (model 79, 4-byte address).
+Message gx700Message(std::uint32_t address, std::vector<std::uint8_t> data) {
+  std::vector<std::uint8_t> body{static_cast<std::uint8_t>(address >> 24), static_cast<std::uint8_t>((address >> 16) & 0x7F),
+                                 static_cast<std::uint8_t>((address >> 8) & 0x7F), static_cast<std::uint8_t>(address & 0x7F)};
+  body.insert(body.end(), data.begin(), data.end());
+  Message m;
+  m.bytes = {0xF0, 0x41, 0x00, 0x79, 0x12};
+  m.bytes.insert(m.bytes.end(), body.begin(), body.end());
+  m.bytes.push_back(rolandChecksum(body));
+  m.bytes.push_back(0xF7);
+  return m;
+}
+// Patch 1-200 as the GX-700 sends it: 14 messages, the name at offset 0E of the first.
+void gx700Patch(std::vector<Message>& out, int patch, const std::string& name) {
+  const auto area = static_cast<std::uint32_t>((patch - 1) / 100), pp = static_cast<std::uint32_t>((patch - 1) % 100);
+  std::vector<std::uint8_t> first(0x50, 0);
+  for (std::size_t i = 0; i < 12; ++i) first[0x0E + i] = static_cast<std::uint8_t>(i < name.size() ? name[i] : ' ');
+  out.push_back(gx700Message(area << 24 | pp << 16, first));
+  for (std::uint32_t ss = 1; ss < 14; ++ss) out.push_back(gx700Message(area << 24 | pp << 16 | ss << 8, {0, 1, 2, 3}));
+}
+// The system block: 02 00 00 00 and the program change map in two halves (02 00 01 00, 02 00 02 00).
+void gx700System(std::vector<Message>& out, const std::vector<int>& map) {
+  std::vector<std::uint8_t> sys(19, 0);
+  sys[0x11] = 13;  // receive channel 14, omni off
+  out.push_back(gx700Message(0x02000000, sys));
+  std::vector<std::uint8_t> bytes;
+  for (int patch : map) {
+    bytes.push_back(static_cast<std::uint8_t>(patch >> 4));
+    bytes.push_back(static_cast<std::uint8_t>(patch & 0x0F));
+  }
+  out.push_back(gx700Message(0x02000100, {bytes.begin(), bytes.begin() + 128}));
+  out.push_back(gx700Message(0x02000200, {bytes.begin() + 128, bytes.end()}));
+}
+}  // namespace
+
+TEST_CASE("sound import: a Boss GX-700 dump becomes its 128 programs, named after the mapped patches") {
+  std::vector<Message> dump;
+  for (int p = 1; p <= 100; ++p) gx700Patch(dump, p, p == 1 ? "VAI ECHO" : std::format("USER {}", p));
+  std::vector<int> map(128);
+  for (int n = 0; n < 128; ++n) map[static_cast<std::size_t>(n)] = n + 1;
+  map[4] = 155;  // program 5 -> preset 155
+  map[127] = 200;
+  gx700System(dump, map);
+
+  auto found = soundimport::recognise(dump);
+  REQUIRE(found);
+  CHECK(found->device == "Boss GX-700");
+  CHECK(found->profileId == "gx-700");
+  CHECK(found->what == "100 user and 0 preset patches, program change map; it receives on channel 14");
+
+  auto prof = soundimport::read(dump);
+  REQUIRE(prof);
+  CHECK(prof->bank == InstrumentProfile::Bank::None);
+  CHECK_FALSE(prof->volumeCc);
+  REQUIRE(prof->patches.size() == 128);
+  CHECK(prof->patches[0].name == "1 VAI ECHO");
+  CHECK(prof->patches[0].category == "User patch 1");
+  CHECK(prof->patches[4].program == 4);
+  CHECK(prof->patches[4].name == "155 NO RING");  // a preset: built in, not in the dump
+  CHECK(prof->patches[4].category == "Preset patch 155");
+  CHECK(prof->patches[100].name == "101 STUDIO SPACE");
+  CHECK(prof->patches[127].name == "200 EXP DlyTIME");
+
+  // Names from the dump win over the built-in preset names.
+  gx700Patch(dump, 101, "MY SPACE");
+  CHECK(soundimport::read(dump)->patches[100].name == "101 MY SPACE");
+
+  // No map: the factory one (program n = patch n).
+  std::vector<Message> users;
+  for (int p = 1; p <= 100; ++p) gx700Patch(users, p, "X");
+  CHECK(soundimport::recognise(users)->what == "100 user and 0 preset patches, no program change map (the factory one is used)");
+  CHECK(soundimport::read(users)->patches[4].name == "5 X");
+
+  // User patches missing: said so.
+  std::vector<Message> few;
+  gx700Patch(few, 1, "ONE");
+  auto partial = soundimport::read(few);
+  REQUIRE_FALSE(partial);
+  CHECK(partial.error() == "99 of the programs select user patches the dump doesn't have; get all user patches");
+}
+
+TEST_CASE("sound import: device types; asking a GX-700 (read-only requests on device id 00)") {
+  const auto list = soundimport::deviceTypes();
+  REQUIRE(list.size() == 3);
+  CHECK(list[0].name == "Boss GX-700");
+  REQUIRE(list[0].ask);
+  REQUIRE(list[0].ask->requests.size() == 3);
+  CHECK(list[0].ask->requests[0].bytes ==
+        std::vector<std::uint8_t>{0xF0, 0x41, 0x00, 0x79, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x63, 0x0D, 0x7F, 0x11, 0xF7});
+  CHECK(list[0].ask->requests[2].bytes[5] == 0x02);
+  CHECK_FALSE(list[1].ask);
+}

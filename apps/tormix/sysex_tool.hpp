@@ -1,12 +1,17 @@
 #pragma once
-// SysEx utility (Tools > SysEx): get data from a MIDI device and send data to it.
-//   Pick a device (its MIDI in and out, by name). "Who is it?" asks it (Identity Request).
-//   Get: while the window is open, everything the device sends as SysEx is kept; save it
-//   as a .syx file. Send: a .syx file, or what was received, to the device, paced so slow
-//   devices keep up. Details: the messages, a request typed in hex, the pace.
+// SysEx utility (Tools > SysEx), a wizard:
+//   1 What: get data from a device, send data to one, or open a .syx file.
+//   2 Port: the MIDI port the device is on (its in and out, by name).
+//   3 Device: which device it is (known ones: how to start their dump, and the requests
+//     Tormix can send to ask for it), or Unlisted.
+//   4 Get: ask the device or start a dump on it; what arrives is kept while the window is
+//     open; then import it as an instrument and/or save it as a .syx file.
+//     Send: choose the file (or what was received), paced so slow devices keep up.
+//   Advanced (folded): the messages, a request typed in hex, the pace.
 // The groundwork for sound import: get a device's data in, keep it, send it back.
 
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -51,10 +56,24 @@ class SysexTool {
   void send(midi::Engine& engine, std::vector<midi::Message> msgs, std::string what);
   void setRequest(const std::string& text);
   void drawDetails(midi::Engine& engine);
+  enum class Mode : std::uint8_t { Get, Send, Open };
+  void drawSteps(bool busy);
+  void drawWhat();
+  void drawPort(const std::vector<Device>& list);
+  void drawType();
+  void drawGet(midi::Engine& engine, const Device& dev);
+  void drawSend(midi::Engine& engine, const Device& dev);
+  void drawOpen();
+  void chooseFile();
+  [[nodiscard]] std::string typeName() const;
+  void stopAsking(std::string why);
   // "Roland U-110: 64 patches  [Import as instrument...]" when a reader knows these messages.
   void drawImport(const char* id, std::span<const midi::Message> msgs, const std::string& devicePort);
 
-  std::string device_;  // the chosen device's port name (PortRef::name)
+  Mode mode_ = Mode::Get;
+  int step_ = 0;         // 0 What, 1 Port (Open: File), 2 Device, 3 Get/Send
+  int type_ = -1;        // index into soundimport::deviceTypes(); -1 = unlisted
+  std::string device_;   // the chosen device's port name (PortRef::name)
   std::optional<midi::PortRef> in_, out_;  // its ports, as of the last frame
 
   std::vector<midi::Message> received_;  // from the device while the window was open
@@ -71,6 +90,13 @@ class SysexTool {
   // Answers to a device's handshake (Roland WSD/DAT/EOD): sent by pump(), right away.
   std::vector<midi::Message> replies_;
   int handshakeBlocks_ = -1;  // data blocks in a handshake dump going on; -1 = none
+
+  // Asking a device (DeviceType::ask): its requests, one at a time.
+  std::vector<midi::Message> asking_;  // requests still to send; empty = not asking
+  std::size_t askCount_ = 0;           // how many requests in all
+  std::size_t askReceivedAt_ = 0;      // received_.size() when the last request went out
+  double askSentAt_ = 0;
+  double lastIn_ = 0;                  // when the device last sent something
 
   // Sending a list, paced.
   std::vector<midi::Message> queue_;
