@@ -8,6 +8,10 @@
 #include <cstdlib>
 #include <cctype>
 #include <format>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <set>
 #include <vector>
 
 #include "pluginterfaces/base/smartpointer.h"
@@ -17,6 +21,8 @@
 #include "pluginterfaces/vst/ivstevents.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
+#include "pluginterfaces/vst/ivstunits.h"
+#include "pluginterfaces/vst/vstpresetkeys.h"
 #include "public.sdk/source/vst/hosting/eventlist.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 #include "public.sdk/source/vst/hosting/module.h"
@@ -95,6 +101,57 @@ class Frame : public IPlugFrame {
   std::atomic<uint32> refs_{1};
 };
 
+// A parameter change between the threads.
+struct ParamChange {
+  ParamID id = 0;
+  ParamValue value = 0.0;
+};
+
+// The host side of the plug-in's editor: what the user turns there reaches the audio side
+// (performEdit), and the plug-in says when its program lists change (IUnitHandler). Without
+// it, a plug-in whose editor and audio parts talk only through the host would not hear its
+// own knobs.
+class Handler : public IComponentHandler, public IUnitHandler {
+ public:
+  std::function<void(ParamID, ParamValue)> edit;
+  std::atomic<bool> listsChanged{false};
+
+  tresult PLUGIN_API beginEdit(ParamID) override { return kResultOk; }
+  tresult PLUGIN_API performEdit(ParamID id, ParamValue value) override {
+    if (edit) edit(id, value);
+    return kResultOk;
+  }
+  tresult PLUGIN_API endEdit(ParamID) override { return kResultOk; }
+  tresult PLUGIN_API restartComponent(int32 flags) override {
+    if (flags & kParamTitlesChanged) listsChanged = true;  // its program names may be among them
+    return kResultOk;
+  }
+  tresult PLUGIN_API notifyUnitSelection(UnitID) override { return kResultOk; }
+  tresult PLUGIN_API notifyProgramListChange(ProgramListID, int32) override {
+    listsChanged = true;
+    return kResultOk;
+  }
+  tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
+    if (FUnknownPrivate::iidEqual(iid, IComponentHandler::iid) || FUnknownPrivate::iidEqual(iid, FUnknown::iid)) {
+      *obj = static_cast<IComponentHandler*>(this);
+    } else if (FUnknownPrivate::iidEqual(iid, IUnitHandler::iid)) {
+      *obj = static_cast<IUnitHandler*>(this);
+    } else {
+      *obj = nullptr;
+      return kNoInterface;
+    }
+    addRef();
+    return kResultTrue;
+  }
+  uint32 PLUGIN_API addRef() override { return ++refs_; }
+  uint32 PLUGIN_API release() override { return --refs_; }  // owned by the instrument
+
+ private:
+  std::atomic<uint32> refs_{1};
+};
+
+std::string utf8(const String128 s) { return Steinberg::Vst::StringConvert::convert(s); }
+
 #if defined(__APPLE__)
 const FIDString kPlatformView = kPlatformTypeNSView;
 #elif defined(_WIN32)
@@ -128,6 +185,29 @@ struct Instrument::Impl {
   std::array<std::array<ParamID, kCountCtrlNumber>, 16> mapping{};
 
   MidiQueue<1024> queue;
+  Handler handler;
+  // Program changes, per channel: the program-change parameter of the part (unit) that plays
+  // it, and its last step (programs - 1).
+  struct ProgramSlot {
+    ParamID param = kNoParam;
+    int32 steps = 0;
+  };
+  std::array<ProgramSlot, 16> slots{};  // main thread
+  // The same for the audio thread (parameter << 32 | steps): the plug-in may change its
+  // lists while it plays.
+  std::array<std::atomic<std::uint64_t>, 16> audioSlots{};
+  void publishSlots() {
+    for (std::size_t ch = 0; ch < 16; ++ch)
+      audioSlots[ch].store(static_cast<std::uint64_t>(slots[ch].param) << 32 | static_cast<std::uint32_t>(slots[ch].steps),
+                           std::memory_order_relaxed);
+  }
+  std::map<ParamID, Programs> lists;  // by program-change parameter; main thread
+  Programs none;
+  std::atomic<std::uint64_t> programsVersion{0};
+  std::array<std::uint8_t, 16> bank{};  // CC 0 last seen, per channel; audio thread
+  std::mutex editMutex;                  // writers of `edits` (editors may call from any thread)
+  Ring<ParamChange, 256> edits;          // the editor -> the audio thread
+  Ring<ParamChange, 64> applied;         // the audio thread -> the editor (program changes)
   std::atomic<bool> panicRequested{false};
   std::atomic<std::uint64_t> dropped{0}, failed{0}, notes{0};
   std::atomic<float> peak{0.0f};
@@ -196,6 +276,7 @@ struct Instrument::Impl {
       }
       case 0xB0:
         if (m.data1 == 64) pedal.set(ch, m.data2 >= 64);
+        if (m.data1 == 0) bank[ch] = m.data2;
         if (m.data1 == kCtrlAllNotesOff || m.data1 == kCtrlAllSoundsOff) {
           for (int p = 0; p < 128; ++p)
             if (held[ch].test(p)) noteOff(ch, p, 0.0f);
@@ -214,12 +295,113 @@ struct Instrument::Impl {
         }
         param(ch, m.data1, m.data2 / 127.0);
         break;
+      case 0xC0: program(ch, bank[ch] * 128 + m.data1); break;
       case 0xD0: param(ch, kAfterTouch, m.data1 / 127.0); break;
       case 0xE0: param(ch, kPitchBend, ((m.data2 << 7) | m.data1) / 16383.0); break;
-      default: break;  // program changes: later (sound lists, step 6)
+      default: break;
     }
   }
+  void program(int ch, int index) {
+    const auto bits = audioSlots[static_cast<std::size_t>(ch)].load(std::memory_order_relaxed);
+    const auto id = static_cast<ParamID>(bits >> 32);
+    const auto steps = static_cast<int32>(bits & 0xFFFFFFFF);
+    if (id == kNoParam || index > steps) return;
+    const ParamValue v = steps > 0 ? static_cast<double>(index) / steps : 0.0;
+    int32 at = 0;
+    if (auto* q = changes.addParameterData(id, at)) {
+      int32 point = 0;
+      q->addPoint(0, v, point);
+    }
+    applied.push({id, v});  // its editor side learns it in idle()
+  }
+
+  // Which parameter switches programs for each channel, and their names. Main thread.
+  void readPrograms();
 };
+
+void Instrument::Impl::readPrograms() {
+  slots.fill({});
+  lists.clear();
+  programsVersion.fetch_add(1, std::memory_order_relaxed);
+  if (!controller) return;
+  // The program-change parameters, by the unit (part) they belong to.
+  struct Found {
+    ParamID id;
+    int32 steps;
+  };
+  std::map<UnitID, Found> byUnit;
+  const int32 count = controller->getParameterCount();
+  for (int32 i = 0; i < count; ++i) {
+    ParameterInfo info{};
+    if (controller->getParameterInfo(i, info) != kResultOk || !(info.flags & ParameterInfo::kIsProgramChange)) continue;
+    if (info.stepCount > 0) byUnit.try_emplace(info.unitId, Found{info.id, info.stepCount});
+  }
+  if (byUnit.empty()) return;
+  FUnknownPtr<IUnitInfo> units(controller);
+  std::map<UnitID, UnitInfo> unitInfo;
+  if (units)
+    for (int32 i = 0, n = units->getUnitCount(); i < n; ++i) {
+      UnitInfo u{};
+      if (units->getUnitInfo(i, u) == kResultOk) unitInfo[u.id] = u;
+    }
+  // A channel's part, else the part it sits in, else the main one; a plug-in with only one
+  // program-change parameter uses it for every channel.
+  auto forUnit = [&](UnitID u) -> std::optional<std::pair<UnitID, Found>> {
+    for (int depth = 0; depth < 16; ++depth) {
+      if (auto f = byUnit.find(u); f != byUnit.end()) return *f;
+      auto it = unitInfo.find(u);
+      if (it == unitInfo.end() || it->second.parentUnitId == kNoParentUnitId || it->second.parentUnitId == u) break;
+      u = it->second.parentUnitId;
+    }
+    return std::nullopt;
+  };
+  for (int ch = 0; ch < 16; ++ch) {
+    UnitID u = kRootUnitId;
+    if (!units || units->getUnitByBus(kEvent, kInput, 0, ch, u) != kResultTrue) u = kRootUnitId;
+    auto f = forUnit(u);
+    if (!f) f = forUnit(kRootUnitId);
+    if (!f && byUnit.size() == 1) f = *byUnit.begin();
+    if (!f) continue;
+    auto& slot = slots[static_cast<std::size_t>(ch)];
+    slot.param = f->second.id;
+    slot.steps = f->second.steps;
+    if (lists.contains(slot.param)) continue;
+    ProgramListID listId = kNoProgramListId;
+    if (auto it = unitInfo.find(f->first); it != unitInfo.end()) listId = it->second.programListId;
+    // Its names: from the unit's program list when it has one per step (Steinberg's own
+    // plug-ins tie one-entry lists such as "MIDI Channel 1" to their parts: not names), else
+    // from the parameter's own value texts.
+    Programs p;
+    const int32 n = std::min<int32>(slot.steps + 1, 128 * 128);
+    if (units && listId != kNoProgramListId)
+      for (int32 i = 0, lc = units->getProgramListCount(); i < lc; ++i) {
+        ProgramListInfo li{};
+        if (units->getProgramListInfo(i, li) != kResultOk || li.id != listId) continue;
+        if (li.programCount != n) break;
+        p.list = utf8(li.name);
+        for (int32 k = 0; k < n; ++k) {
+          String128 text{};
+          if (units->getProgramName(listId, k, text) != kResultOk) break;
+          Program prog{utf8(text), {}};
+          String128 cat{};
+          if (units->getProgramInfo(listId, k, PresetAttributes::kInstrument, cat) == kResultOk) prog.category = utf8(cat);
+          p.programs.push_back(std::move(prog));
+        }
+        break;
+      }
+    if (!namesTellApart(p.programs)) {
+      p.programs.clear();
+      for (int32 i = 0; i < n; ++i) {
+        String128 text{};
+        const ParamValue v = slot.steps > 0 ? static_cast<double>(i) / slot.steps : 0.0;
+        if (controller->getParamStringByValue(slot.param, v, text) != kResultOk) break;
+        p.programs.push_back({utf8(text), {}});
+      }
+    }
+    if (!namesTellApart(p.programs)) p.programs.clear();
+    lists[slot.param] = std::move(p);
+  }
+}
 
 Instrument::Instrument() : impl_(std::make_unique<Impl>()) {}
 
@@ -231,6 +413,7 @@ Instrument::~Instrument() {
     d.component->setActive(false);
   }
   d.data.unprepare();
+  if (d.controller) d.controller->setComponentHandler(nullptr);
   d.processor = nullptr;
   d.controller = nullptr;
   d.component = nullptr;
@@ -267,6 +450,13 @@ std::expected<std::unique_ptr<Instrument>, std::string> Instrument::load(const s
   d.controller = d.provider->getControllerPtr();
   d.processor = FUnknownPtr<IAudioProcessor>(d.component);
   if (!d.component || !d.processor) return std::unexpected(std::format("{} has no audio part", d.name));
+  if (d.controller) {
+    d.handler.edit = [&d](ParamID id, ParamValue v) {
+      std::lock_guard lock(d.editMutex);
+      d.edits.push({id, v});
+    };
+    d.controller->setComponentHandler(&d.handler);
+  }
 
   // Its main output in stereo when it can (its other outputs as they are).
   const int32 ins = d.component->getBusCount(kAudio, kInput), outs = d.component->getBusCount(kAudio, kOutput);
@@ -297,6 +487,9 @@ std::expected<std::unique_ptr<Instrument>, std::string> Instrument::load(const s
           d.mapping[static_cast<std::size_t>(ch)][static_cast<std::size_t>(c)] = id;
       }
   }
+
+  d.readPrograms();
+  d.publishSlots();
 
   d.context.sampleRate = rate;
   d.context.tempo = 120.0;
@@ -362,6 +555,42 @@ std::vector<std::filesystem::path> Instrument::presets() const {
   return out;
 }
 int Instrument::outputChannels() const { return impl_->outChannels; }
+
+const Instrument::Programs& Instrument::programs(int channel) const {
+  const auto& d = *impl_;
+  if (channel < 0 || channel > 15) return d.none;
+  auto it = d.lists.find(d.slots[static_cast<std::size_t>(channel)].param);
+  return it == d.lists.end() ? d.none : it->second;
+}
+
+int Instrument::programListCount() const {
+  // Parts that share one list (a multi-part plug-in's 16 slots) count once.
+  std::set<std::pair<std::string, std::string>> seen;
+  for (const auto& [param, p] : impl_->lists)
+    if (!p.empty()) seen.emplace(p.list, p.programs.front().name);
+  return static_cast<int>(seen.size());
+}
+
+int Instrument::currentProgram(int channel) const {
+  const auto& d = *impl_;
+  if (channel < 0 || channel > 15 || !d.controller) return -1;
+  const auto& slot = d.slots[static_cast<std::size_t>(channel)];
+  if (slot.param == kNoParam) return -1;
+  return static_cast<int>(std::lround(d.controller->getParamNormalized(slot.param) * slot.steps));
+}
+
+std::uint64_t Instrument::programsVersion() const { return impl_->programsVersion.load(std::memory_order_relaxed); }
+
+void Instrument::idle() {
+  auto& d = *impl_;
+  ParamChange c;
+  while (d.applied.pop(c))
+    if (d.controller) d.controller->setParamNormalized(c.id, c.value);
+  if (d.handler.listsChanged.exchange(false)) {
+    d.readPrograms();
+    d.publishSlots();
+  }
+}
 std::uint64_t Instrument::dropped() const { return impl_->dropped.load(std::memory_order_relaxed); }
 std::uint64_t Instrument::failed() const { return impl_->failed.load(std::memory_order_relaxed); }
 std::uint64_t Instrument::notesIn() const { return impl_->notes.load(std::memory_order_relaxed); }
@@ -442,6 +671,15 @@ void Instrument::process(float* out, int channels, int frames, int first) {
         }
         d.pedal.reset();
       }
+      // What was turned in its editor first, then MIDI (a program change may follow it).
+      ParamChange c;
+      while (d.edits.pop(c)) {
+        int32 at = 0;
+        if (auto* q = d.changes.addParameterData(c.id, at)) {
+          int32 point = 0;
+          q->addPoint(0, c.value, point);
+        }
+      }
       ShortMessage m;
       while (d.events.getEventCount() < kEvents - 1 && d.queue.pop(m)) d.take(m);
     }
@@ -471,6 +709,16 @@ void Instrument::process(float* out, int channels, int frames, int first) {
     d.context.continousTimeSamples += n;
     done += n;
   }
+}
+
+bool namesTellApart(const std::vector<Instrument::Program>& programs) {
+  std::set<std::string_view> names;
+  for (const auto& p : programs)
+    if (std::ranges::any_of(p.name, [](char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0; })) {
+      names.insert(p.name);
+      if (names.size() > 1) return true;
+    }
+  return false;
 }
 
 void runLoop(int ms) {

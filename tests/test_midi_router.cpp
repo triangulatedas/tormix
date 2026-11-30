@@ -11,8 +11,8 @@ namespace {
 
 const PortRef kKeys{"KeyLab mkII 88 MIDI", 0};
 const PortRef kPads{"Pads", 0};
-const Sink kIntegra{{"INTEGRA-7", 0}};
-const Sink kJv{{"MIDISPORT 1 A", 0}};
+const Sink kIntegra{{"INTEGRA-7", 0}, Sink::Kind::Port, {}};
+const Sink kJv{{"MIDISPORT 1 A", 0}, Sink::Kind::Port, {}};
 
 // A rig with All MIDI In = keys + pads and one track per call to add().
 struct Fixture {
@@ -589,6 +589,26 @@ TEST_CASE("router: software instruments are outputs like ports") {
   f.out.clear();
   f.router.panic({grand}, f.out);
   CHECK(std::ranges::contains(f.out, to(grand, Message::cc(1, 123, 0))));
+}
+
+TEST_CASE("router: a software instrument's sound is a program change, bank select past 128") {
+  const Sink halion = Sink::toInstrument("halion-sonic");
+  Fixture f;
+  auto& t = f.add("strings", halion);
+  t.outChannel = 2;
+  t.volume = t.pan = -1;
+  t.program = 199 % 128;  // its sound 200
+  t.bankMsb = 199 / 128;
+  std::vector<Routed> setup;
+  Router::setup(t, nullptr, setup);  // as sent when the instrument has loaded
+  CHECK(setup == std::vector{to(halion, Message::cc(2, 0, 1)), to(halion, Message::programChange(2, 71))});
+  // Picking another sound sends it at once.
+  const auto sent = f.edit([](Rig& r) {
+    auto& s = *std::ranges::find(r.tracks, "strings", &Track::id);
+    s.program = 4;
+    s.bankMsb = -1;
+  });
+  CHECK(std::ranges::contains(sent, to(halion, Message::programChange(2, 4))));
 }
 
 TEST_CASE("router: a track to an instrument that isn't set sends nothing") {

@@ -96,3 +96,17 @@ TEST_CASE("audio: MIDI queue keeps order and refuses when full") {
     CHECK(m.data1 == i);
   }
 }
+
+#include "tormix/audio/instrument.hpp"
+
+TEST_CASE("audio: a program list counts as sound names only when they tell sounds apart") {
+  using P = tormix::audio::Instrument::Program;
+  using tormix::audio::namesTellApart;
+  CHECK_FALSE(namesTellApart({}));
+  CHECK_FALSE(namesTellApart({P{"Empty", ""}, P{"Empty", ""}, P{"Empty", ""}}));  // HALion's empty program table
+  CHECK_FALSE(namesTellApart({P{"ProgramChan", ""}, P{"ProgramChan", ""}}));      // CS-80 V4
+  CHECK_FALSE(namesTellApart({P{"1", ""}, P{"2", ""}, P{"3", ""}}));
+  CHECK_FALSE(namesTellApart({P{"Init", ""}}));
+  CHECK(namesTellApart({P{"Grand Piano", ""}, P{"Empty", ""}, P{"Empty", ""}}));
+  CHECK(namesTellApart({P{"Bass 1", ""}, P{"Bass 2", ""}}));
+}

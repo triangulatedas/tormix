@@ -2133,14 +2133,39 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
 }
 
 void MidiView::drawSoundSection(midi::Track& t, float w) {
-  // A software instrument: its sounds are its presets and its own window, not a patch list.
+  // A software instrument: the sounds it names itself (its program list) when it has them,
+  // its presets (whole sounds with their settings, from disk) and its own window.
   if (!t.out.isPort()) {
     auto it = std::ranges::find(rig_.instruments, t.out.instrument, &midi::SoftInstrument::id);
     if (it == rig_.instruments.end()) return;
+    const int ch = midi::setupChannel(t);
+    const auto* sounds = soft_.soundList(it->id, ch);
+    const bool numbers = !sounds && soft_.takesProgramChange(it->id, ch);
     const std::string preset = it->preset.empty() ? std::string("its own") : std::filesystem::path(it->preset).stem().string();
-    Card card("sound", "Sound", preset, w);
-    if (!card.open()) return;
+    Card card("sound", "Sound", (sounds || numbers) && t.program >= 0 ? patchText(sounds, t) : preset, w);
+    if (!card.open()) {
+      drawPatchPopup(t, sounds);
+      return;
+    }
     const float cw = card.width();
+    if (sounds || numbers) {
+      const float rw = row(sounds ? "Sound" : "Program", cw);
+      if (ImGui::Button(fitText(t.program < 0 ? (sounds ? "Choose a sound..." : "Choose a number...") : patchText(sounds, t), rw - 8).c_str(),
+                        ImVec2(rw, 0))) {
+        search_.fill('\0');
+        ImGui::OpenPopup("##patch");
+      }
+      if (ImGui::IsItemHovered()) {
+        if (sounds)
+          ImGui::SetTooltip("%s's own sound list (%zu sounds): picked by program change on channel %d,\n"
+                            "saved with the track and sent again when it loads",
+                            it->name.c_str(), sounds->patches.size(), ch);
+        else
+          ImGui::SetTooltip("%s switches its sounds by program number (it doesn't publish their names).\n"
+                            "Sent on channel %d, saved with the track", it->name.c_str(), ch);
+      }
+      drawPatchPopup(t, sounds);
+    }
     const float rw = row("Preset", cw);
     ImGui::SetNextItemWidth(rw);
     if (ImGui::BeginCombo("##preset", fitText(preset, rw - 24).c_str(), ImGuiComboFlags_HeightLarge)) {
@@ -2164,7 +2189,7 @@ void MidiView::drawSoundSection(midi::Track& t, float w) {
   }
   Card card("sound", "Sound", summary, w);
   if (!card.open()) {
-    drawPatchPopup(t);
+    drawPatchPopup(t, profile);
     return;
   }
   const float cw = card.width();
@@ -2241,7 +2266,7 @@ void MidiView::drawSoundSection(midi::Track& t, float w) {
     tip += "\nClick to choose a patch";
     ImGui::SetTooltip("%s", tip.c_str());
   }
-  drawPatchPopup(t);
+  drawPatchPopup(t, profile);
 }
 
 // A whole-module setup (INTEGRA-7 Studio Set, U-110 patch): choose one (loaded on the
@@ -2351,10 +2376,9 @@ void MidiView::drawStudioSet(midi::Track& t, const midi::InstrumentProfile& prof
   }
 }
 
-void MidiView::drawPatchPopup(midi::Track& t) {
+void MidiView::drawPatchPopup(midi::Track& t, const midi::InstrumentProfile* profile) {
   ImGui::SetNextWindowSizeConstraints(ImVec2(320, 120), ImVec2(520, 560));
   if (!ImGui::BeginPopup("##patch")) return;
-  const auto* profile = rig_.profile(t.profile);
   auto choose = [&](int program, int msb, int lsb) {
     t.program = program;
     t.bankMsb = msb;

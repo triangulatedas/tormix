@@ -68,6 +68,11 @@ class SoftSynths {
   // the id to remove, if the user asked.
   std::optional<std::string> drawList(midi::Rig& rig, const AudioTarget& target, bool* changed);
   void openEditor(const midi::SoftInstrument& si);
+  // The sounds the instrument names itself for the part on `channel` (1-16), as a sound list
+  // like a hardware module's (program; bank select MSB past 128); nullptr when it names none.
+  [[nodiscard]] const midi::InstrumentProfile* soundList(const std::string& id, int channel);
+  // A program change switches its sounds (named or not).
+  [[nodiscard]] bool takesProgramChange(const std::string& id, int channel) const;
   // Its presets as menu items (in an open popup or combo); loads the one picked. True when
   // one was loaded.
   bool presetItems(midi::SoftInstrument& si);
@@ -106,6 +111,16 @@ class SoftSynths {
   std::array<char, 64> search_{};
   std::optional<audio::plugins::Plugin> chosen_;
   int addPair_ = -1;
+
+  // Sound lists made from the instruments' program lists, by instrument and channel.
+  struct SoundList {
+    std::uint64_t version = 0;
+    std::optional<midi::InstrumentProfile> profile;
+  };
+  std::map<std::pair<std::string, int>, SoundList> soundLists_;
+  void forgetSounds(const std::string& id) {
+    std::erase_if(soundLists_, [&](const auto& s) { return s.first.first == id; });
+  }
 
   std::map<std::string, PluginWindow*> editors_;
   std::vector<PluginWindow*> closed_;  // closed by the user, to free

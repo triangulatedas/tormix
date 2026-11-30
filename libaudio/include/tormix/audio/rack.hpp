@@ -53,8 +53,12 @@ class Rack {
   [[nodiscard]] bool has(const std::string& id) const;
   [[nodiscard]] std::vector<std::string> ids() const;
   [[nodiscard]] Instrument* instrument(const std::string& id);  // main thread
+  [[nodiscard]] const Instrument* instrument(const std::string& id) const;
   // Saves the instrument's sound and settings as a .vstpreset (the folder is made).
   std::expected<void, std::string> saveState(const std::string& id, const std::filesystem::path& file);
+
+  // Main thread, each frame: lets the instruments tell their editors what changed.
+  void idle();
 
   // MIDI thread: a message for an instrument; dropped when it isn't loaded.
   void send(const std::string& id, std::span<const std::uint8_t> bytes);

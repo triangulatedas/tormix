@@ -1514,7 +1514,10 @@ int cmdPluginTest(const Options& o) {
   });
   auto pump = [&](double seconds, const char* what) {
     const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
-    while (std::chrono::steady_clock::now() < end) audio::runLoop(50);
+    while (std::chrono::steady_clock::now() < end) {
+      audio::runLoop(50);
+      (*inst)->idle();
+    }
     const float p = (*inst)->takePeak();
     std::println("  {:<22} {}", what, p > 0.0f ? std::format("{:.1f} dBFS", 20.0 * std::log10(p)) : std::string("silent"));
   };
@@ -1540,6 +1543,35 @@ int cmdPluginTest(const Options& o) {
   (*inst)->send(off);
   (*inst)->send(centre);
   pump(1.0, "after release:");
+  // Its own sound names (program lists), then the second program picked by program change.
+  const auto& progs = (*inst)->programs(0);
+  const int before = (*inst)->currentProgram(0);
+  if (!progs.empty()) {
+    std::println("  program list \"{}\": {} sounds ({} list{}), playing #{} now", progs.list, progs.programs.size(),
+                 (*inst)->programListCount(), (*inst)->programListCount() == 1 ? "" : "s", before + 1);
+    for (std::size_t i = 0; i < std::min<std::size_t>(progs.programs.size(), 5); ++i)
+      std::println("    {:>3} {}{}", i + 1, progs.programs[i].name,
+                   progs.programs[i].category.empty() ? "" : "  (" + progs.programs[i].category + ")");
+  } else if (before >= 0) {
+    std::println("  no sound names, but program change switches its programs (playing #{} now)", before + 1);
+  } else {
+    std::println("  no program change: its sounds are its presets");
+  }
+  if (before >= 0) {
+    const int pick = before == 1 ? 0 : 1;
+    const std::uint8_t bank[] = {0xB0, 0, static_cast<std::uint8_t>(pick / 128)},
+                       prog[] = {0xC0, static_cast<std::uint8_t>(pick % 128)};
+    (*inst)->send(bank);
+    (*inst)->send(prog);
+    pump(o.seconds > 0 ? o.seconds : 2.0, "program change:");
+    const int now = (*inst)->currentProgram(0);
+    std::println("  {} #{}{}", now == pick ? "now playing" : "DIDN'T SWITCH: playing", now + 1,
+                 static_cast<std::size_t>(pick) < progs.programs.size() ? " " + progs.programs[static_cast<std::size_t>(pick)].name : "");
+    (*inst)->send(on);
+    pump(1.0, "middle C, held 1 s:");
+    (*inst)->send(off);
+    pump(1.0, "after release:");
+  }
   stop = true;
   renderer.join();
   std::println("  {} failed blocks", (*inst)->failed());

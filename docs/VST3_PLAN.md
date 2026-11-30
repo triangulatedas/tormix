@@ -39,6 +39,21 @@ card shows presets and "Open its window"; pairs named by their Quantum strips, t
 doesn't mix greyed out; audio released while a DAW holds the devices; each instrument's
 sound saved as Plugins/<id>.vstpreset. Tested live with Phoscyon 2 and The Grand 3.
 
+Step 6 done (2026-11-30): program change reaches plug-ins. For each channel Tormix finds
+the program-change parameter (`kIsProgramChange`) of the part (`IUnitInfo` unit) that plays
+it, else of the main unit; program = bank MSB × 128 + program. Its names come from the
+unit's program list (`getProgramName`, category from `getProgramInfo`) or from the
+parameter's value texts; placeholder lists ("Empty" × 128, "ProgramChan", numbers) don't
+count. The track's Sound card then shows **Sound** (the names, the hardware patch picker)
+or **Program** (numbers only) above **Preset**; the choice is the track's program/bank,
+saved and sent again when the instrument loads. Tormix is now also the plug-ins'
+`IComponentHandler` (what is turned in their own window reaches their audio side) and
+`IUnitHandler` (lists that change are read again). Found on this Mac (`plugins test`):
+none publishes names out of the box. HALion Sonic and HALion 7 switch programs per slot
+(their program table, empty until filled in their window, then its names show); CS-80 V4
+switches by number (names are placeholders); The Grand 3, Retrologue, Padshop, Backbone,
+Groove Agent (SE), Phoscyon 2 and Omnivocal have no program change: presets only.
+
 ## Goal
 
 Play software instruments (VST3) from the keyboard exactly like the hardware modules: a

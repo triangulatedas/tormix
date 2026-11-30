@@ -72,10 +72,12 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
     if (!rig.instruments.empty())
       status_ = paused ? "A DAW is running: software instruments let go of the audio interface" : "Software instruments play again";
   }
+  rack_.idle();
   // Unload what the rig no longer has.
   for (const auto& id : rack_.ids())
     if (!rig.instrument(id)) {
       closeEditor(id);
+      forgetSounds(id);
       rack_.remove(id);
     }
   std::erase_if(failed_, [&](const auto& f) { return !rig.instrument(f.first); });
@@ -100,6 +102,7 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
       for (const auto& id : rack_.ids()) {
         closeEditor(id);
         if (const auto* si = rig.instrument(id)) (void)rack_.saveState(id, rigFolder_ / "Plugins" / (si->id + ".vstpreset"));
+        forgetSounds(id);
         rack_.remove(id);
       }
       failed_.clear();
@@ -115,6 +118,7 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
     if (auto f = failed_.find(si.id); f != failed_.end() && f->second.key == key) continue;
     const audio::Rack::Spec spec{si.id, si.file, si.pluginId, si.outputPair,
                                  si.state.empty() ? std::filesystem::path{} : rigFolder_ / si.state, si.preset};
+    forgetSounds(si.id);
     const auto r = rack_.add(spec);
     if (!rack_.has(si.id)) {
       failed_[si.id] = {key, r.error()};
@@ -357,6 +361,35 @@ std::optional<std::string> SoftSynths::drawList(midi::Rig& rig, const AudioTarge
     ImGui::PopID();
   }
   return remove;
+}
+
+const midi::InstrumentProfile* SoftSynths::soundList(const std::string& id, int channel) {
+  const auto* inst = rack_.instrument(id);
+  if (!inst || channel < 1 || channel > 16) return nullptr;
+  auto& s = soundLists_[{id, channel}];
+  if (s.version == inst->programsVersion() && s.version != 0) return s.profile ? &*s.profile : nullptr;
+  s.version = inst->programsVersion();
+  s.profile.reset();
+  const auto& programs = inst->programs(channel - 1);
+  if (programs.empty()) return nullptr;
+  midi::InstrumentProfile p;
+  p.id = "plugin:" + id;
+  p.name = programs.list.empty() ? inst->name() : std::format("{}: {}", inst->name(), programs.list);
+  p.manufacturer = inst->vendor();
+  // Past 128 sounds, bank select MSB picks the next 128 (Instrument reads it that way).
+  const bool banks = programs.programs.size() > 128;
+  p.bank = banks ? midi::InstrumentProfile::Bank::Msb : midi::InstrumentProfile::Bank::None;
+  for (std::size_t i = 0; i < programs.programs.size(); ++i) {
+    const auto& prog = programs.programs[i];
+    p.patches.push_back({banks ? static_cast<int>(i / 128) : -1, -1, static_cast<int>(i % 128), prog.name, prog.category, {}, false});
+  }
+  s.profile = std::move(p);
+  return &*s.profile;
+}
+
+bool SoftSynths::takesProgramChange(const std::string& id, int channel) const {
+  const auto* inst = rack_.instrument(id);
+  return inst && channel >= 1 && channel <= 16 && inst->currentProgram(channel - 1) >= 0;
 }
 
 bool SoftSynths::presetItems(midi::SoftInstrument& si) {

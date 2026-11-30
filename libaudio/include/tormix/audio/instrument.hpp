@@ -5,6 +5,8 @@
 // it). send() on one MIDI thread; process() on the audio thread. MIDI reaches the plug-in at
 // the start of the next audio block: notes and pressure as VST3 events, controllers, pitch
 // bend and channel pressure as the parameters the plug-in maps them to (IMidiMapping).
+// Program change (with bank select: program = bank MSB * 128 + program) switches the
+// plug-in's own program list for that channel (docs/VST3_PLAN.md, step 6).
 // Volume (CC 7) and pan (CC 10) are Tormix's, like a DAW's channel fader: applied to the
 // instrument's output and not passed on. 100 = as the plug-in plays, 127 = +4 dB, 0 = silent.
 
@@ -44,6 +46,29 @@ class Instrument {
   [[nodiscard]] std::vector<std::filesystem::path> presets() const;
   [[nodiscard]] int outputChannels() const;  // of its main output
 
+  // The sounds the plug-in names itself (a VST3 program list), for the part that plays
+  // `channel` (0-15): its own list, else its main one. Empty when it publishes none that
+  // a program change can switch to. Main thread.
+  struct Program {
+    std::string name;
+    std::string category;  // as the plug-in tags it ("Piano"), or ""
+  };
+  struct Programs {
+    std::string list;  // the list's name ("Factory")
+    std::vector<Program> programs;
+    [[nodiscard]] bool empty() const { return programs.empty(); }
+  };
+  [[nodiscard]] const Programs& programs(int channel) const;
+  // How many differently named program lists it has (0 = none Tormix can use).
+  [[nodiscard]] int programListCount() const;
+  // The program the part on `channel` plays now (as the plug-in says), -1 = not known.
+  [[nodiscard]] int currentProgram(int channel) const;
+  // Counts up when the plug-in changes its lists (programs() then has new names).
+  [[nodiscard]] std::uint64_t programsVersion() const;
+  // Main thread, often (each frame): tells the plug-in's editor side what the audio side
+  // changed (program changes), and reads its lists again when it says they changed.
+  void idle();
+
   // A channel message (note, pressure, controller, program, pitch bend). False when it
   // isn't one, or the queue is full.
   bool send(std::span<const std::uint8_t> bytes);
@@ -81,6 +106,10 @@ class Instrument {
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
+
+// Whether a program list's names tell sounds apart: at least two different ones with letters.
+// Plug-ins publish placeholder lists ("Empty" 128 times, "ProgramChan", "1" to "128").
+bool namesTellApart(const std::vector<Instrument::Program>& programs);
 
 // Lets the main thread's run loop work for `ms` milliseconds (plug-ins use its timers and
 // messages); for programs without a UI loop of their own (tormix-cli).

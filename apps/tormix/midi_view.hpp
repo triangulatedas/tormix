@@ -82,7 +82,7 @@ class MidiView {
   void drawKeyboard(float height);  // shared 88-key keyboard with each track's key range
   float keyboardHeight() const;
   void drawSoundSection(midi::Track& t, float width);
-  void drawPatchPopup(midi::Track& t);
+  void drawPatchPopup(midi::Track& t, const midi::InstrumentProfile* profile);
   void drawFilterList(midi::Track& t);  // the Messages section: which kinds of message pass
   void drawHeaderMenu(midi::Track& t, std::size_t index, std::size_t count);
   void addTrack();

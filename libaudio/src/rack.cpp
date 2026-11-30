@@ -98,10 +98,19 @@ Instrument* Rack::instrument(const std::string& id) {
   return it == entries_.end() ? nullptr : it->second->instrument.get();
 }
 
+const Instrument* Rack::instrument(const std::string& id) const {
+  auto it = entries_.find(id);
+  return it == entries_.end() ? nullptr : it->second->instrument.get();
+}
+
 std::expected<void, std::string> Rack::saveState(const std::string& id, const std::filesystem::path& file) {
   auto* inst = instrument(id);
   if (!inst) return std::unexpected(std::format("no instrument {}", id));
   return inst->savePreset(file);
+}
+
+void Rack::idle() {
+  for (auto& [id, e] : entries_) e->instrument->idle();
 }
 
 void Rack::send(const std::string& id, std::span<const std::uint8_t> bytes) {
