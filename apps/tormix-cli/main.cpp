@@ -1526,6 +1526,20 @@ int cmdPluginTest(const Options& o) {
   pump(1.0, "middle C, held 1 s:");
   (*inst)->send(off);
   pump(1.0, "after release:");
+  // The track's volume fader (CC 7): applied by Tormix.
+  const std::uint8_t quiet[] = {0xB0, 7, 30}, normal[] = {0xB0, 7, 100}, left[] = {0xB0, 10, 0}, centre[] = {0xB0, 10, 64};
+  (*inst)->send(quiet);
+  (*inst)->send(on);
+  pump(1.0, "at volume 30:");
+  (*inst)->send(off);
+  pump(1.0, "after release:");
+  (*inst)->send(normal);
+  (*inst)->send(left);
+  (*inst)->send(on);
+  pump(1.0, "volume 100, pan left:");
+  (*inst)->send(off);
+  (*inst)->send(centre);
+  pump(1.0, "after release:");
   stop = true;
   renderer.join();
   std::println("  {} failed blocks", (*inst)->failed());

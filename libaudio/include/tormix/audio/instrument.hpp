@@ -5,10 +5,13 @@
 // it). send() on one MIDI thread; process() on the audio thread. MIDI reaches the plug-in at
 // the start of the next audio block: notes and pressure as VST3 events, controllers, pitch
 // bend and channel pressure as the parameters the plug-in maps them to (IMidiMapping).
+// Volume (CC 7) and pan (CC 10) are Tormix's, like a DAW's channel fader: applied to the
+// instrument's output and not passed on. 100 = as the plug-in plays, 127 = +4 dB, 0 = silent.
 
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -46,6 +49,19 @@ class Instrument {
   bool send(std::span<const std::uint8_t> bytes);
   // Releases every held note and the pedal (at the next block).
   void panic();
+
+  // The plug-in's own window (its editor), drawn into a native view the caller made: an
+  // NSView* on macOS, an HWND on Windows. `resize` is called when the plug-in wants another
+  // size (points). Main thread. One editor at a time per instrument.
+  [[nodiscard]] bool hasEditor() const;
+  struct Size {
+    int width = 0, height = 0;
+  };
+  std::expected<Size, std::string> openEditor(void* parent, std::function<void(Size)> resize);
+  // The window was resized by the user: tells the plug-in (which may adjust it); returns the size to use.
+  Size resizeEditor(Size wanted);
+  [[nodiscard]] bool editorResizable() const;
+  void closeEditor();
 
   // The audio thread: renders `frames` frames and adds them to the pair at `first` of
   // `out` (`channels` interleaved floats). A mono output plays on both.

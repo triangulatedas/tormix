@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "pluginterfaces/base/smartpointer.h"
+#include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstevents.h"
@@ -68,6 +69,40 @@ std::string lower(std::string_view s) {
   return out;
 }
 
+// Where a plug-in's editor asks for another size.
+class Frame : public IPlugFrame {
+ public:
+  std::function<void(Instrument::Size)> resize;
+  tresult PLUGIN_API resizeView(IPlugView* view, ViewRect* r) override {
+    if (!view || !r) return kInvalidArgument;
+    if (resize) resize({r->getWidth(), r->getHeight()});
+    view->onSize(r);
+    return kResultTrue;
+  }
+  tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
+    if (FUnknownPrivate::iidEqual(iid, IPlugFrame::iid) || FUnknownPrivate::iidEqual(iid, FUnknown::iid)) {
+      *obj = this;
+      addRef();
+      return kResultTrue;
+    }
+    *obj = nullptr;
+    return kNoInterface;
+  }
+  uint32 PLUGIN_API addRef() override { return ++refs_; }
+  uint32 PLUGIN_API release() override { return --refs_; }  // owned by the instrument, not by counts
+
+ private:
+  std::atomic<uint32> refs_{1};
+};
+
+#if defined(__APPLE__)
+const FIDString kPlatformView = kPlatformTypeNSView;
+#elif defined(_WIN32)
+const FIDString kPlatformView = kPlatformTypeHWND;
+#else
+const FIDString kPlatformView = kPlatformTypeX11EmbedWindowID;
+#endif
+
 }  // namespace
 
 struct Instrument::Impl {
@@ -76,6 +111,8 @@ struct Instrument::Impl {
   IPtr<PlugProvider> provider;
   IPtr<IComponent> component;
   IPtr<IEditController> controller;
+  IPtr<IPlugView> view;  // the open editor
+  Frame frame;
   FUnknownPtr<IAudioProcessor> processor;
   std::string name, vendor;
   FUID classId;
@@ -97,6 +134,20 @@ struct Instrument::Impl {
   // Audio thread only: notes it has started, per channel (to release on panic).
   std::array<std::bitset<128>, 16> held{};
   std::bitset<16> pedal{};
+  // Volume (CC 7) and pan (CC 10) for plug-ins that don't map them: Tormix applies them to
+  // the output. Audio thread only. Gains ramp over a block (no zipper noise).
+  float gainL = 1.0f, gainR = 1.0f;          // now
+  float targetL = 1.0f, targetR = 1.0f;      // wanted
+  int volume = 100, pan = 64;                // last CC 7 / CC 10 seen
+  void hostLevels() {
+    // General MIDI: 40 log10(volume / 127) dB; 100 (the usual default) is about -4.7 dB, so
+    // 100 plays at unity here: the plug-in sounds as it does elsewhere at the default volume.
+    const float v = volume <= 0 ? 0.0f : std::pow(static_cast<float>(volume) / 100.0f, 2.0f);
+    // Balance: the far side goes down, the near side stays.
+    const float p = std::clamp((static_cast<float>(pan) - 64.0f) / 63.0f, -1.0f, 1.0f);
+    targetL = v * (p > 0 ? 1.0f - p : 1.0f);
+    targetR = v * (p < 0 ? 1.0f + p : 1.0f);
+  }
 
   void addEvent(Event e) {
     e.busIndex = 0;
@@ -149,6 +200,18 @@ struct Instrument::Impl {
           for (int p = 0; p < 128; ++p)
             if (held[ch].test(p)) noteOff(ch, p, 0.0f);
         }
+        // Volume and pan are the host's, like a DAW's channel fader: applied to the output,
+        // not passed on (plug-ins that "map" CC 7 often map it to nothing audible).
+        if (m.data1 == 7) {
+          volume = m.data2;
+          hostLevels();
+          break;
+        }
+        if (m.data1 == 10) {
+          pan = m.data2;
+          hostLevels();
+          break;
+        }
         param(ch, m.data1, m.data2 / 127.0);
         break;
       case 0xD0: param(ch, kAfterTouch, m.data1 / 127.0); break;
@@ -161,6 +224,7 @@ struct Instrument::Impl {
 Instrument::Instrument() : impl_(std::make_unique<Impl>()) {}
 
 Instrument::~Instrument() {
+  closeEditor();
   auto& d = *impl_;
   if (d.active) {
     d.processor->setProcessing(false);
@@ -311,6 +375,55 @@ bool Instrument::send(std::span<const std::uint8_t> bytes) {
   return false;
 }
 
+bool Instrument::hasEditor() const {
+  auto& d = *impl_;
+  if (!d.controller) return false;
+  if (d.view) return true;
+  IPtr<IPlugView> v = owned(d.controller->createView(ViewType::kEditor));
+  return v && v->isPlatformTypeSupported(kPlatformView) == kResultTrue;
+}
+
+std::expected<Instrument::Size, std::string> Instrument::openEditor(void* parent, std::function<void(Size)> resize) {
+  auto& d = *impl_;
+  closeEditor();
+  if (!d.controller) return std::unexpected(std::format("{} has no editor", d.name));
+  d.view = owned(d.controller->createView(ViewType::kEditor));
+  if (!d.view || d.view->isPlatformTypeSupported(kPlatformView) != kResultTrue) {
+    d.view = nullptr;
+    return std::unexpected(std::format("{} has no editor Tormix can show", d.name));
+  }
+  d.frame.resize = std::move(resize);
+  d.view->setFrame(&d.frame);
+  if (d.view->attached(parent, kPlatformView) != kResultTrue) {
+    d.view->setFrame(nullptr);
+    d.view = nullptr;
+    return std::unexpected(std::format("{}'s editor didn't open", d.name));
+  }
+  ViewRect r;
+  d.view->getSize(&r);
+  return Size{r.getWidth(), r.getHeight()};
+}
+
+Instrument::Size Instrument::resizeEditor(Size wanted) {
+  auto& d = *impl_;
+  if (!d.view) return wanted;
+  ViewRect r(0, 0, wanted.width, wanted.height);
+  if (d.view->checkSizeConstraint(&r) != kResultTrue) d.view->getSize(&r);
+  d.view->onSize(&r);
+  return {r.getWidth(), r.getHeight()};
+}
+
+bool Instrument::editorResizable() const { return impl_->view && impl_->view->canResize() == kResultTrue; }
+
+void Instrument::closeEditor() {
+  auto& d = *impl_;
+  if (!d.view) return;
+  d.view->removed();
+  d.view->setFrame(nullptr);
+  d.view = nullptr;
+  d.frame.resize = nullptr;
+}
+
 void Instrument::panic() { impl_->panicRequested.store(true, std::memory_order_release); }
 
 void Instrument::process(float* out, int channels, int frames, int first) {
@@ -341,11 +454,17 @@ void Instrument::process(float* out, int channels, int frames, int first) {
       float* r = bus.numChannels > 1 ? bus.channelBuffers32[1] : l;
       float* o = out + static_cast<std::ptrdiff_t>(done) * channels + first;
       float pk = 0.0f;
+      const float stepL = (d.targetL - d.gainL) / static_cast<float>(n), stepR = (d.targetR - d.gainR) / static_cast<float>(n);
       for (int f = 0; f < n; ++f, o += channels) {
-        o[0] += l[f];
-        o[1] += r[f];
-        pk = std::max({pk, std::abs(l[f]), std::abs(r[f])});
+        d.gainL += stepL;
+        d.gainR += stepR;
+        const float a = l[f] * d.gainL, b = r[f] * d.gainR;
+        o[0] += a;
+        o[1] += b;
+        pk = std::max({pk, std::abs(a), std::abs(b)});
       }
+      d.gainL = d.targetL;
+      d.gainR = d.targetR;
       if (pk > d.peak.load(std::memory_order_relaxed)) d.peak.store(pk, std::memory_order_relaxed);
     }
     d.context.projectTimeSamples += n;

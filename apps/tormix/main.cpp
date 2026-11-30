@@ -18,6 +18,7 @@
 #include <print>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -28,6 +29,7 @@
 #include <imgui_impl_sdl3.h>
 
 #include "app.hpp"
+#include "tormix/audio/plugins.hpp"
 #include "logo.hpp"
 #include "ui_common.hpp"
 #ifdef __APPLE__
@@ -207,6 +209,17 @@ void applyStyle(float scale) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  // A plug-in scan's child process: reads one VST3 file, prints what's in it, exits (see
+  // tormix::audio::plugins::scan). Before anything else starts: no window, no MIDI.
+  if (argc == 3 && std::string_view(argv[1]) == "--probe-plugin") {
+    auto found = tormix::audio::plugins::probe(argv[2]);
+    if (!found) {
+      std::println("{}", found.error());
+      return 1;
+    }
+    std::println("{}", tormix::audio::plugins::toJson(*found));
+    return 0;
+  }
   auto opts = parseArgs(std::span(argv, static_cast<std::size_t>(argc)));
   if (!opts) {
     std::println(stderr,

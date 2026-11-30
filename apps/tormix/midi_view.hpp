@@ -13,6 +13,7 @@
 
 #include "tormix/midi/engine.hpp"
 #include "add_device.hpp"
+#include "soft_synths.hpp"
 #include "sysex_tool.hpp"
 #include "tormix/midi/integra.hpp"
 #include "tormix/midi/rig.hpp"
@@ -40,8 +41,14 @@ class MidiView {
   void drawToolbar(Toolbar& tb);
   void drawBody(float height);
   void panic();
-  // While a DAW uses the devices: no routing (see midi::Engine::setPaused).
-  void setPaused(bool paused) { engine_.setPaused(paused); }
+  // While a DAW uses the devices: no routing (see midi::Engine::setPaused), and the software
+  // instruments let go of the audio interface.
+  void setPaused(bool paused) {
+    engine_.setPaused(paused);
+    paused_ = paused;
+  }
+  // The audio interface as the mixer knows it: which USB pairs instruments can play into.
+  void setAudioTarget(AudioTarget target) { audioTarget_ = std::move(target); }
 
   // Performances, for the X-Touch and keyboard shortcuts.
   [[nodiscard]] std::vector<std::string> performanceNames() const;
@@ -96,6 +103,14 @@ class MidiView {
 
   midi::Engine engine_;
   midi::Rig rig_;  // the UI's copy; the engine has its own
+  // Software instruments (VST3); after the engine, so they go first (detached in ~MidiView).
+  SoftSynths soft_;
+  AudioTarget audioTarget_;
+  bool paused_ = false;
+  bool showAddSoft_ = false;           // "Add a software instrument"
+  std::string addSoftFor_;             // the track whose Output asked for it ("" = none)
+  std::string lastSoftStatus_;
+  void removeSoftInstrument(const std::string& id);
   std::filesystem::path rigFile_;
   std::optional<midi::Rig> loaded_;  // read at start, applied once the ports are open
   bool started_ = false;

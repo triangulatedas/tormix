@@ -20,6 +20,7 @@
 #include "tormix/surface/layout.hpp"
 #include "tormix/surface/xtouch.hpp"
 #include "daw_watch.hpp"
+#include "soft_synths.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
 
@@ -118,6 +119,8 @@ class App {
   void linkedToggle(const DeviceModel& m, const surface::DeviceLayout& layout, const std::string& id, const char* label,
                     float width, unsigned int color, std::optional<ui::Icon> icon = std::nullopt);
   void markLayoutDirty();
+  // The audio interface for software instruments: its USB pairs from the mixer model.
+  [[nodiscard]] AudioTarget audioTarget() const;
 
   // ---- devices ----
   struct Device {

@@ -36,4 +36,16 @@ std::string setStartAtLogin(bool on);
 // Tormix was started by the login (a login item opens apps within the first minute or two).
 bool startedAtLogin();
 
+// A window for a plug-in's own editor: a plain macOS window whose content view the plug-in
+// draws into. `onClose` when the user closes it (the window is gone after); `onResize`
+// when the user resizes it (content size in points).
+struct PluginWindow;
+PluginWindow* openPluginWindow(const std::string& title, int width, int height, bool resizable,
+                               std::function<void()> onClose, std::function<void(int, int)> onResize);
+void* pluginWindowView(PluginWindow* w);  // the NSView* for the plug-in
+void resizePluginWindow(PluginWindow* w, int width, int height);
+void raisePluginWindow(PluginWindow* w);
+void closePluginWindow(PluginWindow* w);  // closes it without calling onClose
+void freePluginWindow(PluginWindow* w);   // after the user closed it (onClose was called)
+
 }  // namespace tormix::desktop

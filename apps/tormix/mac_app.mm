@@ -22,7 +22,30 @@
 }
 @end
 
+@interface TormixPluginWindowDelegate : NSObject <NSWindowDelegate>
+@property(nonatomic) std::function<void()> onClose;
+@property(nonatomic) std::function<void(int, int)> onResize;
+@property(nonatomic) BOOL quiet;  // closing from code: no onClose
+@end
+
+@implementation TormixPluginWindowDelegate
+- (void)windowWillClose:(NSNotification*)note {
+  (void)note;
+  if (!self.quiet && self.onClose) self.onClose();
+}
+- (void)windowDidResize:(NSNotification*)note {
+  NSWindow* w = note.object;
+  const NSSize size = [w contentRectForFrameRect:w.frame].size;
+  if (self.onResize) self.onResize(static_cast<int>(size.width), static_cast<int>(size.height));
+}
+@end
+
 namespace tormix::desktop {
+
+struct PluginWindow {
+  NSWindow* window = nil;
+  TormixPluginWindowDelegate* delegate = nil;
+};
 
 namespace {
 
@@ -128,6 +151,57 @@ bool startedAtLogin() {
     if (u->ut_type == USER_PROCESS && std::string_view(u->ut_line) == "console") login = std::max<std::time_t>(login, u->ut_tv.tv_sec);
   endutxent();
   return login > 0 && std::time(nullptr) - login < 120;
+}
+
+PluginWindow* openPluginWindow(const std::string& title, int width, int height, bool resizable,
+                               std::function<void()> onClose, std::function<void(int, int)> onResize) {
+  NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
+  if (resizable) style |= NSWindowStyleMaskResizable;
+  NSWindow* win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, std::max(width, 100), std::max(height, 60))
+                                              styleMask:style
+                                                backing:NSBackingStoreBuffered
+                                                  defer:NO];
+  win.releasedWhenClosed = NO;
+  win.title = [NSString stringWithUTF8String:title.c_str()];
+  auto* pw = new PluginWindow;
+  pw->window = win;
+  pw->delegate = [[TormixPluginWindowDelegate alloc] init];
+  pw->delegate.onClose = std::move(onClose);
+  pw->delegate.onResize = std::move(onResize);
+  win.delegate = pw->delegate;
+  [win center];
+  [win makeKeyAndOrderFront:nil];
+  return pw;
+}
+
+void* pluginWindowView(PluginWindow* w) { return w ? (__bridge void*)w->window.contentView : nullptr; }
+
+void resizePluginWindow(PluginWindow* w, int width, int height) {
+  if (!w) return;
+  w->delegate.quiet = YES;  // not the user's resize: don't send it back to the plug-in
+  auto onResize = w->delegate.onResize;
+  w->delegate.onResize = nullptr;
+  [w->window setContentSize:NSMakeSize(width, height)];
+  w->delegate.onResize = onResize;
+  w->delegate.quiet = NO;
+}
+
+void raisePluginWindow(PluginWindow* w) {
+  if (w) [w->window makeKeyAndOrderFront:nil];
+}
+
+void freePluginWindow(PluginWindow* w) {
+  if (!w) return;
+  w->window.delegate = nil;
+  delete w;
+}
+
+void closePluginWindow(PluginWindow* w) {
+  if (!w) return;
+  w->delegate.quiet = YES;
+  [w->window close];
+  w->window.delegate = nil;
+  delete w;
 }
 
 }  // namespace tormix::desktop

@@ -284,6 +284,7 @@ void App::update() {
     }
   }
   midi_->update();
+  midi_->setAudioTarget(audioTarget());
   // Who has the devices: a running DAW takes the controller and the MIDI routing (unless
   // the user switched that off, or took over).
   dawWatch_.poll();
@@ -299,6 +300,43 @@ void App::update() {
   }
   updateSurface();
   if (layoutDirty_ && std::chrono::steady_clock::now() - layoutChanged_ > kAutosaveDelay) saveLayout();
+}
+
+AudioTarget App::audioTarget() const {
+  // Software instruments play into the audio interface whose mixer Tormix shows: its USB
+  // playback channels, in pairs, named like their strips. A pair the interface doesn't mix
+  // (the Quantum in Analog + ADAT mode mixes only USB 1-4) is offered but marked.
+  AudioTarget t;
+  for (const auto& d : devices_) {
+    const auto& m = d.session->model();
+    if (!m || d.backend != "quantum") continue;
+    t.device = m->info.name;
+    std::vector<const Channel*> usb;
+    for (const auto& c : m->inputs)
+      if (c.kind == ChannelKind::Playback) usb.push_back(&c);
+    std::ranges::sort(usb, {}, &Channel::number);
+    const auto* mode = m->find("device.mixerMode");
+    const std::string modeText = mode ? formatValue(*mode) : std::string{};
+    auto disabled = [&](const Channel* c) {
+      const auto* p = m->find(c->id + ".x.disabled");
+      return p && std::holds_alternative<float>(p->value) && std::get<float>(p->value) > 0.5f;
+    };
+    for (std::size_t i = 0; i + 1 < usb.size(); i += 2) {
+      AudioPair pair;
+      pair.first = static_cast<int>(i);
+      std::string name = usb[i]->userLabel;
+      for (const char* tail : {" L", " l", " 1"})
+        if (name.ends_with(tail)) name.resize(name.size() - 2);
+      pair.name = name;
+      pair.usable = !disabled(usb[i]) && !disabled(usb[i + 1]);
+      if (!pair.usable)
+        pair.why = modeText.empty() ? std::string("The interface's mixer has these channels switched off")
+                                    : std::format("Not mixed in the Quantum's \"{}\" mode (only USB 1-4 are)", modeText);
+      t.pairs.push_back(std::move(pair));
+    }
+    break;
+  }
+  return t;
 }
 
 void App::saveLayout() {

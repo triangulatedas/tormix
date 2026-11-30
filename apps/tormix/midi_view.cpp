@@ -204,7 +204,8 @@ std::string curveText(int c) { return c == 0 ? "Linear" : c > 0 ? std::format("S
 
 }  // namespace
 
-MidiView::MidiView(std::filesystem::path rigFile, bool midi) : rigFile_(std::move(rigFile)) {
+MidiView::MidiView(std::filesystem::path rigFile, bool midi)
+    : soft_(rigFile.empty() ? std::filesystem::path{} : rigFile.parent_path(), midi), rigFile_(std::move(rigFile)) {
   engine_.setEnabled(midi);
   loadUiPrefs();
   sysex_.onImport = [this](midi::InstrumentProfile p, const std::string& port) { return importInstrument(std::move(p), port); };
@@ -215,7 +216,8 @@ MidiView::MidiView(std::filesystem::path rigFile, bool midi) : rigFile_(std::mov
 }
 
 MidiView::~MidiView() {
-  if (dirty_) save();
+  save();  // also each software instrument's sound
+  soft_.detach(engine_);
 }
 
 void MidiView::update() {
@@ -252,6 +254,11 @@ void MidiView::update() {
                             rig_.tracks.size(), rig_.tracks.size() == 1 ? "" : "s");
   } else if (refsChanged) {
     rig_ = engine_.rig();
+  }
+  if (started_) {
+    soft_.update(rig_, engine_, audioTarget_, paused_);
+    if (soft_.takeStatesChanged()) dirty_ = true;  // an editor closed or a preset loaded: save their sounds
+    if (!soft_.status().empty() && soft_.status() != lastSoftStatus_) status_ = lastSoftStatus_ = soft_.status();
   }
   runIntegraCheck();
   learnKeys();
@@ -404,6 +411,7 @@ void MidiView::saveUiPrefs() {
 void MidiView::save() {
   dirty_ = false;
   if (rigFile_.empty()) return;
+  if (soft_.saveStates(rig_)) engine_.setRig(rig_);  // where their sounds are now
   if (auto r = midi::saveRig(rig_, rigFile_); !r) status_ = r.error();
 }
 
@@ -431,9 +439,10 @@ bool MidiView::lit(const std::string& key, std::uint32_t counter) {
 
 void MidiView::panic() {
   engine_.panic();
+  soft_.panic();
   std::set<midi::Sink> outs;
   for (const auto& t : rig_.tracks)
-    if (!t.out.port.name.empty()) outs.insert(t.out);
+    if (!t.out.none()) outs.insert(t.out);
   status_ = std::format("Panic: all notes and sound off on {} output{}", outs.size(), outs.size() == 1 ? "" : "s");
 }
 
@@ -1430,10 +1439,53 @@ void MidiView::drawInstrumentsWindow() {
     }
     ImGui::EndTable();
   }
+  // Software instruments (VST3).
+  ImGui::Dummy(ImVec2(0, 8));
+  caption("SOFTWARE INSTRUMENTS");
+  bool softChanged = false;
+  if (auto gone = soft_.drawList(rig_, audioTarget_, &softChanged)) removeSoftInstrument(*gone);
+  if (softChanged) changed();
+  if (rig_.instruments.empty()) ImGui::TextDisabled("None yet: VST3 instruments play from the keyboard like sound modules");
+  if (ImGui::Button("Add a software instrument...")) showAddSoft_ = true;
   ImGui::End();
 }
 
+void MidiView::removeSoftInstrument(const std::string& id) {
+  for (auto& t : rig_.tracks)
+    if (!t.out.isPort() && t.out.instrument == id) t.out = {};
+  for (auto& p : rig_.performances)
+    for (auto& t : p.tracks)
+      if (!t.out.isPort() && t.out.instrument == id) t.out = {};
+  if (const auto* si = rig_.instrument(id)) {
+    status_ = std::format("{} removed", si->name);
+    if (!si->state.empty() && !rigFile_.empty()) {
+      std::error_code ec;
+      std::filesystem::remove(rigFile_.parent_path() / si->state, ec);
+    }
+  }
+  std::erase_if(rig_.instruments, [&](const midi::SoftInstrument& i) { return i.id == id; });
+  changed();
+}
+
 void MidiView::drawWindows() {
+  if (showAddSoft_) {
+    if (auto si = soft_.drawAddWindow(&showAddSoft_, rig_, audioTarget_)) {
+      const auto id = si->id;
+      status_ = std::format("{} added: loading...", si->name);
+      rig_.instruments.push_back(std::move(*si));
+      // Asked for from a track's Output: that track plays it now.
+      if (auto t = std::ranges::find(rig_.tracks, addSoftFor_, &midi::Track::id); t != rig_.tracks.end()) {
+        t->out = midi::Sink::toInstrument(id);
+        t->outChannel = 0;
+        t->profile.clear();
+        t->program = t->bankMsb = t->bankLsb = t->scene = -1;
+        if (t->volume < 0) t->volume = 100;
+        if (t->pan < 0) t->pan = 64;
+      }
+      changed();
+    }
+    if (!showAddSoft_) addSoftFor_.clear();
+  }
   if (showInstruments_) drawInstrumentsWindow();
   else instrumentsFocus_.reset();
   if (showAddDevice_) {
@@ -1636,8 +1688,8 @@ void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, f
   centeredText(t.name.empty() ? t.id : t.name, w, colors.text);
   {
     // "INTEGRA-7 ch 1", or "INTEGRA-7 · 1" when that doesn't fit the strip.
-    std::string out = t.out.port.name.empty() ? "no output" : rig_.displayName(midi::Direction::Out, t.out.port);
-    if (!t.out.port.name.empty() && t.outChannel) {
+    std::string out = t.out.none() ? "no output" : rig_.sinkName(t.out);
+    if (!t.out.none() && t.outChannel) {
       const std::string full = std::format("{} ch {}", out, t.outChannel);
       out = ImGui::CalcTextSize(full.c_str()).x <= w - 4 ? full : std::format("{} · {}", out, t.outChannel);
     }
@@ -1865,10 +1917,10 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
 
   // OUTPUT: port and channel
   {
-    const bool none = t.out.port.name.empty();
-    const bool missing = !none && !connected(t.out.port, engine_.outputs());
-    const std::string label =
-        none ? "No output" : rig_.displayName(midi::Direction::Out, t.out.port) + (missing ? " (off)" : "");
+    const bool none = t.out.none();
+    const bool soft = !t.out.isPort();
+    const bool missing = !none && (soft ? !soft_.loaded(t.out.instrument) : !connected(t.out.port, engine_.outputs()));
+    const std::string label = rig_.sinkName(t.out) + (missing && !soft ? " (off)" : "");
     Card card("out", "Output",
               none ? label : std::format("{} · {}", label, t.outChannel ? std::format("ch {}", t.outChannel) : "same ch"), w);
     if (card.open()) {
@@ -1877,7 +1929,7 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
       ImGui::SetNextItemWidth(rw);
       if (ImGui::BeginCombo("##out", fitText(label, rw - 24).c_str(), ImGuiComboFlags_HeightLarge)) {
         if (ImGui::Selectable("No output", none)) {
-          t.out.port = {};
+          t.out = {};
           changed();
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Sends nothing: e.g. a controller that only plays into Tormix");
@@ -1887,8 +1939,8 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
           const auto name = rig_.displayName(midi::Direction::Out, p.ref);
           std::string item = name == p.ref.label() ? name : std::format("{}   ({})", name, p.ref.label());
           if (control) item += "  (control port)";
-          if (ImGui::Selectable(item.c_str(), t.out.port == p.ref)) {
-            t.out.port = p.ref;
+          if (ImGui::Selectable(item.c_str(), t.out.isPort() && t.out.port == p.ref)) {
+            t.out = midi::Sink{p.ref, midi::Sink::Kind::Port, {}};
             if (const int ch = rig_.channelFor(p.ref)) t.outChannel = ch;  // the device listens there
             // Keep the instrument if it is valid for this device, else take the device's default.
             const auto valid = rig_.instrumentsFor(p.ref);
@@ -1899,10 +1951,39 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
             changed();
           }
         }
-        if (missing) ImGui::TextDisabled("%s (not connected)", label.c_str());
+        if (missing && !soft) ImGui::TextDisabled("%s (not connected)", label.c_str());
+        // Software instruments (VST3), and adding one.
+        ImGui::Separator();
+        ImGui::TextDisabled("Software instruments");
+        for (const auto& si : rig_.instruments) {
+          ImGui::PushID(si.id.c_str());
+          if (ImGui::Selectable(si.name.c_str(), soft && t.out.instrument == si.id)) {
+            if (!(soft && t.out.instrument == si.id)) {
+              t.out = midi::Sink::toInstrument(si.id);
+              t.outChannel = 0;
+              t.profile.clear();  // its sounds are in its own window
+              t.program = t.bankMsb = t.bankLsb = t.scene = -1;
+              // Volume and pan are Tormix's own for an instrument (like a DAW fader): start level.
+              if (t.volume < 0) t.volume = 100;
+              if (t.pan < 0) t.pan = 64;
+              changed();
+            }
+          }
+          ImGui::PopID();
+        }
+        if (ImGui::Selectable("Add a software instrument...")) {
+          showAddSoft_ = true;
+          addSoftFor_ = t.id;
+        }
         ImGui::EndCombo();
       }
-      if (ImGui::IsItemHovered()) ImGui::SetTooltip("The sound module this track plays");
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("The sound module or software instrument this track plays");
+      if (soft) {
+        if (const auto* si = rig_.instrument(t.out.instrument)) {
+          if (const auto why = soft_.problem(si->id); !why.empty())
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", why.c_str());
+        }
+      }
       if (!none) {
         rw = row("Channel", cw);
         if (channelCombo("##outch", &t.outChannel, rw, "Same as input", "Sends on the channel it came in on")) changed();
@@ -2052,6 +2133,26 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
 }
 
 void MidiView::drawSoundSection(midi::Track& t, float w) {
+  // A software instrument: its sounds are its presets and its own window, not a patch list.
+  if (!t.out.isPort()) {
+    auto it = std::ranges::find(rig_.instruments, t.out.instrument, &midi::SoftInstrument::id);
+    if (it == rig_.instruments.end()) return;
+    const std::string preset = it->preset.empty() ? std::string("its own") : std::filesystem::path(it->preset).stem().string();
+    Card card("sound", "Sound", preset, w);
+    if (!card.open()) return;
+    const float cw = card.width();
+    const float rw = row("Preset", cw);
+    ImGui::SetNextItemWidth(rw);
+    if (ImGui::BeginCombo("##preset", fitText(preset, rw - 24).c_str(), ImGuiComboFlags_HeightLarge)) {
+      if (soft_.presetItems(*it)) changed();
+      ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s's presets: a whole sound with its settings", it->name.c_str());
+    (void)row("", cw);
+    if (ImGui::Button("Open its window", ImVec2(rw, 0))) soft_.openEditor(*it);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s's own window: every sound and setting it has", it->name.c_str());
+    return;
+  }
   const auto* profile = rig_.profile(t.profile);
   const bool hasScenes = profile && profile->scenes.count > 0;
   const bool sceneMode = hasScenes && (t.scene >= 0 || sceneMode_.contains(t.id));

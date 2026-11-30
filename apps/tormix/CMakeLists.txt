@@ -43,10 +43,11 @@ add_executable(tormix MACOSX_BUNDLE
   about.cpp
   sysex_tool.cpp
   add_device.cpp
+  soft_synths.cpp
   ${TORMIX_EMBED_SOURCES}
   ${CMAKE_CURRENT_BINARY_DIR}/font_ui.cpp)
 target_include_directories(tormix PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-target_link_libraries(tormix PRIVATE tormix_backends tormix_surface tormix_midi tormix_version imgui ZLIB::ZLIB tormix_warnings)
+target_link_libraries(tormix PRIVATE tormix_backends tormix_surface tormix_midi tormix_audio tormix_version imgui ZLIB::ZLIB tormix_warnings)
 
 # macOS: Tormix.app (name, icon, version from git, signed after every build). The plain
 # `tormix` next to it is a link to the app's executable, for the terminal.

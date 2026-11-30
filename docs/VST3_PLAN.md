@@ -32,6 +32,13 @@ Step 4 done (2026-11-30): `SoftInstrument` in the rig and `Sink::Kind::Instrumen
 messages to `audio::Rack` (instruments + output; lock-free snapshot for the audio thread).
 `tormix-cli midi route --out "The Grand 3"` / `midi run` play it through the real routing.
 
+Step 5 done (2026-11-30): in the app. Tools > Instruments lists software instruments (pair,
+preset, their own window, remove); a track's Output offers them and "Add a software
+instrument..." (plug-ins scanned in the background by `tormix --probe-plugin`); the Sound
+card shows presets and "Open its window"; pairs named by their Quantum strips, the ones it
+doesn't mix greyed out; audio released while a DAW holds the devices; each instrument's
+sound saved as Plugins/<id>.vstpreset. Tested live with Phoscyon 2 and The Grand 3.
+
 ## Goal
 
 Play software instruments (VST3) from the keyboard exactly like the hardware modules: a
@@ -180,3 +187,6 @@ other RtAudio backends).
 - Other instruments on this Mac for later: Arturia CS-80 V4, D16 Phoscyon 2, HALion Sonic,
   HALion 7, Padshop, Retrologue, Backbone, Groove Agent (SE). Steinberg's need their
   license (Steinberg Activation Manager) active, which works in any host.
+
+- Decided (2026-11-30): a track's volume and pan on a software instrument are Tormix's own,
+  after the plug-in, like Cubase's channel fader (not CC 7/10 to the plug-in). 100 = unity.
