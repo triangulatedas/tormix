@@ -426,27 +426,64 @@ void App::draw() {
   ImGui::End();
 
   handleShortcuts(model ? &*model : nullptr, layout);
-  if (showShortcuts_) drawShortcutsWindow();
-  if (showAbout_) drawAboutWindow(&showAbout_);
+  if (showShortcuts_) {
+    placeWindow(&showShortcuts_);
+    drawShortcutsWindow();
+  }
+  if (showAbout_) {
+    placeWindow(&showAbout_);
+    drawAboutWindow(&showAbout_);
+  }
   midi_->drawWindows();
-  if (showController_) drawControllerWindow();
+  if (showController_) {
+    placeWindow(&showController_);
+    drawControllerWindow();
+  }
   if (model) {
-    if (showChannels_) drawChannelWindow(*model, *layout);
-    if (showSettings_) drawSettingsWindow();
-    if (showScenes_) drawScenesWindow();
+    if (showChannels_) {
+      placeWindow(&showChannels_);
+      drawChannelWindow(*model, *layout);
+    }
+    if (showSettings_) {
+      placeWindow(&showSettings_);
+      drawSettingsWindow();
+    }
+    if (showScenes_) {
+      placeWindow(&showScenes_);
+      drawScenesWindow();
+    }
   }
   liftFloatingWindows();
   // An empty part of the toolbar, under nothing else: dragging there moves the window.
-  toolbarEmptyHovered_ = mainWindow_ && GImGui->HoveredWindow == mainWindow_ && !ImGui::IsAnyItemHovered() &&
-                         !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) &&
-                         ImGui::GetIO().MousePos.y < Toolbar::lastBottom;
+  // Nothing in front of the toolbar (a popup, a floating window): where it's empty, dragging
+  // may move the window (titleBarAt decides by the point clicked).
+  toolbarEmptyHovered_ = mainWindow_ && GImGui->HoveredWindow == mainWindow_ && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
 }
 
 void App::openSysex() { midi_->showSysex(); }
 void App::openInstruments() { midi_->showInstruments(); }
 void App::openAddDevice() { midi_->showAddDevice(); }
 
-bool App::titleBarAt(float /*x*/, float y) const { return toolbarEmptyHovered_ && y < Toolbar::lastBottom; }
+void App::anchorWindow(const bool* flag) {
+  // Under the button just drawn: right-aligned in the window's right half, left-aligned in
+  // the left half (so it opens towards the middle, never off the window).
+  const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+  const auto* vp = ImGui::GetMainViewport();
+  const bool right = (a.x + b.x) * 0.5f > vp->WorkPos.x + vp->WorkSize.x * 0.5f;
+  anchors_[flag] = {ImVec2(right ? b.x : a.x, b.y + 6.0f), ImVec2(right ? 1.0f : 0.0f, 0.0f)};
+}
+
+void App::placeWindow(const bool* flag) {
+  if (auto it = anchors_.find(flag); it != anchors_.end())
+    ImGui::SetNextWindowPos(it->second.first, ImGuiCond_Appearing, it->second.second);
+}
+
+bool App::titleBarAt(float x, float y) const {
+  // Judged at the point clicked: in the band, off every control, nothing in front of it.
+  // (Judging by the last frame's hover alone let a quick click on a control start a window
+  // drag, and the app then missed the button's release.)
+  return toolbarEmptyHovered_ && y < Toolbar::lastBottom && !Toolbar::onControl(x, y);
+}
 
 // Floating windows and menus get a soft shadow and an edge on the main window under them,
 // so they stand apart from it (ImGui has no window shadows). Runs after every Begin of the
@@ -824,6 +861,7 @@ void App::drawControllerButtons() {
   const bool active = xtouchLink_->connected();
   if (ui::iconSegment("##controller", ui::Icon::Controller, showController_, active ? kControllerOn : kNeutralOn, ui::Seg::Only))
     showController_ = !showController_;
+  anchorWindow(&showController_);
   if (ImGui::IsItemHovered()) {
     const char* state = !cs.enabled || cs.unit.empty() ? "off"
                         : active                        ? "connected"
@@ -928,7 +966,6 @@ void App::drawPageSwitch(Toolbar& tb, const DeviceModel& m, surface::DeviceLayou
 }
 
 void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& layout) {
-  const auto& style = ImGui::GetStyle();
   auto beginGroup = [&](const char* title, float width) { tb.beginGroup(title, width); };
   auto popupBelowItem = [] { Toolbar::popupBelowItem(); };
 
@@ -942,82 +979,92 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
   for (const auto& mix : m.mixes)  // main, the chosen aux mixes, and whatever is shown right now
     if (mix.id == "main" || layout.activeRoutes.contains(mix.id) || mix.id == layout.mix) faderMixes.push_back(&mix);
   if (hasMixes) {
-    std::vector<std::string> labels;
-    for (const auto* mix : faderMixes) labels.push_back(mix->label);
-    const float lead = ImGui::GetFrameHeight() * 0.9f + style.ItemSpacing.x;
-    beginGroup("", lead + segmentsWidth(labels) + 1 + ui::iconSegmentWidth());
-    ui::iconLabel(ui::Icon::Fader);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("What the faders control: the main mix or an aux mix");
-    ImGui::SameLine();
-    for (std::size_t i = 0; i < faderMixes.size(); ++i) {
-      const Mix& mix = *faderMixes[i];
-      if (i) ImGui::SameLine(0, 1);
-      const ImU32 col = mix.id == "main" ? kNeutralOn : mixColor(mix.id);
-      if (ui::segment(std::format("{}##fm{}", mix.label, mix.id).c_str(), layout.mix == mix.id, col,
-                      i == 0 ? ui::Seg::First : ui::Seg::Middle))
-        showMix(layout, mix.id);
-      if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(mix.id == "main" ? "Faders control the main mix" : "Faders control the sends to %s  (G toggles)",
-                          mixTitle(mix).c_str());
-    }
-    ImGui::SameLine(0, 1);
-    if (ui::iconSegment("##pickaux", ui::Icon::More, false, kNeutralOn, ui::Seg::Last) || std::exchange(openRoutes_, false))
-      ImGui::OpenPopup("##auxmixes");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Aux mixes: choose which ones you use");
+    // One dropdown: the mix the faders control, then the aux mixes you use; the list of
+    // aux mixes to use is in it too.
+    const float w = std::round(ImGui::GetFrameHeight() * 7.0f);
+    beginGroup("", w);
+    const auto curIt = std::ranges::find(m.mixes, layout.mix, &Mix::id);
+    const Mix* cur = curIt != m.mixes.end() ? &*curIt : faderMixes.front();
+    auto swatchOf = [&](const Mix& mix) { return mix.id == "main" ? theme::kControlOn : mixColor(mix.id); };
+    if (ui::dropButton("##mixdrop", cur->label, w, {ui::Icon::Fader, 0, swatchOf(*cur), 0}) || std::exchange(openRoutes_, false))
+      ImGui::OpenPopup("##mixlist");
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip(cur->id == "main" ? "Faders control the main mix" : "Faders control the sends to %s  (G toggles)",
+                        mixTitle(*cur).c_str());
     popupBelowItem();
-    if (ImGui::BeginPopup("##auxmixes")) {
-      ImGui::TextDisabled("Aux mixes you use (fader button, send knob, return strip):");
-      ImGui::Separator();
-      for (const auto& mix : m.mixes) {
-        if (mix.id == "main") continue;
-        bool use = layout.activeRoutes.contains(mix.id);
-        if (ImGui::Checkbox(std::format("{}##{}", mixTitle(mix), mix.id).c_str(), &use)) {
-          if (use) layout.activeRoutes.insert(mix.id);
-          else layout.activeRoutes.erase(mix.id);
-          markLayoutDirty();
+    if (ImGui::BeginPopup("##mixlist")) {
+      caption("FADERS CONTROL");
+      for (const auto* mix : faderMixes)
+        if (ui::dropItem(std::format("##fm{}", mix->id).c_str(), mix->label,
+                         mix->hardwareLabel == mix->label ? std::string{} : mix->hardwareLabel, mix->id == layout.mix, 0,
+                         swatchOf(*mix))) {
+          showMix(layout, mix->id);
+          ImGui::CloseCurrentPopup();
         }
+      ImGui::Separator();
+      if (ImGui::BeginMenu("Aux mixes you use")) {
+        ImGui::TextDisabled("Each gets a place here, a send knob on every channel and an aux master strip");
+        ImGui::Separator();
+        for (const auto& mix : m.mixes) {
+          if (mix.id == "main") continue;
+          bool use = layout.activeRoutes.contains(mix.id);
+          if (ImGui::Checkbox(std::format("{}##{}", mixTitle(mix), mix.id).c_str(), &use)) {
+            if (use) layout.activeRoutes.insert(mix.id);
+            else layout.activeRoutes.erase(mix.id);
+            markLayoutDirty();
+          }
+        }
+        ImGui::EndMenu();
       }
       ImGui::EndPopup();
     }
-    ImGui::EndGroup();
+    tb.endGroup();
   }
 
-  // VIEW: channel presets + a menu for the rest of the view options.
+  // SHOW: which channels are on screen (a saved view, or as set by hand), and the options for it.
   {
-    std::vector<std::string> labels;
-    for (const auto& [name, set] : layout.presets)
-      labels.push_back(name == layout.activePreset && layout.presetModified ? name + "*" : name);
-    const float lead = ImGui::GetFrameHeight() * 0.9f + style.ItemSpacing.x;
-    beginGroup("", lead + segmentsWidth(labels) + 1 + ui::iconSegmentWidth());
-    ui::iconLabel(ui::Icon::Eye);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Views: which channels are shown");
-    ImGui::SameLine();
-    std::size_t i = 0;
-    for (const auto& [name, set] : layout.presets) {
-      if (i) ImGui::SameLine(0, 1);
-      if (ui::segment(std::format("{}##preset", labels[i]).c_str(), name == layout.activePreset, kNeutralOn,
-                      i == 0 ? ui::Seg::First : ui::Seg::Middle)) {
-        layout.applyPreset(name);
-        markLayoutDirty();
-      }
-      if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(name == layout.activePreset && layout.presetModified
-                              ? "Shown channels changed (* ). Save it with Options > Update view"
-                              : "Show the channels of this view");
-      ++i;
-    }
-    ImGui::SameLine(0, 1);
-    if (ui::iconSegment("##viewmenu", ui::Icon::More, false, kNeutralOn, ui::Seg::Last)) ImGui::OpenPopup("##viewopts");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("View options: channels, save the view, stereo pairs, colours");
+    const float w = std::round(ImGui::GetFrameHeight() * 6.5f);
+    beginGroup("", w);
+    const std::string current = layout.activePreset.empty() ? std::string("Your choice")
+                                : surface::presetTitle(layout.activePreset) + (layout.presetModified ? " *" : "");
+    if (ui::dropButton("##showdrop", current, w, {ui::Icon::Eye}))
+      ImGui::OpenPopup("##showlist");
+    anchorWindow(&showChannels_);
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip(layout.presetModified ? "Which channels are shown (changed since the view was saved: *)"
+                                              : "Which channels are shown");
     popupBelowItem();
-    if (ImGui::BeginPopup("##viewopts")) {
-      if (ImGui::MenuItem("Channels...", nullptr, showChannels_)) showChannels_ = !showChannels_;
-      if (ImGui::MenuItem(std::format("Update view \"{}\"", layout.activePreset).c_str(), nullptr, false,
+    if (ImGui::BeginPopup("##showlist")) {
+      caption("SHOW");
+      // The built-in views first, then the user's own.
+      std::vector<std::string> names;
+      for (auto builtin : {surface::kPresetMixing, surface::kPresetTracking})
+        if (layout.presets.contains(std::string(builtin))) names.emplace_back(builtin);
+      for (const auto& [name, set] : layout.presets)
+        if (!surface::isBuiltinPreset(name)) names.push_back(name);
+      for (const auto& name : names) {
+        const auto& set = layout.presets.at(name);
+        const std::string count = std::format("{} channel{}", set.size(), set.size() == 1 ? "" : "s");
+        if (ui::dropItem(std::format("##view{}", name).c_str(), surface::presetTitle(name), count, name == layout.activePreset)) {
+          layout.applyPreset(name);
+          markLayoutDirty();
+          ImGui::CloseCurrentPopup();
+        }
+      }
+      ImGui::Separator();
+      if (ImGui::MenuItem("Choose channels...", nullptr, showChannels_)) showChannels_ = !showChannels_;
+      const bool own = !layout.activePreset.empty() && !surface::isBuiltinPreset(layout.activePreset);
+      if (ImGui::MenuItem(std::format("Update \"{}\"", surface::presetTitle(layout.activePreset)).c_str(), nullptr, false,
                           layout.presetModified && !layout.activePreset.empty())) {
         layout.saveActivePreset();
         markLayoutDirty();
       }
-      if (ImGui::MenuItem("Save as new view...")) showSavePreset_ = true;
+      if (ImGui::MenuItem("Save as a new view...")) showSavePreset_ = true;
+      if (ImGui::MenuItem(std::format("Rename \"{}\"...", layout.activePreset).c_str(), nullptr, false, own)) showRenamePreset_ = true;
+      if (ImGui::MenuItem(std::format("Delete \"{}\"", layout.activePreset).c_str(), nullptr, false, own)) {
+        layout.deletePreset(layout.activePreset);
+        markLayoutDirty();
+      }
       ImGui::Separator();
       if (ImGui::MenuItem("Stereo pairs as one strip", nullptr, layout.mergeStereo)) {
         layout.mergeStereo = !layout.mergeStereo;
@@ -1032,11 +1079,35 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
     ImGui::EndGroup();
   }
 
+  if (showRenamePreset_) {
+    ImGui::OpenPopup("Rename view");
+    showRenamePreset_ = false;
+    renameBuf_.fill('\0');
+    std::copy_n(layout.activePreset.begin(), std::min(layout.activePreset.size(), renameBuf_.size() - 1), renameBuf_.begin());
+  }
+  if (ImGui::BeginPopupModal("Rename view", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    const bool enter = ImGui::InputText("Name", renameBuf_.data(), renameBuf_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
+    const std::string n = renameBuf_.data();
+    const bool taken = n != layout.activePreset && (layout.presets.contains(n) || surface::isBuiltinPreset(n));
+    if (taken) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "That name is taken");
+    ImGui::BeginDisabled(n.empty() || taken);
+    if (ImGui::Button("Rename") || (enter && !n.empty() && !taken)) {
+      if (n != layout.activePreset && layout.renamePreset(layout.activePreset, n)) markLayoutDirty();
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+  }
+
   // SHOW: optional strip sections.
   if (hasMixes) {
-    beginGroup("", segmentsWidth({"Sends", "Returns"}));
-    const std::array items{std::tuple{"Sends##show", &layout.showSends, "Send knobs on every channel strip"},
-                           std::tuple{"Returns##show", &layout.showReturns, "A master strip per aux mix, beside Main"}};
+    beginGroup("", segmentsWidth({"Aux sends", "Aux masters"}));
+    const std::array items{std::tuple{"Aux sends##show", &layout.showSends, "Aux sends: a knob per aux mix on every channel strip"},
+                           std::tuple{"Aux masters##show", &layout.showReturns,
+                                      "Aux masters: a strip per aux mix beside Main L/R, its output level"}};
     for (std::size_t i = 0; i < items.size(); ++i) {
       auto [label, flag, tip] = items[i];
       if (i) ImGui::SameLine(0, 1);
@@ -2084,41 +2155,44 @@ void App::drawStatusBar() {
 // ---- Devices: switcher, links, problems ----------------------------------------------------
 
 void App::drawDeviceSwitcher(Toolbar& tb) {
-  constexpr const char* kPad = "    ";  // room for the status dot
-  std::vector<std::string> labels;
-  for (const auto& d : devices_) labels.push_back(kPad + deviceName(d));
-  tb.beginGroup("", segmentsWidth(labels) + 1 + ui::iconSegmentWidth());
-  for (std::size_t i = 0; i < devices_.size(); ++i) {
-    const auto& d = devices_[i];
-    if (i) ImGui::SameLine(0, 1);
-    if (ui::segment(std::format("{}##dev{}", labels[i], i).c_str(), i == focus_, kNeutralOn,
-                    i == 0 ? ui::Seg::First : ui::Seg::Middle))
-      focusDevice(i);
-    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-    const bool connected = d.session->connected();
-    const ImU32 dot = connected ? theme::kStateOn : d.wasConnected ? theme::kStateWarning : theme::kStateDim;
-    ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(a.x + ImGui::GetStyle().FramePadding.x + 4.0f, (a.y + b.y) * 0.5f),
-                                                (b.y - a.y) * 0.15f, dot);
-    const bool onController = xtouchLink_->connected() && i == surfaceDevice_;
-    if (onController)  // the X-Touch's mark, as on the strips it shows
-      ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(a.x + 3, b.y - 2.5f), ImVec2(b.x - 3, b.y), theme::kSurfaceMark, 1.0f);
-    if (ImGui::IsItemHovered()) {
-      const auto* desc = backends::findBackend(d.backend);
-      std::string tip = desc ? desc->displayName : d.backend;
-      tip += connected ? "\nconnected" : d.wasConnected ? "\nlost: looking for it again" : "\nnot connected (yet)";
-      if (!d.session->log().empty()) tip += "\n" + d.session->log().back().text;
-      if (onController) tip += "\nThe X-Touch controls this device";
-      else if (xtouchLink_->connected() && d.session->model() && d.session->model()->mixes.empty())
-        tip += "\nNo mixer: the X-Touch stays on the mixer";
-      ImGui::SetTooltip("%s", tip.c_str());
-    }
+  // One dropdown, however many devices: the one shown, its connection light, the X-Touch's
+  // mark when it controls it.
+  const float w = std::round(ImGui::GetFrameHeight() * 7.5f);
+  tb.beginGroup("", w);
+  auto dotOf = [](const Device& d) {
+    return d.session->connected() ? theme::kStateOn : d.wasConnected ? theme::kStateWarning : theme::kStateDim;
+  };
+  auto statusOf = [](const Device& d) {
+    return std::string(d.session->connected() ? "connected" : d.wasConnected ? "lost" : "not connected");
+  };
+  auto onController = [&](std::size_t i) { return xtouchLink_->connected() && i == surfaceDevice_; };
+  const auto& cur = devices_[focus_];
+  if (ui::dropButton("##devdrop", deviceName(cur), w,
+                     {ui::Icon::Interface, dotOf(cur), 0, onController(focus_) ? theme::kSurfaceMark : 0}))
+    ImGui::OpenPopup("##devlist");
+  if (ImGui::IsItemHovered()) {
+    const auto* desc = backends::findBackend(cur.backend);
+    std::string tip = std::format("{}: {}", desc ? desc->displayName : cur.backend, statusOf(cur));
+    if (!cur.session->log().empty()) tip += "\n" + cur.session->log().back().text;
+    if (onController(focus_)) tip += "\nThe X-Touch controls this device";
+    ImGui::SetTooltip("%s", tip.c_str());
   }
-  ImGui::SameLine(0, 1);
-  if (ui::iconSegment("##devices", ui::Icon::More, false, kNeutralOn, ui::Seg::Last)) ImGui::OpenPopup("##devicespopup");
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Devices: which ones to use, and how they are connected to each other");
   Toolbar::popupBelowItem();
-  if (ImGui::BeginPopup("##devicespopup")) {
-    drawDevicesPopup();
+  if (ImGui::BeginPopup("##devlist")) {
+    caption("DEVICES");
+    for (std::size_t i = 0; i < devices_.size(); ++i) {
+      const auto& d = devices_[i];
+      if (ui::dropItem(std::format("##dev{}", i).c_str(), deviceName(d), statusOf(d), i == focus_, dotOf(d), 0,
+                       onController(i) ? theme::kSurfaceMark : 0)) {
+        focusDevice(i);
+        ImGui::CloseCurrentPopup();
+      }
+    }
+    ImGui::Separator();
+    if (ImGui::BeginMenu("Devices and their connections")) {
+      drawDevicesPopup();
+      ImGui::EndMenu();
+    }
     ImGui::EndPopup();
   }
   tb.endGroup();
@@ -2267,6 +2341,7 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
     const bool lit = it.flag == &helpMenu_ ? (showShortcuts_ || showAbout_) : it.flag == &toolsMenu_ ? false : *it.flag;
     if (ui::iconSegment(it.id, it.icon, lit, kNeutralOn, segPos(i, items.size()))) {
       *it.flag = !*it.flag;
+      anchorWindow(it.flag);
       if (it.flag == &showScenes_ && showScenes_) (void)session().requestScenes();
     }
     if (it.flag == &toolsMenu_) {
@@ -2299,6 +2374,8 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
     }
     if (it.flag == &helpMenu_) {
       if (std::exchange(helpMenu_, false)) ImGui::OpenPopup("##helpmenu");
+      anchorWindow(&showShortcuts_);
+      anchorWindow(&showAbout_);
       Toolbar::popupBelowItem();
       if (ImGui::BeginPopup("##helpmenu")) {
         if (ImGui::MenuItem("Keyboard shortcuts", nullptr, showShortcuts_)) showShortcuts_ = !showShortcuts_;

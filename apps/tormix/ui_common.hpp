@@ -88,6 +88,10 @@ class Toolbar {
   // Where the last toolbar's first row and its band ended (screen y), set by finish().
   static inline float lastRowBottom = 0.0f;
   static inline float lastBottom = 0.0f;
+  // Where the last toolbar's groups (its controls) were, screen rects as min/max pairs: the
+  // rest of the band is empty, where dragging moves the window.
+  static inline std::vector<ImVec4> lastGroups;
+  [[nodiscard]] static bool onControl(float x, float y);
 
  private:
   ImDrawList* dl_;
@@ -97,6 +101,8 @@ class Toolbar {
   float groupH_;
   bool first_ = true;
   bool captions_ = true;
+  std::vector<ImVec4> groups_;
+  void noteGroup();  // the group that just ended (the last item)
 };
 
 }  // namespace tormix::desktop

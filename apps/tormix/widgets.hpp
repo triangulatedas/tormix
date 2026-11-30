@@ -3,7 +3,9 @@
 // Each widget is a single ImGui item, so IsItemActivated()/IsItemDeactivated()
 // work right after the call (used for edit ownership).
 
+#include <optional>
 #include <span>
+#include <string>
 
 #include <imgui.h>
 
@@ -52,7 +54,23 @@ enum class Icon {
   Back,                                               // a page back (arrow left)
   Rack,                                               // software instruments: stacked units
   OpenWindow,                                         // a plug-in's own window (a window, an arrow out)
+  Out, Wave, Curve, Filter,                           // track settings: output, sound, velocity, messages
 };
+// A dropdown button for a toolbar: an icon (the logo's colours), a status dot or a colour mark,
+// the current choice and a chevron. `width` fixed, so the toolbar doesn't jump. `markBar`
+// draws a thin bar under it (e.g. the X-Touch's mark). True when clicked (open your popup).
+struct DropStyle {
+  std::optional<Icon> icon;
+  ImU32 dot = 0;      // a status light before the text (0 = none)
+  ImU32 swatch = 0;   // a colour mark before the text (0 = none)
+  ImU32 markBar = 0;  // a bar along the bottom (0 = none)
+};
+bool dropButton(const char* id, const std::string& label, float width, const DropStyle& style = {});
+// A row in a dropdown's list: dot or swatch, the name, a caption on the right (dim), ticked
+// when it's the current one. True when chosen.
+bool dropItem(const char* id, const std::string& label, const std::string& caption, bool current, ImU32 dot = 0,
+              ImU32 swatch = 0, ImU32 markBar = 0);
+
 // A big square choice: an icon over a short title (tooltip for the rest). True when clicked.
 bool iconTile(const char* id, Icon icon, const char* title, bool selected, float size);
 // An icon as a group's label in a toolbar without captions: dim, not clickable.

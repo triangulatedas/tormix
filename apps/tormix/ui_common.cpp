@@ -133,7 +133,20 @@ Toolbar::Toolbar(bool captions)
   dl_->ChannelsSetCurrent(1);
 }
 
+void Toolbar::noteGroup() {
+  const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+  groups_.emplace_back(a.x, a.y, b.x, b.y);
+}
+
+bool Toolbar::onControl(float x, float y) {
+  constexpr float kMargin = 2.0f;
+  for (const auto& g : lastGroups)
+    if (x >= g.x - kMargin && x <= g.z + kMargin && y >= g.y - kMargin && y <= g.w + kMargin) return true;
+  return false;
+}
+
 void Toolbar::beginGroup(const char* title, float width) {
+  if (!first_) noteGroup();
   if (!first_) {
     if (ImGui::GetItemRectMax().x + kGroupGap + width <= right_) {
       ImGui::SameLine(0, kGroupGap);
@@ -153,6 +166,7 @@ void Toolbar::beginGroup(const char* title, float width) {
 }
 
 void Toolbar::beginRightGroup(float width) {
+  if (!first_) noteGroup();
   if (ImGui::GetItemRectMax().x + kGroupGap + width <= right_) ImGui::SameLine(right_ - winPos_.x - width);
   first_ = false;
   ImGui::BeginGroup();
@@ -160,6 +174,8 @@ void Toolbar::beginRightGroup(float width) {
 }
 
 void Toolbar::finish() {
+  if (!first_) noteGroup();
+  lastGroups = std::move(groups_);
   const auto& style = ImGui::GetStyle();
   const float bottom = ImGui::GetItemRectMax().y + style.WindowPadding.y * 0.75f;
   lastBottom = bottom;

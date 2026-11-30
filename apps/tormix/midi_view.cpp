@@ -120,7 +120,10 @@ constexpr float kCardPad = theme::kSpaceCard;
 class Card {
  public:
   // width: fixed by the caller, so a scrollbar appearing doesn't reflow the panel.
-  Card(const char* id, const char* title, const std::string& summary, float width, bool defaultOpen = true) {
+  // icon: drawn in the logo's colours before the title; warn: the summary says something is
+  // wrong (shown in the warning colour).
+  Card(const char* id, const char* title, const std::string& summary, float width, bool defaultOpen = true,
+       std::optional<ui::Icon> icon = std::nullopt, bool warn = false) {
     dl_ = ImGui::GetWindowDrawList();
     dl_->ChannelsSplit(2);
     dl_->ChannelsSetCurrent(1);
@@ -138,18 +141,27 @@ class Card {
     hot_ = ImGui::IsItemHovered();
     if (hot_) ImGui::SetTooltip(open_ ? "Click to fold" : "Click to show");
     ImGui::PopID();
-    // Chevron, title, summary.
-    const float cy = start_.y + h * 0.5f, s = ImGui::GetFontSize() * 0.28f;
-    const ImVec2 c(start_.x + kCardPad + s, cy);
+    // The header is a band of its own; then icon, title, and the value on the right (bright:
+    // it's what the eye looks for), with the chevron at the far right.
+    headerH_ = h;
+    const float cy = start_.y + h * 0.5f, s = ImGui::GetFontSize() * 0.26f;
     const ImU32 dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-    if (open_) dl_->AddTriangleFilled(ImVec2(c.x - s, cy - s * 0.6f), ImVec2(c.x + s, cy - s * 0.6f), ImVec2(c.x, cy + s * 0.7f), dim);
-    else dl_->AddTriangleFilled(ImVec2(c.x - s * 0.6f, cy - s), ImVec2(c.x - s * 0.6f, cy + s), ImVec2(c.x + s * 0.7f, cy), dim);
-    const float tx = c.x + s + 8.0f, ty = cy - ImGui::GetTextLineHeight() * 0.5f;
-    dl_->AddText(ImVec2(tx, ty), ImGui::GetColorU32(ImGuiCol_Text), title);
+    float x = start_.x + kCardPad;
+    if (icon) {
+      const float is = ImGui::GetFontSize() * 1.15f;
+      ui::drawIcon(dl_, *icon, ImVec2(x + is * 0.5f, cy), is, theme::kBrandElectric, theme::kBrandSpark);
+      x += is + 7.0f;
+    }
+    const float ty = cy - ImGui::GetTextLineHeight() * 0.5f;
+    dl_->AddText(ImVec2(x, ty), ImGui::GetColorU32(ImGuiCol_Text), title);
     const float tw = ImGui::CalcTextSize(title).x;
-    const std::string sum = fitText(summary, w_ - (tx - start_.x) - tw - kCardPad - 12.0f);
+    const float chevronX = start_.x + w_ - kCardPad - s;
+    if (open_) dl_->AddTriangleFilled(ImVec2(chevronX - s, cy - s * 0.5f), ImVec2(chevronX + s, cy - s * 0.5f), ImVec2(chevronX, cy + s * 0.6f), dim);
+    else dl_->AddTriangleFilled(ImVec2(chevronX - s * 0.5f, cy - s), ImVec2(chevronX - s * 0.5f, cy + s), ImVec2(chevronX + s * 0.6f, cy), dim);
+    const float right = chevronX - s - 8.0f;
+    const std::string sum = fitText(summary, right - (x + tw + 12.0f));
     const float sw = ImGui::CalcTextSize(sum.c_str()).x;
-    dl_->AddText(ImVec2(start_.x + w_ - kCardPad - sw, ty), dim, sum.c_str());
+    dl_->AddText(ImVec2(right - sw, ty), warn ? theme::kStateWarning : theme::kText, sum.c_str());
     if (open_) {
       ImGui::Indent(kCardPad);
       ImGui::Dummy(ImVec2(0, 0));
@@ -162,7 +174,11 @@ class Card {
     }
     const float end = ImGui::GetCursorScreenPos().y - ImGui::GetStyle().ItemSpacing.y;
     dl_->ChannelsSetCurrent(0);
-    dl_->AddRectFilled(start_, ImVec2(start_.x + w_, end), hot_ ? theme::kSurfaceCardHover : theme::kSurfaceCard, theme::kRadiusCard);
+    dl_->AddRectFilled(start_, ImVec2(start_.x + w_, end), theme::kSurfaceCard, theme::kRadiusCard);
+    // The header band: a step lighter (lighter still under the pointer).
+    const float hb = std::min(end, start_.y + headerH_);
+    dl_->AddRectFilled(start_, ImVec2(start_.x + w_, hb), hot_ ? theme::kSurfaceCardHover : theme::kSurfaceCard, theme::kRadiusCard,
+                       open_ ? ImDrawFlags_RoundCornersTop : ImDrawFlags_RoundCornersAll);
     dl_->ChannelsMerge();
     ImGui::Dummy(ImVec2(0, 2));
   }
@@ -176,6 +192,7 @@ class Card {
   ImVec2 start_;
   float w_;
   bool open_ = true, hot_ = false;
+  float headerH_ = 0.0f;
 };
 
 // A row: a dim label on the left, then the control fills the rest. Returns its width.
@@ -1319,6 +1336,13 @@ void MidiView::drawInspector(float height) {
     // Leave room for the scrollbar whether it shows or not: with a width that changed when
     // it appears, opening a tall section made the layout flip back and forth every frame.
     const auto& st = ImGui::GetStyle();
+    // The track's own colour down the panel's left edge: which track this is, at a glance.
+    {
+      const auto colors = stripColors(parseRgb(it->color), kTrackFallback, false);
+      const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
+      ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(wp.x + 1, wp.y + 1), ImVec2(wp.x + 4, wp.y + ws.y - 1), colors.header,
+                                                theme::kRadiusPanel, ImDrawFlags_RoundCornersLeft);
+    }
     drawTrackSettings(*it, kInspectorWidth - 2 * st.WindowPadding.x - st.ScrollbarSize - 2 * st.ChildBorderSize);
   }
   ImGui::EndChild();
@@ -1956,7 +1980,7 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
               noInput ? label
                       : std::format("{}{} · {}", label, missing ? " (off)" : "",
                                     t.inChannel ? std::format("ch {}", t.inChannel) : "any channel"),
-              w);
+              w, true, ui::Icon::Midi, missing);
     if (card.open()) {
       const float cw = card.width();
       float rw = row("From", cw);
@@ -2003,7 +2027,7 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
     const bool missing = !none && (soft ? !soft_.loaded(t.out.instrument) : !connected(t.out.port, engine_.outputs()));
     const std::string label = rig_.sinkName(t.out) + (missing && !soft ? " (off)" : "");
     Card card("out", "Output",
-              none ? label : std::format("{} · {}", label, t.outChannel ? std::format("ch {}", t.outChannel) : "same ch"), w);
+              none ? label : std::format("{} · {}", label, t.outChannel ? std::format("ch {}", t.outChannel) : "same ch"), w, true, ui::Icon::Out, missing);
     if (card.open()) {
       const float cw = card.width();
       float rw = row("To", cw);
@@ -2090,7 +2114,7 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
     const bool split = !whole || splitMode_.contains(t.id);
     std::string summary = split ? std::format("{}–{}", midi::noteName(t.lowNote), midi::noteName(t.highNote)) : "Whole keyboard";
     if (t.transpose != 0) summary = transposeText(t.transpose) + " · " + summary;
-    Card card("keys", "Keys", summary, w);
+    Card card("keys", "Keys", summary, w, true, ui::Icon::Keyboard);
     if (card.open()) {
       const float cw = card.width();
       float rw = row("Transpose", cw);
@@ -2155,7 +2179,7 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
     const bool linear = t.velCurve == 0 && t.velMin <= 1 && t.velMax >= 127;
     std::string summary = linear ? "As played" : curveText(t.velCurve);
     if (t.velMin > 1 || t.velMax < 127) summary += std::format(" · {}–{}", t.velMin, t.velMax);
-    Card card("vel", "Velocity", summary, w, false);
+    Card card("vel", "Velocity", summary, w, false, ui::Icon::Curve);
     if (card.open()) {
       const float cw = card.width();
       // The curve: across = how hard you play, up = what is sent.
@@ -2216,7 +2240,7 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
   // MESSAGES: what the track passes on
   {
     const midi::PassFilter standard;
-    Card card("msg", "Messages", t.pass == standard ? "Standard" : "Custom", w, false);
+    Card card("msg", "Messages", t.pass == standard ? "Standard" : "Custom", w, false, ui::Icon::Filter);
     if (card.open()) drawFilterList(t);
   }
   ImGui::PopID();
@@ -2238,7 +2262,7 @@ void MidiView::drawSoundSection(midi::Track& t, float w) {
     const std::string where = file.empty() ? std::string{}
                                            : file.parent_path().parent_path().filename().string() + " / " +
                                                  file.parent_path().filename().string();
-    Card card("sound", "Sound", (sounds || numbers) && t.program >= 0 ? patchText(sounds, t) : preset, w);
+    Card card("sound", "Sound", (sounds || numbers) && t.program >= 0 ? patchText(sounds, t) : preset, w, true, ui::Icon::Wave);
     if (!card.open()) {
       drawPatchPopup(t, sounds);
       return;
@@ -2287,7 +2311,7 @@ void MidiView::drawSoundSection(midi::Track& t, float w) {
   } else {
     summary = patchText(profile, t);
   }
-  Card card("sound", "Sound", summary, w);
+  Card card("sound", "Sound", summary, w, true, ui::Icon::Wave);
   if (!card.open()) {
     drawPatchPopup(t, profile);
     return;

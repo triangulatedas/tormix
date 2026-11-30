@@ -503,6 +503,15 @@ int main(int argc, char** argv) {
         }
       }
       if (std::exchange(quit, false)) running = false;
+      // A button the app saw go down but never come up (its release went to a window drag,
+      // or happened outside): let go of it, or every later click on a control is ignored.
+      {
+        auto& imio = ImGui::GetIO();
+        const SDL_MouseButtonFlags real = SDL_GetGlobalMouseState(nullptr, nullptr);
+        constexpr std::array<SDL_MouseButtonFlags, 3> kMask{SDL_BUTTON_LMASK, SDL_BUTTON_RMASK, SDL_BUTTON_MMASK};
+        for (int b = 0; b < 3; ++b)
+          if (imio.MouseDown[b] && !(real & kMask[static_cast<std::size_t>(b)])) imio.AddMouseButtonEvent(b, false);
+      }
       if (std::exchange(openWindow, false) && !shown) show();
       // Not drawn (closed, or in the Dock): the rest goes on, at about 100 updates a second.
       if (!shown || (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) {

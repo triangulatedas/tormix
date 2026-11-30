@@ -18,7 +18,12 @@ namespace tormix::surface {
 
 inline constexpr std::string_view kPresetTracking = "Tracking";
 inline constexpr std::string_view kPresetMixing = "Mixing";
-inline constexpr std::string_view kPresetMinimal = "Minimal";
+inline constexpr std::string_view kPresetMinimal = "Minimal";  // no longer made; older layouts may have it
+
+// What a view is called on screen: the built-in ones by what they show ("All channels",
+// "Inputs only"), the user's by their name.
+[[nodiscard]] std::string presetTitle(std::string_view name);
+[[nodiscard]] bool isBuiltinPreset(std::string_view name);  // made by Tormix (can't be renamed or deleted)
 
 struct ChannelLayout {
   bool visible = true;
@@ -61,6 +66,9 @@ struct DeviceLayout {
   void ensureDefaults(const DeviceModel& model);
   bool applyPreset(std::string_view name);
   void saveActivePreset();
+  // The user's own views. False when the name is taken or the view is built in.
+  bool renamePreset(const std::string& from, const std::string& to);
+  void deletePreset(const std::string& name);
 };
 
 // Parameter ids a surface should set when the user changes `paramId`:

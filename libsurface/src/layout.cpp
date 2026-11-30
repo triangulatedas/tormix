@@ -67,6 +67,33 @@ std::string DeviceLayout::labelFor(const Channel& ch) const {
   return ch.hardwareLabel;
 }
 
+std::string presetTitle(std::string_view name) {
+  if (name == kPresetMixing) return "All channels";
+  if (name == kPresetTracking) return "Inputs only";
+  return std::string(name);
+}
+
+bool isBuiltinPreset(std::string_view name) { return name == kPresetMixing || name == kPresetTracking; }
+
+bool DeviceLayout::renamePreset(const std::string& from, const std::string& to) {
+  if (to.empty() || isBuiltinPreset(from) || isBuiltinPreset(to) || presets.contains(to)) return false;
+  auto node = presets.extract(from);
+  if (node.empty()) return false;
+  node.key() = to;
+  presets.insert(std::move(node));
+  if (activePreset == from) activePreset = to;
+  return true;
+}
+
+void DeviceLayout::deletePreset(const std::string& name) {
+  if (isBuiltinPreset(name)) return;
+  presets.erase(name);
+  if (activePreset == name) {
+    activePreset.clear();
+    presetModified = false;
+  }
+}
+
 std::set<int> builtinPreset(std::string_view name, const DeviceModel& model) {
   std::set<int> out;
   for (const auto& ch : model.inputs) {
@@ -84,7 +111,7 @@ std::set<int> builtinPreset(std::string_view name, const DeviceModel& model) {
 
 void DeviceLayout::ensureDefaults(const DeviceModel& model) {
   const bool fresh = presets.empty() && channels.empty();
-  for (auto name : {kPresetTracking, kPresetMixing, kPresetMinimal})
+  for (auto name : {kPresetTracking, kPresetMixing})
     if (!presets.contains(std::string(name))) presets[std::string(name)] = builtinPreset(name, model);
   if (fresh) applyPreset(kPresetMixing);
   // A mix that no longer exists (other device firmware, etc.) falls back to main.

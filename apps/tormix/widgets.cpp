@@ -625,6 +625,46 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col, ImU32 acc
       }
       break;
     }
+    case Icon::Out: {
+      // An arrow into a module (a box with a jack).
+      const float bx = c.x + s * 0.05f, bw = s * 0.34f, bh = s * 0.32f;
+      dl->AddRect(ImVec2(bx, c.y - bh), ImVec2(bx + bw, c.y + bh), col, s * 0.06f, 0, th * 0.9f);
+      dl->AddCircleFilled(ImVec2(bx + bw * 0.5f, c.y + bh * 0.45f), s * 0.06f, col, 8);
+      const float x0 = c.x - s * 0.42f, tip = bx - s * 0.04f;
+      dl->AddLine(ImVec2(x0, c.y), ImVec2(tip - s * 0.06f, c.y), accent, th);
+      dl->AddTriangleFilled(ImVec2(tip, c.y), ImVec2(tip - s * 0.16f, c.y - s * 0.13f), ImVec2(tip - s * 0.16f, c.y + s * 0.13f), accent);
+      break;
+    }
+    case Icon::Wave: {
+      // A sine, one and a half periods; its crest in the accent.
+      constexpr int kN = 24;
+      for (int i = 0; i <= kN; ++i) {
+        const float u = static_cast<float>(i) / kN;
+        dl->PathLineTo(ImVec2(c.x - s * 0.42f + u * s * 0.84f, c.y - std::sin(u * 3.0f * kPi) * s * 0.26f));
+      }
+      dl->PathStroke(col, ImDrawFlags_None, th);
+      dl->AddCircleFilled(ImVec2(c.x - s * 0.42f + s * 0.84f / 6.0f, c.y - s * 0.26f), s * 0.07f, accent, 8);
+      break;
+    }
+    case Icon::Curve: {
+      // A soft velocity curve in a frame: played in, sent out.
+      const float l = c.x - s * 0.36f, b = c.y + s * 0.36f, r = c.x + s * 0.36f, t = c.y - s * 0.36f;
+      dl->AddLine(ImVec2(l, t), ImVec2(l, b), col, th * 0.8f);
+      dl->AddLine(ImVec2(l, b), ImVec2(r, b), col, th * 0.8f);
+      dl->PathLineTo(ImVec2(l, b));
+      dl->PathBezierCubicCurveTo(ImVec2(l + s * 0.05f, t + s * 0.15f), ImVec2(c.x, t), ImVec2(r, t), 16);
+      dl->PathStroke(accent, ImDrawFlags_None, th);
+      break;
+    }
+    case Icon::Filter: {
+      // A funnel: what passes.
+      const ImVec2 pts[] = {{c.x - s * 0.40f, c.y - s * 0.32f}, {c.x + s * 0.40f, c.y - s * 0.32f}, {c.x + s * 0.08f, c.y + s * 0.02f},
+                            {c.x + s * 0.08f, c.y + s * 0.30f}, {c.x - s * 0.08f, c.y + s * 0.38f}, {c.x - s * 0.08f, c.y + s * 0.02f}};
+      for (const auto& p : pts) dl->PathLineTo(p);
+      dl->PathStroke(col, ImDrawFlags_Closed, th * 0.9f);
+      dl->AddCircleFilled(ImVec2(c.x, c.y - s * 0.16f), s * 0.07f, accent, 8);
+      break;
+    }
     case Icon::OpenWindow: {
       // A window (title bar line), and an arrow out of its top-right corner.
       const float l = c.x - s * 0.38f, t = c.y - s * 0.30f, r = c.x + s * 0.22f, b = c.y + s * 0.36f;
@@ -651,6 +691,64 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col, ImU32 acc
       break;
     }
   }
+}
+
+bool dropButton(const char* id, const std::string& label, float width, const DropStyle& st) {
+  const ImVec2 size(width, ImGui::GetFrameHeight());
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  const bool clicked = ImGui::InvisibleButton(id, size);
+  const bool hot = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+  auto* dl = ImGui::GetWindowDrawList();
+  const ImVec2 q(p.x + size.x, p.y + size.y);
+  dl->AddRectFilled(p, q, held ? theme::kControlActive : hot ? theme::kControlHover : theme::kControl, theme::kRadiusFrame);
+  const float cy = p.y + size.y * 0.5f, pad = ImGui::GetStyle().FramePadding.x;
+  float x = p.x + pad;
+  if (st.icon) {
+    const float is = size.y * 0.78f;
+    drawIcon(dl, *st.icon, ImVec2(x + is * 0.5f, cy), is, theme::kBrandElectric, theme::kBrandSpark);
+    x += is + 6.0f;
+  }
+  if (st.dot) {
+    dl->AddCircleFilled(ImVec2(x + 4.0f, cy), 3.5f, st.dot);
+    x += 13.0f;
+  }
+  if (st.swatch) {
+    dl->AddRectFilled(ImVec2(x, cy - 6.0f), ImVec2(x + 4.0f, cy + 6.0f), st.swatch, 2.0f);
+    x += 11.0f;
+  }
+  // Chevron at the right.
+  const float s = size.y * 0.13f, cx = q.x - pad - s;
+  dl->AddTriangleFilled(ImVec2(cx - s, cy - s * 0.5f), ImVec2(cx + s, cy - s * 0.5f), ImVec2(cx, cy + s * 0.6f), theme::kTextMuted);
+  const float room = cx - s - 6.0f - x;
+  std::string text = label;
+  while (!text.empty() && ImGui::CalcTextSize(text.c_str()).x > room) text.pop_back();
+  if (text.size() < label.size() && text.size() > 2) text = text.substr(0, text.size() - 2) + "..";
+  dl->AddText(ImVec2(x, cy - ImGui::GetTextLineHeight() * 0.5f), theme::kText, text.c_str());
+  if (st.markBar) dl->AddRectFilled(ImVec2(p.x + 3, q.y - 2.5f), ImVec2(q.x - 3, q.y), st.markBar, 1.0f);
+  return clicked;
+}
+
+bool dropItem(const char* id, const std::string& label, const std::string& caption, bool current, ImU32 dot, ImU32 swatch,
+              ImU32 markBar) {
+  const float h = ImGui::GetFrameHeight();
+  const float w = std::max(ImGui::GetContentRegionAvail().x, 220.0f);
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  const bool chosen = ImGui::Selectable(id, current, ImGuiSelectableFlags_None, ImVec2(w, h));
+  auto* dl = ImGui::GetWindowDrawList();
+  const float cy = p.y + h * 0.5f;
+  float x = p.x + 4.0f;
+  if (current) dl->AddRectFilled(ImVec2(p.x - 4.0f, p.y + 3), ImVec2(p.x - 1.0f, p.y + h - 3), theme::kBrandElectric, 1.5f);
+  if (dot) dl->AddCircleFilled(ImVec2(x + 4.0f, cy), 3.5f, dot);
+  if (swatch) dl->AddRectFilled(ImVec2(x + 2.0f, cy - 6.0f), ImVec2(x + 6.0f, cy + 6.0f), swatch, 2.0f);
+  if (dot || swatch) x += 14.0f;
+  dl->AddText(ImVec2(x, cy - ImGui::GetTextLineHeight() * 0.5f), current ? theme::kText : ImGui::GetColorU32(ImGuiCol_Text),
+              label.c_str());
+  if (!caption.empty()) {
+    const float cw = ImGui::CalcTextSize(caption.c_str()).x;
+    dl->AddText(ImVec2(p.x + w - cw - 4.0f, cy - ImGui::GetTextLineHeight() * 0.5f), theme::kTextMuted, caption.c_str());
+  }
+  if (markBar) dl->AddRectFilled(ImVec2(x, p.y + h - 3), ImVec2(x + ImGui::CalcTextSize(label.c_str()).x, p.y + h - 1.5f), markBar, 1.0f);
+  return chosen;
 }
 
 bool iconTile(const char* id, Icon icon, const char* title, bool selected, float size) {

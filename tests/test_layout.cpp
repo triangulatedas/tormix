@@ -46,6 +46,29 @@ TEST_CASE("built-in presets and defaults") {
   CHECK_FALSE(l.presetModified);
 }
 
+TEST_CASE("views: built-in titles, the user's own renamed and deleted") {
+  const auto m = model3();
+  DeviceLayout l;
+  l.ensureDefaults(m);
+  CHECK_FALSE(l.presets.contains("Minimal"));  // no longer made
+  CHECK(presetTitle(kPresetMixing) == "All channels");
+  CHECK(presetTitle(kPresetTracking) == "Inputs only");
+  CHECK(presetTitle("Minimal") == "Minimal");  // an older layout's: the user's view now
+
+  l.presets["Minimal"] = {1};
+  l.applyPreset("Minimal");
+  CHECK(l.renamePreset("Minimal", "My synths"));
+  CHECK(l.activePreset == "My synths");
+  CHECK(l.presets.at("My synths") == std::set<int>{1});
+  CHECK_FALSE(l.renamePreset("My synths", "Mixing"));  // built-in names are taken
+  CHECK_FALSE(l.renamePreset("Mixing", "Everything"));  // built-ins stay
+  l.deletePreset("Mixing");
+  CHECK(l.presets.contains("Mixing"));
+  l.deletePreset("My synths");
+  CHECK_FALSE(l.presets.contains("My synths"));
+  CHECK(l.activePreset.empty());
+}
+
 TEST_CASE("labels: layout override, then device label, then hardware label") {
   const auto m = model3();
   DeviceLayout l;

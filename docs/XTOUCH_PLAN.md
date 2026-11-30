@@ -17,7 +17,7 @@ Status: **steps 2–5 done** (2026-11-29), all tested live on the user's unit wi
 |---|---|
 | **INPUTS** | Quantum input channels: their level in the mix the faders control (Main L/R or an aux) |
 | **MIDI TRACKS** | MIDI tracks: volume (CC7). A track without MIDI volume (e.g. TD-25) parks its fader at the bottom and shows "no vol" |
-| **AUX / BUSES** | Mix outputs (Main L/R and each aux), like the return strips |
+| **AUX / BUSES** | Mix outputs (Main L/R and each aux), like the aux master strips |
 | **GLOBAL VIEW** | Follow the page the app shows |
 | **AUDIO INST** | Reserved for VST3 instruments |
 

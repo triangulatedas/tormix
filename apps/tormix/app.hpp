@@ -121,6 +121,10 @@ class App {
   void markLayoutDirty();
   // The audio interface for software instruments: its USB pairs from the mixer model.
   [[nodiscard]] AudioTarget audioTarget() const;
+  // Floating windows open under the toolbar button that opened them.
+  void anchorWindow(const bool* flag);  // after drawing the button
+  void placeWindow(const bool* flag);   // before the window's Begin
+  std::map<const bool*, std::pair<ImVec2, ImVec2>> anchors_;  // flag -> position, pivot
 
   // ---- devices ----
   struct Device {
@@ -173,6 +177,8 @@ class App {
   std::chrono::steady_clock::time_point layoutChanged_{};
   bool showChannels_ = false;
   bool showSavePreset_ = false;
+  bool showRenamePreset_ = false;
+  std::array<char, 64> renameBuf_{};
   bool showShortcuts_ = false;
   bool showAbout_ = false;
   // The main window (drawn beneath everything) and its draw list, for liftFloatingWindows().
