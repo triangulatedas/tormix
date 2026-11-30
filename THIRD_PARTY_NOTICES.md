@@ -8,9 +8,12 @@ Tormix is built with these components:
 | [SDL3](https://github.com/libsdl-org/SDL) | window, input, OpenGL context | zlib |
 | [libremidi](https://github.com/celtera/libremidi) | MIDI input and output | BSD-2-Clause (parts from RtMidi: MIT) |
 | [RtAudio](https://github.com/thestk/rtaudio) | audio out for software instruments | MIT |
+| [VST 3 SDK](https://github.com/steinbergmedia/vst3sdk) by Steinberg Media Technologies GmbH (base, pluginterfaces, public.sdk hosting parts) | hosting VST 3 instruments | MIT |
 | [nlohmann/json](https://github.com/nlohmann/json) | JSON | MIT |
 | [zlib](https://zlib.net) | UCNET compression, PNG screenshots | zlib |
 | [doctest](https://github.com/doctest/doctest) | unit tests (not shipped) | MIT |
 | **Roboto Medium** font by Christian Robertson (shipped with Dear ImGui), embedded in `tormix` | UI text | Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0 |
 
 The app shows each shipped component's full license text under **? > About Tormix**. The texts come from the fetched sources and `third_party/licenses/`.
+
+VST is a registered trademark of Steinberg Media Technologies GmbH.

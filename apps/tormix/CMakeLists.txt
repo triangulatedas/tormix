@@ -18,6 +18,8 @@ set(TORMIX_EMBEDS
   "${sdl3_SOURCE_DIR}/LICENSE.txt|tormix_license_sdl"
   "${libremidi_SOURCE_DIR}/LICENSE.md|tormix_license_libremidi"
   "${nlohmann_json_SOURCE_DIR}/LICENSE.MIT|tormix_license_json"
+  "${rtaudio_SOURCE_DIR}/LICENSE|tormix_license_rtaudio"
+  "${TORMIX_VST3_DIR}/public.sdk/LICENSE.txt|tormix_license_vst3"
   "${PROJECT_SOURCE_DIR}/third_party/licenses/Roboto-Apache-2.0.txt|tormix_license_roboto"
   "${PROJECT_SOURCE_DIR}/third_party/licenses/zlib.txt|tormix_license_zlib")
 set(TORMIX_EMBED_SOURCES "")

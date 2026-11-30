@@ -101,6 +101,9 @@ class Engine {
   std::unique_ptr<Ports> ports_ = std::make_unique<Ports>();
   bool enabled_ = true;
   std::chrono::steady_clock::time_point reconnectAt_ = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  // Early on, a rig input missing from the list means macOS gave an incomplete list: reconnect.
+  std::chrono::steady_clock::time_point startedAt_ = std::chrono::steady_clock::now();
+  int startupChecks_ = 0;
   std::map<PortRef, std::unique_ptr<Input>> inputs_;  // main thread only
   // Per-input message counters; the MIDI callback holds its own reference.
   std::map<PortRef, std::shared_ptr<std::atomic<std::uint32_t>>> inputCounts_;  // map: main thread only

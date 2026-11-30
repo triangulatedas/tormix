@@ -919,7 +919,7 @@ int cmdMidiRun(const Options& o) {
   std::println("{}: {} tracks", file.string(), rig.tracks.size());
   for (const auto& t : rig.tracks) {
     std::string state = !t.enabled ? "  (off)" : t.mute ? "  (muted)" : !rig.plays(t) ? "  (not soloed)" : "";
-    if (t.out.isPort() && !connected(t.out.port, engine.outputs())) state += "  [output not connected]";
+    if (t.out.isPort() && !t.out.none() && !connected(t.out.port, engine.outputs())) state += "  [output not connected]";
     if (!t.out.isPort() && !rack.has(t.out.instrument)) state += "  [instrument not loaded]";
     if (t.in.kind == Source::Kind::Port && !connected(t.in.port, engine.inputs())) state += "  [input not connected]";
     std::println("  {:<16} {} {} -> {} {}{}{}", t.name.empty() ? t.id : t.name, sourceText(rig, t.in),

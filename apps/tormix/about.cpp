@@ -23,6 +23,8 @@ TORMIX_EMBEDDED(tormix_license_imgui)
 TORMIX_EMBEDDED(tormix_license_sdl)
 TORMIX_EMBEDDED(tormix_license_libremidi)
 TORMIX_EMBEDDED(tormix_license_json)
+TORMIX_EMBEDDED(tormix_license_rtaudio)
+TORMIX_EMBEDDED(tormix_license_vst3)
 TORMIX_EMBEDDED(tormix_license_roboto)
 TORMIX_EMBEDDED(tormix_license_zlib)
 #undef TORMIX_EMBEDDED
@@ -147,6 +149,9 @@ std::span<const License> licenses() {
       License{"libremidi", "MIDI in and out", "MIT, BSD-2-Clause",
               text(tormix_license_libremidi, tormix_license_libremidi_size)},
       License{"nlohmann/json", "settings files", "MIT", text(tormix_license_json, tormix_license_json_size)},
+      License{"RtAudio", "audio out for software instruments", "MIT", text(tormix_license_rtaudio, tormix_license_rtaudio_size)},
+      License{"VST 3 SDK", "hosting VST 3 instruments. VST is a registered trademark of Steinberg Media Technologies GmbH",
+              "MIT", text(tormix_license_vst3, tormix_license_vst3_size)},
       License{"Roboto", "the interface font", "Apache 2.0", text(tormix_license_roboto, tormix_license_roboto_size)},
       License{"zlib", "compression (mixer data, PNG files)", "zlib", text(tormix_license_zlib, tormix_license_zlib_size)},
   };

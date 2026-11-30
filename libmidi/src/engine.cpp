@@ -22,11 +22,42 @@ bool Engine::poll(std::vector<std::string>& log) {
   if (!enabled_) return false;
   std::vector<PortEvent> events;
   const auto now = std::chrono::steady_clock::now();
-  if (!inputList_.empty() || !outputList_.empty()) {
+  // Just after starting, macOS sometimes hands a new client an incomplete port list (its MIDI
+  // server was starting or stopping) and never sends the rest: an input the rig plays from
+  // stays missing although it is plugged in. Connect afresh, twice at most, early on.
+  bool partial = false;
+  if (startupChecks_ < 2 && now - startedAt_ > std::chrono::seconds(3)) {
+    std::lock_guard lock(mutex_);
+    std::set<std::string> listed;
+    for (const auto& p : inputList_) listed.insert(p.ref.name);
+    int referenced = 0;
+    auto check = [&](const PortRef& r) {
+      if (r.name.empty()) return;
+      ++referenced;
+      partial = partial || !listed.contains(r.name);
+    };
+    for (const auto& g : rig_.groups)
+      for (const auto& m : g.members) check(m);
+    for (const auto& t : rig_.tracks)
+      if (t.in.kind == Source::Kind::Port) check(t.in.port);
+    if (referenced > 0) {  // judged once the rig names its inputs
+      if (partial) {
+        ++startupChecks_;
+        startedAt_ = now;  // the next check, if needed, a few seconds after this one
+      } else {
+        startupChecks_ = 2;  // all there: no more checks
+      }
+    }
+  }
+  if ((!inputList_.empty() || !outputList_.empty()) && !partial) {
     reconnectAt_ = now + std::chrono::seconds(3);
-  } else if (now >= reconnectAt_) {
-    // Nothing at all for a while: connect to CoreMIDI afresh (no port is open to lose).
+  } else if (partial || now >= reconnectAt_) {
+    if (partial) log.push_back("an input the rig uses is missing: connecting to MIDI again");
+    // Nothing at all for a while (or missing inputs): connect to CoreMIDI afresh; the new
+    // client reports every port as added again.
     inputs_.clear();
+    inputList_.clear();
+    outputList_.clear();
     {
       std::lock_guard lock(mutex_);
       outputs_.clear();
@@ -47,7 +78,7 @@ bool Engine::poll(std::vector<std::string>& log) {
         if (inputs_.erase(ref) > 0) log.push_back(std::format("input gone: {}", ref.label()));
       } else {
         std::lock_guard lock(mutex_);
-        router_.forgetSink(Sink{ref});
+        router_.forgetSink(Sink{ref, Sink::Kind::Port, {}});
         if (outputs_.erase(ref) > 0) log.push_back(std::format("output gone: {}", ref.label()));
       }
       continue;
