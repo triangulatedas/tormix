@@ -103,6 +103,8 @@ class LayoutStore {
   std::map<std::string, std::string> shortcuts;
   // Which view the desktop app shows: "mixer" or "midi".
   std::string view = "mixer";
+  // The frame rate at the right of the status bar.
+  bool showFps = true;
   ControllerSettings controller;
   // Devices in use, by backend id, in toolbar order; and the one the mixer view shows.
   std::vector<std::string> devices{"quantum", "scarlett2"};

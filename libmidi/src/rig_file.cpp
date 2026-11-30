@@ -37,11 +37,13 @@ int clamped(const json& j, const char* key, int def, int lo, int hi) {
 }
 
 json sourceToJson(const Source& s) {
+  if (s.kind == Source::Kind::None) return {{"none", true}};
   if (s.kind == Source::Kind::Group) return {{"group", s.groupId}};
   return {{"port", portToJson(s.port)}};
 }
 
 Source sourceFromJson(const json& j) {
+  if (j.value("none", false)) return {Source::Kind::None, {}, {}};
   if (auto p = j.find("port"); p != j.end()) return {Source::Kind::Port, portFromJson(*p), {}};
   return {Source::Kind::Group, {}, j.value("group", std::string(kAllInputs))};
 }

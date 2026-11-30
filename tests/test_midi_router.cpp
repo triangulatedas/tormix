@@ -534,3 +534,38 @@ TEST_CASE("performance switch: program changes from the pedal switch, not the mo
   REQUIRE(back);
   CHECK(back->performanceSwitch == f.rig.performanceSwitch);
 }
+
+TEST_CASE("router: a track with no input plays nothing; one with no output sends nothing") {
+  Fixture f;
+  auto& a = f.add("a");
+  a.in = {Source::Kind::None, {}, {}};
+  CHECK(f.send(Message::noteOn(1, 60, 100)).empty());
+  CHECK(f.send(Message::noteOn(1, 60, 100), kPads).empty());
+  // It still sends its setup (e.g. an effects unit's patch).
+  f.track("a").program = 4;
+  f.track("a").outChannel = 14;
+  f.track("a").volume = f.track("a").pan = -1;
+  std::vector<Routed> setup;
+  Router::setup(f.track("a"), nullptr, setup);
+  CHECK(setup == std::vector{to(kIntegra, Message::programChange(14, 4))});
+
+  f.track("a").in = Source{};
+  f.track("a").out = Sink{};  // no output
+  CHECK(f.send(Message::noteOn(1, 61, 100)).empty());
+  CHECK(f.router.heldNotes() == 0);
+  setup.clear();
+  Router::setup(f.track("a"), nullptr, setup);
+  CHECK(setup.empty());
+}
+
+TEST_CASE("rig file: no input and no output survive a save") {
+  Rig rig;
+  Track t;
+  t.id = "a";
+  t.in = {Source::Kind::None, {}, {}};
+  rig.tracks.push_back(t);
+  auto back = rigFromJson(rigToJson(rig));
+  REQUIRE(back);
+  CHECK(back->tracks[0].in.kind == Source::Kind::None);
+  CHECK(back->tracks[0].out.port.name.empty());
+}

@@ -2028,7 +2028,8 @@ void App::drawStatusBar() {
   if (midiView()) text = midi_->status();
   else if (text.empty() && !log.empty()) text = log.back().text;
   ImGui::TextDisabled("%s", text.c_str());
-  const auto hint = std::format("Shift = fine  |  wheel adjusts  |  {:.0f} fps", ImGui::GetIO().Framerate);
+  auto hint = std::string("Shift = fine  |  wheel adjusts");
+  if (layouts_.showFps) hint += std::format("  |  {:.0f} fps", ImGui::GetIO().Framerate);
   ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - ImGui::CalcTextSize(hint.c_str()).x);
   ImGui::TextDisabled("%s", hint.c_str());
 }
@@ -2227,6 +2228,11 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
       if (ImGui::BeginPopup("##toolsmenu")) {
         if (ImGui::MenuItem("Instruments: sound lists per device...")) midi_->showInstruments();
         if (ImGui::MenuItem("SysEx: get and send device data...")) midi_->showSysex();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Show frame rate (fps)", nullptr, layouts_.showFps)) {
+          layouts_.showFps = !layouts_.showFps;
+          markLayoutDirty();
+        }
         ImGui::EndPopup();
       }
     }

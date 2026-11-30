@@ -24,15 +24,17 @@ struct InputGroup {
   std::set<PortRef> members;
 };
 
-// Where a track takes its MIDI from: one port, or a group of ports.
+// Where a track takes its MIDI from: one port, a group of ports, or nothing (a track that
+// only sends its setup, e.g. an effects unit's patch).
 struct Source {
-  enum class Kind : std::uint8_t { Port, Group } kind = Kind::Group;
+  enum class Kind : std::uint8_t { Port, Group, None } kind = Kind::Group;
   PortRef port;                             // Kind::Port
   std::string groupId{kAllInputs};          // Kind::Group
   bool operator==(const Source&) const = default;
 };
 
-// Where a track sends its MIDI. A VST3 instrument will become a second kind here.
+// Where a track sends its MIDI; an empty port name = no output (e.g. a controller-only
+// track). A VST3 instrument will become a second kind here.
 struct Sink {
   PortRef port;
   auto operator<=>(const Sink&) const = default;

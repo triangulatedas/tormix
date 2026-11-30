@@ -80,6 +80,7 @@ bool connected(const midi::PortRef& p, const std::vector<midi::PortInfo>& list) 
 }
 
 std::string sourceLabel(const midi::Rig& rig, const midi::Source& s) {
+  if (s.kind == midi::Source::Kind::None) return "No input";
   if (s.kind == midi::Source::Kind::Port) return rig.displayName(midi::Direction::In, s.port);
   const auto* g = rig.group(s.groupId);
   return g ? g->name : "(missing group)";
@@ -429,7 +430,8 @@ bool MidiView::lit(const std::string& key, std::uint32_t counter) {
 void MidiView::panic() {
   engine_.panic();
   std::set<midi::Sink> outs;
-  for (const auto& t : rig_.tracks) outs.insert(t.out);
+  for (const auto& t : rig_.tracks)
+    if (!t.out.port.name.empty()) outs.insert(t.out);
   status_ = std::format("Panic: all notes and sound off on {} output{}", outs.size(), outs.size() == 1 ? "" : "s");
 }
 
@@ -1726,13 +1728,24 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
   {
     const std::string label = sourceLabel(rig_, t.in);
     const bool missing = t.in.kind == midi::Source::Kind::Port && !connected(t.in.port, engine_.inputs());
-    Card card("in", "Input", std::format("{}{} · {}", label, missing ? " (off)" : "",
-                                         t.inChannel ? std::format("ch {}", t.inChannel) : "any channel"), w);
+    const bool noInput = t.in.kind == midi::Source::Kind::None;
+    Card card("in", "Input",
+              noInput ? label
+                      : std::format("{}{} · {}", label, missing ? " (off)" : "",
+                                    t.inChannel ? std::format("ch {}", t.inChannel) : "any channel"),
+              w);
     if (card.open()) {
       const float cw = card.width();
       float rw = row("From", cw);
       ImGui::SetNextItemWidth(rw);
       if (ImGui::BeginCombo("##in", fitText(label + (missing ? " (off)" : ""), rw - 24).c_str(), ImGuiComboFlags_HeightLarge)) {
+        if (ImGui::Selectable("No input", noInput)) {
+          if (t.outChannel == 0) t.outChannel = midi::setupChannel(t);  // "same as input" means nothing now
+          t.in = {midi::Source::Kind::None, {}, {}};
+          changed();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Plays nothing from a keyboard: only sends its sound setup (e.g. an effects unit's patch)");
+        ImGui::Separator();
         for (const auto& g : rig_.groups)
           if (ImGui::Selectable(g.name.c_str(), t.in.kind == midi::Source::Kind::Group && t.in.groupId == g.id)) {
             t.in = {midi::Source::Kind::Group, {}, g.id};
@@ -1752,9 +1765,11 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
       }
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The keyboard or controller this track listens to.\n\"All MIDI In\" = every input ticked in MIDI ports...");
-      rw = row("Channel", cw);
-      if (channelCombo("##inch", &t.inChannel, rw, "Any", "Plays whatever channel arrives")) changed();
-      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Only listen to this MIDI channel (Any = all of them)");
+      if (!noInput) {
+        rw = row("Channel", cw);
+        if (channelCombo("##inch", &t.inChannel, rw, "Any", "Plays whatever channel arrives")) changed();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Only listen to this MIDI channel (Any = all of them)");
+      }
     }
   }
 
@@ -1763,13 +1778,20 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
     const bool none = t.out.port.name.empty();
     const bool missing = !none && !connected(t.out.port, engine_.outputs());
     const std::string label =
-        none ? "(no output)" : rig_.displayName(midi::Direction::Out, t.out.port) + (missing ? " (off)" : "");
-    Card card("out", "Output", std::format("{} · {}", label, t.outChannel ? std::format("ch {}", t.outChannel) : "same ch"), w);
+        none ? "No output" : rig_.displayName(midi::Direction::Out, t.out.port) + (missing ? " (off)" : "");
+    Card card("out", "Output",
+              none ? label : std::format("{} · {}", label, t.outChannel ? std::format("ch {}", t.outChannel) : "same ch"), w);
     if (card.open()) {
       const float cw = card.width();
       float rw = row("To", cw);
       ImGui::SetNextItemWidth(rw);
       if (ImGui::BeginCombo("##out", fitText(label, rw - 24).c_str(), ImGuiComboFlags_HeightLarge)) {
+        if (ImGui::Selectable("No output", none)) {
+          t.out.port = {};
+          changed();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Sends nothing: e.g. a controller that only plays into Tormix");
+        ImGui::Separator();
         for (const auto& p : engine_.outputs()) {
           const bool control = midi::isControlSurfacePort(p.ref.name);
           const auto name = rig_.displayName(midi::Direction::Out, p.ref);
@@ -1790,9 +1812,11 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
         ImGui::EndCombo();
       }
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("The sound module this track plays");
-      rw = row("Channel", cw);
-      if (channelCombo("##outch", &t.outChannel, rw, "Same as input", "Sends on the channel it came in on")) changed();
-      if (ImGui::IsItemHovered()) ImGui::SetTooltip("The MIDI channel the sound module listens on");
+      if (!none) {
+        rw = row("Channel", cw);
+        if (channelCombo("##outch", &t.outChannel, rw, "Same as input", "Sends on the channel it came in on")) changed();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The MIDI channel the sound module listens on");
+      }
     }
   }
 

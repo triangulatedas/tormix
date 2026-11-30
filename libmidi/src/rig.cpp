@@ -96,6 +96,7 @@ void Rig::setInstruments(const PortRef& out, std::vector<std::string> profileIds
 }
 
 bool Rig::sourceContains(const Source& s, const PortRef& port) const {
+  if (s.kind == Source::Kind::None) return false;
   if (s.kind == Source::Kind::Port) return s.port == port;
   const auto* g = group(s.groupId);
   return g && g->members.contains(port);
