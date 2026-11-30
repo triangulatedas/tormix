@@ -50,6 +50,8 @@ Tormix knows the sounds of many instruments out of the box, and for most of them
 
 There's also a friendly **SysEx tool** that walks you through getting data out of a device and back in, step by step.
 
+**Gear Tormix doesn't know?** Add it from a sound list file: a simple CSV (`program,name,bank msb,bank lsb,group`) or a Cubase patch name script. If Cubase is installed, Tormix also offers the lists that come with it (about 150 synths and modules).
+
 ### Hands on: Behringer X-Touch
 Use a Behringer X-Touch as a real control surface: motorized faders, mute/solo/select, scribble strips with names and colors, encoders for pan and sends, and the transport section to step through performances. When a DAW starts, Tormix politely steps aside and hands the controller over.
 

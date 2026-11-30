@@ -59,6 +59,7 @@ struct Options {
   bool about = false;             // --about: start with About Tormix open
   bool sysex = false;             // --sysex: start with the SysEx utility open
   bool instruments = false;       // --instruments: start with the Instruments page open
+  bool addDevice = false;         // --add-device: ... and its "Add a device" window
 };
 
 // The macOS icon set (icon_16x16.png ... icon_512x512@2x.png) from the logo.
@@ -144,6 +145,7 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
     else if (a == "--about") o.about = true;
     else if (a == "--sysex") o.sysex = true;
     else if (a == "--instruments") o.instruments = true;
+    else if (a == "--add-device") o.addDevice = true;
     else return std::nullopt;
   }
   return o;
@@ -307,6 +309,7 @@ int main(int argc, char** argv) {
     if (opts->about) app.openAbout();
     if (opts->sysex) app.openSysex();
     if (opts->instruments) app.openInstruments();
+    if (opts->addDevice) app.openAddDevice();
 #ifdef __APPLE__
     tormix::desktop::routeAboutMenu([&app] { app.openAbout(); });
     // No system title bar: the toolbar is the top of the window. Dragging an empty part of it

@@ -1356,6 +1356,10 @@ void MidiView::drawInstrumentsWindow() {
   ImGui::TextDisabled("Which sound lists each device offers on its tracks, and the channel it listens on. "
                       "New tracks to a device start with its first list and its channel.");
   ImGui::PopTextWrapPos();
+  if (ImGui::Button("Add a device...")) showAddDevice_ = true;
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("A sound list for a device Tormix doesn't know: from a file of your own (CSV or Cubase\n"
+                      "patch name script), or from Cubase's own lists when Cubase is installed");
   ImGui::Spacing();
   if (ImGui::BeginTable("##instr", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
     ImGui::TableSetupColumn("Device", ImGuiTableColumnFlags_WidthFixed, 150);
@@ -1432,6 +1436,12 @@ void MidiView::drawInstrumentsWindow() {
 void MidiView::drawWindows() {
   if (showInstruments_) drawInstrumentsWindow();
   else instrumentsFocus_.reset();
+  if (showAddDevice_) {
+    std::vector<std::string> ports;
+    for (const auto& o : engine_.outputs())
+      if (!midi::isControlSurfacePort(o.ref.name)) ports.push_back(rig_.displayName(midi::Direction::Out, o.ref));
+    if (auto r = addDevice_.draw(&showAddDevice_, ports)) importInstrument(std::move(r->profile), r->port);
+  }
   if (showSysex_)
     sysex_.draw(&showSysex_, engine_,
                 [this](midi::Direction d, const midi::PortRef& r) { return rig_.displayName(d, r); });

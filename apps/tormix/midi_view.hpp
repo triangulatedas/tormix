@@ -12,6 +12,7 @@
 #include <string>
 
 #include "tormix/midi/engine.hpp"
+#include "add_device.hpp"
 #include "sysex_tool.hpp"
 #include "tormix/midi/integra.hpp"
 #include "tormix/midi/rig.hpp"
@@ -33,6 +34,7 @@ class MidiView {
   void drawWindows();
   void showSysex() { showSysex_ = true; }
   void showInstruments() { showInstruments_ = true; }
+  void showAddDevice() { showInstruments_ = showAddDevice_ = true; }
   void drawToolbar(Toolbar& tb);
   void drawBody(float height);
   void panic();
@@ -131,6 +133,8 @@ class MidiView {
   bool showPorts_ = false;     // the MIDI ports settings window
   bool showSysex_ = false;     // Tools > SysEx
   bool showInstruments_ = false;                  // Tools > Instruments
+  bool showAddDevice_ = false;                    // its "Add a device" window
+  AddDeviceWindow addDevice_;
   std::optional<midi::PortRef> instrumentsFocus_; // the device to highlight there
   void drawInstrumentsWindow();
   SysexTool sysex_;

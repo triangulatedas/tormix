@@ -32,6 +32,7 @@ add_library(tormix_midi STATIC
   src/integra.cpp
   src/sysex.cpp
   src/sound_import.cpp
+  src/sound_files.cpp
   src/profiles.cpp
   src/profile_file.cpp
   src/router.cpp

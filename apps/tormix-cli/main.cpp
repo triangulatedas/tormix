@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <iterator>
 #include <fstream>
+#include <set>
 #include <algorithm>
 #include <cstdio>
 #include <charconv>
@@ -41,6 +42,7 @@
 #include <thread>
 #include <vector>
 
+#include "tormix/midi/sound_files.hpp"
 #include "tormix/midi/sound_import.hpp"
 #include "tormix/midi/sysex.hpp"
 #include "tormix/version.hpp"
@@ -104,6 +106,8 @@ void usage() {
                "       midi patches [--profile ID | --out NAME] [TEXT]\n"
                "                                  list instrument profiles, or search one's patches\n"
                "       midi cubase                  port names from Cubase's MIDI Port Setup, matched to connected ports\n"
+               "       midi library                 sound lists for other devices: Cubase's patch name scripts\n"
+               "       midi soundfile FILE          what a sound list file (Cubase script or CSV) holds\n"
                "       midi cubase export [--rig FILE]\n"
                "                                  what writing the rig's port names into Cubase would change\n"
                "                                  (dry run; the app writes them: MIDI page > Port names)\n"
@@ -906,6 +910,32 @@ int cmdMidiCubase() {
   return 0;
 }
 
+// Sound list files: Cubase's library, and what one file holds.
+int cmdMidiLibrary() {
+  const auto list = tormix::midi::soundfiles::cubaseLibrary();
+  for (const auto& s : list) std::println("{:<12} {:<28} {}", s.maker, s.device, s.app);
+  std::println("{} scripts", list.size());
+  return 0;
+}
+
+int cmdMidiSoundFile(const Options& o) {
+  if (o.args.size() < 2) return usage(), 2;
+  auto p = tormix::midi::soundfiles::readFile(o.args[1]);
+  if (!p) {
+    std::println(stderr, "{}", p.error());
+    return 1;
+  }
+  std::set<std::string> groups;
+  for (const auto& x : p->patches) groups.insert(x.group);
+  std::println("{} (id {}): {} sounds in {} groups, {} drum key names", p->name, p->id, p->patches.size(), groups.size(),
+               p->drumNotes.size());
+  for (std::size_t i = 0; i < p->patches.size() && i < 8; ++i) {
+    const auto& x = p->patches[i];
+    std::println("  {:>3} {:>3} {:>3}  {:<20} {}", x.bankMsb, x.bankLsb, x.program, x.name, x.group);
+  }
+  return 0;
+}
+
 // Dry run of writing the rig's port names into each Cubase's Port Setup.xml.
 int cmdMidiCubaseExport(const Options& o) {
   using namespace tormix::midi;
@@ -1058,6 +1088,8 @@ int cmdMidi(const Options& o) {
   if (sub == "run") return cmdMidiRun(o);
   if (sub == "patches") return cmdMidiPatches(o);
   if (sub == "panic") return cmdMidiPanic(o);
+  if (sub == "library") return cmdMidiLibrary();
+  if (sub == "soundfile") return cmdMidiSoundFile(o);
   if (sub == "cubase") return o.args.size() > 1 && o.args[1] == "export" ? cmdMidiCubaseExport(o) : cmdMidiCubase();
   if (sub == "integra") return o.args.size() > 1 && o.args[1] == "sets" ? cmdMidiIntegraSets(o) : cmdMidiIntegra(o);
   return usage(), 2;

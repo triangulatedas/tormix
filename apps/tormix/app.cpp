@@ -403,6 +403,7 @@ void App::draw() {
 
 void App::openSysex() { midi_->showSysex(); }
 void App::openInstruments() { midi_->showInstruments(); }
+void App::openAddDevice() { midi_->showAddDevice(); }
 
 bool App::titleBarAt(float /*x*/, float y) const { return toolbarEmptyHovered_ && y < Toolbar::lastBottom; }
 
