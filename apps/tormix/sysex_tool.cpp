@@ -73,6 +73,32 @@ void SysexTool::capture(std::span<const midi::Engine::Received> incoming, bool w
   if (!windowOpen || !in_) return;
   for (const auto& r : incoming) {
     if (r.from != *in_) continue;
+    // Older Roland gear dumps with a handshake: it waits for our answer before each block.
+    if (const auto h = midi::sysex::parseHandshake(r.msg)) {
+      using Kind = midi::sysex::Handshake::Kind;
+      switch (h->kind) {
+        case Kind::WantToSend:
+          replies_.push_back(midi::sysex::rolandAck(*h));
+          handshakeBlocks_ = 0;
+          status_ = "Receiving a dump (handshake)...";
+          continue;
+        case Kind::Data:
+          replies_.push_back(midi::sysex::rolandAck(*h));
+          received_.push_back(midi::sysex::dataAsDt1(r.msg));  // kept as plain data: sendable without a handshake
+          if (handshakeBlocks_ >= 0) ++handshakeBlocks_;
+          continue;
+        case Kind::End:
+          replies_.push_back(midi::sysex::rolandAck(*h));
+          status_ = std::format("Dump complete: {} blocks", std::max(handshakeBlocks_, 0));
+          handshakeBlocks_ = -1;
+          continue;
+        case Kind::Error:
+        case Kind::Reject:
+          status_ = "The device stopped the transfer";
+          handshakeBlocks_ = -1;
+          continue;
+      }
+    }
     const auto info = midi::sysex::describe(r.msg);
     if (info.what.starts_with("Identity reply")) {  // the answer to "Who is it?": shown, not kept
       identity_ = info.what.substr(std::string_view("Identity reply: ").size());
@@ -98,6 +124,13 @@ void SysexTool::send(midi::Engine& engine, std::vector<midi::Message> msgs, std:
 }
 
 void SysexTool::pump(midi::Engine& engine) {
+  if (!replies_.empty()) {
+    if (out_)
+      for (const auto& m : replies_) engine.sendTo(*out_, m);
+    else
+      status_ = "The device waits for an answer, but has no MIDI out from Tormix";
+    replies_.clear();
+  }
   if (sent_ >= queue_.size() || !out_) return;
   const double now = ImGui::GetTime();
   while (sent_ < queue_.size() && now >= nextAt_) {
@@ -315,18 +348,47 @@ void SysexTool::drawImport(const char* id, std::span<const midi::Message> msgs, 
   ImGui::PushID(id);
   ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateOnText), "%s: %s", found->device.c_str(),
                      found->what.c_str());
-  if (ImGui::Button("Import as instrument...")) ImGui::OpenPopup("##import");
+  if (ImGui::Button("Import as instrument...")) {
+    importBank_ = -1;
+    ImGui::OpenPopup("##import");
+  }
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("Their names in Tormix's instrument list, to pick by name on a track");
   if (ImGui::BeginPopup("##import")) {
-    auto prof = midi::soundimport::read(msgs);
-    if (!prof) {
+    // Where it belongs, when the dump doesn't say (one D-05 user bank: which one).
+    if (!found->banks.empty()) {
+      ImGui::TextUnformatted(found->bankQuestion.c_str());
+      for (std::size_t i = 0; i < found->banks.size(); ++i) {
+        if (i) ImGui::SameLine(0, 1);
+        if (ui::segment(std::format("{}##bank", found->banks[i]).c_str(), importBank_ == static_cast<int>(i), theme::kControlOn,
+                        i == 0 ? ui::Seg::First : i + 1 == found->banks.size() ? ui::Seg::Last : ui::Seg::Middle))
+          importBank_ = static_cast<int>(i);
+      }
+      ImGui::Spacing();
+    }
+    const auto* existing = profileById ? profileById(found->profileId) : nullptr;
+    auto prof = found->banks.empty() || importBank_ >= 0
+                    ? midi::soundimport::read(msgs, existing, {.bank = importBank_})
+                    : std::expected<midi::InstrumentProfile, std::string>(std::unexpected(std::string{}));
+    if (!found->banks.empty() && importBank_ < 0) {
+      ImGui::TextDisabled("Choose the bank to see what it imports.");
+      if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+    } else if (!prof) {
       ImGui::TextUnformatted(std::format("Can't import: {}", prof.error()).c_str());
       if (ImGui::Button("OK")) ImGui::CloseCurrentPopup();
     } else {
-      ImGui::TextUnformatted(std::format("{} sounds as \"{}\"", prof->patches.size(), prof->name).c_str());
+      // A preview: the names this dump brings (for a bank, that bank's).
+      std::vector<std::string> fresh;
+      if (!prof->scenes.names.empty()) fresh = prof->scenes.names;
+      for (const auto& p : prof->patches)
+        if (found->banks.empty() || p.bankLsb == importBank_) fresh.push_back(p.name);
+      ImGui::TextUnformatted(
+          (found->banks.empty() ? std::format("{} sounds as \"{}\"", fresh.size(), prof->name)
+                                : std::format("{} sounds into {} of \"{}\" (the rest is kept)", fresh.size(),
+                                              found->banks[static_cast<std::size_t>(importBank_)], prof->name))
+              .c_str());
       std::string names;
-      for (std::size_t i = 0; i < prof->patches.size() && i < 6; ++i) names += (i ? ", " : "") + prof->patches[i].name;
+      for (std::size_t i = 0; i < fresh.size() && i < 6; ++i) names += (i ? ", " : "") + fresh[i];
       ImGui::TextDisabled("%s ...", names.c_str());
       ImGui::Spacing();
       ImGui::TextDisabled("Saved in Tormix's instrument list: pick it as a track's instrument.");

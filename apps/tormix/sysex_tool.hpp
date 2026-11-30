@@ -34,6 +34,9 @@ class SysexTool {
   // Imports sounds as an instrument (saves it, adds it to the rig); returns what happened.
   // `devicePort`: the port the dump came from (the profile becomes its default), or empty.
   std::function<std::string(midi::InstrumentProfile profile, const std::string& devicePort)> onImport;
+  // The instrument profile with this id as it is now (imported or built in), or null: an
+  // import builds on it (e.g. one D-05 user bank, keeping the rest).
+  std::function<const midi::InstrumentProfile*(std::string_view id)> profileById;
 
  private:
   // A MIDI device: an input and/or output port with the same name.
@@ -61,8 +64,13 @@ class SysexTool {
   int selected_ = -1;                    // in the details list (received)
   std::array<char, 4096> request_{"F0 7E 7F 06 01 F7"};
   int delayMs_ = 40;
+  int importBank_ = -1;  // the bank chosen in the import popup
   float width_ = 640.0f;
   std::string status_;
+
+  // Answers to a device's handshake (Roland WSD/DAT/EOD): sent by pump(), right away.
+  std::vector<midi::Message> replies_;
+  int handshakeBlocks_ = -1;  // data blocks in a handshake dump going on; -1 = none
 
   // Sending a list, paced.
   std::vector<midi::Message> queue_;

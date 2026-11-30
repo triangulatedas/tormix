@@ -49,8 +49,26 @@ struct Roland {
   std::vector<std::uint8_t> data;    // DT1: the data; RQ1: the size
   bool checksumOk = false;
 };
-// Recognises a Roland DT1/RQ1 by finding the model id length whose checksum fits.
+// Recognises a Roland DT1/RQ1 by finding the model id length whose checksum fits. Also the
+// handshake messages that carry an address (WSD 0x40, RQD 0x41, DAT 0x42).
 [[nodiscard]] std::optional<Roland> parseRoland(const Message& m);
+
+// The Roland handshake (older gear such as the D-50/D-05 in bulk dump): the sender asks
+// (WSD), then waits for an acknowledgement (ACK) before each data block (DAT) and after the
+// end (EOD). Without the answers the dump stops after the first message.
+struct Handshake {
+  enum class Kind : std::uint8_t { WantToSend, Data, End, Error, Reject } kind;
+  int device = 0;
+  std::vector<std::uint8_t> model;
+};
+// A handshake message from a device that expects an answer (or stops: Error, Reject).
+[[nodiscard]] std::optional<Handshake> parseHandshake(const Message& m);
+// ACK (0x43) / ERR (0x4E) for it.
+[[nodiscard]] Message rolandAck(const Handshake& h);
+[[nodiscard]] Message rolandError(const Handshake& h);
+// A DAT message as the DT1 with the same address and data (same checksum), which a device
+// takes without a handshake: what a .syx keeps. Other messages: unchanged.
+[[nodiscard]] Message dataAsDt1(const Message& m);
 // Roland checksum: (128 - sum % 128) % 128 over address and data.
 [[nodiscard]] std::uint8_t rolandChecksum(std::span<const std::uint8_t> addressAndData);
 [[nodiscard]] Message rolandRequest(int device, std::span<const std::uint8_t> model, std::uint32_t address,

@@ -155,3 +155,111 @@ TEST_CASE("sound import: a Roland U-110 patch dump becomes its patch list") {
   const std::array other{identityRequest()};
   CHECK_FALSE(soundimport::recognise(other));
 }
+
+namespace {
+// A D-05/D-50 one-way bulk dump of one user bank: patch memory from 02-00-00, in 256-byte DT1
+// chunks (model 14, 3-byte addresses). Names in the D-50's 64-character code.
+std::vector<Message> d05Dump(const std::vector<std::string>& names) {
+  constexpr std::string_view code = " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz1234567890-";
+  std::vector<std::uint8_t> mem(64 * 448, 0);
+  for (std::size_t k = 0; k < names.size(); ++k)
+    for (std::size_t i = 0; i < 18; ++i) {
+      const char c = i < names[k].size() ? names[k][i] : ' ';
+      mem[k * 448 + 384 + i] = static_cast<std::uint8_t>(code.find(c));
+    }
+  std::vector<Message> out;
+  for (std::size_t at = 0; at < mem.size(); at += 256) {
+    const std::uint32_t lin = (2u << 14) + static_cast<std::uint32_t>(at);
+    std::vector<std::uint8_t> body{static_cast<std::uint8_t>((lin >> 14) & 0x7F), static_cast<std::uint8_t>((lin >> 7) & 0x7F),
+                                   static_cast<std::uint8_t>(lin & 0x7F)};
+    body.insert(body.end(), mem.begin() + static_cast<std::ptrdiff_t>(at),
+                mem.begin() + static_cast<std::ptrdiff_t>(std::min(at + 256, mem.size())));
+    Message m;
+    m.bytes = {0xF0, 0x41, 0x00, 0x14, 0x12};
+    m.bytes.insert(m.bytes.end(), body.begin(), body.end());
+    m.bytes.push_back(rolandChecksum(body));
+    m.bytes.push_back(0xF7);
+    out.push_back(std::move(m));
+  }
+  return out;
+}
+}  // namespace
+
+TEST_CASE("sound import: a Roland D-05 user bank dump fills the bank it came from") {
+  std::vector<std::string> names(64);
+  for (int k = 0; k < 64; ++k) names[static_cast<std::size_t>(k)] = std::format("My Patch {}", k + 1);
+  names[0] = "Fantasia-2";
+  const auto dump = d05Dump(names);
+  auto found = soundimport::recognise(dump);
+  REQUIRE(found);
+  CHECK(found->device == "Roland D-05");
+  CHECK(found->profileId == "d-05");
+  REQUIRE(found->banks.size() == 8);
+  CHECK(found->banks[2] == "U3");
+
+  // Without a bank: asked for.
+  CHECK_FALSE(soundimport::read(dump));
+
+  // Into U3, on top of the built-in list: U3 renamed, the rest kept.
+  const InstrumentProfile* builtin = nullptr;
+  for (const auto& p : builtinProfiles())
+    if (p.id == "d-05") builtin = &p;
+  REQUIRE(builtin);
+  auto prof = soundimport::read(dump, builtin, {.bank = 2});
+  REQUIRE(prof);
+  CHECK(prof->patches.size() == builtin->patches.size());
+  auto find = [&](int lsb, int program) -> const Patch* {
+    for (const auto& p : prof->patches)
+      if (p.bankMsb == 87 && p.bankLsb == lsb && p.program == program) return &p;
+    return nullptr;
+  };
+  REQUIRE(find(2, 0));
+  CHECK(find(2, 0)->name == "Fantasia-2");
+  CHECK(find(2, 63)->name == "My Patch 64");
+  auto builtinName = [&](int lsb, int program) {
+    for (const auto& p : builtin->patches)
+      if (p.bankMsb == 87 && p.bankLsb == lsb && p.program == program) return p.name;
+    return std::string{};
+  };
+  CHECK(find(0, 0)->name == builtinName(0, 0));  // another user bank: as it was
+  CHECK(find(8, 0)->name == "Fantasia");         // the presets: as they were
+  CHECK(prof->ports == builtin->ports);
+}
+
+TEST_CASE("sysex: the Roland handshake (D-50/D-05 bulk dump)") {
+  // WSD: F0 41 dev 14 40 <address 3> <size 3> sum F7.
+  Message wsd;
+  const std::vector<std::uint8_t> body{0x02, 0x00, 0x00, 0x01, 0x60, 0x00};
+  wsd.bytes = {0xF0, 0x41, 0x00, 0x14, 0x40};
+  wsd.bytes.insert(wsd.bytes.end(), body.begin(), body.end());
+  wsd.bytes.push_back(rolandChecksum(body));
+  wsd.bytes.push_back(0xF7);
+  auto h = parseHandshake(wsd);
+  REQUIRE(h);
+  CHECK(h->kind == Handshake::Kind::WantToSend);
+  CHECK(h->model == std::vector<std::uint8_t>{0x14});
+  CHECK(rolandAck(*h).bytes == std::vector<std::uint8_t>{0xF0, 0x41, 0x00, 0x14, 0x43, 0xF7});
+
+  // DAT: answered, and kept as a DT1 with the same data and checksum.
+  Message dat = wsd;
+  dat.bytes[4] = 0x42;
+  h = parseHandshake(dat);
+  REQUIRE(h);
+  CHECK(h->kind == Handshake::Kind::Data);
+  const auto dt1 = dataAsDt1(dat);
+  CHECK(dt1.bytes[4] == 0x12);
+  CHECK(parseRoland(dt1));
+
+  // EOD: F0 41 dev 14 45 F7.
+  Message eod;
+  eod.bytes = {0xF0, 0x41, 0x00, 0x14, 0x45, 0xF7};
+  h = parseHandshake(eod);
+  REQUIRE(h);
+  CHECK(h->kind == Handshake::Kind::End);
+  CHECK(describe(eod).what == "End of data (handshake)");
+
+  // A plain data set isn't a handshake.
+  Message dt = dat;
+  dt.bytes[4] = 0x12;
+  CHECK_FALSE(parseHandshake(dt));
+}

@@ -243,7 +243,7 @@ Roland documents are downloaded to `vendor-docs/`, which git ignores (copyrighte
 - **To do:**
   - **GR-55:** patch names are in `GR-55_PA.pdf` and `GR-55_Additional_PatchList.pdf`, but the program-change map ("FIX") isn't in any document Roland hosts. Capture it: step through patches on the GR-55 (PC TX on) with `midi monitor` running.
   - **Sysex extractors in `../cubase_patchnames`:**
-    - D-05: full map in `D-05_ParameterGuide_eng02_W.pdf`.
+    - D-05: **done (2026-11-30)**. Built in (`tools/make_d05_profile.py`): bank MSB 87, LSB 0-7 = U1-U8, 8-13 = P1-P6, program 0-63; preset names from the Sound List; factory user names from the user's new unit (U1-U6 copies of P1-P6 with 18-character names, U7-U8 "Init Patch"). Own patches: import one user bank per bulk dump (Tools > SysEx; the dump doesn't say which bank, the user picks). The D-05's bulk dump uses the Roland handshake (WSD/DAT/EOD, each answered with ACK), which the SysEx window answers.
     - U-110: **done (2026-11-30)**, from a real dump in Tools > SysEx: 64 patches, two DT1 messages each at 02 pp 00 (model 23, 3-byte addresses, 4-bit halves low first, name at bytes 4-13). A patch is a whole-module setup: program change on the control channel 16 (profile `scenes` with imported names). `libmidi/src/sound_import.cpp`.
     - GX-700: `GX-700_MI.pdf` is a scan.
   - **MidiVerb 4:** needs the manual (program table p. 58); only third-party copies exist online.

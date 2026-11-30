@@ -1192,12 +1192,17 @@ int cmdSysex(const Options& o) {
   if (msgs->size() > 8) std::println("  ...");
   if (auto found = tormix::midi::soundimport::recognise(*msgs)) {
     std::println("\nSounds: {}, {}", found->device, found->what);
-    auto prof = tormix::midi::soundimport::read(*msgs);
+    const tormix::midi::InstrumentProfile* builtin = nullptr;
+    for (const auto& p : tormix::midi::builtinProfiles())
+      if (p.id == found->profileId) builtin = &p;
+    if (!found->banks.empty()) std::println("  {} (listed here as {})", found->bankQuestion, found->banks.front());
+    auto prof = tormix::midi::soundimport::read(*msgs, builtin, {.bank = found->banks.empty() ? -1 : 0});
     if (!prof) {
       std::println("  can't import: {}", prof.error());
       return 1;
     }
-    for (const auto& p : prof->patches) std::println("  {:>3}  {}", p.program + 1, p.name);
+    for (const auto& p : prof->patches)
+      if (found->banks.empty() || (p.bankLsb == 0 && p.bankMsb >= 0)) std::println("  {:>3}  {}", p.program + 1, p.name);
     for (std::size_t i = 0; i < prof->scenes.names.size(); ++i)
       std::println("  {} {:>2}  {}  (program change {} on channel {})", prof->scenes.name, i + 1, prof->scenes.names[i],
                    i + 1, prof->scenes.channel);

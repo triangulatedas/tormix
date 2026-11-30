@@ -205,6 +205,7 @@ MidiView::MidiView(std::filesystem::path rigFile, bool midi) : rigFile_(std::mov
   engine_.setEnabled(midi);
   loadUiPrefs();
   sysex_.onImport = [this](midi::InstrumentProfile p, const std::string& port) { return importInstrument(std::move(p), port); };
+  sysex_.profileById = [this](std::string_view id) { return rig_.profile(id); };
   if (rigFile_.empty() || !std::filesystem::exists(rigFile_)) return;
   if (auto r = midi::loadRig(rigFile_)) loaded_ = std::move(*r);
   else status_ = "rig ignored: " + r.error();

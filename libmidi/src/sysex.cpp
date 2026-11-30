@@ -149,7 +149,7 @@ std::optional<Roland> parseRoland(const Message& m) {
   for (std::size_t modelLen = 1; modelLen <= 4; ++modelLen) {
     const std::size_t cmd = 3 + modelLen;
     if (cmd + 6 > b.size()) break;
-    if (b[cmd] != 0x11 && b[cmd] != 0x12) continue;
+    if (b[cmd] != 0x11 && b[cmd] != 0x12 && b[cmd] != 0x40 && b[cmd] != 0x41 && b[cmd] != 0x42) continue;
     const std::span<const std::uint8_t> body(b.data() + cmd + 1, b.size() - cmd - 3);  // address + data
     if (body.size() < 4) continue;
     if (rolandChecksum(body) != b[b.size() - 2]) continue;
@@ -165,6 +165,47 @@ std::optional<Roland> parseRoland(const Message& m) {
     return r;
   }
   return std::nullopt;
+}
+
+std::optional<Handshake> parseHandshake(const Message& m) {
+  const auto& b = m.bytes;
+  if (b.size() < 6 || b[0] != 0xF0 || b[1] != 0x41 || b.back() != 0xF7) return std::nullopt;
+  // With an address (WSD, DAT): the checksum tells the model id's length.
+  if (auto r = parseRoland(m); r && (r->command == 0x40 || r->command == 0x42))
+    return Handshake{r->command == 0x40 ? Handshake::Kind::WantToSend : Handshake::Kind::Data, r->device, r->model};
+  // Without (EOD, ERR, RJC): F0 41 dev model.. cmd F7.
+  const auto cmd = b[b.size() - 2];
+  Handshake::Kind kind;
+  switch (cmd) {
+    case 0x45: kind = Handshake::Kind::End; break;
+    case 0x4E: kind = Handshake::Kind::Error; break;
+    case 0x4F: kind = Handshake::Kind::Reject; break;
+    default: return std::nullopt;
+  }
+  if (b.size() > 3 + 4 + 2) return std::nullopt;  // model ids are 1-4 bytes
+  return Handshake{kind, b[2], std::vector<std::uint8_t>(b.begin() + 3, b.end() - 2)};
+}
+
+namespace {
+Message handshakeReply(const Handshake& h, std::uint8_t cmd) {
+  Message m;
+  m.bytes = {0xF0, 0x41, static_cast<std::uint8_t>(h.device & 0x7F)};
+  m.bytes.insert(m.bytes.end(), h.model.begin(), h.model.end());
+  m.bytes.push_back(cmd);
+  m.bytes.push_back(0xF7);
+  return m;
+}
+}  // namespace
+
+Message rolandAck(const Handshake& h) { return handshakeReply(h, 0x43); }
+Message rolandError(const Handshake& h) { return handshakeReply(h, 0x4E); }
+
+Message dataAsDt1(const Message& m) {
+  auto r = parseRoland(m);
+  if (!r || r->command != 0x42) return m;
+  Message out = m;
+  out.bytes[3 + r->model.size()] = 0x12;
+  return out;
 }
 
 Message rolandRequest(int device, std::span<const std::uint8_t> model, std::uint32_t address, std::uint32_t size) {
@@ -194,9 +235,19 @@ Info describe(const Message& m) {
     std::size_t len = 1;
     const auto who = b.size() > 5 ? manufacturerName(std::span(b).subspan(4), len) : std::string("?");
     info.what = std::format("Identity reply: {}", who);
+  } else if (auto h = parseHandshake(m); h && h->kind != Handshake::Kind::Data && h->kind != Handshake::Kind::WantToSend) {
+    info.what = h->kind == Handshake::Kind::End     ? "End of data (handshake)"
+                : h->kind == Handshake::Kind::Error ? "Communication error (handshake)"
+                                                    : "Rejected (handshake)";
   } else if (auto r = parseRoland(m)) {
-    info.what = r->command == 0x12
-                    ? std::format("Data set (DT1) at {}, {} bytes", addressText(r->address, r->addressSize), r->data.size())
+    if (r->command == 0x40 || r->command == 0x41) {
+      info.what = std::format("{} at {} (handshake)", r->command == 0x40 ? "Wants to send data" : "Requests data",
+                              addressText(r->address, r->addressSize));
+      return info;
+    }
+    info.what = r->command != 0x11
+                    ? std::format("Data set ({}) at {}, {} bytes", r->command == 0x42 ? "DAT" : "DT1",
+                                  addressText(r->address, r->addressSize), r->data.size())
                     : std::format("Data request (RQ1) at {}", addressText(r->address, r->addressSize));
   } else {
     info.what = std::format("{} bytes", b.size());
