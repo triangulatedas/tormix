@@ -47,6 +47,10 @@ std::expected<Cache, std::string> cacheFromJson(std::string_view text);
 std::string toJson(const std::vector<Plugin>& plugins);
 std::expected<std::vector<Plugin>, std::string> pluginsFromJson(std::string_view text);
 
+// The picture of its window a plug-in ships (VST3 "snapshots": Contents/Resources/Snapshots/
+// <class id>_snapshot[_2.0x].png); the sharpest one, or "" when there is none.
+std::filesystem::path snapshot(const std::filesystem::path& file, std::string_view classId);
+
 // Every plug-in in the cache, sorted by vendor, then name.
 std::vector<Plugin> all(const Cache& cache);
 

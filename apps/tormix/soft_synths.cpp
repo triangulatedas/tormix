@@ -3,10 +3,16 @@
 #include <algorithm>
 #include <cctype>
 #include <format>
+#include <cmath>
 #include <fstream>
 #include <iterator>
 
+#include <SDL3/SDL_opengl.h>
 #include <imgui.h>
+
+#include "about.hpp"
+#include "screenshot.hpp"
+#include "widgets.hpp"
 
 #include "tormix/platform/paths.hpp"
 #include "ui_common.hpp"
@@ -63,6 +69,16 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
 #ifdef __APPLE__
   for (auto* w : std::exchange(closed_, {})) freePluginWindow(w);
 #endif
+  takePictures();
+  // Pictures taken (here or on a capture thread): load them again.
+  for (const auto& pluginId : picturesReady_->take())
+    if (auto pic = pictures_.find(pluginId); pic != pictures_.end()) {
+      if (pic->second.texture) {
+        const GLuint gl = pic->second.texture;
+        glDeleteTextures(1, &gl);
+      }
+      pictures_.erase(pic);
+    }
   if (!attached_) {
     engine.setInstrumentSend([this](const std::string& id, const midi::Message& m) { rack_.send(id, m.bytes); });
     attached_ = true;
@@ -141,6 +157,7 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
     } else {
       failed_.erase(si.id);
       engine.instrumentReady(si.id);  // its tracks' program, volume and pan
+      if (openOnLoad_.erase(si.id) > 0) openEditor(si);
       status_ = r ? std::format("{} loaded", si.name) : std::format("{} loaded, but {}", si.name, r.error());
     }
     break;  // one per frame: loading takes a moment
@@ -182,6 +199,16 @@ std::string SoftSynths::audioText() const {
   return std::format("{} · {:.0f} kHz · buffer {} · {:.1f} ms", o.device(), o.rate() / 1000.0, o.bufferFrames(), o.latencyMs());
 }
 
+std::string SoftSynths::shortStatus() const {
+  const auto& o = rack_.output();
+  if (!enabled_) return {};
+  if (wasPaused_) return "Audio: released for the DAW";
+  if (!o.isOpen()) return audioError_.empty() ? std::string("Audio: off") : "Audio: " + audioError_;
+  std::string text = std::format("Audio {:.1f} ms · CPU {:.0f}%", o.latencyMs(), 100.0f * std::clamp(o.load(), 0.0f, 1.0f));
+  if (const auto late = o.underruns(); late > 0) text += std::format(" · {} late", late);
+  return text;
+}
+
 void SoftSynths::startScan(bool rescan) {
   {
     std::lock_guard lock(scanMutex_);
@@ -219,6 +246,28 @@ void SoftSynths::startScan(bool rescan) {
     scanning_ = false;
     scanStatus_ = failed ? std::format("{} plug-in file{} couldn't be read", failed, failed == 1 ? "" : "s") : "";
   });
+}
+
+bool SoftSynths::pairItems(int& first, const AudioTarget& target) {
+  std::vector<AudioPair> pairs = target.pairs;
+  if (pairs.empty())
+    for (int f = 0; f < 16; f += 2) pairs.push_back({f, {}, true, {}});
+  bool changed = false;
+  for (const auto& p : pairs) {
+    ImGui::BeginDisabled(!p.usable);
+    if (ImGui::MenuItem(pairLabel(p).c_str(), nullptr, p.first == first, p.usable) && p.first != first) {
+      first = p.first;
+      changed = true;
+    }
+    ImGui::EndDisabled();
+    if (!p.usable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", p.why.c_str());
+  }
+  return changed;
+}
+
+std::string SoftSynths::pairName(int first, const AudioTarget& target) {
+  const auto it = std::ranges::find(target.pairs, first, &AudioPair::first);
+  return it != target.pairs.end() ? pairLabel(*it) : std::format("USB {}/{}", first + 1, first + 2);
 }
 
 bool SoftSynths::pairCombo(const char* id, int& first, const AudioTarget& target, float width) {
@@ -343,39 +392,6 @@ std::optional<midi::SoftInstrument> SoftSynths::drawAddWindow(bool* open, const 
   ImGui::EndChild();
   ImGui::End();
   return result;
-}
-
-std::optional<std::string> SoftSynths::drawList(midi::Rig& rig, const AudioTarget& target, bool* changed) {
-  std::optional<std::string> remove;
-  if (drawAudioSettings(rig, target)) *changed = true;
-  for (auto& si : rig.instruments) {
-    ImGui::PushID(si.id.c_str());
-    ImGui::Separator();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(si.name.c_str());
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("%s by %s\n%s", si.pluginName.c_str(), shortVendor(si.vendor).c_str(), si.file.c_str());
-    ImGui::SameLine(180);
-    if (pairCombo("##pair", si.outputPair, target, 220)) *changed = true;
-    ImGui::SameLine();
-    auto* inst = rack_.instrument(si.id);
-    ImGui::BeginDisabled(!inst);
-    if (ImGui::Button("Sound...")) openEditor(si);
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Opens %s's own window", si.name.c_str());
-    ImGui::SameLine();
-    if (inst && ImGui::Button("Preset")) ImGui::OpenPopup("##presets");
-    if (ImGui::BeginPopup("##presets")) {
-      if (presetItems(si)) *changed = true;
-      ImGui::EndPopup();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Remove")) remove = si.id;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Unloads it; tracks that played it get no output");
-    if (const auto why = problem(si.id); !why.empty()) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", why.c_str());
-    ImGui::PopID();
-  }
-  return remove;
 }
 
 const midi::InstrumentProfile* SoftSynths::soundList(const std::string& id, int channel) {
@@ -547,7 +563,17 @@ void SoftSynths::openEditor(const midi::SoftInstrument& si) {
   PluginWindow* w = openPluginWindow(
       si.name, 800, 500, false,
       [this, id] {
-        // The user closed it: detach the plug-in now, while its view still exists.
+        // The user closed it: a last picture (its latest settings), then detach the plug-in,
+        // while its view still exists.
+        if (auto e = editors_.find(id); e != editors_.end() && pendingPictures_.contains(id)) {
+          int w = 0, h = 0;
+          const auto rgba = capturePluginWindow(e->second, w, h);
+          const auto file = capturedPicture(pendingPictures_[id].pluginId);
+          std::error_code ec;
+          std::filesystem::create_directories(file.parent_path(), ec);
+          if (!rgba.empty() && writePng(file, w, h, rgba)) picturesReady_->add(pendingPictures_[id].pluginId);
+        }
+        pendingPictures_.erase(id);
         if (auto* i = rack_.instrument(id)) i->closeEditor();
         statesChanged_ = true;
         if (auto e = editors_.find(id); e != editors_.end()) {
@@ -573,6 +599,14 @@ void SoftSynths::openEditor(const midi::SoftInstrument& si) {
     return;
   }
   resizePluginWindow(w, size->width, size->height);
+  // No picture of it yet: take one once it has drawn (for the rack).
+  {
+    std::error_code ec;
+    // Taken once it has drawn, then every few seconds while it's open (the last one shows
+    // the latest settings); plug-ins that ship a picture keep theirs.
+    if (audio::plugins::snapshot(si.file, si.pluginId).empty())
+      pendingPictures_[si.id] = {std::chrono::steady_clock::now() + std::chrono::seconds(2), si.pluginId};
+  }
 #else
   status_ = std::format("{}'s own window: not on this system yet", si.name);
 #endif
@@ -586,6 +620,224 @@ void SoftSynths::closeEditor(const std::string& id) {
   closePluginWindow(it->second);
 #endif
   editors_.erase(it);
+}
+
+// ---- The rack ------------------------------------------------------------------------
+
+std::filesystem::path SoftSynths::capturedPicture(const std::string& pluginId) {
+  return platform::prefDir() / "Snapshots" / (pluginId + ".png");
+}
+
+void SoftSynths::takePictures() {
+#ifdef __APPLE__
+  const auto now = std::chrono::steady_clock::now();
+  for (auto it = pendingPictures_.begin(); it != pendingPictures_.end();) {
+    const auto& [id, pending] = *it;
+    if (now < pending.due) {
+      ++it;
+      continue;
+    }
+    auto e = editors_.find(id);
+    const auto& pluginId = pending.pluginId;
+    if (e != editors_.end() && !pluginId.empty()) {
+      const auto file = capturedPicture(pluginId);
+      std::error_code ec;
+      std::filesystem::create_directories(file.parent_path(), ec);
+      int w = 0, h = 0;
+      const auto rgba = capturePluginWindow(e->second, w, h);
+      if (!rgba.empty()) {
+        if (writePng(file, w, h, rgba)) picturesReady_->add(pluginId);
+      } else {
+        // Drawn by the graphics card: the window as shown on screen (answers later).
+        captureWindowAsShown(e->second, [ready = picturesReady_, file, pluginId](std::vector<std::uint8_t> px, int cw, int ch) {
+          if (!px.empty() && writePng(file, cw, ch, px)) ready->add(pluginId);
+        });
+      }
+    }
+    if (e != editors_.end()) {  // still open: again in a while
+      it->second.due = now + std::chrono::seconds(5);
+      ++it;
+    } else {
+      it = pendingPictures_.erase(it);
+    }
+  }
+#endif
+}
+
+const SoftSynths::Picture& SoftSynths::picture(const midi::SoftInstrument& si) {
+  auto& p = pictures_[si.pluginId];
+  if (p.tried) return p;
+  p.tried = true;
+  auto file = audio::plugins::snapshot(si.file, si.pluginId);
+  if (file.empty()) file = capturedPicture(si.pluginId);
+  std::error_code ec;
+  if (file.empty() || !std::filesystem::exists(file, ec)) return p;
+  std::ifstream in(file, std::ios::binary);
+  const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+  const auto img = decodePng(bytes);
+  if (img.width == 0) return p;
+  GLuint gl = 0;
+  glGenTextures(1, &gl);
+  glBindTexture(GL_TEXTURE_2D, gl);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, img.width, img.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, img.rgba.data());
+  p.texture = gl;
+  p.width = static_cast<float>(img.width);
+  p.height = static_cast<float>(img.height);
+  return p;
+}
+
+SoftSynths::RackResult SoftSynths::drawRack(midi::Rig& rig, const AudioTarget& target, float width, float height) {
+  RackResult res;
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::kSurfacePanel);
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, theme::kRadiusPanel);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kSpaceCard, theme::kSpaceCard));
+  ImGui::BeginChild("##rack", ImVec2(width, height), ImGuiChildFlags_AlwaysUseWindowPadding);
+  ImGui::PopStyleVar(2);
+  ImGui::PopStyleColor();
+  const float cw = ImGui::GetContentRegionAvail().x;
+
+  // Header: what it is, how the audio is doing, the settings.
+  {
+    const float iw = ui::iconSegmentWidth();
+    ImGui::AlignTextToFramePadding();
+    caption("INSTRUMENTS");
+    ImGui::SameLine(cw - iw + ImGui::GetStyle().WindowPadding.x);
+    if (ui::iconSegment("##audio", ui::Icon::Gear, false, kNeutralOn, ui::Seg::Only)) ImGui::OpenPopup("##audiosettings");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Audio settings\nWhich device the instruments play on, and the buffer size");
+    ImGui::SetNextWindowSizeConstraints(ImVec2(460, 0), ImVec2(560, FLT_MAX));
+    if (ImGui::BeginPopup("##audiosettings")) {
+      if (drawAudioSettings(rig, target)) res.changed = true;
+      ImGui::EndPopup();
+    }
+    ImGui::Dummy(ImVec2(0, 2));
+  }
+
+  // The instruments, stacked.
+  ImGui::BeginChild("##rackcards", ImVec2(0, -(ImGui::GetFrameHeight() + theme::kSpaceCard)));
+  const float w = ImGui::GetContentRegionAvail().x;
+  auto* cdl = ImGui::GetWindowDrawList();
+  for (auto& si : rig.instruments) {
+    ImGui::PushID(si.id.c_str());
+    auto* inst = rack_.instrument(si.id);
+    // The meter: what it plays now, falling back smoothly.
+    float& level = levels_[si.id];
+    const float peak = inst ? inst->takePeak() : 0.0f;
+    level = std::max(peak, level * 0.85f);
+
+    // One card: its picture, the name on it, a light and More in the corners, a thin meter
+    // under it. Click: its own window; right-click or More: the menu.
+    {
+      const auto& pic = picture(si);
+      const ImVec2 p = ImGui::GetCursorScreenPos();
+      constexpr float kHeight = 84.0f;
+      const float ph = kHeight;
+      ImVec2 uv0(0, 0), uv1(1, 1);
+      if (pic.texture) {
+        // Fill the card, cropped around the middle of the window (both ways).
+        const float cardAspect = w / ph, picAspect = pic.width / pic.height;
+        if (picAspect > cardAspect) {
+          const float f = cardAspect / picAspect;
+          uv0.x = (1.0f - f) * 0.5f;
+          uv1.x = (1.0f + f) * 0.5f;
+        } else {
+          const float f = picAspect / cardAspect;
+          uv0.y = (1.0f - f) * 0.5f;
+          uv1.y = (1.0f + f) * 0.5f;
+        }
+      }
+      const ImVec2 q(p.x + w, p.y + ph);
+      const float more = ImGui::GetFrameHeight();
+      const ImVec2 moreA(q.x - more - 2, p.y + 2), moreB(q.x - 2, p.y + 2 + more);
+      const bool clicked = ImGui::InvisibleButton("##picture", ImVec2(w, ph), ImGuiButtonFlags_MouseButtonLeft);
+      const bool hot = ImGui::IsItemHovered();
+      const bool onMore = hot && ImGui::IsMouseHoveringRect(moreA, moreB);
+      if (ImGui::BeginItemTooltip()) {
+        ImGui::Text("%s by %s", si.pluginName.c_str(), shortVendor(si.vendor).c_str());
+        ImGui::TextDisabled("Plays into %s", pairName(si.outputPair, target).c_str());
+        ImGui::EndTooltip();
+      }
+      if (pic.texture) {
+        cdl->AddImageRounded(static_cast<ImTextureID>(pic.texture), p, q, uv0, uv1, IM_COL32_WHITE, theme::kRadiusCard);
+      } else {
+        // No picture: a card in a colour of its own.
+        const auto hue = std::hash<std::string>{}(si.pluginName) % kPalette.size();
+        const ImU32 c = kPalette[hue];
+        cdl->AddRectFilled(p, q, theme::kBrandGround, theme::kRadiusCard);
+        cdl->AddRectFilledMultiColor(ImVec2(p.x + 1, p.y + 1), ImVec2(q.x - 1, q.y - 1), (c & 0x00FFFFFF) | 0x66000000u,
+                                     (c & 0x00FFFFFF) | 0x66000000u, (c & 0x00FFFFFF) | 0x14000000u, (c & 0x00FFFFFF) | 0x14000000u);
+      }
+      // The name on a veil that dims the picture a little: when pointed at (always on a card
+      // without a picture, which would say nothing otherwise).
+      if (hot || !pic.texture) {
+        cdl->AddRectFilled(p, q, theme::kSurfaceInset, theme::kRadiusCard);
+        const float big = ImGui::GetFontSize() * 1.2f;
+        const std::string title = fitText(si.name, w - 2 * more - 8);
+        const ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(big, FLT_MAX, 0.0f, title.c_str());
+        const ImVec2 at(p.x + (w - ts.x) * 0.5f, p.y + (ph - ts.y) * 0.5f);
+        // A darker band behind it, and a shadow, so it reads on light pictures too.
+        for (int layer = 0; layer < 2; ++layer)  // twice the veil: about half dark
+          cdl->AddRectFilled(ImVec2(at.x - 10, at.y - 3), ImVec2(at.x + ts.x + 10, at.y + ts.y + 3), theme::kSurfaceInset,
+                             (ts.y + 6) * 0.5f);
+        cdl->AddText(ImGui::GetFont(), big, ImVec2(at.x + 1, at.y + 1), theme::kBrandGround, title.c_str());
+        cdl->AddText(ImGui::GetFont(), big, at, theme::kText, title.c_str());
+      }
+      // Light (plays now), top left.
+      {
+        const bool playing = level > 0.003f;  // about -50 dBFS
+        const ImVec2 c(p.x + 9, p.y + 9);
+        cdl->AddCircleFilled(c, 4.5f, theme::kSurfaceWell);
+        cdl->AddCircleFilled(c, 3.2f, playing ? theme::kLightOn : theme::kLightOff);
+      }
+      // More, top right (when the pointer is on the card).
+      if (hot) {
+        cdl->AddRectFilled(moreA, moreB, onMore ? theme::kControlHover : theme::kSurfaceInset, theme::kRadiusFrame);
+        ui::drawIcon(cdl, ui::Icon::More, ImVec2((moreA.x + moreB.x) * 0.5f, (moreA.y + moreB.y) * 0.5f), more * 0.8f, theme::kText);
+        cdl->AddRect(p, q, theme::kBrandElectric, theme::kRadiusCard, 0, 1.5f);
+      }
+      if ((clicked && onMore) || ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##instmenu");
+      else if (clicked && inst) openEditor(si);
+      if (ImGui::BeginPopup("##instmenu")) {
+        ImGui::TextDisabled("%s", si.name.c_str());
+        if (ImGui::MenuItem("Open its window", nullptr, false, inst != nullptr)) openEditor(si);
+        if (ImGui::BeginMenu("Plays into")) {
+          if (pairItems(si.outputPair, target)) res.changed = true;
+          ImGui::EndMenu();
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Remove from the rig")) res.remove = si.id;
+        ImGui::EndPopup();
+      }
+      // Level, thin, under it.
+      const float db = level > 0.0f ? 20.0f * std::log10(level) : -100.0f;
+      const float frac = std::clamp((db + 60.0f) / 60.0f, 0.0f, 1.0f);
+      const ImU32 mc = db > -6.0f ? theme::kMeterRed : db > -18.0f ? theme::kMeterYellow : theme::kMeterGreen;
+      const float my = q.y + 2.0f;
+      cdl->AddRectFilled(ImVec2(p.x, my), ImVec2(q.x, my + 3.0f), theme::kSurfaceWell, 1.5f);
+      if (frac > 0.0f) cdl->AddRectFilled(ImVec2(p.x, my), ImVec2(p.x + w * frac, my + 3.0f), mc, 1.5f);
+      ImGui::Dummy(ImVec2(0, 4));
+    }
+    if (const auto why = problem(si.id); !why.empty()) {
+      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
+      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", why.c_str());
+      ImGui::PopTextWrapPos();
+    }
+    ImGui::Dummy(ImVec2(0, 2));
+    ImGui::PopID();
+  }
+  if (rig.instruments.empty()) {
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("No software instruments yet. Add one: it plays from your keyboard like a sound module, "
+                        "into a pair of the audio interface.");
+    ImGui::PopTextWrapPos();
+  }
+  ImGui::EndChild();
+  if (ImGui::Button("+  Add an instrument", ImVec2(-FLT_MIN, 0))) res.add = true;
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("A VST3 instrument from this Mac");
+  ImGui::EndChild();
+  return res;
 }
 
 }  // namespace tormix::desktop

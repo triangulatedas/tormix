@@ -35,6 +35,7 @@ class Instrument {
 
   [[nodiscard]] const std::string& name() const;
   [[nodiscard]] const std::string& vendor() const;
+  [[nodiscard]] std::string classId() const;  // 32 hex digits, as the scan lists it
 
   // Loads a .vstpreset (a sound, with the plug-in's settings). Main thread. Many instruments
   // start empty until one is loaded (Cubase loads a default one when it adds them).

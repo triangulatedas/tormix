@@ -510,6 +510,11 @@ std::expected<std::unique_ptr<Instrument>, std::string> Instrument::load(const s
 
 const std::string& Instrument::name() const { return impl_->name; }
 const std::string& Instrument::vendor() const { return impl_->vendor; }
+std::string Instrument::classId() const {
+  char text[33] = {};
+  impl_->classId.toString(text);
+  return text;
+}
 
 std::expected<void, std::string> Instrument::loadPreset(const std::filesystem::path& file) {
   auto& d = *impl_;

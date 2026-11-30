@@ -402,10 +402,12 @@ void MidiView::loadUiPrefs() {
   while (in >> key >> v)
     if (key == "settingsTextScale") settingsScale_ = std::clamp(v, 0.6f, 1.4f);
     else if (key == "instLoadOnPush") instLoadOnPush_ = v != 0.0f;
+    else if (key == "showRack") showRack_ = v != 0.0f;
 }
 
 void MidiView::saveUiPrefs() {
-  if (const auto f = uiPrefsFile(); !f.empty()) std::ofstream(f) << "settingsTextScale " << settingsScale_ << "\n" << "instLoadOnPush " << (instLoadOnPush_ ? 1 : 0) << "\n";
+  if (const auto f = uiPrefsFile(); !f.empty()) std::ofstream(f) << "settingsTextScale " << settingsScale_ << "\n" << "instLoadOnPush " << (instLoadOnPush_ ? 1 : 0) << "\n"
+                                                     << "showRack " << (showRack_ ? 1 : 0) << "\n";
 }
 
 void MidiView::save() {
@@ -511,9 +513,15 @@ void MidiView::drawToolbar(Toolbar& tb) {
 
   drawPerformances(tb);
 
-  tb.beginGroup("", iw * 2 + 1);
+  tb.beginGroup("", iw * 3 + 2);
   if (ui::iconSegment("##kbd", ui::Icon::Keyboard, showKeyboard_, kNeutralOn, ui::Seg::First)) showKeyboard_ = !showKeyboard_;
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keyboard\nShow or hide the keyboard with each track's key range");
+  ImGui::SameLine(0, 1);
+  if (ui::iconSegment("##rack", ui::Icon::Rack, showRack_, kNeutralOn, ui::Seg::Middle)) {
+    showRack_ = !showRack_;
+    saveUiPrefs();
+  }
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Instruments rack\nShow or hide your software instruments (VST3), stacked on the right");
   ImGui::SameLine(0, 1);
   if (ui::iconSegment("##ports", ui::Icon::Gear, showPorts_, kNeutralOn, ui::Seg::Last)) showPorts_ = !showPorts_;
   if (ImGui::IsItemHovered())
@@ -987,6 +995,10 @@ void MidiView::drawBody(float height) {
   drawInspector(height);
   ImGui::SameLine();
   const float kbH = showKeyboard_ ? keyboardHeight() : 0.0f;
+  // The rack takes the right edge; strips and keyboard the rest.
+  const float rackW = showRack_ ? std::round(ImGui::GetFrameHeight() * 13.0f) : 0.0f;
+  const float mainW = ImGui::GetContentRegionAvail().x - (showRack_ ? rackW + ImGui::GetStyle().ItemSpacing.x : 0.0f);
+  ImGui::BeginChild("##midimain", ImVec2(mainW, height), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
   ImGui::BeginGroup();
   ImGui::BeginChild("##midistrips", ImVec2(0, height - kbH), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
   const float stripH = ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ScrollbarSize;
@@ -999,6 +1011,14 @@ void MidiView::drawBody(float height) {
   ImGui::EndChild();
   if (showKeyboard_) drawKeyboard(kbH - ImGui::GetStyle().ItemSpacing.y);
   ImGui::EndGroup();
+  ImGui::EndChild();
+  if (showRack_) {
+    ImGui::SameLine();
+    const auto r = soft_.drawRack(rig_, audioTarget_, rackW, height);
+    if (r.remove) removeSoftInstrument(*r.remove);
+    if (r.add) showAddSoft_ = true;
+    if (r.changed) changed();
+  }
 
   // Structural edits, now that no strip holds a reference.
   if (pendingOp_ != Op::None && pendingIndex_ < rig_.tracks.size()) {
@@ -1356,97 +1376,150 @@ std::string MidiView::importInstrument(midi::InstrumentProfile profile, const st
 }
 
 void MidiView::drawInstrumentsWindow() {
-  ImGui::SetNextWindowSize(ImVec2(560, 0), ImGuiCond_Appearing);
+  ImGui::SetNextWindowSize(ImVec2(640, 0), ImGuiCond_Appearing);
   if (!ImGui::Begin("Instruments", &showInstruments_, ImGuiWindowFlags_NoCollapse)) {
     ImGui::End();
     return;
   }
-  ImGui::PushTextWrapPos(0.0f);
-  ImGui::TextDisabled("Which sound lists each device offers on its tracks, and the channel it listens on. "
-                      "New tracks to a device start with its first list and its channel.");
-  ImGui::PopTextWrapPos();
-  if (ImGui::Button("Add a device...")) showAddDevice_ = true;
-  if (ImGui::IsItemHovered())
-    ImGui::SetTooltip("A sound list for a device Tormix doesn't know: from a file of your own (CSV or Cubase\n"
-                      "patch name script), or from Cubase's own lists when Cubase is installed");
-  ImGui::Spacing();
-  if (ImGui::BeginTable("##instr", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
-    ImGui::TableSetupColumn("Device", ImGuiTableColumnFlags_WidthFixed, 150);
-    ImGui::TableSetupColumn("Sound lists");
-    ImGui::TableSetupColumn("Channel", ImGuiTableColumnFlags_WidthFixed, 110);
-    ImGui::TableSetupColumn("##edit", ImGuiTableColumnFlags_WidthFixed, 80);
-    ImGui::TableHeadersRow();
-    for (const auto& o : engine_.outputs()) {
-      if (midi::isControlSurfacePort(o.ref.name)) continue;
-      ImGui::PushID(o.ref.label().c_str());
-      ImGui::TableNextRow();
-      if (instrumentsFocus_ && *instrumentsFocus_ == o.ref)
-        ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, theme::kSurfaceCardHover);
-      ImGui::TableNextColumn();
-      ImGui::AlignTextToFramePadding();
-      ImGui::TextUnformatted(rig_.displayName(midi::Direction::Out, o.ref).c_str());
-      ImGui::TableNextColumn();
-      ImGui::AlignTextToFramePadding();
-      const auto list = rig_.instrumentsFor(o.ref);
-      std::string text;
-      for (const auto* p : list) text += (text.empty() ? "" : ", ") + p->name;
-      if (rig_.instrumentsSetUp(o.ref)) ImGui::TextUnformatted(text.empty() ? "none (numbers only)" : text.c_str());
-      else ImGui::TextDisabled("%s  (default)", text.c_str());
-      // The channel the device listens on: set here, else its first list's (shown as "List: 10").
-      ImGui::TableNextColumn();
-      {
-        int ch = rig_.portChannel(o.ref);
-        const int fromList = list.empty() ? 0 : list.front()->channel;
-        const std::string zero = fromList ? std::format("List: {}", fromList) : std::string("Not set");
-        if (channelCombo("##ch", &ch, ImGui::GetContentRegionAvail().x, zero.c_str(),
-                         fromList ? "The channel its sound list says" : "Not known: new tracks send on the channel played"))
-          {
-            rig_.setPortChannel(o.ref, ch);
-            changed();
-          }
-        if (ImGui::IsItemHovered())
-          ImGui::SetTooltip("The MIDI channel this device listens on (its own setting).\nNew tracks to it send on this channel.");
-      }
-      ImGui::TableNextColumn();
-      if (ImGui::Button("Choose...")) ImGui::OpenPopup("##choose");
-      if (ImGui::BeginPopup("##choose")) {
-        ImGui::TextDisabled("Sound lists for %s", rig_.displayName(midi::Direction::Out, o.ref).c_str());
-        ImGui::Separator();
-        std::vector<std::string> ids;
-        for (const auto* p : list) ids.push_back(p->id);
-        bool edited = false;
-        for (const auto* p : rig_.allInstruments()) {
-          bool on = std::ranges::find(ids, p->id) != ids.end();
-          if (ImGui::Checkbox(p->name.c_str(), &on)) {
-            if (on) ids.push_back(p->id);
-            else std::erase(ids, p->id);
-            edited = true;
-          }
-        }
-        ImGui::Separator();
-        if (ImGui::Selectable("Back to the default", false, rig_.instrumentsSetUp(o.ref) ? 0 : ImGuiSelectableFlags_Disabled)) {
-          rig_.setInstruments(o.ref, {});
-          changed();
-        }
-        if (edited) {
-          // Nothing ticked still counts as set up: numbers only (Generic).
-          rig_.setInstruments(o.ref, ids.empty() ? std::vector<std::string>{""} : ids);
-          changed();
-        }
-        ImGui::EndPopup();
-      }
-      ImGui::PopID();
-    }
-    ImGui::EndTable();
+  // Top: what this is, and adding a device Tormix doesn't know.
+  {
+    const char* add = "Add a device...";
+    const float bw = ImGui::CalcTextSize(add).x + ImGui::GetStyle().FramePadding.x * 2;
+    const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("Your MIDI devices: their sound lists and channel");
+    ImGui::SameLine(right - bw);
+    if (ImGui::Button(add)) showAddDevice_ = true;
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("A sound list for a device Tormix doesn't know: from a file of your own (CSV, Cubase\n"
+                        "script, Cakewalk .ins, MIDNAM), or from Cubase's own lists when Cubase is installed");
   }
-  // Software instruments (VST3).
-  ImGui::Dummy(ImVec2(0, 8));
-  caption("SOFTWARE INSTRUMENTS");
-  bool softChanged = false;
-  if (auto gone = soft_.drawList(rig_, audioTarget_, &softChanged)) removeSoftInstrument(*gone);
-  if (softChanged) changed();
-  if (rig_.instruments.empty()) ImGui::TextDisabled("None yet: VST3 instruments play from the keyboard like sound modules");
-  if (ImGui::Button("Add a software instrument...")) showAddSoft_ = true;
+  ImGui::Dummy(ImVec2(0, 4));
+
+  // The devices: connected outputs, then ones the rig knows that are switched off now.
+  std::vector<midi::PortRef> devices;
+  for (const auto& o : engine_.outputs())
+    if (!midi::isControlSurfacePort(o.ref.name)) devices.push_back(o.ref);
+  auto known = [&](const midi::PortRef& r) {
+    if (!r.name.empty() && !midi::isControlSurfacePort(r.name) && !std::ranges::contains(devices, r)) devices.push_back(r);
+  };
+  for (const auto& n : rig_.portNames)
+    if (n.direction == midi::Direction::Out) known(n.port);
+  for (const auto& pi : rig_.portInstruments) known(pi.port);
+  for (const auto& pc : rig_.portChannels) known(pc.port);
+
+  const float nameW = 170.0f, chW = 96.0f, editW = ui::iconSegmentWidth();
+  auto* dl = ImGui::GetWindowDrawList();
+  for (const auto& ref : devices) {
+    ImGui::PushID(ref.label().c_str());
+    const bool on = connected(ref, engine_.outputs());
+    const auto name = rig_.displayName(midi::Direction::Out, ref);
+    const auto list = rig_.instrumentsFor(ref);
+    const bool setUp = rig_.instrumentsSetUp(ref);
+    const float rowH = ImGui::GetFrameHeight() + ImGui::GetTextLineHeight() + 6.0f;
+    const ImVec2 top = ImGui::GetCursorScreenPos();
+    const float fullW = ImGui::GetContentRegionAvail().x;
+    const bool focus = instrumentsFocus_ && *instrumentsFocus_ == ref;
+    dl->AddRectFilled(top, ImVec2(top.x + fullW, top.y + rowH), focus ? theme::kSurfaceCardHover : theme::kSurfaceCard,
+                      theme::kRadiusCard);
+    // Name, and the port under it when the user named it (or that it's off).
+    ImGui::SetCursorScreenPos(ImVec2(top.x + 10, top.y + 3));
+    ImGui::BeginGroup();
+    if (on) ImGui::TextUnformatted(fitText(name, nameW - 10).c_str());
+    else ImGui::TextDisabled("%s", fitText(name, nameW - 10).c_str());
+    const std::string sub = !on ? "not connected" : name != ref.label() ? ref.label() : std::string{};
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::kTextCaption);
+    ImGui::TextUnformatted(fitText(sub, nameW - 10).c_str());
+    ImGui::PopStyleColor();
+    ImGui::EndGroup();
+
+    // Its sound lists, as chips (the first is what new tracks get).
+    const float listX = top.x + nameW, listW = fullW - nameW - chW - editW - 24.0f;
+    const float chipY = top.y + (rowH - ImGui::GetFrameHeight()) * 0.5f;
+    {
+      float x = listX;
+      const float pad = 7.0f, h = ImGui::GetFrameHeight() - 6.0f;
+      std::vector<std::string> chips;
+      for (const auto* l : list) chips.push_back(l->name);
+      if (chips.empty()) chips.push_back("Numbers only");
+      int shown = 0;
+      for (const auto& c : chips) {
+        const float tw = ImGui::CalcTextSize(c.c_str()).x;
+        const int rest = static_cast<int>(chips.size()) - shown - 1;
+        const float moreW = rest > 0 ? ImGui::CalcTextSize("+00").x + pad * 2 : 0.0f;
+        if (x + tw + pad * 2 + moreW > listX + listW && shown > 0) {
+          const auto more = std::format("+{}", static_cast<int>(chips.size()) - shown);
+          dl->AddText(ImVec2(x + 2, chipY + 3 + (h - ImGui::GetTextLineHeight()) * 0.5f), theme::kTextMuted, more.c_str());
+          break;
+        }
+        const ImVec2 a(x, chipY + 3), b(x + tw + pad * 2, chipY + 3 + h);
+        dl->AddRectFilled(a, b, shown == 0 && setUp ? theme::kControlHover : theme::kControl, h * 0.5f);
+        dl->AddText(ImVec2(a.x + pad, a.y + (h - ImGui::GetTextLineHeight()) * 0.5f),
+                    setUp ? theme::kText : theme::kTextMuted, c.c_str());
+        x = b.x + 4;
+        ++shown;
+      }
+      ImGui::SetCursorScreenPos(ImVec2(listX, chipY));
+      ImGui::InvisibleButton("##lists", ImVec2(listW, ImGui::GetFrameHeight()));
+      if (ImGui::IsItemHovered()) {
+        std::string all;
+        for (const auto& c : chips) all += "\n  " + c;
+        ImGui::SetTooltip("%s%s\n\nNew tracks to %s start with the first.", setUp ? "Its sound lists:" : "Its sound lists (Tormix's default):",
+                          all.c_str(), name.c_str());
+      }
+    }
+
+    // The channel it listens on.
+    {
+      ImGui::SetCursorScreenPos(ImVec2(top.x + fullW - chW - editW - 14.0f, chipY));
+      int ch = rig_.portChannel(ref);
+      const int fromList = list.empty() ? 0 : list.front()->channel;
+      const std::string zero = fromList ? std::format("Ch {} (list)", fromList) : std::string("Ch: any");
+      if (channelCombo("##ch", &ch, chW, zero.c_str(),
+                       fromList ? "The channel its sound list says" : "Not known: new tracks send on the channel played")) {
+        rig_.setPortChannel(ref, ch);
+        changed();
+      }
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("The MIDI channel %s listens on (its own setting).\nNew tracks to it send on this channel.", name.c_str());
+    }
+
+    // Edit: which lists it offers.
+    ImGui::SetCursorScreenPos(ImVec2(top.x + fullW - editW - 6.0f, chipY));
+    if (ui::iconSegment("##edit", ui::Icon::More, false, kNeutralOn, ui::Seg::Only)) ImGui::OpenPopup("##choose");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Choose its sound lists");
+    if (ImGui::BeginPopup("##choose")) {
+      caption(std::format("SOUND LISTS FOR {}", name).c_str());
+      std::vector<std::string> ids;
+      for (const auto* p : list) ids.push_back(p->id);
+      bool edited = false;
+      for (const auto* p : rig_.allInstruments()) {
+        bool tick = std::ranges::find(ids, p->id) != ids.end();
+        if (ImGui::Checkbox(p->name.c_str(), &tick)) {
+          if (tick) ids.push_back(p->id);
+          else std::erase(ids, p->id);
+          edited = true;
+        }
+      }
+      ImGui::Separator();
+      if (ImGui::Selectable("Back to the default", false, setUp ? 0 : ImGuiSelectableFlags_Disabled)) {
+        rig_.setInstruments(ref, {});
+        changed();
+      }
+      if (edited) {
+        // Nothing ticked still counts as set up: numbers only (Generic).
+        rig_.setInstruments(ref, ids.empty() ? std::vector<std::string>{""} : ids);
+        changed();
+      }
+      ImGui::EndPopup();
+    }
+    ImGui::SetCursorScreenPos(ImVec2(top.x, top.y + rowH + 4.0f));
+    ImGui::Dummy(ImVec2(0, 0));
+    ImGui::PopID();
+  }
+  if (devices.empty()) ImGui::TextDisabled("No MIDI devices connected");
+  ImGui::Dummy(ImVec2(0, 4));
+  ImGui::TextDisabled("Software instruments: in the rack on the MIDI page");
   ImGui::End();
 }
 
@@ -1472,6 +1545,7 @@ void MidiView::drawWindows() {
     if (auto si = soft_.drawAddWindow(&showAddSoft_, rig_, audioTarget_)) {
       const auto id = si->id;
       status_ = std::format("{} added: loading...", si->name);
+      soft_.openWhenLoaded(id);
       rig_.instruments.push_back(std::move(*si));
       // Asked for from a track's Output: that track plays it now.
       if (auto t = std::ranges::find(rig_.tracks, addSoftFor_, &midi::Track::id); t != rig_.tracks.end()) {
@@ -1979,7 +2053,16 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
       }
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("The sound module or software instrument this track plays");
       if (soft) {
-        if (const auto* si = rig_.instrument(t.out.instrument)) {
+        if (auto it = std::ranges::find(rig_.instruments, t.out.instrument, &midi::SoftInstrument::id); it != rig_.instruments.end()) {
+          const auto* si = &*it;
+          // Where the instrument's sound goes: one pair per instrument (like a module's cable),
+          // shared by every track that plays it.
+          const float aw = row("Audio", cw);
+          if (soft_.pairCombo("##audiopair", it->outputPair, audioTarget_, aw)) changed();
+          if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Where %s's sound goes: a pair of the audio interface's USB channels,\n"
+                              "a strip in the mixer view. Every track that plays %s shares it.",
+                              si->name.c_str(), si->name.c_str());
           if (const auto why = soft_.problem(si->id); !why.empty())
             ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", why.c_str());
         }

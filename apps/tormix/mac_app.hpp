@@ -5,7 +5,9 @@
 //     the native close / minimise / zoom buttons inside it (like Spotify).
 
 #include <functional>
+#include <cstdint>
 #include <string>
+#include <vector>
 
 struct SDL_Window;
 
@@ -47,5 +49,13 @@ void resizePluginWindow(PluginWindow* w, int width, int height);
 void raisePluginWindow(PluginWindow* w);
 void closePluginWindow(PluginWindow* w);  // closes it without calling onClose
 void freePluginWindow(PluginWindow* w);   // after the user closed it (onClose was called)
+// A picture of what the plug-in drew in its window (RGBA, top row first, in pixels), for the
+// rack. Drawn from the view itself, so no screen-recording permission is needed; empty when
+// the view gave nothing (plug-ins that draw with Metal or OpenGL may come out blank).
+std::vector<std::uint8_t> capturePluginWindow(PluginWindow* w, int& width, int& height);
+// The window as macOS shows it on screen (also what the plug-in draws with the graphics
+// card): ScreenCaptureKit, for this app's own windows, which needs no permission (macOS
+// 14.4+). Answers later, on another thread: `done(rgba, width, height)`, empty on failure.
+void captureWindowAsShown(PluginWindow* w, std::function<void(std::vector<std::uint8_t>, int, int)> done);
 
 }  // namespace tormix::desktop

@@ -1,6 +1,8 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 #include "tormix/audio/output.hpp"
@@ -109,4 +111,21 @@ TEST_CASE("audio: a program list counts as sound names only when they tell sound
   CHECK_FALSE(namesTellApart({P{"Init", ""}}));
   CHECK(namesTellApart({P{"Grand Piano", ""}, P{"Empty", ""}, P{"Empty", ""}}));
   CHECK(namesTellApart({P{"Bass 1", ""}, P{"Bass 2", ""}}));
+}
+
+TEST_CASE("plugins: the picture a plug-in ships, the sharpest one") {
+  namespace fs = std::filesystem;
+  const auto dir = fs::temp_directory_path() / "tormix-snapshot-test" / "Synth.vst3";
+  const auto snaps = dir / "Contents" / "Resources" / "Snapshots";
+  fs::remove_all(dir.parent_path());
+  fs::create_directories(snaps);
+  for (const char* f : {"ABCDEF0123456789ABCDEF0123456789_snapshot.png", "ABCDEF0123456789ABCDEF0123456789_snapshot_2.0x.png",
+                        "11111111111111111111111111111111_snapshot.png"})
+    std::ofstream(snaps / f) << "png";
+  using tormix::audio::plugins::snapshot;
+  CHECK(snapshot(dir, "abcdef0123456789abcdef0123456789").filename() == "ABCDEF0123456789ABCDEF0123456789_snapshot_2.0x.png");
+  CHECK(snapshot(dir, "11111111111111111111111111111111").filename() == "11111111111111111111111111111111_snapshot.png");
+  CHECK(snapshot(dir, "22222222222222222222222222222222").empty());
+  CHECK(snapshot(dir.parent_path() / "None.vst3", "abcdef0123456789abcdef0123456789").empty());
+  fs::remove_all(dir.parent_path());
 }

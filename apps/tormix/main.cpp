@@ -9,6 +9,11 @@
 // Defaults to the mock backend. Layout is stored in the user's app-data folder.
 
 #include <cstdio>
+#include <mutex>
+#include <atomic>
+#include <iterator>
+#include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <fstream>
 #include <array>
@@ -29,6 +34,7 @@
 #include <imgui_impl_sdl3.h>
 
 #include "app.hpp"
+#include "tormix/audio/instrument.hpp"
 #include "tormix/audio/plugins.hpp"
 #include "logo.hpp"
 #include "ui_common.hpp"
@@ -54,6 +60,8 @@ struct Options {
   std::filesystem::path rigFile;
   std::string view;  // "mixer" / "midi"; empty = as saved
   std::filesystem::path screenshot;
+  std::string capturePlugin;                // --capture-plugin NAME OUT.png (developer check)
+  std::filesystem::path captureOut;
   int frames = 30;
   bool midi = true;  // --no-midi: open no MIDI ports
   std::filesystem::path iconDir;  // --write-icons: write the app icon set there and quit
@@ -140,6 +148,10 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
     else if (a == "--rig" && hasValue) o.rigFile = argv[++i];
     else if (a == "--view" && hasValue) o.view = argv[++i];
     else if (a == "--screenshot" && hasValue) o.screenshot = argv[++i];
+    else if (a == "--capture-plugin" && i + 2 < argv.size()) {
+      o.capturePlugin = argv[++i];
+      o.captureOut = argv[++i];
+    }
     else if (a == "--frames" && hasValue) o.frames = std::stoi(argv[++i]);
     else if (a == "--no-midi") o.midi = false;
     else if (a == "--write-icons" && hasValue) o.iconDir = argv[++i];
@@ -208,6 +220,83 @@ void applyStyle(float scale) {
 
 }  // namespace
 
+#ifdef __APPLE__
+// Developer check of the rack's pictures: opens an instrument's own window (no audio, no
+// MIDI), lets it draw, takes the picture the rack would keep and writes it as a PNG.
+int capturePlugin(const std::string& name, const std::filesystem::path& out) {
+  namespace plugins = tormix::audio::plugins;
+  plugins::Cache cache;
+  if (std::ifstream in(tormix::platform::prefDir() / "plugins.json"); in) {
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    if (auto c = plugins::cacheFromJson(text)) cache = std::move(*c);
+  }
+  auto lower = [](std::string t) {
+    for (auto& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return t;
+  };
+  std::optional<plugins::Plugin> plugin;
+  for (const auto& p : plugins::all(cache))
+    if (p.instrument() && lower(p.name).contains(lower(name))) plugin = p;
+  if (!plugin) {
+    std::println(stderr, "no instrument \"{}\" in plugins.json", name);
+    return 1;
+  }
+  auto inst = tormix::audio::Instrument::load(plugin->file, plugin->id, 48000.0, 128);
+  if (!inst) {
+    std::println(stderr, "{}", inst.error());
+    return 1;
+  }
+  if (const auto presets = (*inst)->presets(); !presets.empty()) (void)(*inst)->loadPreset(presets.front());
+  auto* w = tormix::desktop::openPluginWindow(plugin->name, 800, 500, false, [] {}, [](int, int) {});
+  auto size = (*inst)->openEditor(tormix::desktop::pluginWindowView(w), [w](tormix::audio::Instrument::Size s) {
+    tormix::desktop::resizePluginWindow(w, s.width, s.height);
+  });
+  if (!size) {
+    std::println(stderr, "{}", size.error());
+    return 1;
+  }
+  tormix::desktop::resizePluginWindow(w, size->width, size->height);
+  const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(2500);
+  while (std::chrono::steady_clock::now() < until) {
+    SDL_PumpEvents();
+    tormix::audio::runLoop(30);
+  }
+  int pw = 0, ph = 0;
+  auto rgba = tormix::desktop::capturePluginWindow(w, pw, ph);
+  const char* how = "view";
+  if (rgba.empty()) {  // drawn by the graphics card: the window as shown on screen
+    how = "screen";
+    std::atomic<bool> done{false};
+    std::mutex m;
+    tormix::desktop::captureWindowAsShown(w, [&](std::vector<std::uint8_t> px, int cw, int ch) {
+      std::lock_guard lock(m);
+      rgba = std::move(px);
+      pw = cw;
+      ph = ch;
+      done = true;
+    });
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!done && std::chrono::steady_clock::now() < limit) {
+      SDL_PumpEvents();
+      tormix::audio::runLoop(20);
+    }
+    std::lock_guard lock(m);
+  }
+  (*inst)->closeEditor();
+  tormix::desktop::closePluginWindow(w);
+  if (rgba.empty()) {
+    std::println("{}: no picture (its window draws where a view capture can't see)", plugin->name);
+    return 2;
+  }
+  if (auto r = tormix::desktop::writePng(out, pw, ph, rgba); !r) {
+    std::println(stderr, "{}", r.error());
+    return 1;
+  }
+  std::println("{} ({}): {}x{} -> {}", plugin->name, how, pw, ph, out.string());
+  return 0;
+}
+#endif
+
 int main(int argc, char** argv) {
   // A plug-in scan's child process: reads one VST3 file, prints what's in it, exits (see
   // tormix::audio::plugins::scan). Before anything else starts: no window, no MIDI.
@@ -260,6 +349,9 @@ int main(int argc, char** argv) {
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
 #endif
   SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+#ifdef __APPLE__
+  if (!opts->capturePlugin.empty()) return capturePlugin(opts->capturePlugin, opts->captureOut);
+#endif
 
   SDL_Window* window = SDL_CreateWindow("Tormix", 1280, 760,
                                         SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);

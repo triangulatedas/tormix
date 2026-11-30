@@ -1,11 +1,14 @@
 #include "mac_app.hpp"
 
 #import <AppKit/AppKit.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <ServiceManagement/ServiceManagement.h>
 #include <utmpx.h>
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cmath>
+#include <memory>
 #include <ctime>
 #include <string_view>
 #include <utility>
@@ -202,6 +205,106 @@ void closePluginWindow(PluginWindow* w) {
   [w->window close];
   w->window.delegate = nil;
   delete w;
+}
+
+std::vector<std::uint8_t> capturePluginWindow(PluginWindow* w, int& width, int& height) {
+  width = height = 0;
+  if (!w) return {};
+  NSView* view = w->window.contentView;
+  const NSRect bounds = view.bounds;
+  NSBitmapImageRep* rep = [view bitmapImageRepForCachingDisplayInRect:bounds];
+  if (!rep) return {};
+  [view cacheDisplayInRect:bounds toBitmapImageRep:rep];
+  CGImageRef image = rep.CGImage;
+  if (!image) return {};
+  width = static_cast<int>(CGImageGetWidth(image));
+  height = static_cast<int>(CGImageGetHeight(image));
+  if (width <= 0 || height <= 0) return {};
+  std::vector<std::uint8_t> rgba(static_cast<std::size_t>(width) * height * 4);
+  CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+  CGContextRef ctx = CGBitmapContextCreate(rgba.data(), width, height, 8, width * 4, space,
+                                           static_cast<uint32_t>(kCGImageAlphaPremultipliedLast) | static_cast<uint32_t>(kCGBitmapByteOrder32Big));
+  CGColorSpaceRelease(space);
+  if (!ctx) return {};
+  CGContextDrawImage(ctx, CGRectMake(0, 0, width, height), image);
+  CGContextRelease(ctx);
+  // Blank (one colour nearly everywhere): the plug-in draws where this can't see.
+  std::size_t same = 0;
+  const auto* first = rgba.data();
+  for (std::size_t i = 0; i < rgba.size(); i += 4 * 7)
+    same += rgba[i] == first[0] && rgba[i + 1] == first[1] && rgba[i + 2] == first[2] ? 1 : 0;
+  if (same * 4 * 7 > rgba.size() * 97 / 100) return {};
+  for (std::size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 255;  // a window picture is opaque
+  return rgba;
+}
+
+namespace {
+
+// A CGImage as RGBA (opaque), leaving out `cropTop` rows (the title bar).
+std::vector<std::uint8_t> rgbaOf(CGImageRef image, int cropTop, int& width, int& height) {
+  width = static_cast<int>(CGImageGetWidth(image));
+  const int full = static_cast<int>(CGImageGetHeight(image));
+  height = full - cropTop;
+  if (width <= 0 || height <= 0) return {};
+  std::vector<std::uint8_t> rgba(static_cast<std::size_t>(width) * full * 4);
+  CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+  CGContextRef ctx = CGBitmapContextCreate(rgba.data(), width, full, 8, width * 4, space,
+                                           static_cast<uint32_t>(kCGImageAlphaPremultipliedLast) |
+                                               static_cast<uint32_t>(kCGBitmapByteOrder32Big));
+  CGColorSpaceRelease(space);
+  if (!ctx) return {};
+  CGContextDrawImage(ctx, CGRectMake(0, 0, width, full), image);
+  CGContextRelease(ctx);
+  rgba.erase(rgba.begin(), rgba.begin() + static_cast<std::ptrdiff_t>(cropTop) * width * 4);
+  for (std::size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 255;
+  return rgba;
+}
+
+}  // namespace
+
+void captureWindowAsShown(PluginWindow* w, std::function<void(std::vector<std::uint8_t>, int, int)> done) {
+  if (!w) {
+    done({}, 0, 0);
+    return;
+  }
+  if (@available(macOS 14.4, *)) {
+    NSWindow* win = w->window;
+    const CGWindowID wid = static_cast<CGWindowID>(win.windowNumber);
+    const CGFloat scale = win.backingScaleFactor;
+    const NSRect frame = win.frame;
+    const NSRect content = [win contentRectForFrameRect:frame];
+    const int cropTop = static_cast<int>(std::lround((frame.size.height - content.size.height) * scale));
+    auto finish = std::make_shared<std::function<void(std::vector<std::uint8_t>, int, int)>>(std::move(done));
+    [SCShareableContent getCurrentProcessShareableContentWithCompletionHandler:^(SCShareableContent* sc, NSError* error) {
+      SCWindow* target = nil;
+      if (!error)
+        for (SCWindow* x in sc.windows)
+          if (x.windowID == wid) target = x;
+      if (!target) {
+        (*finish)({}, 0, 0);
+        return;
+      }
+      SCContentFilter* filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:target];
+      SCStreamConfiguration* config = [[SCStreamConfiguration alloc] init];
+      config.width = static_cast<size_t>(frame.size.width * scale);
+      config.height = static_cast<size_t>(frame.size.height * scale);
+      config.showsCursor = NO;
+      config.ignoreShadowsSingleWindow = YES;
+      [SCScreenshotManager captureImageWithFilter:filter
+                                    configuration:config
+                                completionHandler:^(CGImageRef image, NSError* err) {
+                                  if (!image || err) {
+                                    (*finish)({}, 0, 0);
+                                    return;
+                                  }
+                                  int width = 0, height = 0;
+                                  auto rgba = rgbaOf(image, cropTop, width, height);
+                                  (*finish)(std::move(rgba), width, height);
+                                }];
+    }];
+  } else {
+    done({}, 0, 0);
+  }
 }
 
 }  // namespace tormix::desktop

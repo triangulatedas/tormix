@@ -58,6 +58,8 @@ class MidiView {
   void recallFromSurface(int index);         // at once, like a pedal (the SAVE LED warns)
   void savePerformance();                    // Update, when there are changes
   [[nodiscard]] const std::string& status() const { return status_; }
+  // For the status bar: the software instruments' audio ("Audio 2.7 ms · CPU 12%"); "" without any.
+  [[nodiscard]] std::string audioStatus() const { return rig_.instruments.empty() ? std::string{} : soft_.shortStatus(); }
 
   // The X-Touch: the tracks as surface strips, what the user did on it, and which tracks it
   // shows (marked on the strips; count 0 = none).
@@ -143,6 +145,7 @@ class MidiView {
   std::map<std::string, int> instPending_;  // track id -> step index waiting for a push
   bool instLoadOnPush_ = false;             // X-Touch INST: false = change the sound right away
   bool showKeyboard_ = true;
+  bool showRack_ = true;  // the software instruments' rack, right of the strips
   float settingsScale_ = 0.9f;  // text size of the settings panel
   [[nodiscard]] std::filesystem::path uiPrefsFile() const;
   void loadUiPrefs();

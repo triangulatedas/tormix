@@ -615,6 +615,16 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col, ImU32 acc
       dl->PathStroke(col, ImDrawFlags_None, th * 1.2f);
       break;
     }
+    case Icon::Rack: {
+      // Three units stacked, each with a knob (a rack of instruments).
+      const float w = s * 0.40f, h = s * 0.19f, gap = s * 0.07f;
+      for (int i = -1; i <= 1; ++i) {
+        const float y = c.y + static_cast<float>(i) * (h + gap);
+        dl->AddRect(ImVec2(c.x - w, y - h * 0.5f), ImVec2(c.x + w, y + h * 0.5f), col, s * 0.05f, 0, th * 0.8f);
+        dl->AddCircleFilled(ImVec2(c.x + w - h * 0.55f, y), h * 0.20f, accent, 10);
+      }
+      break;
+    }
     case Icon::Help: {
       dl->AddCircle(c, s * 0.38f, col, 24, th * 0.8f);
       const char* q = "?";

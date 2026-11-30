@@ -8,8 +8,10 @@
 #include <chrono>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -58,16 +60,31 @@ class SoftSynths {
 
   [[nodiscard]] bool loaded(const std::string& id) const { return rack_.has(id); }
   [[nodiscard]] std::string problem(const std::string& id) const;  // why it isn't playing; "" = fine
-  [[nodiscard]] std::string audioText() const;  // "Quantum HD 8 · 48 kHz · 2.7 ms", or why not
+  [[nodiscard]] std::string audioText() const;
+  [[nodiscard]] std::string shortStatus() const;  // "Audio 2.7 ms · CPU 12%", or why there's none  // "Quantum HD 8 · 48 kHz · 2.7 ms", or why not
   [[nodiscard]] const std::string& status() const { return status_; }
 
   // The "Add a software instrument" window. Returns the instrument to add (the caller puts
   // it in the rig; update() loads it).
   std::optional<midi::SoftInstrument> drawAddWindow(bool* open, const midi::Rig& rig, const AudioTarget& target);
-  // The rig's instruments, for the Instruments window: pair, sound, editor, remove. Returns
-  // the id to remove, if the user asked.
-  std::optional<std::string> drawList(midi::Rig& rig, const AudioTarget& target, bool* changed);
   void openEditor(const midi::SoftInstrument& si);
+  // A newly added instrument: its window opens as soon as it has loaded (and the rack gets
+  // its picture, when it ships none).
+  void openWhenLoaded(const std::string& id) { openOnLoad_.insert(id); }
+  // Where an instrument plays (its pair), as a combo: for the track's Output card. True when
+  // changed.
+  bool pairCombo(const char* id, int& first, const AudioTarget& target, float width);
+  [[nodiscard]] static std::string pairName(int first, const AudioTarget& target);
+
+  // The rack, right of the MIDI page (like Cubase's): the instruments stacked as cards with a
+  // picture of each (its own snapshot, or a card in a colour of its own); audio status and
+  // settings on top, Add at the bottom.
+  struct RackResult {
+    std::optional<std::string> remove;  // the instrument to remove
+    bool add = false;                   // "Add an instrument" pressed
+    bool changed = false;               // the rig changed (pair, preset, audio settings)
+  };
+  RackResult drawRack(midi::Rig& rig, const AudioTarget& target, float width, float height);
   // The sounds the instrument names itself for the part on `channel` (1-16), as a sound list
   // like a hardware module's (program; bank select MSB past 128); nullptr when it names none.
   [[nodiscard]] const midi::InstrumentProfile* soundList(const std::string& id, int channel);
@@ -85,7 +102,7 @@ class SoftSynths {
   [[nodiscard]] static std::string specKey(const midi::SoftInstrument& si);
   void startScan(bool rescan);
   void closeEditor(const std::string& id);
-  bool pairCombo(const char* id, int& first, const AudioTarget& target, float width);
+  bool pairItems(int& first, const AudioTarget& target);  // menu items: the pairs
   // Device, buffer, latency, how busy the audio thread is. True when a setting changed.
   bool drawAudioSettings(midi::Rig& rig, const AudioTarget& target);
 
@@ -131,6 +148,38 @@ class SoftSynths {
   float shownPeak_ = 0.0f;                  // the busiest block of the last second
   std::chrono::steady_clock::time_point peakAt_{};
 
+  // The rack's pictures (GL textures), by plug-in; tried once.
+  struct Picture {
+    unsigned texture = 0;
+    float width = 0, height = 0;
+    bool tried = false;
+  };
+  std::map<std::string, Picture> pictures_;
+  const Picture& picture(const midi::SoftInstrument& si);
+  // Plug-ins that ship no picture: Tormix takes one of its window when first opened.
+  [[nodiscard]] static std::filesystem::path capturedPicture(const std::string& pluginId);
+  struct PendingPicture {
+    std::chrono::steady_clock::time_point due;
+    std::string pluginId;
+  };
+  std::map<std::string, PendingPicture> pendingPictures_;  // by instrument id
+  void takePictures();
+  struct ReadyPictures {  // shared with capture threads, which may answer late
+    std::mutex mutex;
+    std::vector<std::string> ids;
+    void add(std::string id) {
+      std::lock_guard lock(mutex);
+      ids.push_back(std::move(id));
+    }
+    std::vector<std::string> take() {
+      std::lock_guard lock(mutex);
+      return std::exchange(ids, {});
+    }
+  };
+  std::shared_ptr<ReadyPictures> picturesReady_ = std::make_shared<ReadyPictures>();
+  std::map<std::string, float> levels_;  // the rack's meters, falling
+
+  std::set<std::string> openOnLoad_;
   std::map<std::string, PluginWindow*> editors_;
   std::vector<PluginWindow*> closed_;  // closed by the user, to free
 };

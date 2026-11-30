@@ -2075,6 +2075,7 @@ void App::drawStatusBar() {
   else if (text.empty() && !log.empty()) text = log.back().text;
   ImGui::TextDisabled("%s", text.c_str());
   auto hint = std::string("Shift = fine  |  wheel adjusts");
+  if (const auto audio = midi_->audioStatus(); !audio.empty()) hint += "  |  " + audio;
   if (layouts_.showFps) hint += std::format("  |  {:.0f} fps", ImGui::GetIO().Framerate);
   ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - ImGui::CalcTextSize(hint.c_str()).x);
   ImGui::TextDisabled("%s", hint.c_str());
