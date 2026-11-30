@@ -750,5 +750,31 @@
     "number": 83
    }
   }
+ ],
+ "suggest": [
+  {
+   "control": "<<",
+   "command": "performance.prev"
+  },
+  {
+   "control": ">>",
+   "command": "performance.next"
+  },
+  {
+   "control": "Stop",
+   "command": "midi.panic"
+  },
+  {
+   "control": "Pad Mute",
+   "command": "track.mute"
+  },
+  {
+   "control": "Track Select",
+   "command": "track.next"
+  },
+  {
+   "control": "Main",
+   "command": "view.toggle"
+  }
  ]
 }

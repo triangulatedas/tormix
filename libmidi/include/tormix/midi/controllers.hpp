@@ -26,6 +26,7 @@ struct ControllerControl {
   int channel = 1;  // 1..16
   int number = 0;
   std::string light;  // "" none; "cc" (its LED: CC with the same number); "rgb" (a pad colour)
+  int lightIndex = 0; // "rgb": the pad's number in the colour message (0-based)
   bool operator==(const ControllerControl&) const = default;
 };
 
@@ -39,8 +40,20 @@ struct ControllerProfile {
   bool verified = false;           // checked on a unit
   bool builtIn = false;
   std::vector<ControllerControl> controls;
+  // How lights are set: a "cc" light's values, and the "rgb" colour message with {pad} {r} {g}
+  // {b} for hex bytes (0-127 each), e.g. "F0 47 47 4A 65 00 04 {pad} {r} {g} {b} F7".
+  int ccOff = 0, ccDim = 1, ccOn = 2;
+  std::string rgbSysex;
+  // Commands it suggests for its controls: control name -> command id.
+  std::vector<std::pair<std::string, std::string>> suggest;
   bool operator==(const ControllerProfile&) const = default;
 };
+
+// How lit a control is: off, dim (it does something), on (its command is on).
+enum class Light : std::uint8_t { Off, Dim, On };
+// The message that sets a control's light (rgb: `rgb` 0xRRGGBB at that level; dim = a third);
+// nullopt when it has none.
+std::optional<Message> lightMessage(const ControllerProfile& p, const ControllerControl& c, Light level, std::uint32_t rgb);
 
 std::vector<ControllerProfile> builtinControllers();
 std::string controllerToJson(const ControllerProfile& p);

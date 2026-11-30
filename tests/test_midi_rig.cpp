@@ -808,8 +808,13 @@ TEST_CASE("controllers: the built-in MPC Studio Mk2 names its controls") {
   CHECK(controlText(all, {"", {"MPC Studio MPC Private", 0, 1}, MidiTrigger::Kind::Note, 1, 13}).empty());
 
   // The user's own names win over the built-in ones; the rest still come from it.
-  ControllerProfile mine{"mpc-mine", "My MPC", "MPC", "", {"MPC Studio MPC Public"}, "", true, false,
-                         {{"Next song", "Mine", ControllerControl::Kind::Button, MidiTrigger::Kind::Note, 1, 13, ""}}};
+  ControllerProfile mine;
+  mine.id = "mpc-mine";
+  mine.name = "My MPC";
+  mine.shortName = "MPC";
+  mine.ports = {"MPC Studio MPC Public"};
+  mine.verified = true;
+  mine.controls = {{"Next song", "Mine", ControllerControl::Kind::Button, MidiTrigger::Kind::Note, 1, 13, "", 0}};
   all.push_back(mine);
   CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 1, 13}) == "MPC: Next song");
   CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 1, 82}) == "MPC: Play");
@@ -817,4 +822,22 @@ TEST_CASE("controllers: the built-in MPC Studio Mk2 names its controls") {
   const auto back = controllerFromJson(controllerToJson(mine));
   REQUIRE(back);
   CHECK(*back == mine);
+}
+
+TEST_CASE("controllers: light messages and suggestions from the profile") {
+  const auto all = builtinControllers();
+  const auto* mpc = controllerFor(all, "MPC Studio MPC Public");
+  REQUIRE(mpc);
+  const PortRef pub{"MPC Studio MPC Public", 0, 1};
+  const auto* play = controlFor(all, {"", pub, MidiTrigger::Kind::Note, 1, 82});
+  REQUIRE(play);
+  CHECK(lightMessage(*mpc, *play, Light::On, 0) == Message::cc(1, 82, 2));
+  CHECK(lightMessage(*mpc, *play, Light::Dim, 0) == Message::cc(1, 82, 1));
+  CHECK(lightMessage(*mpc, *play, Light::Off, 0) == Message::cc(1, 82, 0));
+  const auto* pad4 = controlFor(all, {"", pub, MidiTrigger::Kind::Note, 10, 82});
+  REQUIRE(pad4);
+  // Full red on pad 4 (index 3): 0..255 to 0..127.
+  CHECK(lightMessage(*mpc, *pad4, Light::On, 0xFF0000) == Message{0xF0, 0x47, 0x47, 0x4A, 0x65, 0x00, 0x04, 0x03, 0x7F, 0x00, 0x00, 0xF7});
+  CHECK(lightMessage(*mpc, *pad4, Light::Off, 0xFF0000) == Message{0xF0, 0x47, 0x47, 0x4A, 0x65, 0x00, 0x04, 0x03, 0x00, 0x00, 0x00, 0xF7});
+  CHECK(std::ranges::contains(mpc->suggest, std::pair<std::string, std::string>{">>", "performance.next"}));
 }

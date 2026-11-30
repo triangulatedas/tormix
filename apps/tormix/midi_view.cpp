@@ -238,6 +238,7 @@ MidiView::MidiView(std::filesystem::path rigFile, bool midi)
 }
 
 MidiView::~MidiView() {
+  lightsOff();  // the controllers' lights Tormix set
   save();  // also each software instrument's sound
   soft_.detach(engine_);
 }
@@ -289,6 +290,7 @@ void MidiView::update() {
     if (soft_.takeStatesChanged()) dirty_ = true;  // an editor closed or a preset loaded: save their sounds
     if (!soft_.status().empty() && soft_.status() != lastSoftStatus_) status_ = lastSoftStatus_ = soft_.status();
   }
+  if (started_) updateLights();
   runIntegraCheck();
   learnKeys();
   // Program changes from the performance switch (a pedal): recall right away.
@@ -970,6 +972,80 @@ void MidiView::saveControlName() {
   engine_.setLearning(true);  // the next one
 }
 
+bool MidiView::midiCommandOn(std::string_view command) const {
+  const auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
+  const bool sel = it != rig_.tracks.end();
+  if (command == "playmode.toggle") return rig_.playMode == midi::Rig::PlayMode::Selected;
+  if (command == "track.mute") return sel && it->mute;
+  if (command == "track.solo") return sel && it->solo;
+  if (command == "panel.rack") return showRack_;
+  if (command == "panel.keyboard") return showKeyboard_;
+  if (command == "panel.track") return showInspector_;
+  return false;
+}
+
+namespace {
+// The output that goes with an input of the same name (a controller's port pair).
+std::optional<midi::PortRef> outputFor(const std::vector<midi::PortInfo>& outs, const midi::PortRef& in) {
+  for (const auto& o : outs)
+    if (o.ref.name == in.name) return o.ref;
+  return std::nullopt;
+}
+}  // namespace
+
+void MidiView::updateLights() {
+  std::set<std::string> wanted;
+  for (const auto& t : rig_.triggers) {
+    const auto* c = midi::controlFor(controllers_, t);
+    const auto* p = midi::controllerFor(controllers_, t.port.name);
+    if (!c || !p || c->light.empty()) continue;
+    const auto out = outputFor(engine_.outputs(), t.port);
+    if (!out) continue;
+    const auto key = std::format("{}/{}/{}/{}", t.port.name, static_cast<int>(t.kind), t.channel, t.number);
+    wanted.insert(key);
+    const bool on = commandIsOn ? commandIsOn(t.command) : midiCommandOn(t.command);
+    const auto level = on ? midi::Light::On : midi::Light::Dim;
+    auto& l = lit_[key];
+    if (l.level == level && l.out == *out) continue;
+    // Pads in the logo's colours: blue, orange when on.
+    if (auto m = midi::lightMessage(*p, *c, level, on ? 0xFFB547u : 0x4FC3FFu); m && engine_.sendTo(*out, *m)) l = {*out, t, level};
+  }
+  // Lights for commands no longer learned: off.
+  for (auto it = lit_.begin(); it != lit_.end();) {
+    if (wanted.contains(it->first)) {
+      ++it;
+      continue;
+    }
+    const auto* c = midi::controlFor(controllers_, it->second.trigger);
+    const auto* p = midi::controllerFor(controllers_, it->second.trigger.port.name);
+    if (c && p)
+      if (auto m = midi::lightMessage(*p, *c, midi::Light::Off, 0)) engine_.sendTo(it->second.out, *m);
+    it = lit_.erase(it);
+  }
+}
+
+void MidiView::lightsOff() {
+  for (const auto& [key, l] : lit_) {
+    const auto* c = midi::controlFor(controllers_, l.trigger);
+    const auto* p = midi::controllerFor(controllers_, l.trigger.port.name);
+    if (c && p)
+      if (auto m = midi::lightMessage(*p, *c, midi::Light::Off, 0)) engine_.sendTo(l.out, *m);
+  }
+  lit_.clear();
+}
+
+void MidiView::useSuggested(const midi::ControllerProfile& p, const midi::PortRef& in) {
+  int added = 0;
+  for (const auto& [control, command] : p.suggest) {
+    if (trigger(command)) continue;  // already has one: the user's choice stays
+    const auto c = std::ranges::find(p.controls, control, &midi::ControllerControl::name);
+    if (c == p.controls.end()) continue;
+    setTrigger(command, midi::MidiTrigger{command, in, c->message, c->channel, c->number});
+    ++added;
+  }
+  status_ = added ? std::format("{}: {} commands set up", p.shortName, added) : std::format("{}: its commands are set up already", p.shortName);
+}
+
 void MidiView::drawControllerProfiles() {
   // Controllers with a profile among the connected inputs.
   std::vector<std::pair<const midi::ControllerProfile*, midi::PortRef>> found;
@@ -986,6 +1062,22 @@ void MidiView::drawControllerProfiles() {
       ImGui::SameLine();
       ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "not checked on a unit yet");
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", prof->source.c_str());
+    }
+    if (!prof->suggest.empty()) {
+      ImGui::SameLine();
+      ImGui::PushID(prof->id.c_str());
+      if (ImGui::SmallButton("Use its suggested commands")) useSuggested(*prof, ref);
+      if (ImGui::IsItemHovered()) {
+        std::string tip = "Learns these (commands that have a MIDI trigger already keep it):";
+        for (const auto& [control, command] : prof->suggest) {
+          std::string label = command;
+          for (const auto& info : surface::kCommands)
+            if (info.id == command) label = std::string(info.label);
+          tip += std::format("\n  {}: {}", control, label);
+        }
+        ImGui::SetTooltip("%s", tip.c_str());
+      }
+      ImGui::PopID();
     }
   }
   if (found.empty()) ImGui::TextDisabled("No controller with a profile is connected");

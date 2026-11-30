@@ -85,6 +85,10 @@ class MidiView {
   [[nodiscard]] std::string triggerShort(const midi::MidiTrigger& t) const;
   // Settings > Controller: controllers with a profile, and naming the controls of any input.
   void drawControllerProfiles();
+  // Lights on profiled controllers: a control with a learned command glows dim, lit when its
+  // command is on (the app answers for its own commands; MIDI ones here).
+  std::function<bool(std::string_view command)> commandIsOn;
+  [[nodiscard]] bool midiCommandOn(std::string_view command) const;
   std::vector<std::string> takeCommandRequests() { return engine_.takeCommandRequests(); }
   void openSelectedInstrument();  // its instrument's own window (software instruments)
   void clearSolos();
@@ -180,6 +184,15 @@ class MidiView {
   std::array<char, 40> namingName_{}, namingGroup_{};
   int namingKind_ = 0;
   void saveControlName();
+  struct LitControl {
+    midi::PortRef out;
+    midi::MidiTrigger trigger;
+    midi::Light level = midi::Light::Off;
+  };
+  std::map<std::string, LitControl> lit_;  // lights Tormix set, by port/message
+  void updateLights();
+  void lightsOff();
+  void useSuggested(const midi::ControllerProfile& p, const midi::PortRef& in);
   int surfaceFirst_ = 0, surfaceCount_ = 0;
   // INST encoder: the sounds a track steps through (patches whose expansion is loaded, or
   // Studio Sets), where it is, and a sound turned to but not loaded yet (when loading

@@ -212,6 +212,15 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
          std::filesystem::path rigFile, bool midi)
     : backendOptions_(std::move(options)), fixedDevices_(!backends.empty()),
       midi_(std::make_unique<MidiView>(std::move(rigFile), midi)), layoutFile_(std::move(layoutFile)) {
+  // What lights up on a controller: the app's own commands here, MIDI ones in the MIDI view.
+  midi_->commandIsOn = [this](std::string_view command) {
+    if (command == "main.mute" || command == "main.dim") {
+      const char* id = command == "main.mute" ? "device.mute" : "device.dim";
+      return session().getFloat(id).value_or(0.0f) >= 0.5f;
+    }
+    if (command == "view.toggle") return midiView();
+    return midi_->midiCommandOn(command);
+  };
   midi_->openSettings = [this](MidiView::SettingsPage p) {
     openPrefs(p == MidiView::SettingsPage::Midi ? Prefs::Midi : Prefs::Audio);
   };
