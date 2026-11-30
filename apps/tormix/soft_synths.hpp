@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -86,6 +87,8 @@ class SoftSynths {
     bool changed = false;               // the rig changed (pair, preset, audio settings)
   };
   RackResult drawRack(midi::Rig& rig, const AudioTarget& target, float width, float height);
+  std::function<void()> openAudioSettings;  // the rack's gear
+  bool drawAudioSettingsPublic(midi::Rig& rig, const AudioTarget& target) { return drawAudioSettings(rig, target); }
   // The sounds the instrument names itself for the part on `channel` (1-16), as a sound list
   // like a hardware module's (program; bank select MSB past 128); nullptr when it names none.
   [[nodiscard]] const midi::InstrumentProfile* soundList(const std::string& id, int channel);

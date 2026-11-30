@@ -46,6 +46,12 @@ class App {
   [[nodiscard]] std::string windowTitle() const;
   void setView(const std::string& view) { layouts_.view = view; }  // "mixer" or "midi"
   void openAbout() { showAbout_ = true; }
+  // Settings, in one window (⌘,): its pages.
+  enum class Prefs { General, Devices, Hardware, Midi, Audio, Controller, Daw, Shortcuts };
+  void openPrefs(Prefs page) {
+    showPrefs_ = true;
+    prefsPage_ = page;
+  }
   // Closing the window leaves Tormix running in the menu bar.
   [[nodiscard]] bool keepRunning() const { return layouts_.keepRunning; }
   void openSysex();
@@ -78,9 +84,9 @@ class App {
   // Aux master strip ("return") for an active route.
   void drawReturnStrip(surface::DeviceLayout& layout, const Mix& mix, float height);
   [[nodiscard]] std::vector<const Mix*> activeRoutes(const DeviceModel& m, const surface::DeviceLayout& layout) const;
-  void drawShortcutsWindow();
+
   void drawMonitorStrip(float height);  // main out, mute/dim, speakers, phones (device.* params)
-  void drawSettingsWindow();
+
   void drawScenesWindow();
   // Right-click on a strip header: rename on the device and pick its color.
   // `nameIds` are the name params to edit (two for a stereo pair), `colorIds` get the same color.
@@ -121,6 +127,25 @@ class App {
   void markLayoutDirty();
   // The audio interface for software instruments: its USB pairs from the mixer model.
   [[nodiscard]] AudioTarget audioTarget() const;
+  void drawPrefsWindow();
+  void drawGeneralPrefs();
+  void drawControllerPrefs();
+  void drawDawPrefs();
+  void drawShortcutsTable();
+  bool showPrefs_ = false;
+  bool deviceSettings_ = false;  // the toolbar's gear: the shown device's own settings
+  Prefs prefsPage_ = Prefs::General;
+  std::size_t prefsDevice_ = 0;  // Prefs::Hardware: whose settings
+  void drawHardwarePrefs(std::size_t device);
+  void drawAddGear();  // "+ Other gear..." under Devices
+  std::array<char, 48> gearName_{};
+  int gearOutput_ = 0, gearCount_ = 8;
+  std::string gearEditing_;
+  std::set<std::string> openRigSections_;  // "backend/Inputs" ... folded out in the devices picture
+ public:
+  bool unfoldRigSections = false;  // screenshots: every section open
+ private:
+  std::map<std::string, std::array<char, 48>> rigNameBufs_;  // their name fields, by "backend/port"
   // Floating windows open under the toolbar button that opened them.
   void anchorWindow(const bool* flag);  // after drawing the button
   void placeWindow(const bool* flag);   // before the window's Begin
@@ -179,7 +204,6 @@ class App {
   bool showSavePreset_ = false;
   bool showRenamePreset_ = false;
   std::array<char, 64> renameBuf_{};
-  bool showShortcuts_ = false;
   bool showAbout_ = false;
   // The main window (drawn beneath everything) and its draw list, for liftFloatingWindows().
   ImDrawList* mainDrawList_ = nullptr;
@@ -188,7 +212,6 @@ class App {
   bool toolbarEmptyHovered_ = false;  // last frame: mouse over the toolbar band, on no control
   bool helpMenu_ = false;  // the ? button was clicked: open its menu
   bool toolsMenu_ = false;  // the Tools button was clicked
-  bool showSettings_ = false;
   bool showScenes_ = false;
   bool openRoutes_ = false;  // a strip asked to open the "Aux mixes" checklist
   void showMix(surface::DeviceLayout& layout, const std::string& mixId);  // what the faders control
@@ -211,10 +234,9 @@ class App {
   // Controller and DAW: who has the devices.
   DawWatch dawWatch_;
   std::string dawOverride_;                  // "take over anyway" for this DAW (until it quits)
-  bool showController_ = false;
   bool midiPaused_ = false;
   [[nodiscard]] bool dawHolds() const;      // a DAW runs and the user hasn't taken over
-  void drawControllerWindow();
+
   void drawControllerButtons();             // toolbar: "Paused for ..." and the controller icon
   [[nodiscard]] float controllerButtonsWidth() const;
   [[nodiscard]] const Mix* sendAux(const DeviceModel& m, const surface::DeviceLayout& layout);

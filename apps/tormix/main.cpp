@@ -68,6 +68,7 @@ struct Options {
   std::filesystem::path icoFile;  // --write-ico: write the Windows icon there and quit
   bool version = false;           // --version: print it and quit
   bool about = false;             // --about: start with About Tormix open
+  std::string settings;  // --settings [page]: open Settings (screenshots)
   bool sysex = false;             // --sysex: start with the SysEx utility open
   bool instruments = false;       // --instruments: start with the Instruments page open
   bool addDevice = false;         // --add-device: ... and its "Add a device" window
@@ -158,6 +159,7 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
     else if (a == "--write-ico" && hasValue) o.icoFile = argv[++i];
     else if (a == "--version") o.version = true;
     else if (a == "--about") o.about = true;
+    else if (a == "--settings") o.settings = hasValue && std::string_view(argv[i + 1]).front() != '-' ? argv[++i] : "general";
     else if (a == "--sysex") o.sysex = true;
     else if (a == "--instruments") o.instruments = true;
     else if (a == "--add-device") o.addDevice = true;
@@ -415,6 +417,13 @@ int main(int argc, char** argv) {
     tormix::desktop::App app(opts->backends, opts->backendOptions, layoutFile, rigFile, opts->midi);
     if (!opts->view.empty()) app.setView(opts->view);
     if (opts->about) app.openAbout();
+    if (!opts->settings.empty()) {
+      using P = tormix::desktop::App::Prefs;
+      const std::string& p = opts->settings;
+      app.unfoldRigSections = p == "devices-open";
+      app.openPrefs(p == "devices" || p == "devices-open" ? P::Devices : p == "midi" ? P::Midi : p == "audio" ? P::Audio : p == "controller" ? P::Controller
+                    : p == "daw" ? P::Daw : p == "shortcuts" ? P::Shortcuts : p == "hardware" ? P::Hardware : P::General);
+    }
     if (opts->sysex) app.openSysex();
     if (opts->instruments) app.openInstruments();
     if (opts->addDevice) app.openAddDevice();

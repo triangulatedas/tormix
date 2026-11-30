@@ -67,6 +67,14 @@ std::string DeviceLayout::labelFor(const Channel& ch) const {
   return ch.hardwareLabel;
 }
 
+const OtherGear* LayoutStore::gearFor(std::string_view linkFrom) const {
+  if (!linkFrom.starts_with(kGearPrefix)) return nullptr;
+  const auto id = linkFrom.substr(kGearPrefix.size());
+  for (const auto& g : gear)
+    if (g.id == id) return &g;
+  return nullptr;
+}
+
 std::string presetTitle(std::string_view name) {
   if (name == kPresetMixing) return "All channels";
   if (name == kPresetTracking) return "Inputs only";
@@ -92,6 +100,11 @@ void DeviceLayout::deletePreset(const std::string& name) {
     activePreset.clear();
     presetModified = false;
   }
+}
+
+std::string DeviceLayout::mixLabelFor(const Mix& m) const {
+  if (auto it = mixLabels.find(m.id); it != mixLabels.end() && !it->second.empty()) return it->second;
+  return m.label;
 }
 
 std::set<int> builtinPreset(std::string_view name, const DeviceModel& model) {
@@ -157,6 +170,7 @@ std::string LayoutStore::toJson() const {
       dev["channels"][std::to_string(n)] = std::move(ch);
     }
     for (const auto& [name, set] : d.presets) dev["presets"][name] = set;
+    if (!d.mixLabels.empty()) dev["mixLabels"] = d.mixLabels;
     root["devices"][id] = std::move(dev);
   }
   if (!shortcuts.empty()) root["shortcuts"] = shortcuts;
@@ -174,6 +188,14 @@ std::string LayoutStore::toJson() const {
   for (const auto& l : links)
     root["links"].push_back({{"from", l.from}, {"fromPrefix", l.fromPrefix}, {"count", l.count}, {"to", l.to},
                              {"toFirst", l.toFirst}});
+  if (!gear.empty()) {
+    root["gear"] = json::array();
+    for (const auto& g : gear) {
+      json outs = json::array();
+      for (const auto& o : g.outputs) outs.push_back({{"name", o.name}, {"count", o.count}});
+      root["gear"].push_back({{"id", g.id}, {"name", g.name}, {"outputs", std::move(outs)}});
+    }
+  }
   return root.dump(2);
 }
 
@@ -200,6 +222,7 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
         c.label = ch.value("label", std::string{});
         d.channels[std::stoi(n)] = std::move(c);
       }
+      d.mixLabels = dev.value("mixLabels", std::map<std::string, std::string>{});
       for (const auto& [name, list] : dev.value("presets", json::object()).items())
         d.presets[name] = list.get<std::set<int>>();
       store.devices_[id] = std::move(d);
@@ -219,6 +242,13 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
     if (auto d = root.find("inUse"); d != root.end() && d->is_array())
       store.devices = d->get<std::vector<std::string>>();
     store.focus = root.value("focus", std::string{});
+    if (auto gs = root.find("gear"); gs != root.end() && gs->is_array())
+      for (const auto& g : *gs) {
+        OtherGear og{g.value("id", std::string{}), g.value("name", std::string{}), {}};
+        for (const auto& o : g.value("outputs", json::array()))
+          if (o.is_object() && o.value("count", 0) > 0) og.outputs.push_back({o.value("name", std::string{}), o.value("count", 8)});
+        if (!og.id.empty()) store.gear.push_back(std::move(og));
+      }
     if (auto ls = root.find("links"); ls != root.end() && ls->is_array()) {
       for (const auto& l : *ls) {
         DeviceLink link;

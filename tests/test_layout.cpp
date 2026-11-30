@@ -267,3 +267,30 @@ TEST_CASE("layout: the older ADAT expander setting becomes a device link") {
   REQUIRE(saved);
   CHECK(saved->links.empty());
 }
+
+TEST_CASE("layout: other gear and its cables survive JSON") {
+  LayoutStore store;
+  store.gear.push_back({"ultragain", "Ultragain", {{"ADAT out", 8}}});
+  store.links.push_back({.from = "gear:ultragain", .fromPrefix = "ADAT out", .count = 8, .to = "quantum", .toFirst = "ADAT 9"});
+  const auto back = LayoutStore::fromJson(store.toJson());
+  REQUIRE(back);
+  CHECK(back->gear == store.gear);
+  CHECK(back->links == store.links);
+  REQUIRE(back->gearFor("gear:ultragain"));
+  CHECK(back->gearFor("gear:ultragain")->name == "Ultragain");
+  CHECK(back->gearFor("scarlett2") == nullptr);
+  CHECK(back->gearFor("gear:nothing") == nullptr);
+}
+
+TEST_CASE("layout: output names kept by Tormix for devices that can't store them") {
+  LayoutStore store;
+  auto& l = store.forDevice("scarlett");
+  l.mixLabels["mixA"] = "Phones";
+  l.channels[3].label = "D-05 L";
+  auto back = LayoutStore::fromJson(store.toJson());
+  REQUIRE(back);
+  auto& r = back->forDevice("scarlett");
+  CHECK(r.mixLabelFor(Mix{"mixA", "Mix A", "Mix A"}) == "Phones");
+  CHECK(r.mixLabelFor(Mix{"mixB", "Mix B", "Mix B"}) == "Mix B");
+  CHECK(r.channels.at(3).label == "D-05 L");
+}

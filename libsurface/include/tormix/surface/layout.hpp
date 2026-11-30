@@ -61,6 +61,10 @@ struct DeviceLayout {
   void setVisible(int channel, bool visible);
   // Layout label, else device user label, else hardware label.
   [[nodiscard]] std::string labelFor(const Channel& ch) const;
+  // Names for a device's outputs (mixes) kept by Tormix, for devices that can't store names
+  // themselves (the Scarlett 2nd gen); by mix id. mixLabelFor: this, else the device's label.
+  std::map<std::string, std::string> mixLabels;
+  [[nodiscard]] std::string mixLabelFor(const Mix& m) const;
 
   // Create the built-in presets (if missing) and, for a fresh layout, apply "Mixing".
   void ensureDefaults(const DeviceModel& model);
@@ -103,6 +107,22 @@ struct DeviceLink {
   bool operator==(const DeviceLink&) const = default;
 };
 
+// Gear Tormix can't talk to but that is cabled into a device (an ADAT preamp, a converter):
+// named by the user, with its outputs. A link from it has from = "gear:<id>" and fromPrefix =
+// the output's name ("ADAT out"); its outputs are numbered 1..count.
+struct GearOutput {
+  std::string name;  // "ADAT out"
+  int count = 8;
+  bool operator==(const GearOutput&) const = default;
+};
+struct OtherGear {
+  std::string id;    // "ultragain"
+  std::string name;  // "Ultragain"
+  std::vector<GearOutput> outputs;
+  bool operator==(const OtherGear&) const = default;
+};
+inline constexpr std::string_view kGearPrefix = "gear:";
+
 class LayoutStore {
  public:
   [[nodiscard]] DeviceLayout& forDevice(const std::string& deviceId) { return devices_[deviceId]; }
@@ -120,6 +140,8 @@ class LayoutStore {
   std::vector<std::string> devices{"quantum", "scarlett2"};
   std::string focus;
   std::vector<DeviceLink> links;
+  std::vector<OtherGear> gear;
+  [[nodiscard]] const OtherGear* gearFor(std::string_view linkFrom) const;  // for "gear:<id>"; else nullptr
 
   [[nodiscard]] std::string toJson() const;
   static std::expected<LayoutStore, Error> fromJson(std::string_view text);

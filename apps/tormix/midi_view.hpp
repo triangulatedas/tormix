@@ -6,6 +6,7 @@
 #include <array>
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -34,6 +35,14 @@ class MidiView {
   // Windows that stay open on every page (the SysEx utility).
   void drawWindows();
   void showSysex() { showSysex_ = true; }
+  // The Settings window's sections this view draws (no window of their own).
+  enum class SettingsPage { Midi, Audio };
+  std::function<void(SettingsPage)> openSettings;  // set by the app: opens Settings at a page
+  void drawMidiSettings();        // All MIDI In, port names (and Cubase), performance switch
+  void drawAudioSettings();       // software instruments: device, buffer, how it's doing
+  void drawControllerOptions();   // its X-Touch options (INST encoder)
+  [[nodiscard]] float textScale() const { return settingsScale_; }
+  void setTextScale(float scale);  // the track panel's text
   void showInstruments() { showInstruments_ = true; }
   void showAddDevice() { showInstruments_ = showAddDevice_ = true; }
   // A firmware update is being sent (Tools > SysEx): leave the controller alone meanwhile.
@@ -73,7 +82,7 @@ class MidiView {
  private:
   void drawInspector(float height);  // the left panel: the selected track's settings
   void drawTrackSettings(midi::Track& t, float width);
-  void drawPortsWindow();  // MIDI ports settings window: inputs (All MIDI In ticks) and outputs
+
   // The port's name, right-click to rename; greyed when not connected.
   void portLabel(midi::Direction d, const midi::PortRef& ref, bool isConnected, const std::string& extraTip);
   void drawCubaseFrom();  // popup: take the port names from Cubase (with undo)
@@ -150,7 +159,6 @@ class MidiView {
   [[nodiscard]] std::filesystem::path uiPrefsFile() const;
   void loadUiPrefs();
   void saveUiPrefs();
-  bool showPorts_ = false;     // the MIDI ports settings window
   bool showSysex_ = false;     // Tools > SysEx
   bool showInstruments_ = false;                  // Tools > Instruments
   bool showAddDevice_ = false;                    // its "Add a device" window

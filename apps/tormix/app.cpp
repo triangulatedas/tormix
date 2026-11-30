@@ -212,6 +212,9 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
          std::filesystem::path rigFile, bool midi)
     : backendOptions_(std::move(options)), fixedDevices_(!backends.empty()),
       midi_(std::make_unique<MidiView>(std::move(rigFile), midi)), layoutFile_(std::move(layoutFile)) {
+  midi_->openSettings = [this](MidiView::SettingsPage p) {
+    openPrefs(p == MidiView::SettingsPage::Midi ? Prefs::Midi : Prefs::Audio);
+  };
   xtouchLink_ = std::make_unique<XTouchLink>(midi);
   if (auto loaded = surface::LayoutStore::load(layoutFile_)) layouts_ = std::move(*loaded);
   else status_ = "layout ignored: " + loaded.error().message;
@@ -426,27 +429,19 @@ void App::draw() {
   ImGui::End();
 
   handleShortcuts(model ? &*model : nullptr, layout);
-  if (showShortcuts_) {
-    placeWindow(&showShortcuts_);
-    drawShortcutsWindow();
-  }
+  if (showPrefs_) drawPrefsWindow();
+  // ⌘, opens Settings, as everywhere on macOS.
+  if (ImGui::GetIO().KeySuper && ImGui::IsKeyPressed(ImGuiKey_Comma, false)) openPrefs(prefsPage_);
   if (showAbout_) {
     placeWindow(&showAbout_);
     drawAboutWindow(&showAbout_);
   }
   midi_->drawWindows();
-  if (showController_) {
-    placeWindow(&showController_);
-    drawControllerWindow();
-  }
+
   if (model) {
     if (showChannels_) {
       placeWindow(&showChannels_);
       drawChannelWindow(*model, *layout);
-    }
-    if (showSettings_) {
-      placeWindow(&showSettings_);
-      drawSettingsWindow();
     }
     if (showScenes_) {
       placeWindow(&showScenes_);
@@ -859,9 +854,8 @@ void App::drawControllerButtons() {
     ImGui::SameLine();
   }
   const bool active = xtouchLink_->connected();
-  if (ui::iconSegment("##controller", ui::Icon::Controller, showController_, active ? kControllerOn : kNeutralOn, ui::Seg::Only))
-    showController_ = !showController_;
-  anchorWindow(&showController_);
+  if (ui::iconSegment("##controller", ui::Icon::Controller, false, active ? kControllerOn : kNeutralOn, ui::Seg::Only))
+    openPrefs(Prefs::Controller);
   if (ImGui::IsItemHovered()) {
     const char* state = !cs.enabled || cs.unit.empty() ? "off"
                         : active                        ? "connected"
@@ -871,15 +865,10 @@ void App::drawControllerButtons() {
   }
 }
 
-void App::drawControllerWindow() {
-  ImGui::SetNextWindowSize(ImVec2(400, 0), ImGuiCond_Appearing);
-  if (!ImGui::Begin("Controller", &showController_, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
-    ImGui::End();
-    return;
-  }
+void App::drawControllerPrefs() {
   auto& cs = layouts_.controller;
   const auto before = cs;
-  const float lw = 90.0f, w = 280.0f;
+  const float lw = 90.0f, w = 300.0f;
   auto row = [&](const char* label) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("%s", label);
@@ -914,18 +903,129 @@ void App::drawControllerWindow() {
   else if (dawHolds() && cs.releaseForDaw) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "paused: %s is running", dawWatch_.running().c_str());
   else ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "not found (switched on, in MC mode, USB?)");
   ImGui::EndDisabled();
+  ImGui::Dummy(ImVec2(0, 8));
+  caption("ITS ENCODERS");
+  midi_->drawControllerOptions();
+  if (cs != before) markLayoutDirty();
+}
 
-  ImGui::Dummy(ImVec2(0, 6));
+void App::drawDawPrefs() {
+  auto& cs = layouts_.controller;
+  const auto before = cs;
   caption("WHEN A DAW IS RUNNING");
   ImGui::TextDisabled("Cubase, Nuendo, Logic, Live, Bitwig, Studio One, Reaper, Pro Tools ...");
+  ImGui::Dummy(ImVec2(0, 4));
   ImGui::Checkbox("Let go of the controller", &cs.releaseForDaw);
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("The DAW drives the X-Touch while it runs; this app takes it back when the DAW quits");
-  ImGui::Checkbox("Pause MIDI routing", &cs.pauseMidiForDaw);
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("The DAW drives the X-Touch while it runs; Tormix takes it back when the DAW quits");
+  ImGui::Checkbox("Pause MIDI routing and the software instruments", &cs.pauseMidiForDaw);
   if (ImGui::IsItemHovered())
-    ImGui::SetTooltip("So notes don't sound twice (from this app and the DAW).\nWhen it resumes, every track's sound is sent again.");
+    ImGui::SetTooltip("So notes don't sound twice (from Tormix and the DAW), and the DAW gets the audio interface\n"
+                      "to itself. When the DAW quits, every track's sound is sent again and the instruments play.");
+  ImGui::Dummy(ImVec2(0, 4));
   if (!dawWatch_.running().empty())
     ImGui::TextDisabled("Running now: %s%s", dawWatch_.running().c_str(), dawHolds() ? "" : " (you took over)");
+  else
+    ImGui::TextDisabled("No DAW is running now");
   if (cs != before) markLayoutDirty();
+}
+
+void App::drawGeneralPrefs() {
+  caption("TORMIX");
+  if (ImGui::Checkbox("Keep running in the menu bar when the window is closed", &layouts_.keepRunning)) markLayoutDirty();
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Routing, instruments and the controller go on; the icon in the menu bar opens it again");
+#ifdef __APPLE__
+  bool login = startsAtLogin();
+  if (ImGui::Checkbox("Start at login", &login)) {
+    const auto error = setStartAtLogin(login);
+    status_ = !error.empty() ? error : login ? "Tormix starts at login" : "Tormix no longer starts at login";
+  }
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("With \"Keep running\" on, it starts in the menu bar");
+#endif
+  ImGui::Dummy(ImVec2(0, 8));
+  caption("LOOKS");
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextDisabled("Track panel text");
+  ImGui::SameLine(140);
+  const float scale = midi_->textScale();
+  int i = 0;
+  for (auto [label, value] : {std::pair{"Small", 0.8f}, {"Medium", 0.9f}, {"Large", 1.0f}}) {
+    if (i) ImGui::SameLine(0, 1);
+    if (ui::segment(label, std::abs(scale - value) < 0.01f, kNeutralOn, segPos(static_cast<std::size_t>(i), 3))) midi_->setTextScale(value);
+    ++i;
+  }
+  if (ImGui::Checkbox("Show the frame rate (fps) in the status bar", &layouts_.showFps)) markLayoutDirty();
+}
+
+void App::drawPrefsWindow() {
+  const auto* vp = ImGui::GetMainViewport();
+  ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_Appearing,
+                          ImVec2(0.5f, 0.5f));
+  ImGui::SetNextWindowSize(ImVec2(820, 560), ImGuiCond_Appearing);
+  if (!ImGui::Begin("Settings", &showPrefs_, ImGuiWindowFlags_NoCollapse)) {
+    ImGui::End();
+    return;
+  }
+  struct Page {
+    Prefs page;
+    ui::Icon icon;
+    const char* title;
+  };
+  static constexpr std::array kPages{Page{Prefs::General, ui::Icon::Gear, "General"},
+                                     Page{Prefs::Devices, ui::Icon::Interface, "Devices"},
+                                     Page{Prefs::Midi, ui::Icon::Midi, "MIDI"},
+                                     Page{Prefs::Audio, ui::Icon::Wave, "Audio"},
+                                     Page{Prefs::Controller, ui::Icon::Controller, "Controller"},
+                                     Page{Prefs::Daw, ui::Icon::Mixer, "When a DAW runs"},
+                                     Page{Prefs::Shortcuts, ui::Icon::Keyboard, "Keyboard shortcuts"}};
+  // Left: the pages, an icon (the logo's colours) and a name each; the current one lit.
+  ImGui::BeginChild("##prefpages", ImVec2(200, 0));
+  auto* dl = ImGui::GetWindowDrawList();
+  // One row: icon (or none, indented, for a device under Devices) and name; lit when current.
+  auto pageRow = [&](const char* id, std::optional<ui::Icon> icon, const std::string& title, bool cur, float indent) {
+    const ImVec2 a = ImGui::GetCursorScreenPos();
+    const float h = ImGui::GetFrameHeight() + (icon ? 8.0f : 2.0f), w = ImGui::GetContentRegionAvail().x;
+    const bool clicked = ImGui::InvisibleButton(id, ImVec2(w, h));
+    const bool hot = ImGui::IsItemHovered();
+    if (cur || hot) dl->AddRectFilled(a, ImVec2(a.x + w, a.y + h), cur ? theme::kControlHover : theme::kSurfaceCardHover, theme::kRadiusFrame);
+    if (cur) dl->AddRectFilled(ImVec2(a.x, a.y + 5), ImVec2(a.x + 3, a.y + h - 5), theme::kBrandElectric, 1.5f);
+    const float is = ImGui::GetFrameHeight() * 0.85f;
+    if (icon) ui::drawIcon(dl, *icon, ImVec2(a.x + 12 + is * 0.5f, a.y + h * 0.5f), is, theme::kBrandElectric, theme::kBrandSpark);
+    dl->AddText(ImVec2(a.x + 20 + is + indent, a.y + (h - ImGui::GetTextLineHeight()) * 0.5f),
+                cur ? theme::kText : icon ? ImGui::GetColorU32(ImGuiCol_Text) : theme::kTextMuted, title.c_str());
+    return clicked;
+  };
+  for (const auto& p : kPages) {
+    if (pageRow(p.title, p.icon, p.title, prefsPage_ == p.page, 0.0f)) prefsPage_ = p.page;
+    if (p.page != Prefs::Devices) continue;
+    // Each device with settings of its own, under Devices.
+    for (std::size_t i = 0; i < devices_.size(); ++i) {
+      const auto& m = devices_[i].session->model();
+      if (!m || settingRows(*m).empty()) continue;
+      if (pageRow(std::format("##hw{}", i).c_str(), std::nullopt, deviceName(devices_[i]),
+                  prefsPage_ == Prefs::Hardware && prefsDevice_ == i, 0.0f)) {
+        prefsPage_ = Prefs::Hardware;
+        prefsDevice_ = i;
+      }
+    }
+  }
+  ImGui::EndChild();
+  ImGui::SameLine();
+  // Right: the page.
+  ImGui::BeginChild("##prefpage", ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
+  switch (prefsPage_) {
+    case Prefs::General: drawGeneralPrefs(); break;
+    case Prefs::Devices: drawDevicesPopup(); break;
+    case Prefs::Hardware: drawHardwarePrefs(prefsDevice_); break;
+    case Prefs::Midi: midi_->drawMidiSettings(); break;
+    case Prefs::Audio:
+      caption("SOFTWARE INSTRUMENTS");
+      midi_->drawAudioSettings();
+      break;
+    case Prefs::Controller: drawControllerPrefs(); break;
+    case Prefs::Daw: drawDawPrefs(); break;
+    case Prefs::Shortcuts: drawShortcutsTable(); break;
+  }
+  ImGui::EndChild();
   ImGui::End();
 }
 
@@ -970,9 +1070,9 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
   auto popupBelowItem = [] { Toolbar::popupBelowItem(); };
 
   // FADERS: what the faders control, Main L/R or one of the chosen aux mixes.
-  auto mixTitle = [](const Mix& mix) {
-    return mix.label == mix.hardwareLabel || mix.hardwareLabel.empty() ? mix.label
-                                                                       : std::format("{} ({})", mix.label, mix.hardwareLabel);
+  auto mixTitle = [&layout](const Mix& mix) {
+    const auto name = layout.mixLabelFor(mix);
+    return name == mix.hardwareLabel || mix.hardwareLabel.empty() ? name : std::format("{} ({})", name, mix.hardwareLabel);
   };
   std::vector<const Mix*> faderMixes;
   const bool hasMixes = !m.mixes.empty();  // a device without a mixer (an interface's routing only)
@@ -995,8 +1095,8 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
     if (ImGui::BeginPopup("##mixlist")) {
       caption("FADERS CONTROL");
       for (const auto* mix : faderMixes)
-        if (ui::dropItem(std::format("##fm{}", mix->id).c_str(), mix->label,
-                         mix->hardwareLabel == mix->label ? std::string{} : mix->hardwareLabel, mix->id == layout.mix, 0,
+        if (ui::dropItem(std::format("##fm{}", mix->id).c_str(), layout.mixLabelFor(*mix),
+                         mix->hardwareLabel == layout.mixLabelFor(*mix) ? std::string{} : mix->hardwareLabel, mix->id == layout.mix, 0,
                          swatchOf(*mix))) {
           showMix(layout, mix->id);
           ImGui::CloseCurrentPopup();
@@ -1252,7 +1352,7 @@ void App::drawSends(const DeviceModel& m, const surface::DeviceLayout& layout, i
       const ImVec2 kp = ImGui::GetCursorScreenPos();
       bool changed = ui::knob("send", &v, d, "", mixColor(mix.id), false, unityDetent(p));
       {  // aux name under the knob, small so most names fit
-        std::string name = mix.label;
+        std::string name = layout.mixLabelFor(mix);
         auto width = [&](const std::string& t) { return captionWidth(t.c_str()); };
         if (width(name) > col) {
           while (!name.empty() && width(name + "..") > col) name.pop_back();
@@ -1267,7 +1367,7 @@ void App::drawSends(const DeviceModel& m, const surface::DeviceLayout& layout, i
         changed = true;
       }
       if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s send: %s  (double-click = off)", mix.label.c_str(), formatValue(*p).c_str());
+        ImGui::SetTooltip("%s send: %s  (double-click = off)", layout.mixLabelFor(mix).c_str(), formatValue(*p).c_str());
       linkedFloat(m, layout, id, changed, v);
     } else {
       ImGui::Dummy(ImVec2(col, d + ImGui::GetTextLineHeight()));
@@ -1291,11 +1391,11 @@ void App::drawReturnStrip(surface::DeviceLayout& layout, const Mix& mix, float h
   ImGui::GetWindowDrawList()->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()), colors.header, 3.0f);
   if (layout.mix == mix.id) ImGui::GetWindowDrawList()->AddRect(hp, ImVec2(hp.x + w, hp.y + headerHeight()), theme::kSelectPrimary, theme::kRadiusFrame, 0, 2.0f);
   ImGui::Dummy(ImVec2(0, 2));
-  centeredText(mix.label, w, colors.text);
-  centeredText(mix.hardwareLabel != mix.label ? mix.hardwareLabel : "return", w, colors.subText);
+  centeredText(layout.mixLabelFor(mix), w, colors.text);
+  centeredText(mix.hardwareLabel != layout.mixLabelFor(mix) ? mix.hardwareLabel : "return", w, colors.subText);
   // Left-click the header: show this mix on all faders (like the Mix menu). Right-click: rename/color.
   if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(hp, ImVec2(hp.x + w, hp.y + headerHeight()))) {
-    ImGui::SetTooltip("Click: show %s on all faders  |  right-click: name and color", mix.label.c_str());
+    ImGui::SetTooltip("Click: show %s on all faders  |  right-click: name and color", layout.mixLabelFor(mix).c_str());
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) showMix(layout, layout.mix == mix.id ? std::string("main") : mix.id);
   }
   headerMenu("##retmenu", hp, w, mix.hardwareLabel, {"mix." + mix.id + ".name"}, {"mix." + mix.id + ".color"});
@@ -1331,12 +1431,8 @@ void App::handleShortcuts(const DeviceModel* m, surface::DeviceLayout* layout) {
   }
 }
 
-void App::drawShortcutsWindow() {
-  ImGui::SetNextWindowSize(ImVec2(560, 220), ImGuiCond_FirstUseEver);
-  if (!ImGui::Begin("Shortcuts", &showShortcuts_)) {
-    ImGui::End();
-    return;
-  }
+void App::drawShortcutsTable() {
+  caption("KEYBOARD SHORTCUTS");
   ImGui::TextDisabled("Click a key to change it: press the new key, Backspace to clear, Esc to cancel.");
   if (ImGui::BeginTable("##shortcuts", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
     ImGui::TableSetupColumn("Command");
@@ -1390,7 +1486,6 @@ void App::drawShortcutsWindow() {
     }
     ImGui::EndTable();
   }
-  ImGui::End();
 }
 
 void App::showMix(surface::DeviceLayout& layout, const std::string& mixId) {
@@ -1800,10 +1895,10 @@ void App::drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, floa
   if (colors.body) ImGui::PopStyleColor();
   const float w = ImGui::GetContentRegionAvail().x;
   const auto mix = std::ranges::find(m.mixes, layout.mix, &Mix::id);
-  const std::string label = mix == m.mixes.end() ? layout.mix : mix->label;
+  const std::string label = mix == m.mixes.end() ? layout.mix : layout.mixLabelFor(*mix);
   // Second line: the physical outputs when the mix has its own name, else "mix out".
   const std::string sub =
-      mix != m.mixes.end() && !mix->hardwareLabel.empty() && mix->hardwareLabel != mix->label ? mix->hardwareLabel : "mix out";
+      mix != m.mixes.end() && !mix->hardwareLabel.empty() && mix->hardwareLabel != label ? mix->hardwareLabel : "mix out";
   const ImVec2 hp = ImGui::GetCursorScreenPos();
   ImGui::GetWindowDrawList()->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()), colors.header, 3.0f);
   ImGui::Dummy(ImVec2(0, 2));
@@ -1925,20 +2020,25 @@ void App::drawMonitorStrip(float height) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("What Phones %d plays", ph);
   }
 
-  ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - ImGui::GetFrameHeightWithSpacing() -
-                                                          ImGui::GetStyle().WindowPadding.y));
-  if (ImGui::Button("Settings", ImVec2(w, 0))) showSettings_ = !showSettings_;
   ImGui::EndChild();
 }
 
-void App::drawSettingsWindow() {
+void App::drawHardwarePrefs(std::size_t device) {
+  if (device >= devices_.size()) return;
+  // The controls below work on the focused device's session: point it at this one meanwhile.
+  const auto shown = std::exchange(focus_, device);
   const auto& model = session().model();
-  if (!model) return;
-  ImGui::SetNextWindowSize(ImVec2(440, 360), ImGuiCond_FirstUseEver);
-  if (!ImGui::Begin(std::format("Settings - {}###devsettings", model->info.name).c_str(), &showSettings_)) {
-    ImGui::End();
+  if (!model) {
+    caption(deviceName(devices_[device]).c_str());
+    ImGui::TextDisabled("Not connected");
+    focus_ = shown;
     return;
   }
+  std::string title = std::format("{} settings", model->info.name);
+  for (auto& c : title) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  caption(title.c_str());
+  ImGui::TextDisabled("Stored in the %s itself", model->info.name.c_str());
+  ImGui::Dummy(ImVec2(0, 4));
   if (ImGui::BeginTable("##settings", 2, ImGuiTableFlags_RowBg)) {
     ImGui::TableSetupColumn("Setting", ImGuiTableColumnFlags_WidthFixed, 200);
     ImGui::TableSetupColumn("Value");
@@ -1971,7 +2071,7 @@ void App::drawSettingsWindow() {
     }
     ImGui::EndTable();
   }
-  ImGui::End();
+  focus_ = shown;
 }
 
 void App::headerMenu(const char* popupId, ImVec2 hp, float w, const std::string& title,
@@ -2189,10 +2289,7 @@ void App::drawDeviceSwitcher(Toolbar& tb) {
       }
     }
     ImGui::Separator();
-    if (ImGui::BeginMenu("Devices and their connections")) {
-      drawDevicesPopup();
-      ImGui::EndMenu();
-    }
+    if (ImGui::MenuItem("Devices and their connections...")) openPrefs(Prefs::Devices);
     ImGui::EndPopup();
   }
   tb.endGroup();
@@ -2217,101 +2314,446 @@ void App::drawDevicesPopup() {
   ImGui::EndDisabled();
   if (fixedDevices_) ImGui::TextDisabled("Chosen on the command line (--backend) for this run.");
 
-  ImGui::Spacing();
-  caption("CONNECTED TO EACH OTHER");
-  ImGui::TextDisabled("One device's outputs cabled to another's inputs (e.g. ADAT). Each device\n"
-                      "marks linked channels; the receiving strips show the sender's level.");
+  // CABLED TOGETHER: only with two devices or more. A picture: each device a box, its output
+  // groups as jacks on the right edge, its input groups on the left; a cable for each link.
+  // Drag from an output to an input to connect; click a cable to change or remove it.
+  std::vector<std::size_t> shown;
+  for (std::size_t i = 0; i < devices_.size(); ++i)
+    if (devices_[i].session->model()) shown.push_back(i);
+  if (shown.empty()) return;
+  ImGui::Dummy(ImVec2(0, 10));
+  caption("CABLED TOGETHER");
+  const bool picture = shown.size() + layouts_.gear.size() >= 2;
+  ImGui::TextDisabled(picture ? "Is one device cabled into another (e.g. by ADAT)? Drag from its outputs to the other's inputs."
+                              : "Gear cabled into your interface that Tormix can't talk to (an ADAT preamp, a converter)?");
+  ImGui::Dummy(ImVec2(0, 4));
+  drawAddGear();
+  if (!picture) return;
+
   auto shortName = [](const std::string& id) {
     const auto* d = backends::findBackend(id);
     return d && !d->shortName.empty() ? d->shortName : id;
   };
-  for (std::size_t i = 0; i < layouts_.links.size(); ++i) {
-    const auto& l = layouts_.links[i];
-    ImGui::PushID(static_cast<int>(i));
-    ImGui::AlignTextToFramePadding();
-    // "Scarlett: ADAT out 1-8  ->  Quantum: ADAT 1-8", by the devices' own names for them.
-    std::string outs = std::format("{}1-{}", l.fromPrefix, l.count), ins = l.toFirst;
-    if (const auto* s = sessionFor(l.from); s && s->model()) {
-      const auto* a = s->model()->find(l.fromPrefix + "1");
-      const auto* b = s->model()->find(l.fromPrefix + std::to_string(l.count));
-      if (a && b && !a->info.label.empty()) outs = rangeLabel(a->info.label, b->info.label);
+  struct Jack {
+    std::string key;    // outputs: param prefix ("route.adat."); inputs: first input's label
+    std::string label;  // "ADAT out 1-8", "ADAT 1-16"
+    int count = 0;
+    ImVec2 pos;         // where cables attach
+  };
+  struct Box {
+    std::size_t device;
+    std::string backend;  // a device's backend id, or "gear:<id>"
+    std::vector<Jack> outs, ins;
+    ImVec2 a, b;
+    std::string title;
+    bool gear = false;
+    // Its channels by name, in sections that fold out (inputs, outputs, from the computer).
+    struct Row {
+      std::string hw, name;
+      std::vector<std::string> nameIds;  // the device's name params ("input.1.name", ...)
+      std::vector<int> channels;         // its channel numbers (names kept by Tormix when it can't)
+      std::string mixId;                 // or its mix
+    };
+    struct Section {
+      std::string title;
+      std::vector<Row> rows;
+    };
+    std::vector<Section> sections;
+    float jacksBottom = 0.0f;
+  };
+  std::vector<Box> boxes;
+  for (const auto i : shown) {
+    const auto& d = devices_[i];
+    const auto& m = *d.session->model();
+    Box box{i, d.backend, {}, {}, {}, {}, deviceName(d), false, {}, 0.0f};
+    // Outputs: groups of numbered routing outputs ("route.adat.1".."route.adat.8").
+    std::map<std::string, std::vector<std::string>> groups;
+    // Only sockets a cable plugs into: not the routes to an internal mixer or to the computer.
+    for (const auto& [id, prm] : m.params)
+      if (id.starts_with("route.") && !id.starts_with("route.mixer.") && !id.starts_with("route.usb.") && !prm.info.group.empty() &&
+          trailingNumber(id) > 0)
+        groups[id.substr(0, id.find_last_of('.') + 1)].push_back(id);
+    // "Line out 1 (Monitor L)" -> "Line out 1": the jack, not what the user calls it.
+    auto plain = [](std::string label) {
+      if (const auto paren = label.find(" ("); paren != std::string::npos) label.resize(paren);
+      return label;
+    };
+    for (auto& [prefix, ids] : groups) {
+      std::ranges::sort(ids, {}, [](const std::string& x) { return trailingNumber(x); });
+      const auto* f = m.find(ids.front());
+      const auto* l = m.find(ids.back());
+      box.outs.push_back({prefix, f && l && !f->info.label.empty() ? rangeLabel(plain(f->info.label), plain(l->info.label)) : prefix,
+                          static_cast<int>(ids.size()), {}});
     }
-    if (const auto* d = sessionFor(l.to); d && d->model()) {
-      const auto& in = d->model()->inputs;
-      const auto f = std::ranges::find(in, l.toFirst, &Channel::hardwareLabel);
-      if (f != in.end() && std::distance(f, in.end()) >= l.count) ins = rangeLabel(f->hardwareLabel, (f + (l.count - 1))->hardwareLabel);
+    // Inputs: hardware inputs grouped by name without the number ("ADAT 1".."ADAT 16").
+    std::vector<std::pair<std::string, std::vector<const Channel*>>> ins;
+    for (const auto& ch : m.inputs) {
+      if (ch.kind == ChannelKind::Playback) continue;
+      auto stem = ch.hardwareLabel;
+      while (!stem.empty() && (std::isdigit(static_cast<unsigned char>(stem.back())) || stem.back() == ' ')) stem.pop_back();
+      if (ins.empty() || ins.back().first != stem) ins.push_back({stem, {}});
+      ins.back().second.push_back(&ch);
     }
-    ImGui::TextUnformatted(std::format("{}: {}", shortName(l.from), outs).c_str());
-    ImGui::SameLine();
-    ImGui::TextDisabled("->");
-    ImGui::SameLine();
-    ImGui::TextUnformatted(std::format("{}: {}", shortName(l.to), ins).c_str());
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Remove")) {
-      layouts_.links.erase(layouts_.links.begin() + static_cast<std::ptrdiff_t>(i));
-      markLayoutDirty();
-      ImGui::PopID();
-      break;
+    // A group split where cables land on it (Scarlett into ADAT 1-8, a preamp into 9-16): a jack each.
+    for (const auto& [stem, chans] : ins) {
+      std::set<std::size_t> cuts{0, chans.size()};
+      for (const auto& l : layouts_.links) {
+        if (l.to != d.backend) continue;
+        const auto at = std::ranges::find(chans, l.toFirst, &Channel::hardwareLabel);
+        if (at == chans.end()) continue;
+        const auto k = static_cast<std::size_t>(at - chans.begin());
+        cuts.insert(k);
+        cuts.insert(std::min(chans.size(), k + static_cast<std::size_t>(l.count)));
+      }
+      for (auto it = cuts.begin(); std::next(it) != cuts.end(); ++it) {
+        const auto* f = chans[*it];
+        const auto* last = chans[*std::next(it) - 1];
+        box.ins.push_back({f->hardwareLabel, rangeLabel(f->hardwareLabel, last->hardwareLabel), static_cast<int>(*std::next(it) - *it), {}});
+      }
     }
-    ImGui::PopID();
+    // Its channels by name: pairs as one row ("In 1/2 · D-05"), the mixes, the computer's.
+    const auto& devLayout = layouts_.forDevice(m.info.id);
+    auto pairRows = [&](auto keep) {
+      std::vector<Box::Row> rows;
+      for (const auto& ch : m.inputs) {
+        if (!keep(ch)) continue;
+        const Channel* partner = ch.stereoPartner ? m.input(*ch.stereoPartner) : nullptr;
+        if (partner && partner->number < ch.number) continue;  // shown with its left side
+        // The device's own name, else the one Tormix keeps for it.
+        std::string name = ch.userLabel;
+        if (name.empty())
+          if (auto it = devLayout.channels.find(ch.number); it != devLayout.channels.end()) name = it->second.label;
+        if (partner && name.size() > 2 && (name.ends_with(" L") || name.ends_with(" l"))) name.resize(name.size() - 2);
+        Box::Row r{partner ? pairHardwareLabel(ch.hardwareLabel, partner->hardwareLabel) : ch.hardwareLabel, name, {ch.id + ".name"}, {ch.number}, {}};
+        if (partner) {
+          r.nameIds.push_back(partner->id + ".name");
+          r.channels.push_back(partner->number);
+        }
+        rows.push_back(std::move(r));
+      }
+      return rows;
+    };
+    box.sections.push_back({"Inputs", pairRows([](const Channel& c) { return c.kind == ChannelKind::Analog || c.kind == ChannelKind::Digital; })});
+    {
+      Box::Section outs{"Outputs", {}};
+      for (const auto& mix : m.mixes) {
+        const auto name = devLayout.mixLabelFor(mix);
+        outs.rows.push_back({mix.hardwareLabel.empty() ? mix.label : mix.hardwareLabel, name == mix.hardwareLabel ? std::string{} : name,
+                             {"mix." + mix.id + ".name"}, {}, mix.id});
+      }
+      box.sections.push_back(std::move(outs));
+    }
+    box.sections.push_back({"From the computer", pairRows([](const Channel& c) { return c.kind == ChannelKind::Playback; })});
+    std::erase_if(box.sections, [](const Box::Section& sec) { return sec.rows.empty(); });
+    boxes.push_back(std::move(box));
   }
 
-  // Add a link: from a connected device's group of numbered routing outputs, to another
-  // connected device's inputs.
-  static std::string from, group, to, first;
-  std::vector<const Device*> connected;
-  for (const auto& d : devices_)
-    if (d.session->connected()) connected.push_back(&d);
-  if (connected.size() < 2) {
-    ImGui::TextDisabled("Connect two devices to link them.");
-    return;
+  // Other gear: outputs only.
+  for (const auto& g : layouts_.gear) {
+    Box box{0, std::string(surface::kGearPrefix) + g.id, {}, {}, {}, {}, g.name, true, {}, 0.0f};
+    for (const auto& o : g.outputs) box.outs.push_back({o.name, std::format("{} 1-{}", o.name, o.count), o.count, {}});
+    boxes.push_back(std::move(box));
   }
-  auto deviceCombo = [&](const char* id, std::string& value) {
-    ImGui::SetNextItemWidth(130);
-    if (ImGui::BeginCombo(id, value.empty() ? "device" : shortName(value).c_str())) {
-      for (const auto* d : connected)
-        if (ImGui::Selectable(deviceName(*d).c_str(), d->backend == value)) value = d->backend;
+  // Senders on the left, receivers on the right: cables run left to right through the gap.
+  std::ranges::stable_sort(boxes, [&](const Box& x, const Box& y) {
+    auto sends = [&](const Box& b) { return std::ranges::any_of(layouts_.links, [&](const auto& l) { return l.from == b.backend; }); };
+    return sends(x) && !sends(y);
+  });
+  // Layout: senders stacked in a left column, the others in a right one; cables cross the gap.
+  auto* dl = ImGui::GetWindowDrawList();
+  const ImVec2 origin = ImGui::GetCursorScreenPos();
+  const float gap = 120.0f, rowH = ImGui::GetFrameHeight() + 4.0f, headH = ImGui::GetFrameHeight() + 10.0f;
+  const float avail = ImGui::GetContentRegionAvail().x;
+  const float boxW = std::min(360.0f, (avail - gap) * 0.5f);
+  auto sendsAny = [&](const Box& b) { return std::ranges::any_of(layouts_.links, [&](const auto& l) { return l.from == b.backend; }); };
+  float colY[2] = {origin.y, origin.y};
+  for (auto& b : boxes) {
+    const int col = sendsAny(b) ? 0 : 1;
+    float h = headH + rowH * static_cast<float>(std::max(b.outs.size(), b.ins.size())) + 8.0f;
+    b.jacksBottom = h;
+    const float secH = ImGui::GetTextLineHeight() + 8.0f, lineH = ImGui::GetFrameHeight() + 3.0f;  // a row: a name field
+    for (const auto& sec : b.sections)
+      h += secH + (unfoldRigSections || openRigSections_.contains(b.backend + "/" + sec.title)
+                       ? lineH * static_cast<float>(sec.rows.size()) + 4.0f
+                       : 0.0f);
+    if (!b.sections.empty()) h += 6.0f;
+    b.a = ImVec2(origin.x + static_cast<float>(col) * (boxW + gap), colY[col]);
+    b.b = ImVec2(b.a.x + boxW, b.a.y + h);
+    colY[col] += h + 10.0f;
+    for (std::size_t r = 0; r < b.ins.size(); ++r) b.ins[r].pos = ImVec2(b.a.x, b.a.y + headH + rowH * (static_cast<float>(r) + 0.5f));
+    for (std::size_t r = 0; r < b.outs.size(); ++r) b.outs[r].pos = ImVec2(b.b.x, b.a.y + headH + rowH * (static_cast<float>(r) + 0.5f));
+  }
+  const float maxH = std::max(colY[0], colY[1]) - origin.y;
+  // The boxes.
+  for (const auto& b : boxes) {
+    dl->AddRectFilled(b.a, b.b, theme::kSurfaceCard, theme::kRadiusCard);
+    dl->AddRect(b.a, b.b, theme::kBorder, theme::kRadiusCard);
+    const float is = ImGui::GetFrameHeight() * 0.8f;
+    // Other gear: the icon dimmed (Tormix doesn't talk to it); click its name for rename/remove.
+    ui::drawIcon(dl, ui::Icon::Interface, ImVec2(b.a.x + 10 + is * 0.5f, b.a.y + headH * 0.5f), is,
+                 b.gear ? theme::kTextMuted : theme::kBrandElectric, b.gear ? theme::kTextMuted : theme::kBrandSpark);
+    dl->AddText(ImVec2(b.a.x + 18 + is, b.a.y + (headH - ImGui::GetTextLineHeight()) * 0.5f), theme::kText, b.title.c_str());
+    if (b.gear) {
+      ImGui::SetCursorScreenPos(b.a);
+      ImGui::InvisibleButton(std::format("##gearhead{}", b.backend).c_str(), ImVec2(b.b.x - b.a.x, headH));
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s: gear Tormix has no connection to\nClick to rename or remove it", b.title.c_str());
+      if (ImGui::IsItemClicked()) {
+        gearEditing_ = b.backend.substr(surface::kGearPrefix.size());
+        gearName_.fill('\0');
+        std::copy_n(b.title.begin(), std::min(b.title.size(), gearName_.size() - 1), gearName_.begin());
+        ImGui::OpenPopup("##gearedit");
+      }
+    }
+    for (const auto& j : b.ins) {
+      dl->AddCircleFilled(j.pos, 5.0f, theme::kSurfaceWell);
+      dl->AddCircle(j.pos, 5.0f, theme::kTextMuted, 12, 1.5f);
+      dl->AddText(ImVec2(j.pos.x + 10, j.pos.y - ImGui::GetTextLineHeight() * 0.5f), theme::kTextCaption, j.label.c_str());
+    }
+    for (const auto& j : b.outs) {
+      dl->AddCircleFilled(j.pos, 5.0f, theme::kSurfaceWell);
+      dl->AddCircle(j.pos, 5.0f, theme::kBrandSpark, 12, 1.5f);
+      const float tw = ImGui::CalcTextSize(j.label.c_str()).x;
+      dl->AddText(ImVec2(j.pos.x - 10 - tw, j.pos.y - ImGui::GetTextLineHeight() * 0.5f), theme::kTextCaption, j.label.c_str());
+    }
+    // Its channels by name, in sections that fold out; click a name to rename it.
+    if (!b.sections.empty()) {
+      float y = b.a.y + b.jacksBottom;
+      dl->AddLine(ImVec2(b.a.x + 8, y), ImVec2(b.b.x - 8, y), theme::kBorderDivider);
+      y += 4.0f;
+      const float secH = ImGui::GetTextLineHeight() + 8.0f, lineH = ImGui::GetFrameHeight() + 3.0f;  // a row: a name field
+      float portColumn = 0.0f;  // as wide as the box's longest port name: names line up in every section
+      for (const auto& sec : b.sections)
+        for (const auto& r : sec.rows) portColumn = std::max(portColumn, ImGui::CalcTextSize(r.hw.c_str()).x);
+      portColumn += 16.0f;
+      for (const auto& sec : b.sections) {
+        const std::string key = b.backend + "/" + sec.title;
+        if (unfoldRigSections) openRigSections_.insert(key);
+        const bool open = openRigSections_.contains(key);
+        ImGui::SetCursorScreenPos(ImVec2(b.a.x + 4, y));
+        if (ImGui::InvisibleButton(("##sec" + key).c_str(), ImVec2(b.b.x - b.a.x - 8, secH))) {
+          if (open) openRigSections_.erase(key);
+          else openRigSections_.insert(key);
+        }
+        const bool hot = ImGui::IsItemHovered();
+        if (hot) dl->AddRectFilled(ImVec2(b.a.x + 4, y), ImVec2(b.b.x - 4, y + secH), theme::kSurfaceCardHover, theme::kRadiusFrame);
+        const float cy = y + secH * 0.5f, t = 4.0f, cx = b.a.x + 16;
+        if (open) dl->AddTriangleFilled(ImVec2(cx - t, cy - t * 0.5f), ImVec2(cx + t, cy - t * 0.5f), ImVec2(cx, cy + t * 0.6f), theme::kTextMuted);
+        else dl->AddTriangleFilled(ImVec2(cx - t * 0.5f, cy - t), ImVec2(cx - t * 0.5f, cy + t), ImVec2(cx + t * 0.6f, cy), theme::kTextMuted);
+        dl->AddText(ImVec2(b.a.x + 28, cy - ImGui::GetTextLineHeight() * 0.5f), theme::kText, sec.title.c_str());
+        const auto count = std::format("{}", sec.rows.size());
+        dl->AddText(ImVec2(b.b.x - 12 - ImGui::CalcTextSize(count.c_str()).x, cy - ImGui::GetTextLineHeight() * 0.5f), theme::kTextMuted,
+                    count.c_str());
+        y += secH;
+        if (!open) continue;
+        for (const auto& r : sec.rows) {
+          // The port (grey), and a field with the user's name for it: click and type, Enter saves.
+          const float nx = b.a.x + 28, namesX = nx + portColumn;
+          const float fh = ImGui::GetFrameHeight();
+          dl->AddText(ImVec2(nx, y + (fh - ImGui::GetTextLineHeight()) * 0.5f), theme::kTextMuted, r.hw.c_str());
+          const std::string id = b.backend + "/" + r.hw;
+          auto& buf = rigNameBufs_[id];
+          ImGui::SetCursorScreenPos(ImVec2(namesX, y));
+          ImGui::SetNextItemWidth(b.b.x - namesX - 10);
+          ImGui::PushID(id.c_str());
+          const bool editing = ImGui::GetActiveID() == ImGui::GetID("##name");
+          if (!editing) {  // follow the device's name while not typing
+            buf.fill('\0');
+            std::copy_n(r.name.begin(), std::min(r.name.size(), buf.size() - 1), buf.begin());
+          }
+          ImGui::InputTextWithHint("##name", "", buf.data(), buf.size());
+          if (ImGui::IsItemDeactivatedAfterEdit() && b.device < devices_.size()) {
+            // Into the device when it stores names (a pair gets "Name L" and "Name R", like the
+            // strips write it); else Tormix keeps the name (the Scarlett 2nd gen stores none).
+            const std::string name = buf.data();
+            auto& ses = *devices_[b.device].session;
+            const bool onDevice = !r.nameIds.empty() && ses.param(r.nameIds.front()) && !ses.param(r.nameIds.front())->info.readOnly;
+            const bool pair = r.nameIds.size() == 2 || r.channels.size() == 2;
+            auto named = [&](std::size_t i) { return pair && !name.empty() ? name + (i == 0 ? " L" : " R") : name; };
+            if (onDevice) {
+              for (std::size_t i = 0; i < r.nameIds.size(); ++i) (void)ses.set(r.nameIds[i], named(i));
+            } else if (const auto& md = ses.model()) {
+              auto& lay = layouts_.forDevice(md->info.id);
+              if (!r.mixId.empty()) lay.mixLabels[r.mixId] = name;
+              for (std::size_t i = 0; i < r.channels.size(); ++i) lay.channels[r.channels[i]].label = named(i);
+              markLayoutDirty();
+            }
+          }
+          if (ImGui::IsItemHovered() && !editing) ImGui::SetTooltip("%s: its name in the mixer (stored in the device)", r.hw.c_str());
+          ImGui::PopID();
+          y += lineH;
+        }
+        y += 4.0f;
+      }
+    }
+  }
+  auto findBox = [&](const std::string& backend) -> Box* {
+    for (auto& b : boxes)
+      if (b.backend == backend) return &b;
+    return nullptr;
+  };
+  auto cable = [&](ImVec2 p, ImVec2 q, ImU32 col, float thick) {
+    const float dx = std::max(40.0f, std::abs(q.x - p.x) * 0.5f);
+    dl->AddBezierCubic(p, ImVec2(p.x + dx, p.y), ImVec2(q.x - dx, q.y), q, col, thick, 24);
+  };
+  auto nearCable = [&](ImVec2 p, ImVec2 q, ImVec2 m) {
+    const float dx = std::max(40.0f, std::abs(q.x - p.x) * 0.5f);
+    for (int i = 0; i <= 24; ++i) {
+      const float t = static_cast<float>(i) / 24.0f, u = 1.0f - t;
+      const ImVec2 c(u * u * u * p.x + 3 * u * u * t * (p.x + dx) + 3 * u * t * t * (q.x - dx) + t * t * t * q.x,
+                     u * u * u * p.y + 3 * u * u * t * p.y + 3 * u * t * t * q.y + t * t * t * q.y);
+      if ((c.x - m.x) * (c.x - m.x) + (c.y - m.y) * (c.y - m.y) < 49.0f) return true;
+    }
+    return false;
+  };
+  // The cables, and where the input they land on starts.
+  const ImVec2 mouse = ImGui::GetIO().MousePos;
+  std::optional<std::size_t> hotCable;
+  for (std::size_t i = 0; i < layouts_.links.size(); ++i) {
+    const auto& l = layouts_.links[i];
+    auto* fb = findBox(l.from);
+    auto* tb = findBox(l.to);
+    if (!fb || !tb) continue;
+    const auto o = std::ranges::find(fb->outs, l.fromPrefix, &Jack::key);
+    if (o == fb->outs.end()) continue;
+    // The input group that holds its first input.
+    const Jack* in = nullptr;
+    for (const auto& j : tb->ins)
+      if (j.key == l.toFirst) in = &j;
+    if (!in) continue;
+    const bool hot = ImGui::IsWindowHovered() && nearCable(o->pos, in->pos, mouse);
+    if (hot) hotCable = i;
+    cable(o->pos, in->pos, hot ? theme::kBrandSpark : theme::kBrandElectric, hot ? 4.0f : 3.0f);
+    dl->AddCircleFilled(o->pos, 4.0f, theme::kBrandSpark);
+    dl->AddCircleFilled(in->pos, 4.0f, theme::kBrandElectric);
+  }
+  // Dragging a new cable from an output.
+  static std::optional<std::pair<std::string, std::string>> dragging;  // backend, output prefix
+  for (auto& b : boxes)
+    for (const auto& j : b.outs) {
+      ImGui::SetCursorScreenPos(ImVec2(j.pos.x - 9, j.pos.y - 9));
+      ImGui::InvisibleButton(std::format("##out{}{}", b.backend, j.key).c_str(), ImVec2(18, 18));
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nDrag to the inputs it's cabled into", j.label.c_str());
+      if (ImGui::IsItemActivated()) dragging = std::pair{b.backend, j.key};
+    }
+  if (dragging) {
+    if (auto* fb = findBox(dragging->first)) {
+      const auto o = std::ranges::find(fb->outs, dragging->second, &Jack::key);
+      if (o != fb->outs.end()) cable(o->pos, mouse, theme::kBrandSpark, 3.0f);
+      if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        // Dropped: on an input jack of another device?
+        for (auto& tb : boxes)
+          for (const auto& j : tb.ins)
+            if (tb.backend != dragging->first && std::abs(mouse.x - j.pos.x) < 14 && std::abs(mouse.y - j.pos.y) < 12 && o != fb->outs.end()) {
+              std::erase_if(layouts_.links, [&](const surface::DeviceLink& l) { return l.from == fb->backend && l.fromPrefix == o->key; });
+              layouts_.links.push_back({.from = fb->backend, .fromPrefix = o->key, .count = o->count, .to = tb.backend, .toFirst = j.key});
+              markLayoutDirty();
+            }
+        dragging.reset();
+      }
+    }
+  }
+  // Click a cable: where it starts on the inputs, or remove it.
+  static std::size_t editing = 0;
+  if (hotCable && !dragging) {
+    const auto& l = layouts_.links[*hotCable];
+    ImGui::SetTooltip("%s into %s, from %s\nClick to change or remove", l.fromPrefix.c_str(), shortName(l.to).c_str(), l.toFirst.c_str());
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+      editing = *hotCable;
+      ImGui::OpenPopup("##cable");
+    }
+  }
+  if (ImGui::BeginPopup("##gearedit")) {
+    auto it = std::ranges::find(layouts_.gear, gearEditing_, &surface::OtherGear::id);
+    if (it != layouts_.gear.end()) {
+      ImGui::SetNextItemWidth(200);
+      if (ImGui::InputText("Name", gearName_.data(), gearName_.size()) && gearName_[0]) {
+        it->name = gearName_.data();
+        markLayoutDirty();
+      }
+      ImGui::Separator();
+      if (ImGui::MenuItem(std::format("Remove {}", it->name).c_str())) {
+        const auto from = std::string(surface::kGearPrefix) + it->id;
+        std::erase_if(layouts_.links, [&](const surface::DeviceLink& l) { return l.from == from; });
+        layouts_.gear.erase(it);
+        markLayoutDirty();
+      }
+    }
+    ImGui::EndPopup();
+  }
+  if (ImGui::BeginPopup("##cable")) {
+    if (editing < layouts_.links.size()) {
+      auto& l = layouts_.links[editing];
+      ImGui::TextDisabled("%s: %d outputs into %s", shortName(l.from).c_str(), l.count, shortName(l.to).c_str());
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted("Starting at");
+      ImGui::SameLine();
+      ImGui::SetNextItemWidth(140);
+      if (const auto* dst = sessionFor(l.to); dst && dst->model() && ImGui::BeginCombo("##first", l.toFirst.c_str())) {
+        for (const auto& ch : dst->model()->inputs)
+          if (ch.kind != ChannelKind::Playback && ImGui::Selectable(ch.hardwareLabel.c_str(), ch.hardwareLabel == l.toFirst)) {
+            l.toFirst = ch.hardwareLabel;
+            markLayoutDirty();
+          }
+        ImGui::EndCombo();
+      }
+      ImGui::Separator();
+      if (ImGui::MenuItem("Remove this cable")) {
+        layouts_.links.erase(layouts_.links.begin() + static_cast<std::ptrdiff_t>(editing));
+        markLayoutDirty();
+      }
+    }
+    ImGui::EndPopup();
+  }
+  ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + maxH + 6.0f));
+  ImGui::Dummy(ImVec2(0, 0));
+}
+
+void App::drawAddGear() {
+  if (ImGui::Button("+  Other gear...")) {
+    gearName_.fill('\0');
+    gearOutput_ = 0;
+    gearCount_ = 8;
+    ImGui::OpenPopup("##addgear");
+  }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Gear Tormix can't talk to but that's cabled into a device (an ADAT preamp, a converter):\n"
+                      "shown here with its cable, and on the strips it feeds");
+  if (ImGui::BeginPopup("##addgear")) {
+    caption("OTHER GEAR");
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(220);
+    ImGui::InputTextWithHint("##gearname", "Its name, e.g. Ultragain", gearName_.data(), gearName_.size());
+    static constexpr std::array<std::pair<const char*, int>, 4> kOuts{{{"ADAT out", 8}, {"S/PDIF out", 2}, {"AES out", 2}, {"Line out", 8}}};
+    ImGui::SetNextItemWidth(140);
+    if (ImGui::BeginCombo("##gearout", kOuts[static_cast<std::size_t>(gearOutput_)].first)) {
+      for (int i = 0; i < static_cast<int>(kOuts.size()); ++i)
+        if (ImGui::Selectable(kOuts[static_cast<std::size_t>(i)].first, i == gearOutput_)) {
+          gearOutput_ = i;
+          gearCount_ = kOuts[static_cast<std::size_t>(i)].second;
+        }
       ImGui::EndCombo();
     }
-  };
-  ImGui::Separator();
-  deviceCombo("##from", from);
-  ImGui::SameLine();
-  const auto* src = sessionFor(from);
-  std::map<std::string, std::vector<std::string>> groups;  // group -> numbered param ids
-  if (src && src->model())
-    for (const auto& [id, p] : src->model()->params)
-      if (!p.info.group.empty() && p.info.group != "Device" && trailingNumber(id) > 0) groups[p.info.group].push_back(id);
-  ImGui::SetNextItemWidth(140);
-  if (ImGui::BeginCombo("##group", group.empty() ? "outputs" : group.c_str())) {
-    for (const auto& [g, ids] : groups)
-      if (ImGui::Selectable(g.c_str(), g == group)) group = g;
-    ImGui::EndCombo();
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(90);
+    ImGui::InputInt("##gearcount", &gearCount_);
+    gearCount_ = std::clamp(gearCount_, 1, 64);
+    ImGui::SameLine();
+    ImGui::TextDisabled("outputs");
+    const std::string name = gearName_.data();
+    ImGui::BeginDisabled(name.empty());
+    if (ImGui::Button("Add", ImVec2(120, 0))) {
+      std::string id;
+      for (const char c : name) id += std::isalnum(static_cast<unsigned char>(c)) ? static_cast<char>(std::tolower(static_cast<unsigned char>(c))) : '-';
+      for (int n = 2; std::ranges::any_of(layouts_.gear, [&](const auto& g) { return g.id == id; }); ++n) id += std::to_string(n);
+      layouts_.gear.push_back({id, name, {{kOuts[static_cast<std::size_t>(gearOutput_)].first, gearCount_}}});
+      markLayoutDirty();
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::TextDisabled("Then drag a cable from it.");
+    ImGui::EndPopup();
   }
-  ImGui::TextUnformatted("feed");
-  ImGui::SameLine();
-  deviceCombo("##to", to);
-  ImGui::SameLine();
-  const auto* dst = sessionFor(to);
-  ImGui::SetNextItemWidth(140);
-  if (ImGui::BeginCombo("##first", first.empty() ? "from input" : first.c_str())) {
-    if (dst && dst->model())
-      for (const auto& ch : dst->model()->inputs)
-        if (ImGui::Selectable(ch.hardwareLabel.c_str(), ch.hardwareLabel == first)) first = ch.hardwareLabel;
-    ImGui::EndCombo();
-  }
-  ImGui::SameLine();
-  const auto g = groups.find(group);
-  const bool ready = g != groups.end() && dst && !first.empty() && from != to;
-  ImGui::BeginDisabled(!ready);
-  if (ImGui::Button("Add") && ready) {
-    const auto& id = g->second.front();
-    surface::DeviceLink link{.from = from, .fromPrefix = id.substr(0, id.find_last_of('.') + 1),
-                             .count = static_cast<int>(g->second.size()), .to = to, .toFirst = first};
-    layouts_.links.push_back(std::move(link));
-    markLayoutDirty();
-  }
-  ImGui::EndDisabled();
 }
 
 void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
@@ -2327,9 +2769,9 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
     if (m->caps.scenes)
       items.push_back({"##scenes", ui::Icon::Scenes, &showScenes_, std::format("Scenes: store and recall the {}'s mixes", name)});
     if (!settingRows(*m).empty())
-      items.push_back({"##settings", ui::Icon::Gear, &showSettings_, std::format("Settings: the {}'s own settings", name)});
+      items.push_back({"##settings", ui::Icon::Gear, &deviceSettings_, std::format("{} settings (stored in the interface)", name)});
   }
-  items.push_back({"##tools", ui::Icon::Tools, &toolsMenu_, "Tools: instruments per device, SysEx (backups, firmware)"});
+  items.push_back({"##tools", ui::Icon::Tools, &toolsMenu_, "Tools: settings, instruments per device, SysEx (backups, firmware)"});
   items.push_back({"##help", ui::Icon::Help, &helpMenu_, "Help: keyboard shortcuts, about Tormix"});
   tb.beginRightGroup(controllerButtonsWidth() + ImGui::GetStyle().ItemSpacing.x +
                      ui::iconSegmentWidth() * static_cast<float>(items.size()) + static_cast<float>(items.size() - 1));
@@ -2338,47 +2780,33 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
   for (std::size_t i = 0; i < items.size(); ++i) {
     auto& it = items[i];
     if (i) ImGui::SameLine(0, 1);
-    const bool lit = it.flag == &helpMenu_ ? (showShortcuts_ || showAbout_) : it.flag == &toolsMenu_ ? false : *it.flag;
+    const bool lit = it.flag == &helpMenu_ ? showAbout_ : it.flag == &toolsMenu_ ? false : *it.flag;
     if (ui::iconSegment(it.id, it.icon, lit, kNeutralOn, segPos(i, items.size()))) {
       *it.flag = !*it.flag;
       anchorWindow(it.flag);
+      if (std::exchange(deviceSettings_, false)) {  // the shown device's own settings
+        prefsDevice_ = focus_;
+        openPrefs(Prefs::Hardware);
+      }
       if (it.flag == &showScenes_ && showScenes_) (void)session().requestScenes();
     }
     if (it.flag == &toolsMenu_) {
       if (std::exchange(toolsMenu_, false)) ImGui::OpenPopup("##toolsmenu");
       Toolbar::popupBelowItem();
       if (ImGui::BeginPopup("##toolsmenu")) {
+        if (ImGui::MenuItem("Settings...", "Cmd+,")) openPrefs(Prefs::General);
+        ImGui::Separator();
         if (ImGui::MenuItem("Instruments: sound lists per device...")) midi_->showInstruments();
         if (ImGui::MenuItem("SysEx: back up, restore, update firmware...")) midi_->showSysex();
-        ImGui::Separator();
-        if (ImGui::MenuItem("Show frame rate (fps)", nullptr, layouts_.showFps)) {
-          layouts_.showFps = !layouts_.showFps;
-          markLayoutDirty();
-        }
-        ImGui::Separator();
-        if (ImGui::MenuItem("Keep running in the menu bar when closed", nullptr, layouts_.keepRunning)) {
-          layouts_.keepRunning = !layouts_.keepRunning;
-          markLayoutDirty();
-        }
-#ifdef __APPLE__
-        if (const bool on = startsAtLogin(); ImGui::MenuItem("Start at login", nullptr, on)) {
-          const auto error = setStartAtLogin(!on);
-          status_ = !error.empty() ? error
-                    : on           ? "Tormix no longer starts at login"
-                    : layouts_.keepRunning ? "Tormix starts at login, in the menu bar"
-                                           : "Tormix starts at login";
-        }
-#endif
         ImGui::EndPopup();
       }
     }
     if (it.flag == &helpMenu_) {
       if (std::exchange(helpMenu_, false)) ImGui::OpenPopup("##helpmenu");
-      anchorWindow(&showShortcuts_);
       anchorWindow(&showAbout_);
       Toolbar::popupBelowItem();
       if (ImGui::BeginPopup("##helpmenu")) {
-        if (ImGui::MenuItem("Keyboard shortcuts", nullptr, showShortcuts_)) showShortcuts_ = !showShortcuts_;
+        if (ImGui::MenuItem("Keyboard shortcuts")) openPrefs(Prefs::Shortcuts);
         if (ImGui::MenuItem("About Tormix", nullptr, showAbout_)) showAbout_ = !showAbout_;
         ImGui::EndPopup();
       }
@@ -2423,6 +2851,8 @@ std::optional<App::LinkedSource> App::linkedSource(const Channel& ch) const {
     if (first == ins.end() || self == ins.end()) continue;
     const auto k = self - first;
     if (k < 0 || k >= l.count) continue;
+    if (const auto* g = layouts_.gearFor(l.from))  // gear Tormix can't read: just where it comes from
+      return LinkedSource{nullptr, std::format("{} {}", l.fromPrefix, k + 1), g->name};
     const auto* src = sessionFor(l.from);
     if (!src || !src->model()) continue;
     return LinkedSource{src, l.fromPrefix + std::to_string(k + 1), src->model()->info.name};
@@ -2451,6 +2881,19 @@ void App::drawLinkMeters(const Channel& ch, const Channel* partner, float w) {
   }
   const ImVec2 p(p0.x + markW, p0.y);
   w -= markW;
+  if (!sources.front().session) {
+    // Other gear: no level to show, just where it comes from.
+    const std::string text = fitText(std::format("from {}", sources.front().device), w - 4);
+    dl->AddText(ImVec2(p.x + 2, p.y + (h - ImGui::GetTextLineHeight()) * 0.5f), theme::kTextMuted, text.c_str());
+    ImGui::InvisibleButton("##linkmeter", ImVec2(w + markW, h));
+    if (ImGui::IsItemHovered()) {
+      std::string outs;
+      for (const auto& l : sources) outs += (outs.empty() ? "" : ", ") + l.paramId;
+      ImGui::SetTooltip("Cabled from %s (%s).\nTormix can't read its level: it has no connection to it.\n\nSet up under Settings > Devices.",
+                        sources.front().device.c_str(), outs.c_str());
+    }
+    return;
+  }
   const float barH = 5.0f, gap = 2.0f;
   const auto n = static_cast<float>(sources.size());
   float y = p.y + (h - (n * barH + (n - 1) * gap)) * 0.5f;
@@ -2467,7 +2910,7 @@ void App::drawLinkMeters(const Channel& ch, const Channel* partner, float w) {
                              v.db <= ui::kMeterFloorDb ? std::string("silent") : std::format("{:.0f} dBFS", v.db));
   }
   ImGui::InvisibleButton("##linkmeter", ImVec2(w + markW, h));
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n\nSet up under Devices (the ... in the device switcher).", tip.c_str());
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n\nSet up under Settings > Devices.", tip.c_str());
 }
 
 std::optional<App::Arrival> App::linkArrival(const std::string& id) {

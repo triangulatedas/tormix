@@ -705,13 +705,8 @@ SoftSynths::RackResult SoftSynths::drawRack(midi::Rig& rig, const AudioTarget& t
     ImGui::AlignTextToFramePadding();
     caption("INSTRUMENTS");
     ImGui::SameLine(cw - iw + ImGui::GetStyle().WindowPadding.x);
-    if (ui::iconSegment("##audio", ui::Icon::Gear, false, kNeutralOn, ui::Seg::Only)) ImGui::OpenPopup("##audiosettings");
+    if (ui::iconSegment("##audio", ui::Icon::Gear, false, kNeutralOn, ui::Seg::Only) && openAudioSettings) openAudioSettings();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Audio settings\nWhich device the instruments play on, and the buffer size");
-    ImGui::SetNextWindowSizeConstraints(ImVec2(460, 0), ImVec2(560, FLT_MAX));
-    if (ImGui::BeginPopup("##audiosettings")) {
-      if (drawAudioSettings(rig, target)) res.changed = true;
-      ImGui::EndPopup();
-    }
     ImGui::Dummy(ImVec2(0, 2));
   }
 

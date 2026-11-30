@@ -224,6 +224,9 @@ std::string curveText(int c) { return c == 0 ? "Linear" : c > 0 ? std::format("S
 MidiView::MidiView(std::filesystem::path rigFile, bool midi)
     : soft_(rigFile.empty() ? std::filesystem::path{} : rigFile.parent_path(), midi), rigFile_(std::move(rigFile)) {
   engine_.setEnabled(midi);
+  soft_.openAudioSettings = [this] {
+    if (openSettings) openSettings(SettingsPage::Audio);
+  };
   loadUiPrefs();
   sysex_.onImport = [this](midi::InstrumentProfile p, const std::string& port) { return importInstrument(std::move(p), port); };
   sysex_.profileById = [this](std::string_view id) { return rig_.profile(id); };
@@ -547,7 +550,7 @@ void MidiView::drawToolbar(Toolbar& tb) {
   }
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Instruments rack\nShow or hide your software instruments (VST3), stacked on the right");
   ImGui::SameLine(0, 1);
-  if (ui::iconSegment("##ports", ui::Icon::Gear, showPorts_, kNeutralOn, ui::Seg::Last)) showPorts_ = !showPorts_;
+  if (ui::iconSegment("##ports", ui::Icon::Gear, false, kNeutralOn, ui::Seg::Last) && openSettings) openSettings(SettingsPage::Midi);
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("MIDI ports\nWhich inputs make up All MIDI In, and the names of your ports");
   tb.endGroup();
@@ -656,7 +659,7 @@ void MidiView::drawPerformances(Toolbar& tb) {
         changed();
       }
       ImGui::Separator();
-      if (ImGui::MenuItem("Switch with a pedal or controller...")) showPorts_ = true;
+      if (ImGui::MenuItem("Switch with a pedal or controller...") && openSettings) openSettings(SettingsPage::Midi);
       ImGui::EndPopup();
     }
   }
@@ -1070,7 +1073,6 @@ void MidiView::drawBody(float height) {
     changed();
   }
   pendingOp_ = Op::None;
-  drawPortsWindow();
   commit();
 }
 
@@ -1605,16 +1607,7 @@ void MidiView::drawWindows() {
                 [this](midi::Direction d, const midi::PortRef& r) { return rig_.displayName(d, r); });
 }
 
-void MidiView::drawPortsWindow() {
-  if (!showPorts_) return;
-  const ImGuiViewport* vp = ImGui::GetMainViewport();
-  ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f),
-                          ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSize(ImVec2(340, std::min(640.0f, vp->WorkSize.y - 80)), ImGuiCond_Appearing);
-  if (!ImGui::Begin("MIDI ports", &showPorts_, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
-    ImGui::End();
-    return;
-  }
+void MidiView::drawMidiSettings() {
   caption("MIDI INPUTS");
   ImGui::TextDisabled("Ticked inputs make up \"All MIDI In\"");
   ImGui::Separator();
@@ -1673,15 +1666,6 @@ void MidiView::drawPortsWindow() {
 
   drawPerformanceSwitch();
 
-  // X-Touch options.
-  ImGui::Dummy(ImVec2(0, 8));
-  caption("X-TOUCH");
-  if (ImGui::Checkbox("INST encoder: show the name, push to load", &instLoadOnPush_)) {
-    instPending_.clear();
-    saveUiPrefs();
-  }
-  if (ImGui::IsItemHovered())
-    ImGui::SetTooltip("Off: turning the encoder changes the sound right away.\nOn: turning shows the sound's name (>Name); pushing the encoder loads it.");
 
   // Port names: right-click a port above, or take the names given in Cubase.
   ImGui::Dummy(ImVec2(0, 8));
@@ -1699,7 +1683,28 @@ void MidiView::drawPortsWindow() {
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Write the names given here into Cubase's MIDI Port Setup");
   Toolbar::popupBelowItem();
   drawCubaseTo();
-  ImGui::End();
+  commit();  // drawn outside the page: hand edits to the engine now
+}
+
+void MidiView::drawControllerOptions() {
+  if (ImGui::Checkbox("INST encoder: show the name, push to load", &instLoadOnPush_)) {
+    instPending_.clear();
+    saveUiPrefs();
+  }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Off: turning the encoder changes the sound right away.\nOn: turning shows the sound's name (>Name); pushing the encoder loads it.");
+}
+
+void MidiView::drawAudioSettings() {
+  if (soft_.drawAudioSettingsPublic(rig_, audioTarget_)) {
+    changed();
+    commit();
+  }
+}
+
+void MidiView::setTextScale(float scale) {
+  settingsScale_ = std::clamp(scale, 0.6f, 1.4f);
+  saveUiPrefs();
 }
 
 void MidiView::drawCubaseFrom() {
@@ -1945,29 +1950,16 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
     ImGui::SetCursorScreenPos(ImVec2(hp.x + 4, hp.y + 4));
     nameEdit_.fill('\0');
     std::copy_n(t.name.begin(), std::min(t.name.size(), nameEdit_.size() - 1), nameEdit_.begin());
-    const float aa = ImGui::CalcTextSize("Aa").x + style.FramePadding.x * 2;
     ImGui::PushStyleColor(ImGuiCol_FrameBg, theme::kClear);
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, theme::kNamebarHover);
     ImGui::PushStyleColor(ImGuiCol_Text, colors.text);
-    ImGui::SetNextItemWidth(w - 8 - aa - 4);
+    ImGui::SetNextItemWidth(w - 8);
     if (ImGui::InputText("##name", nameEdit_.data(), nameEdit_.size())) {
       t.name = nameEdit_.data();
       changed();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Track name: click to rename.\nRight-click the strip's header for colour, duplicate, move, delete.");
-    ImGui::SameLine(0, 4);
-    ImGui::PushStyleColor(ImGuiCol_Button, theme::kNamebarButton);
-    if (ImGui::Button("Aa")) ImGui::OpenPopup("##textsize");
-    ImGui::PopStyleColor(4);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Text size of this panel");
-    if (ImGui::BeginPopup("##textsize")) {
-      for (auto [label, scale] : {std::pair{"Small", 0.8f}, {"Medium", 0.9f}, {"Large", 1.0f}})
-        if (ImGui::MenuItem(label, nullptr, std::abs(settingsScale_ - scale) < 0.01f)) {
-          settingsScale_ = scale;
-          saveUiPrefs();
-        }
-      ImGui::EndPopup();
-    }
+    ImGui::PopStyleColor(3);
     ImGui::SetCursorScreenPos(ImVec2(hp.x, hp.y + hh + style.ItemSpacing.y + 2));
   }
 
