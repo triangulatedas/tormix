@@ -39,3 +39,40 @@ TEST_CASE("audio: test tone goes to its pair only, at its level, without clicks"
   for (float v : more) CHECK(v == 0.0f);
   tone.render(more.data(), ch, 16, 5);  // a pair past the outputs: ignored
 }
+
+#include "tormix/audio/plugins.hpp"
+
+TEST_CASE("plugins: instrument or effect, by its categories") {
+  using tormix::audio::plugins::Plugin;
+  Plugin p;
+  p.categories = "Instrument|Piano";
+  CHECK(p.instrument());
+  p.categories = "Fx|Instrument";
+  CHECK(p.instrument());
+  p.categories = "Fx|Reverb";
+  CHECK_FALSE(p.instrument());
+  p.categories = "Instrumental";  // whole words only
+  CHECK_FALSE(p.instrument());
+}
+
+TEST_CASE("plugins: cache and probe output survive JSON, listed by vendor and name") {
+  using namespace tormix::audio::plugins;
+  const Plugin grand{"0123456789ABCDEF0123456789ABCDEF", "The Grand 3", "Steinberg Media Technologies", "3.2.0",
+                     "Instrument|Piano", "/Library/Audio/Plug-Ins/VST3/Steinberg/The Grand 3.vst3"};
+  const Plugin cs80{"FEDCBA9876543210FEDCBA9876543210", "CS-80 V4", "Arturia", "4.0", "Instrument|Synth",
+                    "/Library/Audio/Plug-Ins/VST3/CS-80 V4.vst3"};
+  Cache cache;
+  cache.files.push_back({grand.file, 1700000000, {grand}, {}});
+  cache.files.push_back({cs80.file, 1700000001, {cs80}, {}});
+  cache.files.push_back({"/Library/Audio/Plug-Ins/VST3/Broken.vst3", 5, {}, "crashed while being read (Segmentation fault)"});
+  const auto back = cacheFromJson(toJson(cache));
+  REQUIRE(back);
+  CHECK(*back == cache);
+  CHECK(all(cache) == std::vector<Plugin>{cs80, grand});
+
+  const auto probed = pluginsFromJson(toJson(std::vector<Plugin>{grand}));
+  REQUIRE(probed);
+  CHECK(*probed == std::vector<Plugin>{grand});
+  CHECK_FALSE(pluginsFromJson("Segmentation fault"));
+  CHECK_FALSE(cacheFromJson("[]"));
+}

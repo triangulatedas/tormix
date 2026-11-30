@@ -1,0 +1,156 @@
+// The parts of plug-in scanning that load plug-ins and start processes.
+#include "tormix/audio/plugins.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <csignal>
+#include <format>
+#include <map>
+
+#include "pluginterfaces/vst/ivstaudioprocessor.h"
+#include "public.sdk/source/vst/hosting/module.h"
+
+#if defined(__APPLE__) || defined(__linux__)
+#include <fcntl.h>
+#include <poll.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
+
+extern char** environ;
+
+namespace tormix::audio::plugins {
+
+std::vector<std::filesystem::path> files() {
+  std::vector<std::filesystem::path> out;
+  for (const auto& p : VST3::Hosting::Module::getModulePaths()) out.emplace_back(p);
+  std::ranges::sort(out);
+  out.erase(std::ranges::unique(out).begin(), out.end());
+  return out;
+}
+
+std::expected<std::vector<Plugin>, std::string> probe(const std::filesystem::path& file) {
+  std::string error;
+  auto module = VST3::Hosting::Module::create(file.string(), error);
+  if (!module) return std::unexpected(error.empty() ? std::string("can't load it") : error);
+  std::vector<Plugin> out;
+  for (const auto& c : module->getFactory().classInfos()) {
+    if (c.category() != kVstAudioEffectClass) continue;  // also controllers, components of other kinds
+    out.push_back({c.ID().toString(), c.name(), c.vendor(), c.version(), c.subCategoriesString(), file});
+  }
+  return out;
+}
+
+namespace {
+
+std::int64_t modifiedSeconds(const std::filesystem::path& file) {
+  std::error_code ec;
+  // A bundle is a folder: its binary changes on updates, the folder's time may not.
+  auto t = std::filesystem::last_write_time(file, ec);
+  for (const auto& sub : {file / "Contents" / "MacOS", file / "Contents" / "Info.plist"}) {
+    std::error_code e2;
+    if (auto s = std::filesystem::last_write_time(sub, e2); !e2 && s > t) t = s;
+  }
+  if (ec) return 0;
+  return std::chrono::duration_cast<std::chrono::seconds>(t.time_since_epoch()).count();
+}
+
+#if defined(__APPLE__) || defined(__linux__)
+// Runs `argv`, returns what it printed, or why it failed.
+std::expected<std::string, std::string> run(const std::vector<std::string>& args, int timeoutSeconds) {
+  int fds[2];
+  if (pipe(fds) != 0) return std::unexpected("can't make a pipe");
+  posix_spawn_file_actions_t actions;
+  posix_spawn_file_actions_init(&actions);
+  posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
+  posix_spawn_file_actions_addclose(&actions, fds[0]);
+  posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+  std::vector<char*> argv;
+  for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+  argv.push_back(nullptr);
+  pid_t pid = 0;
+  const int rc = posix_spawn(&pid, argv[0], &actions, nullptr, argv.data(), environ);
+  posix_spawn_file_actions_destroy(&actions);
+  close(fds[1]);
+  if (rc != 0) {
+    close(fds[0]);
+    return std::unexpected(std::format("can't start the probe: error {}", rc));
+  }
+  std::string out;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeoutSeconds);
+  bool timedOut = false;
+  for (;;) {
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+    if (left <= 0) {
+      timedOut = true;
+      break;
+    }
+    pollfd p{fds[0], POLLIN, 0};
+    if (poll(&p, 1, static_cast<int>(std::min<long long>(left, 1000))) <= 0) continue;
+    char buf[4096];
+    const auto n = read(fds[0], buf, sizeof buf);
+    if (n <= 0) break;
+    out.append(buf, static_cast<std::size_t>(n));
+  }
+  close(fds[0]);
+  if (timedOut) kill(pid, SIGKILL);
+  int status = 0;
+  waitpid(pid, &status, 0);
+  if (timedOut) return std::unexpected(std::format("didn't answer within {} s", timeoutSeconds));
+  if (WIFSIGNALED(status)) return std::unexpected(std::format("crashed while being read ({})", strsignal(WTERMSIG(status))));
+  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+    return std::unexpected(out.empty() ? std::string("couldn't be read") : out);
+  }
+  return out;
+}
+#else
+std::expected<std::string, std::string> run(const std::vector<std::string>&, int) {
+  return std::unexpected("scanning isn't available on this system yet");
+}
+#endif
+
+}  // namespace
+
+Cache scan(const Cache& cache, const std::vector<std::string>& probeCommand,
+           const std::function<void(const std::filesystem::path&)>& progress, int timeoutSeconds) {
+  std::map<std::filesystem::path, const ScannedFile*> known;
+  for (const auto& f : cache.files) known[f.file] = &f;
+  Cache out;
+  for (const auto& file : files()) {
+    const auto modified = modifiedSeconds(file);
+    if (auto it = known.find(file); it != known.end() && it->second->modified == modified) {
+      out.files.push_back(*it->second);
+      continue;
+    }
+    if (progress) progress(file);
+    ScannedFile f{file, modified, {}, {}};
+    auto args = probeCommand;
+    args.push_back(file.string());
+    if (auto text = run(args, timeoutSeconds); !text) f.error = text.error();
+    else if (auto list = pluginsFromJson(*text); !list) f.error = list.error();
+    else f.plugins = std::move(*list);
+    out.files.push_back(std::move(f));
+  }
+  return out;
+}
+
+std::filesystem::path currentExecutable() {
+#if defined(__APPLE__)
+  char buf[4096];
+  std::uint32_t size = sizeof buf;
+  if (_NSGetExecutablePath(buf, &size) == 0) return std::filesystem::weakly_canonical(buf);
+  return {};
+#elif defined(__linux__)
+  std::error_code ec;
+  return std::filesystem::read_symlink("/proc/self/exe", ec);
+#else
+  return {};
+#endif
+}
+
+}  // namespace tormix::audio::plugins

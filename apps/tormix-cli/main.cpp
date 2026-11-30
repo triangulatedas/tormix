@@ -17,6 +17,7 @@
 //   tormix-cli audio devices                  audio outputs: channels, rate
 //   tormix-cli audio tone [--device NAME] [--pair 1/2] [--level -20] [--seconds 3] [--buffer 128]
 //                                             a test tone into an output pair
+//   tormix-cli plugins list [--all] [--rescan]  VST3 instruments found on this computer (--all: effects too)
 //   tormix-cli scarlett probe [--meters]      the Focusrite Scarlett's settings, routing and mixes over USB (read-only)
 //
 // Common options: --backend quantum|scarlett2|mock (default quantum), --host H, --port P
@@ -51,6 +52,7 @@
 #include "tormix/version.hpp"
 #include "tormix/backends/registry.hpp"
 #include "tormix/audio/output.hpp"
+#include "tormix/audio/plugins.hpp"
 #include "tormix/audio/tone.hpp"
 #include "tormix/midi/cubase.hpp"
 #include "tormix/midi/engine.hpp"
@@ -90,11 +92,13 @@ struct Options {
   std::string pair = "1/2";  // audio tone --pair
   double level = -20.0;      // audio tone --level (dBFS)
   unsigned buffer = 128;     // audio tone --buffer (frames)
+  bool all = false;          // plugins list --all
+  bool rescan = false;       // plugins list --rescan
 };
 
 void usage() {
   std::println(stderr,
-               "usage: tormix-cli [--version] <check|list|get|set|watch|meters|scenes|scene|midi|audio|scarlett|sysex> [args] [--backend quantum|scarlett2|mock] [--host H] [--port P]\n"
+               "usage: tormix-cli [--version] <check|list|get|set|watch|meters|scenes|scene|midi|audio|plugins|scarlett|sysex> [args] [--backend quantum|scarlett2|mock] [--host H] [--port P]\n"
                "       list  [--params] [--filter text]\n"
                "       get   <param>...\n"
                "       set   <param> <value>     value: 0..1, on/off, or dB (e.g. 30dB, -6dB)\n"
@@ -127,6 +131,9 @@ void usage() {
                "       audio devices                audio outputs: channels and the rate each runs at\n"
                "       audio tone [--device NAME] [--pair 1/2] [--level -20] [--seconds 3] [--buffer 128]\n"
                "                                  a 440 Hz test tone into an output pair (default: the system output)\n"
+               "       plugins list [--all] [--rescan]\n"
+               "                                  VST3 instruments on this computer (--all: effects too); new or\n"
+               "                                  changed files are read, each in a process of its own\n"
                "       scarlett probe [--meters]    the Focusrite Scarlett's settings, routing and mixes, read over\n"
                "                                  USB (read-only: sends no command that changes the device);\n"
                "                                  --meters also shows levels for 5 s (or --seconds N)");
@@ -194,6 +201,10 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       auto v = value();
       if (!v) return std::nullopt;
       o.buffer = static_cast<unsigned>(std::stoul(*v));
+    } else if (a == "--all") {
+      o.all = true;
+    } else if (a == "--rescan") {
+      o.rescan = true;
     } else if (a == "--clock") {
       o.clock = true;
     } else if (a == "--meters") {
@@ -1357,6 +1368,50 @@ int cmdAudio(const Options& o) {
   return 0;
 }
 
+// ---------- plugins ----------
+int cmdPlugins(const Options& o) {
+  namespace plugins = tormix::audio::plugins;
+  const std::string sub = o.args.empty() ? "list" : o.args[0];
+  if (sub == "probe") {
+    // The child process of a scan: loads one file, prints what's in it.
+    if (o.args.size() != 2) return usage(), 2;
+    auto found = plugins::probe(o.args[1]);
+    if (!found) {
+      std::println("{}", found.error());
+      return 1;
+    }
+    std::println("{}", plugins::toJson(*found));
+    return 0;
+  }
+  if (sub != "list") return usage(), 2;
+  const auto cacheFile = tormix::platform::prefDir() / "plugins.json";
+  plugins::Cache cache;
+  if (!o.rescan) {
+    if (std::ifstream in(cacheFile); in) {
+      const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+      if (auto c = plugins::cacheFromJson(text)) cache = std::move(*c);
+    }
+  }
+  const auto before = cache;
+  cache = plugins::scan(cache, {plugins::currentExecutable().string(), "plugins", "probe"},
+                        [](const std::filesystem::path& f) { std::println(stderr, "reading {}", f.filename().string()); });
+  if (cache != before) {
+    std::error_code ec;
+    std::filesystem::create_directories(cacheFile.parent_path(), ec);
+    std::ofstream(cacheFile) << plugins::toJson(cache);
+  }
+  int shown = 0;
+  for (const auto& p : plugins::all(cache)) {
+    if (!o.all && !p.instrument()) continue;
+    std::println("{:<28} {:<32} {:<24} {}", p.vendor.substr(0, 28), p.name, p.categories, p.version);
+    ++shown;
+  }
+  for (const auto& f : cache.files)
+    if (!f.error.empty()) std::println("{}: {}", f.file.filename().string(), f.error);
+  std::println("{} {}", shown, o.all ? "plug-ins" : "instruments");
+  return 0;
+}
+
 int main(int argc, char** argv) {
   auto opts = parseArgs(std::span(argv, static_cast<std::size_t>(argc)));
   if (!opts) {
@@ -1372,6 +1427,7 @@ int main(int argc, char** argv) {
   if (opts->command == "scenes" || opts->command == "scene") return cmdScenes(*opts);
   if (opts->command == "midi") return cmdMidi(*opts);
   if (opts->command == "audio") return cmdAudio(*opts);
+  if (opts->command == "plugins") return cmdPlugins(*opts);
   if (opts->command == "scarlett") return cmdScarlett(*opts);
   if (opts->command == "sysex") return cmdSysex(*opts);
   usage();

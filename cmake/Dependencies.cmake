@@ -46,6 +46,25 @@ set(RTAUDIO_API_PULSE OFF CACHE INTERNAL "")
 FetchContent_MakeAvailable(rtaudio)
 target_compile_options(rtaudio PRIVATE -w)  # its own warnings are not ours to fix
 
+# --- Steinberg VST3 SDK 3.8 (MIT): hosting VST3 instruments. Its three parts, side by side as the
+# SDK's includes expect them (base/, pluginterfaces/, public.sdk/); built by libaudio (only the
+# hosting sources), not with the SDK's own CMake (SOURCE_SUBDIR keeps that out). ---
+set(TORMIX_VST3_TAG v3.8.1_build_84)
+set(TORMIX_VST3_DIR "${CMAKE_BINARY_DIR}/_deps/vst3sdk")
+FetchContent_Declare(vst3_base
+  URL https://github.com/steinbergmedia/vst3_base/archive/refs/tags/${TORMIX_VST3_TAG}.tar.gz
+  URL_HASH SHA256=3ac62b2e271b87863ce50399b40549c204fc21065134247f87d8b84381692ced
+  SOURCE_DIR "${TORMIX_VST3_DIR}/base" SOURCE_SUBDIR none DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_Declare(vst3_pluginterfaces
+  URL https://github.com/steinbergmedia/vst3_pluginterfaces/archive/refs/tags/${TORMIX_VST3_TAG}.tar.gz
+  URL_HASH SHA256=19e88e225b6ecb4a3c429d3ff2fd511be9c6c8b8b1c7e86b05949b45c0553e2d
+  SOURCE_DIR "${TORMIX_VST3_DIR}/pluginterfaces" SOURCE_SUBDIR none DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_Declare(vst3_public_sdk
+  URL https://github.com/steinbergmedia/vst3_public_sdk/archive/refs/tags/${TORMIX_VST3_TAG}.tar.gz
+  URL_HASH SHA256=f683db0c831dd6603a1bb8c7747a6e1dd223ac3423e288b08c5706cf30b76ae8
+  SOURCE_DIR "${TORMIX_VST3_DIR}/public.sdk" SOURCE_SUBDIR none DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(vst3_base vst3_pluginterfaces vst3_public_sdk)
+
 # --- zlib: system copy where available (macOS SDK, Linux), otherwise built from source ---
 find_package(ZLIB QUIET)
 if(NOT ZLIB_FOUND)

@@ -11,6 +11,11 @@ Quantum HD 8 shows 30 outputs at 48 kHz; a 128-frame buffer gives 2.7 ms, no lat
 Its outputs 1/2 are the playback strip the user named "USB Spotify": the app should name
 pairs by their playback strips, and not put instruments there by default.
 
+Step 2 done (2026-11-30): the VST3 SDK 3.8.1 (hosting parts), the scanner (each file read
+in a child process with a time limit; cached in plugins.json), `tormix-cli plugins list`.
+This Mac: 11 instruments, 0 failures, 3 s for a full scan. Quantum pair 3/4 is the
+user's wireless output; step 3 plays into **5/6**.
+
 ## Goal
 
 Play software instruments (VST3) from the keyboard exactly like the hardware modules: a
