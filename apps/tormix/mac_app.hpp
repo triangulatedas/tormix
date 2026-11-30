@@ -5,6 +5,7 @@
 //     the native close / minimise / zoom buttons inside it (like Spotify).
 
 #include <functional>
+#include <string>
 
 struct SDL_Window;
 
@@ -23,5 +24,16 @@ float placeWindowButtons(SDL_Window* window, float toolbarHeight);
 bool isDoubleClick();
 // What double-clicking a title bar does in System Settings (zoom, minimise, or nothing).
 void titleBarDoubleClick(SDL_Window* window);
+
+// Running in the menu bar: without a window Tormix has no Dock icon and no app menu.
+void showInDock(bool shown);
+// Called when the user opens Tormix again while it runs (Finder, Spotlight, the Dock).
+void onReopen(std::function<void()> reopen);
+// "Start at login" (a login item, System Settings > General > Login Items).
+bool startsAtLogin();
+// "" when done, else why not (e.g. it waits for approval in System Settings).
+std::string setStartAtLogin(bool on);
+// Tormix was started by the login (a login item opens apps within the first minute or two).
+bool startedAtLogin();
 
 }  // namespace tormix::desktop

@@ -135,6 +135,7 @@ std::string LayoutStore::toJson() const {
   if (!shortcuts.empty()) root["shortcuts"] = shortcuts;
   root["view"] = view;
   root["showFps"] = showFps;
+  root["keepRunning"] = keepRunning;
   root["controller"] = {{"unit", controller.unit},
                         {"port", controller.port},
                         {"enabled", controller.enabled},
@@ -179,6 +180,7 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
     store.shortcuts = root.value("shortcuts", std::map<std::string, std::string>{});
     store.view = root.value("view", std::string{"mixer"});
     store.showFps = root.value("showFps", true);
+    store.keepRunning = root.value("keepRunning", true);
     if (auto c = root.find("controller"); c != root.end() && c->is_object()) {
       const ControllerSettings d;
       store.controller.unit = c->value("unit", d.unit);

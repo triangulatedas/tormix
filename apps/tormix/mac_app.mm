@@ -1,9 +1,13 @@
 #include "mac_app.hpp"
 
 #import <AppKit/AppKit.h>
+#import <ServiceManagement/ServiceManagement.h>
+#include <utmpx.h>
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <ctime>
+#include <string_view>
 #include <utility>
 
 @interface TormixAboutTarget : NSObject
@@ -83,6 +87,47 @@ void titleBarDoubleClick(SDL_Window* window) {
   NSString* action = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleActionOnDoubleClick"];
   if ([action isEqualToString:@"Minimize"]) [win performMiniaturize:nil];
   else if (![action isEqualToString:@"None"]) [win performZoom:nil];  // the default: zoom ("Fill")
+}
+
+void showInDock(bool shown) {
+  [NSApp setActivationPolicy:shown ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyAccessory];
+  if (shown) [NSApp activateIgnoringOtherApps:YES];
+}
+
+void onReopen(std::function<void()> reopen) {
+  static id observer = nil;
+  if (observer) [[NSNotificationCenter defaultCenter] removeObserver:observer];
+  observer = nil;
+  if (!reopen) return;
+  // Opening a running app activates it; without a window that's the only sign of it.
+  observer = [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidBecomeActiveNotification
+                                                               object:nil
+                                                                queue:nil
+                                                           usingBlock:^(NSNotification*) { reopen(); }];
+}
+
+bool startsAtLogin() { return SMAppService.mainAppService.status == SMAppServiceStatusEnabled; }
+
+std::string setStartAtLogin(bool on) {
+  NSError* error = nil;
+  SMAppService* service = SMAppService.mainAppService;
+  const BOOL ok = on ? [service registerAndReturnError:&error] : [service unregisterAndReturnError:&error];
+  if (on && service.status == SMAppServiceStatusRequiresApproval) {
+    [SMAppService openSystemSettingsLoginItems];
+    return "Allow Tormix in System Settings > General > Login Items";
+  }
+  if (!ok && error) return error.localizedDescription.UTF8String;
+  return "";
+}
+
+bool startedAtLogin() {
+  // The console login's time, from the login records.
+  std::time_t login = 0;
+  setutxent();
+  while (const utmpx* u = getutxent())
+    if (u->ut_type == USER_PROCESS && std::string_view(u->ut_line) == "console") login = std::max<std::time_t>(login, u->ut_tv.tv_sec);
+  endutxent();
+  return login > 0 && std::time(nullptr) - login < 120;
 }
 
 }  // namespace tormix::desktop

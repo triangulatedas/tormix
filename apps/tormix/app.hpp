@@ -45,6 +45,8 @@ class App {
   [[nodiscard]] std::string windowTitle() const;
   void setView(const std::string& view) { layouts_.view = view; }  // "mixer" or "midi"
   void openAbout() { showAbout_ = true; }
+  // Closing the window leaves Tormix running in the menu bar.
+  [[nodiscard]] bool keepRunning() const { return layouts_.keepRunning; }
   void openSysex();
   void openInstruments();
   void openAddDevice();

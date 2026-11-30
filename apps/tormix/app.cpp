@@ -24,6 +24,9 @@
 #include "tormix/version.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
+#ifdef __APPLE__
+#include "mac_app.hpp"
+#endif
 
 namespace tormix::desktop {
 
@@ -2238,6 +2241,20 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
           layouts_.showFps = !layouts_.showFps;
           markLayoutDirty();
         }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Keep running in the menu bar when closed", nullptr, layouts_.keepRunning)) {
+          layouts_.keepRunning = !layouts_.keepRunning;
+          markLayoutDirty();
+        }
+#ifdef __APPLE__
+        if (const bool on = startsAtLogin(); ImGui::MenuItem("Start at login", nullptr, on)) {
+          const auto error = setStartAtLogin(!on);
+          status_ = !error.empty() ? error
+                    : on           ? "Tormix no longer starts at login"
+                    : layouts_.keepRunning ? "Tormix starts at login, in the menu bar"
+                                           : "Tormix starts at login";
+        }
+#endif
         ImGui::EndPopup();
       }
     }

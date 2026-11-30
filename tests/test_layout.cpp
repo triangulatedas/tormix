@@ -74,6 +74,8 @@ TEST_CASE("layout JSON round trip") {
   l.showSends = true;
   store.shortcuts["faders.toggle"] = "F";
   store.view = "midi";
+  store.showFps = false;
+  store.keepRunning = false;
   l.channels[2].label = "Room";
   l.setVisible(3, false);
 
@@ -89,6 +91,9 @@ TEST_CASE("layout JSON round trip") {
   CHECK_FALSE(r.showReturns);
   CHECK(loaded->shortcuts.at("faders.toggle") == "F");
   CHECK(loaded->view == "midi");
+  CHECK_FALSE(loaded->showFps);
+  CHECK_FALSE(loaded->keepRunning);
+  CHECK(LayoutStore::fromJson("{}")->keepRunning);  // on unless switched off
   CHECK(r.channels[2].label == "Room");
   CHECK_FALSE(r.isVisible(3));
   CHECK(r.presets == l.presets);

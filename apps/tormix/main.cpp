@@ -18,6 +18,7 @@
 #include <print>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <SDL3/SDL.h>
@@ -227,6 +228,8 @@ int main(int argc, char** argv) {
     }
   }
 
+  // Closing the window may leave Tormix running in the menu bar: SDL mustn't quit on it.
+  SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
   if (!SDL_Init(SDL_INIT_VIDEO)) {
     std::println(stderr, "SDL_Init failed: {}", SDL_GetError());
     return 1;
@@ -246,7 +249,7 @@ int main(int argc, char** argv) {
   SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 
   SDL_Window* window = SDL_CreateWindow("Tormix", 1280, 760,
-                                        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+                                        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
   if (!window) {
     std::println(stderr, "SDL_CreateWindow failed: {}", SDL_GetError());
     return 1;
@@ -328,18 +331,78 @@ int main(int argc, char** argv) {
         },
         &app);
 #endif
+    // In the menu bar: with the window closed Tormix keeps routing MIDI and driving the
+    // controller; its icon in the menu bar opens the window again or quits.
+    static bool openWindow = false, quit = false;
+    bool shown = false;
+    auto show = [&] {
+      SDL_ShowWindow(window);
+      SDL_RaiseWindow(window);
+#ifdef __APPLE__
+      tormix::desktop::showInDock(true);
+#endif
+      shown = true;
+    };
+    auto hide = [&] {
+      SDL_HideWindow(window);
+#ifdef __APPLE__
+      tormix::desktop::showInDock(false);
+#endif
+      shown = false;
+    };
+    SDL_Tray* tray = nullptr;
+    auto updateTray = [&] {
+      if (app.keepRunning() == (tray != nullptr)) return;
+      if (tray) {
+        SDL_DestroyTray(tray);
+        tray = nullptr;
+        return;
+      }
+      constexpr int kTrayPx = 64;  // drawn at 22 points
+      auto pixels = tormix::desktop::logoPixels(kTrayPx, false);
+      SDL_Surface* icon = SDL_CreateSurfaceFrom(kTrayPx, kTrayPx, SDL_PIXELFORMAT_RGBA32, pixels.data(), kTrayPx * 4);
+      tray = SDL_CreateTray(icon, "Tormix");
+      if (icon) SDL_DestroySurface(icon);
+      if (!tray) return;
+      SDL_TrayMenu* menu = SDL_CreateTrayMenu(tray);
+      auto entry = [&](int at, const char* label, SDL_TrayCallback cb) {
+        SDL_TrayEntry* e = SDL_InsertTrayEntryAt(menu, at, label, SDL_TRAYENTRY_BUTTON);
+        if (e && cb) SDL_SetTrayEntryCallback(e, cb, nullptr);
+      };
+      entry(0, "Open Tormix", [](void*, SDL_TrayEntry*) { openWindow = true; });
+      entry(1, nullptr, nullptr);
+      entry(2, "Quit Tormix", [](void*, SDL_TrayEntry*) { quit = true; });
+    };
+#ifdef __APPLE__
+    // Started by the login: straight to the menu bar.
+    const bool startHidden = app.keepRunning() && opts->screenshot.empty() && tormix::desktop::startedAtLogin();
+    tormix::desktop::onReopen([] { openWindow = true; });
+#else
+    const bool startHidden = false;
+#endif
+    if (startHidden) hide();
+    else show();
+
     std::string title;
     bool running = true;
     int frame = 0;
     while (running) {
+      updateTray();
       SDL_Event e;
       while (SDL_PollEvent(&e)) {
         ImGui_ImplSDL3_ProcessEvent(&e);
         if (e.type == SDL_EVENT_QUIT) running = false;
-        if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == SDL_GetWindowID(window)) running = false;
+        if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == SDL_GetWindowID(window)) {
+          if (app.keepRunning() && tray) hide();
+          else running = false;
+        }
       }
-      if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
-        SDL_Delay(20);
+      if (std::exchange(quit, false)) running = false;
+      if (std::exchange(openWindow, false) && !shown) show();
+      // Not drawn (closed, or in the Dock): the rest goes on, at about 100 updates a second.
+      if (!shown || (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) {
+        app.update();
+        SDL_Delay(10);
         continue;
       }
       app.update();
@@ -375,7 +438,9 @@ int main(int argc, char** argv) {
       }
       SDL_GL_SwapWindow(window);
     }
+    if (tray) SDL_DestroyTray(tray);
 #ifdef __APPLE__
+    tormix::desktop::onReopen({});
     tormix::desktop::routeAboutMenu({});  // the app goes away with this scope
     SDL_SetWindowHitTest(window, nullptr, nullptr);
 #endif

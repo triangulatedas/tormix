@@ -58,7 +58,7 @@ if(APPLE)
   set(TORMIX_ICNS "${PROJECT_SOURCE_DIR}/design/logo/Tormix.icns")
   target_sources(tormix PRIVATE "${TORMIX_ICNS}" mac_app.mm)
   set_source_files_properties(mac_app.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-  target_link_libraries(tormix PRIVATE "-framework AppKit")
+  target_link_libraries(tormix PRIVATE "-framework AppKit" "-framework ServiceManagement")
   set_source_files_properties("${TORMIX_ICNS}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   configure_file(Info.plist.in "${CMAKE_CURRENT_BINARY_DIR}/Info.plist" @ONLY)
   set_target_properties(tormix PROPERTIES
