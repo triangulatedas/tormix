@@ -569,6 +569,29 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col, ImU32 acc
       for (const float x : {-0.08f, 0.08f}) dl->AddLine(ImVec2(c.x + s * x, c.y - s * 0.06f), ImVec2(c.x + s * x, c.y + s * 0.26f), col, th * 0.7f);
       break;
     }
+    case Icon::PreRoll: {
+      // Playing up to the punch-in: a play arrow, a dotted run-up, the punch-in line (accent).
+      const float h = s * 0.17f, x = c.x - s * 0.36f;
+      dl->AddTriangleFilled(ImVec2(x, c.y - h), ImVec2(x + h * 1.3f, c.y), ImVec2(x, c.y + h), col);
+      for (const float dx : {-0.08f, 0.06f}) dl->AddCircleFilled(ImVec2(c.x + s * dx, c.y), th * 0.55f, col, 8);
+      dl->AddLine(ImVec2(c.x + s * 0.24f, c.y - s * 0.30f), ImVec2(c.x + s * 0.24f, c.y + s * 0.30f), accent, th * 1.1f);
+      break;
+    }
+    case Icon::Armed: {
+      // Back in time: a circling arrow (turning back) around a record dot (accent).
+      const float r = s * 0.31f;
+      dl->PathArcTo(c, r, kPi * 1.65f, kPi * 3.3f, 24);
+      dl->PathStroke(col, ImDrawFlags_None, th * 0.9f);
+      // The arrowhead at the arc's start, pointing backwards (anticlockwise).
+      const float a = kPi * 1.65f;
+      const ImVec2 n(std::cos(a), std::sin(a)), dir(std::sin(a), -std::cos(a));
+      const ImVec2 head(c.x + r * n.x, c.y + r * n.y);
+      const float l = s * 0.16f, w = s * 0.12f;
+      dl->AddTriangleFilled(ImVec2(head.x + dir.x * l, head.y + dir.y * l), ImVec2(head.x + n.x * w, head.y + n.y * w),
+                            ImVec2(head.x - n.x * w, head.y - n.y * w), col);
+      dl->AddCircleFilled(c, s * 0.12f, accent, 16);
+      break;
+    }
     case Icon::Undo:
     case Icon::Redo: {
       // A curved arrow, turning back (undo: to the left).
@@ -867,6 +890,30 @@ bool iconSegment(const char* id, Icon icon, bool on, ImU32 onColor, Seg pos) {
   dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), bg, ImGui::GetStyle().FrameRounding + 1.0f, corners);
   drawIcon(dl, icon, ImVec2(p.x + size.x * 0.5f, p.y + size.y * 0.5f), size.y * 0.9f,
            on ? theme::kTextOnLit : ImGui::GetColorU32(ImGuiCol_Text));
+  return clicked;
+}
+
+float iconSegmentWidth(const char* value) {
+  return std::round(ImGui::GetFrameHeight() * 1.2f + ImGui::CalcTextSize(value).x + ImGui::GetStyle().FramePadding.x);
+}
+
+bool iconSegment(const char* id, Icon icon, const char* value, bool on, ImU32 onColor, Seg pos) {
+  if (!value || !*value) return iconSegment(id, icon, on, onColor, pos);
+  const ImVec2 size(iconSegmentWidth(value), ImGui::GetFrameHeight());
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  const bool clicked = ImGui::InvisibleButton(id, size);
+  ImDrawFlags corners = ImDrawFlags_RoundCornersAll;
+  if (pos == Seg::First) corners = ImDrawFlags_RoundCornersLeft;
+  else if (pos == Seg::Last) corners = ImDrawFlags_RoundCornersRight;
+  else if (pos == Seg::Middle) corners = ImDrawFlags_RoundCornersNone;
+  auto* dl = ImGui::GetWindowDrawList();
+  ImU32 bg = frameColor(on, onColor);
+  if (ImGui::IsItemHovered()) bg = on ? (bg & 0x00FFFFFF) | (0xE0u << 24) : ImGui::GetColorU32(ImGuiCol_ButtonHovered);
+  dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), bg, ImGui::GetStyle().FrameRounding + 1.0f, corners);
+  const ImU32 ink = on ? theme::kTextOnLit : ImGui::GetColorU32(ImGuiCol_Text);
+  const float ic = size.y * 0.7f;
+  drawIcon(dl, icon, ImVec2(p.x + ic, p.y + size.y * 0.5f), size.y * 0.9f, ink);
+  dl->AddText(ImVec2(p.x + ic * 1.75f, p.y + (size.y - ImGui::GetTextLineHeight()) * 0.5f), ink, value);
   return clicked;
 }
 

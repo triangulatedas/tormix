@@ -59,6 +59,7 @@ enum class Icon {
   Tape,                                               // the recorder: two reels and the tape
   Rewind, Forward, Stop, Play, Record,                // transport
   Pointer, Razor, Trash, Undo, Redo,                  // editing takes
+  PreRoll, Armed,                                     // the recorder: pre-roll, ARMED
 };
 // A dropdown button for a toolbar: an icon (the logo's colours), a status dot or a colour mark,
 // the current choice and a chevron. `width` fixed, so the toolbar doesn't jump. `markBar`
@@ -87,6 +88,9 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 color, ImU3
 // A segment (see below) showing an icon; dark icon on the colour when on.
 bool iconSegment(const char* id, Icon icon, bool on, ImU32 onColor, Seg pos);
 float iconSegmentWidth();
+// The same with a short value after the icon ("15"), for a setting worth seeing at a glance.
+bool iconSegment(const char* id, Icon icon, const char* value, bool on, ImU32 onColor, Seg pos);
+float iconSegmentWidth(const char* value);
 // A segment showing a jack plug and its cable, the cable leaving towards the inner edge (a
 // plug pointing left leaves right): two side by side read as one patch cable, sagging
 // between them. Aux sends | Aux masters. Dark either way: on in full colour, off dimmed.

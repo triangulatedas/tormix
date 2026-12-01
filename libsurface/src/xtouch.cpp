@@ -186,6 +186,13 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
         soundUntil_ = 0;
         break;
       }
+      // In the recorder, ZOOM (or the jog wheel's push, on a keyboard) switches the jog wheel
+      // between the playhead and the zoom.
+      if (last_.transport.jogMovesTape && (n == note::Zoom || (model_.jogSounds && n == note::Enter))) {
+        jogZoom_ = !jogZoom_;
+        out.push_back({SurfaceAction::Kind::JogZoom, pg, {}, jogZoom_ ? 1.0f : 0.0f});
+        break;
+      }
       if (model_.jogSounds && n == note::Enter) {
         out.push_back({SurfaceAction::Kind::SoundLoad, pg, {}});
         soundUntil_ = now_ + 1.5;  // show what was loaded
@@ -275,8 +282,8 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
       }
       break;
     case K::Jog: {
-      if (last_.transport.jogMovesTape && !model_.jogSounds) {  // the recorder: move the playhead
-        out.push_back({SurfaceAction::Kind::Scrub, pg, {}, shift_ ? 1.0f : 0.0f});
+      if (last_.transport.jogMovesTape) {  // the recorder: move the playhead, or zoom
+        out.push_back({jogZoom_ ? SurfaceAction::Kind::Zoom : SurfaceAction::Kind::Scrub, pg, {}, shift_ ? 1.0f : 0.0f});
         out.back().delta = e->delta;
         break;
       }
@@ -476,6 +483,7 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
   // The transport: PLAY while playing, REC while recording, REC blinking while ARMED.
   led(note::Play, s.transport.playing);
   led(note::Record, s.transport.recording || (s.transport.armed && std::fmod(now_, 1.0) < 0.5));
+  led(note::Zoom, s.transport.jogMovesTape && jogZoom_);
   // Which encoder mode.
   led(note::AssignPan, mode_ == EncoderMode::Pan);
   led(note::AssignTrack, mode_ == EncoderMode::Track);

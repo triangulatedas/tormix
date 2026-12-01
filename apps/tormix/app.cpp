@@ -884,6 +884,14 @@ void App::applySurface(const surface::SurfaceAction& a) {
     recorder_.wind(static_cast<double>(a.delta) * (a.value > 0.5f ? 0.05 : 0.5));
     return;
   }
+  if (a.kind == K::Zoom) {  // the jog wheel in zoom mode: around the playhead
+    recorder_.zoomBy(std::pow(a.value > 0.5f ? 1.03 : 1.15, a.delta));
+    return;
+  }
+  if (a.kind == K::JogZoom) {
+    recorder_.note(a.value > 0.5f ? "Jog wheel: zoom (ZOOM or the jog's push again: the playhead)" : "Jog wheel: the playhead");
+    return;
+  }
   if (a.kind == K::SoundBrowse) {
     midi_->browseSelectedSound(a.delta);
     return;

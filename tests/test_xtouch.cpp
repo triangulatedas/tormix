@@ -565,3 +565,43 @@ TEST_CASE("xtouch: in the recorder the jog wheel moves the playhead; Shift: fine
   x.update(s);
   CHECK(x.handle(Message::cc(1, 60, 1)).empty());
 }
+
+TEST_CASE("xtouch: in the recorder ZOOM puts the jog wheel on the zoom, and back") {
+  XTouch x;
+  x.setTime(0.0);
+  auto s = inputs(8);
+  s.transport.jogMovesTape = true;
+  x.update(s);
+  auto a = x.handle(Message::noteOn(1, note::Zoom, 127));
+  REQUIRE(a.size() == 1);
+  CHECK(a[0].kind == SurfaceAction::Kind::JogZoom);
+  CHECK(a[0].value == 1.0f);
+  CHECK(contains(x.update(s), mackie::led(note::Zoom, true)));
+  a = x.handle(Message::cc(1, 60, 2));
+  REQUIRE(a.size() == 1);
+  CHECK(a[0].kind == SurfaceAction::Kind::Zoom);
+  CHECK(a[0].delta == 2);
+  a = x.handle(Message::noteOn(1, note::Zoom, 127));
+  REQUIRE(a.size() == 1);
+  CHECK(a[0].value == 0.0f);
+  CHECK(x.handle(Message::cc(1, 60, 1))[0].kind == SurfaceAction::Kind::Scrub);
+}
+
+TEST_CASE("keylab: in the recorder the jog moves the playhead and its push switches to zoom") {
+  XTouch k;
+  k.setModel(*surfaceModel("keylab-mk2"));
+  k.setTime(0.0);
+  auto s = inputs(8);
+  s.transport.jogMovesTape = true;
+  k.update(s);
+  CHECK(k.handle(Message::cc(1, 60, 1))[0].kind == SurfaceAction::Kind::Scrub);
+  auto a = k.handle(Message::noteOn(1, 84, 127));  // the jog's push (Marker)
+  REQUIRE(a.size() == 1);
+  CHECK(a[0].kind == SurfaceAction::Kind::JogZoom);
+  CHECK(k.handle(Message::cc(1, 60, 1))[0].kind == SurfaceAction::Kind::Zoom);
+  // Outside the recorder: the sounds, as before.
+  s.transport.jogMovesTape = false;
+  k.update(s);
+  CHECK(k.handle(Message::cc(1, 60, 1))[0].kind == SurfaceAction::Kind::SoundBrowse);
+  CHECK(k.handle(Message::noteOn(1, 84, 127))[0].kind == SurfaceAction::Kind::SoundLoad);
+}

@@ -42,6 +42,10 @@ class RecorderView {
   void toggleArmed();
   void home();
   void wind(double seconds);
+  // Zoom in (factor > 1) or out around the playhead, keeping it where it is on screen.
+  void zoomBy(double factor);
+  // A line for the status bar.
+  void note(std::string text) { status_ = std::move(text); }
   void locate(double seconds);
   void undo();  // the last take or edit
   void redo();
@@ -90,6 +94,7 @@ class RecorderView {
     struct Box {               // a take: where it shows, its pre-recording, its own notes
       int id = 0;
       double begin = 0, end = 0, pre = 0;
+      double from = 0, to = 0;  // all it recorded, also what trimming hides
       std::vector<Note> notes;
     };
     std::vector<Box> takes;    // the oldest first
@@ -172,6 +177,11 @@ class RecorderView {
   void drawPianoKeys(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b);
   void handleTimeArea(const char* id, ImVec2 a, ImVec2 b, float x0, Track* lane);
   void zoomAround(float factor, float mouseX, float x0);
+  void wheelOverTime(float x0);
+  void drawTimeBar(ImVec2 a, ImVec2 b);
+  [[nodiscard]] double tapeExtent() const;  // seconds: the reel's end (or the playhead), plus a little
+  [[nodiscard]] double minZoom() const;     // the farthest out: the whole reel in view
+  float lanesWidth_ = 0;  // the lanes' width in pixels, last frame (for zooming from controllers)
 };
 
 }  // namespace tormix::desktop

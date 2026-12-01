@@ -152,6 +152,8 @@ struct SurfaceAction {
     RecallScene,        // the mixer's scene `delta` (0-based): Shift + F1-F8
     SoundBrowse,        // the selected track's sound: `delta` steps on (loaded at SoundLoad)
     Scrub,              // the recorder's playhead: `delta` jog clicks; `value` 1 = fine (Shift)
+    Zoom,               // the recorder's zoom: `delta` jog clicks (+ = in); `value` 1 = fine (Shift)
+    JogZoom,            // the jog wheel switched to zoom (`value` 1) or back to the playhead (0)
     SoundLoad,
     AuxLevel,           // the aux mix's level: `delta` steps (+ = up)
   } kind;
@@ -218,6 +220,7 @@ class XTouch {
   EncoderMode mode_ = EncoderMode::Pan;
   bool shift_ = false;                // SHIFT held
   bool names_ = false;                // NAME/VALUE: bottom line shows names
+  bool jogZoom_ = false;              // in the recorder: the jog wheel zooms (ZOOM, or the jog's push)
   std::optional<int> browse_;         // jog: the performance browsed to (ENTER recalls it)
   double browseUntil_ = 0;            // browsing ends by itself then
   std::array<double, mackie::kStrips> faderValueUntil_{};

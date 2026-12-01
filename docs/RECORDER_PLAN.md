@@ -176,6 +176,45 @@ fights the music's. Instead:
   its Cubase mode: notes 57 and 87). Learning the sustain pedal (CC 64) warns.
 - Later, optional: a real count-in with tempo and a click (a note on a chosen MIDI track).
 
+## Comping: choosing what plays from each take (proposed 2026-12-01, not decided)
+
+The wish: takes stacked on one lane today; a button to open them into sub-lanes (one per take,
+per track), collapsible back to the stack, and choosing **which take plays where**, so the
+final product is a mix of parts from different takes.
+
+What exists: the "+N" button in a track's header already opens a row per take, read-only.
+What's new is choosing, so the rule "the newest on top plays" becomes a choice you can change.
+
+**The model: a comp per track.** A list of parts `[from, to) → take`. What plays at a time is
+the part's take there. Where no part says, or the chosen take has nothing there (trimmed or
+moved away), the newest take that covers it plays, as today.
+- Recording a take adds a part over its span: **a new take plays where it was recorded**,
+  so nothing changes until you choose otherwise.
+- Old reels have no comp; they play as before (newest on top).
+- Notes held over a part's border become two notes, as with a cut (flatten does this already).
+- Deleting a take drops its parts; what's underneath plays again.
+- Every choice is an edit: undo/redo.
+- Non-destructive: takes are never changed by comping. The track's `.mid` (for Cubase) is
+  what plays, the comp.
+
+**The view**
+- The header button becomes **Stack / Lanes** (an icon, both states labelled in the tooltip),
+  and a toolbar button opens or closes all tracks at once.
+- **Lanes:** the track's top row shows what plays (the comp); under it a row per take. The parts
+  of each take that play are lit, the rest dimmed.
+  - **Drag across a take row: that part of this take plays** (swipe, as in Logic and Cubase).
+  - Click a take row: select it. Double-click: the whole take plays.
+  - Moving and trimming stay on the top row, so a drag on a take row always means "choose".
+- **Stack:** as today, plus thin borders where the comp switches take, with the take's number.
+
+**Not now:** crossfades (they matter for audio: a short fade at each border, maybe 10 ms,
+comes with audio); "keep only what plays" (deleting unused takes); a separate list of comps.
+
+**Open questions**
+1. Swipe on take rows to choose (proposed), or click a take piece cut with the razor?
+2. Should a new recording play where it was recorded (proposed), or keep the chosen comp?
+3. A Stack/Lanes button per track plus one for all (proposed), or only one for all?
+
 ## Steps
 
 1. **The view as a prototype**, with a made-up reel (MIDI and audio, from a test file):

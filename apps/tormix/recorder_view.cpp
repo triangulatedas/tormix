@@ -23,6 +23,16 @@ constexpr float kLaneHeight = 54.0f;
 constexpr float kSplitter = 6.0f;
 constexpr float kVelocityHeight = 46.0f;
 constexpr float kTakeRow = 26.0f;
+constexpr float kTimeBar = 12.0f;  // the scrollbar along the tape, under the tracks
+constexpr double kZoomMin = 1.0, kZoomMax = 4000.0;  // px per second: a 1 ms step is 4 px at the closest
+
+// A track's colour for what a take holds but doesn't play (trimmed away): dark, nearly grey.
+ImU32 ghost(ImU32 c) {
+  const ImVec4 v = ImGui::ColorConvertU32ToFloat4(c);
+  const float l = 0.3f * v.x + 0.59f * v.y + 0.11f * v.z;
+  auto f = [&](float x) { return (l + (x - l) * 0.35f) * 0.55f; };
+  return ImGui::ColorConvertFloat4ToU32(ImVec4(f(v.x), f(v.y), f(v.z), v.w));
+}
 
 ImU32 withAlpha(ImU32 c, float a) {
   const auto alpha = static_cast<ImU32>(std::clamp(a, 0.0f, 1.0f) * static_cast<float>((c >> IM_COL32_A_SHIFT) & 0xFF));
@@ -100,7 +110,7 @@ void RecorderView::rebuildLanes() {
     // Each take with its own notes (for its row when the takes are shown).
     t.takes.clear();
     for (const auto& k : tt.takes) {
-      Track::Box box{k.id, k.begin, k.end, k.pre, {}};
+      Track::Box box{k.id, k.begin, k.end, k.pre, k.begin, k.end, {}};
       std::map<std::pair<int, int>, std::pair<double, int>> on;
       for (const auto& e : k.events) {
         if (e.msg.isNoteOn()) on[{e.msg.channel(), e.msg.note()}] = {e.time, e.msg.velocity()};
@@ -110,15 +120,20 @@ void RecorderView::rebuildLanes() {
             on.erase(it);
           }
       }
+      for (const auto& n : box.notes) box.from = std::min(box.from, n.start), box.to = std::max(box.to, n.start + n.length);
       t.takes.push_back(std::move(box));
     }
     t.lowPitch = 127;
     t.highPitch = 0;
-    for (const auto& n : t.notes) {
+    bool any = !t.notes.empty();
+    auto range = [&](const Note& n) {
       t.lowPitch = std::min(t.lowPitch, n.pitch);
       t.highPitch = std::max(t.highPitch, n.pitch);
-    }
-    if (t.notes.empty()) t.lowPitch = 48, t.highPitch = 72;
+    };
+    for (const auto& n : t.notes) range(n);
+    for (const auto& k : t.takes)  // what trimming hides keeps its place too
+      for (const auto& n : k.notes) range(n), any = true;
+    if (!any) t.lowPitch = 48, t.highPitch = 72;
     else if (t.highPitch - t.lowPitch < 11) {  // at least an octave
       t.lowPitch = std::max(0, (t.lowPitch + t.highPitch) / 2 - 6);
       t.highPitch = t.lowPitch + 11;
@@ -450,14 +465,62 @@ const RecorderView::Track::Box* RecorderView::takeAt(const Track& t, double time
 void RecorderView::drawTakes(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b) {
   const ImU32 col = t.color ? fromRgb(t.color) : t.kind == Track::Kind::Audio ? theme::kKindAnalog : theme::kTrackDefault;
   dl->PushClipRect(a, b, true);
-  auto box = [&](const Track::Box& k, float y0, float y1, bool top) {
-    double begin = k.begin, end = k.end;
-    if (drag_ && drag_->track == t.id && drag_->take == k.id) {  // where it goes while dragged
+  // Where a take shows: as stored, or where it goes while dragged. Also how far moving shifts it.
+  struct Span {
+    double begin, end, shift;
+  };
+  auto spanOf = [&](const Track::Box& k) {
+    Span s{k.begin, k.end, 0.0};
+    if (drag_ && drag_->track == t.id && drag_->take == k.id) {
       const double d = drag_->now - drag_->grabbedAt;
-      if (drag_->kind == Drag::Kind::Move) begin = std::max(0.0, begin + d), end = begin + (k.end - k.begin);
-      else if (drag_->kind == Drag::Kind::TrimBegin) begin = std::clamp(begin + d, 0.0, end - 0.05);
-      else end = std::max(begin + 0.05, end + d);
+      if (drag_->kind == Drag::Kind::Move) s.begin = std::max(0.0, k.begin + d), s.end = s.begin + (k.end - k.begin), s.shift = s.begin - k.begin;
+      else if (drag_->kind == Drag::Kind::TrimBegin) s.begin = std::clamp(k.begin + d, 0.0, k.end - 0.05);
+      else s.end = std::max(k.begin + 0.05, k.end + d);
     }
+    return s;
+  };
+  // What a take recorded but trimming hides: dark, nearly grey, with its notes, so you can see
+  // there's more to drag back out. On the top row only where no take shows.
+  const ImU32 dim = ghost(col);
+  auto hidden = [&](const Track::Box& k, float y0, float y1, float pad, bool top) {
+    const Span s = spanOf(k);
+    std::vector<std::pair<double, double>> parts;
+    if (k.from + s.shift < s.begin - 0.01) parts.emplace_back(k.from + s.shift, s.begin);
+    if (k.to + s.shift > s.end + 0.01) parts.emplace_back(s.end, k.to + s.shift);
+    if (top)
+      for (const auto& o : t.takes) {  // the takes that show cover it
+        const Span os = spanOf(o);
+        std::vector<std::pair<double, double>> next;
+        for (const auto& [x, y] : parts) {
+          if (os.end <= x || os.begin >= y) {
+            next.emplace_back(x, y);
+            continue;
+          }
+          if (os.begin > x) next.emplace_back(x, os.begin);
+          if (os.end < y) next.emplace_back(os.end, y);
+        }
+        parts = std::move(next);
+      }
+    const float rowH = (y1 - y0 - 2.0f * pad) / static_cast<float>(t.highPitch - t.lowPitch + 1);
+    for (const auto& [x, y] : parts) {
+      const float xa = timeToX(x, a.x), xb = timeToX(y, a.x);
+      if (xb < a.x || xa > b.x || xb - xa < 0.5f) continue;
+      dl->AddRectFilled(ImVec2(xa, y0 + 1), ImVec2(xb, y1 - 1), withAlpha(dim, 0.35f), 3.0f);
+      dl->PushClipRect(ImVec2(std::max(xa, a.x), y0), ImVec2(std::min(xb, b.x), y1), true);
+      for (const auto& n : k.notes) {
+        const double ns = n.start + s.shift, ne = ns + n.length;
+        if (ne < x || ns > y) continue;
+        const float nx0 = timeToX(ns, a.x), nx1 = std::max(nx0 + 1.5f, timeToX(ne, a.x));
+        const float yb = y1 - pad - static_cast<float>(n.pitch - t.lowPitch) * rowH;
+        dl->AddRectFilled(ImVec2(nx0, yb - std::max(1.5f, rowH - 1.0f)), ImVec2(nx1, yb), dim, 1.0f);
+      }
+      dl->PopClipRect();
+    }
+  };
+  for (const auto& k : t.takes) hidden(k, a.y, a.y + kLaneHeight - 1.0f, 6.0f, true);
+  auto box = [&](const Track::Box& k, float y0, float y1, bool top) {
+    const Span s = spanOf(k);
+    const double begin = s.begin, end = s.end;
     const float xa = timeToX(begin, a.x), xb = timeToX(end, a.x);
     if (xb < a.x || xa > b.x) return;
     dl->AddRectFilled(ImVec2(xa, y0 + 1), ImVec2(xb, y1 - 1), withAlpha(col, top ? 0.14f : 0.08f), 3.0f);
@@ -479,6 +542,7 @@ void RecorderView::drawTakes(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b)
       const auto& k = t.takes[i];
       const float y0 = a.y + kLaneHeight + kTakeRow * static_cast<float>(i), y1 = y0 + kTakeRow;
       dl->AddRectFilled(ImVec2(a.x, y0), ImVec2(b.x, y1), theme::kSurfaceWell);
+      hidden(k, y0, y1, 3.0f, false);
       box(k, y0, y1, false);
       const float rowH = (kTakeRow - 6.0f) / static_cast<float>(t.highPitch - t.lowPitch + 1);
       for (const auto& n : k.notes) {
@@ -571,9 +635,7 @@ void RecorderView::handleLane(Track& t, ImVec2 a, ImVec2 b, float x0) {
     ImGui::EndPopup();
   }
   if (hovered) {  // zoom and scroll, as over the ruler
-    if ((io.KeySuper || io.KeyCtrl) && io.MouseWheel != 0.0f) zoomAround(io.MouseWheel > 0 ? 1.15f : 1.0f / 1.15f, io.MousePos.x, x0);
-    else if (io.MouseWheelH != 0.0f || (io.KeyShift && io.MouseWheel != 0.0f))
-      scroll_ = std::max(0.0, scroll_ - (io.MouseWheelH != 0.0f ? io.MouseWheelH : io.MouseWheel) * 40.0 / zoom_);
+    wheelOverTime(x0);
   }
 }
 
@@ -719,14 +781,21 @@ void RecorderView::drawToolbar(Toolbar& tb) {
   }
   tb.endGroup();
 
-  const std::string armedLabel = std::format("ARMED {:.0f} s", armedSeconds_);
-  const std::string countLabel = preRoll_ > 0 ? std::format("Pre-roll {:.0f} s", preRoll_) : std::string("Pre-roll off");
-  tb.beginGroup("ARMED", ui::segmentWidth(armedLabel.c_str()) + ui::segmentWidth(countLabel.c_str()) + 6.0f);
-  if (ui::segment(std::format("{}##preroll", countLabel).c_str(), countdown_ > 0, theme::kStateRecord, ui::Seg::Only))
+  // Icons, with their seconds beside them (pre-roll: none when off).
+  const std::string armedValue = std::format("{:.0f}", armedSeconds_);
+  const std::string countValue = preRoll_ > 0 ? std::format("{:.0f}", preRoll_) : std::string();
+  tb.beginGroup("ARMED", ui::iconSegmentWidth(armedValue.c_str()) +
+                             (countValue.empty() ? ui::iconSegmentWidth() : ui::iconSegmentWidth(countValue.c_str())) + 6.0f);
+  if (ui::iconSegment("##preroll", ui::Icon::PreRoll, countValue.c_str(), countdown_ > 0, theme::kStateRecord, ui::Seg::Only))
     ImGui::OpenPopup("##preroll");
   if (ImGui::IsItemHovered())
-    ImGui::SetTooltip("Pre-roll: Record with the tape stopped starts the tape this long before the playhead\n"
-                      "and punches in at the playhead. Notes you play before are kept as the take's start.");
+    ImGui::SetTooltip(preRoll_ > 0 ? "Pre-roll: %.0f seconds.  Click to change.\n\n"
+                                     "Record with the tape stopped starts the tape this long before the playhead\n"
+                                     "and punches in at the playhead. Notes you play before are kept as the take's start."
+                                   : "Pre-roll: off.  Click to set it.\n\n"
+                                     "Record with the tape stopped starts the tape some seconds before the playhead\n"
+                                     "and punches in at the playhead. Notes you play before are kept as the take's start.",
+                      preRoll_);
   Toolbar::popupBelowItem();
   if (ImGui::BeginPopup("##preroll")) {
     for (const double v : {0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0})
@@ -737,7 +806,7 @@ void RecorderView::drawToolbar(Toolbar& tb) {
     ImGui::EndPopup();
   }
   ImGui::SameLine(0, 6);
-  if (ui::segment(armedLabel.c_str(), armed_, theme::kStateArmed, ui::Seg::Only)) toggleArmed();
+  if (ui::iconSegment("##armed", ui::Icon::Armed, armedValue.c_str(), armed_, theme::kStateArmed, ui::Seg::Only)) toggleArmed();
   if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##armedlen");
   if (ImGui::BeginPopup("##armedlen")) {
     ImGui::TextDisabled("ARMED keeps the last");
@@ -749,10 +818,10 @@ void RecorderView::drawToolbar(Toolbar& tb) {
     ImGui::EndPopup();
   }
   if (ImGui::IsItemHovered())
-    ImGui::SetTooltip("ARMED: Tormix keeps the last %.0f seconds of every MIDI track.\n"
+    ImGui::SetTooltip("ARMED (%s): Tormix keeps the last %.0f seconds of every MIDI track.\n"
                       "Record then starts %.0f seconds back; Record and Stop keeps what you just played.  (Shift+R)\n"
                       "Right-click: how many seconds",
-                      armedSeconds_, armedSeconds_);
+                      armed_ ? "on" : "off", armedSeconds_, armedSeconds_);
   tb.endGroup();
 
   // The counter, like a tape machine's: minutes, seconds, tenths.
@@ -776,11 +845,11 @@ void RecorderView::drawToolbar(Toolbar& tb) {
   tb.endGroup();
 
   tb.beginGroup("ZOOM", ui::segmentWidth(" - ") * 2 + 1);
-  if (ui::segment(" - ##zo", false, theme::kControlOn, ui::Seg::First)) zoom_ = std::max(1.0, zoom_ / 1.5);
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Zoom out (Cmd + mouse wheel over the tracks)");
+  if (ui::segment(" - ##zo", false, theme::kControlOn, ui::Seg::First)) zoomBy(1.0 / 1.5);
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Zoom out (mouse wheel over the tracks; on the X-Touch: ZOOM, then the jog wheel)");
   ImGui::SameLine(0, 1);
-  if (ui::segment(" + ##zi", false, theme::kControlOn, ui::Seg::Last)) zoom_ = std::min(400.0, zoom_ * 1.5);
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Zoom in (Cmd + mouse wheel over the tracks)");
+  if (ui::segment(" + ##zi", false, theme::kControlOn, ui::Seg::Last)) zoomBy(1.5);
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Zoom in (mouse wheel over the tracks; on the X-Touch: ZOOM, then the jog wheel)");
   tb.endGroup();
 
   tb.beginGroup("EDIT", ui::iconSegmentWidth() * 5 + 10);
@@ -788,9 +857,64 @@ void RecorderView::drawToolbar(Toolbar& tb) {
   tb.endGroup();
 }
 
+// The mouse wheel over the tracks or the ruler: zoom around the mouse; sideways (or with
+// Shift) along the tape. Cmd + wheel scrolls the tracks up and down (the lanes' own scrolling).
+void RecorderView::wheelOverTime(float x0) {
+  const auto& io = ImGui::GetIO();
+  if (io.KeySuper || io.KeyCtrl) return;
+  if (io.MouseWheelH != 0.0f || (io.KeyShift && io.MouseWheel != 0.0f))
+    scroll_ = std::max(0.0, scroll_ - (io.MouseWheelH != 0.0f ? io.MouseWheelH : io.MouseWheel) * 40.0 / zoom_);
+  else if (io.MouseWheel != 0.0f)
+    zoomAround(static_cast<float>(std::pow(1.15, io.MouseWheel)), io.MousePos.x, x0);
+}
+
+double RecorderView::tapeExtent() const { return std::max(length_, playhead_) + 5.0; }
+
+double RecorderView::minZoom() const {
+  return lanesWidth_ > 0 ? std::clamp(lanesWidth_ / std::max(30.0, tapeExtent() * 1.25), kZoomMin, kZoomMax) : kZoomMin;
+}
+
+void RecorderView::zoomBy(double factor) {
+  const double before = zoom_;
+  zoom_ = std::clamp(zoom_ * factor, minZoom(), kZoomMax);
+  // Keep the playhead where it is on screen (or put it a fifth in, when off screen).
+  const double off = playhead_ - scroll_;
+  const double width = lanesWidth_ > 0 ? lanesWidth_ / before : 0.0;
+  const double keep = off >= 0 && off <= width ? off * before : lanesWidth_ * 0.2;
+  scroll_ = std::max(0.0, playhead_ - keep / zoom_);
+}
+
+// The scrollbar along the tape: drag the thumb, click beside it to page, double-click to see
+// the whole reel.
+void RecorderView::drawTimeBar(ImVec2 a, ImVec2 b) {
+  auto* dl = ImGui::GetWindowDrawList();
+  const auto& io = ImGui::GetIO();
+  const double w = b.x - a.x, visible = w / zoom_;
+  const double range = std::max(tapeExtent(), scroll_ + visible);
+  dl->AddRectFilled(ImVec2(a.x - kHeaderWidth, a.y), b, theme::kSurfaceToolbar);
+  ImGui::SetCursorScreenPos(a);
+  ImGui::InvisibleButton("##timebar", ImVec2(static_cast<float>(w), b.y - a.y));
+  const float tw = std::max(24.0f, static_cast<float>(visible / range * w));
+  const double travel = std::max(1.0, w - tw), span = std::max(1e-6, range - visible);  // thumb pixels, seconds
+  const float tx = a.x + static_cast<float>(std::min(1.0, scroll_ / span) * travel);
+  const bool overThumb = io.MousePos.x >= tx && io.MousePos.x <= tx + tw;
+  if (ImGui::IsItemActivated() && !overThumb)  // beside the thumb: a page that way
+    scroll_ = std::max(0.0, scroll_ + (io.MousePos.x < tx ? -visible : visible) * 0.9);
+  else if (ImGui::IsItemActive() && io.MouseDelta.x != 0.0f)
+    scroll_ = std::max(0.0, scroll_ + io.MouseDelta.x * span / travel);
+  if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+    zoom_ = minZoom();
+    scroll_ = 0.0;
+  }
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Drag to move along the tape.  Double-click: the whole reel");
+  const bool lit = ImGui::IsItemHovered() || ImGui::IsItemActive();
+  dl->AddRectFilled(ImVec2(tx, a.y + 2.0f), ImVec2(tx + tw, b.y - 2.0f), lit ? theme::kControlButtonHover : theme::kControlButton,
+                    (b.y - a.y) * 0.5f);
+}
+
 void RecorderView::zoomAround(float factor, float mouseX, float x0) {
   const double at = xToTime(mouseX, x0);
-  zoom_ = std::clamp(zoom_ * factor, 1.0, 400.0);
+  zoom_ = std::clamp(zoom_ * factor, minZoom(), kZoomMax);
   scroll_ = std::max(0.0, at - (mouseX - x0) / zoom_);
 }
 
@@ -804,30 +928,38 @@ void RecorderView::handleTimeArea(const char* id, ImVec2 a, ImVec2 b, float x0, 
   }
   if (ImGui::IsItemHovered()) {
     const auto& io = ImGui::GetIO();
-    if ((io.KeySuper || io.KeyCtrl) && io.MouseWheel != 0.0f) zoomAround(io.MouseWheel > 0 ? 1.15f : 1.0f / 1.15f, io.MousePos.x, x0);
-    else if (io.MouseWheelH != 0.0f || (io.KeyShift && io.MouseWheel != 0.0f))
-      scroll_ = std::max(0.0, scroll_ - (io.MouseWheelH != 0.0f ? io.MouseWheelH : io.MouseWheel) * 40.0 / zoom_);
+    wheelOverTime(x0);
   }
 }
 
 void RecorderView::drawRuler(ImDrawList* dl, ImVec2 a, ImVec2 b) {
   dl->AddRectFilled(a, b, theme::kSurfacePanel);
   // A label every `step` seconds, at least ~70 px apart; minor ticks between.
-  static constexpr double kSteps[] = {1, 2, 5, 10, 15, 30, 60, 120, 300, 600};
+  static constexpr double kSteps[] = {0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600};
   double step = kSteps[std::size(kSteps) - 1];
   for (const double s : kSteps)
     if (s * zoom_ >= 70.0) {
       step = s;
       break;
     }
-  const double minor = step >= 60 ? step / 4 : step / 5;
-  const double t0 = std::floor(scroll_ / minor) * minor;
+  const int per = step >= 60 ? 4 : 5;  // minor ticks per label
+  const double minor = step / per;
+  // Counted in ticks, not added up, so 4 s doesn't become 3.999 (and read "0:03").
+  const auto first = static_cast<long long>(std::floor(scroll_ / minor));
+  auto label = [&](double t) {
+    if (step >= 1) return clock(std::round(t), false);
+    const int digits = step >= 0.1 ? 1 : step >= 0.01 ? 2 : 3;
+    const int m = static_cast<int>(t / 60.0);
+    return std::format("{}:{:0{}.{}f}", m, t - m * 60.0, digits + 3, digits);
+  };
   dl->PushClipRect(a, b, true);
-  for (double t = t0; timeToX(t, a.x) < b.x; t += minor) {
+  for (long long i = first;; ++i) {
+    const double t = static_cast<double>(i) * minor;
     const float x = timeToX(t, a.x);
-    const bool major = std::fmod(t + 1e-6, step) < 1e-3;
+    if (x >= b.x) break;
+    const bool major = i % per == 0;
     dl->AddLine(ImVec2(x, b.y - (major ? 9.0f : 4.0f)), ImVec2(x, b.y), major ? theme::kTextCaption : theme::kBorderDivider);
-    if (major) dl->AddText(ImVec2(x + 3, a.y + 3), theme::kTextCaption, clock(t, false).c_str());
+    if (major) dl->AddText(ImVec2(x + 3, a.y + 3), theme::kTextCaption, label(t).c_str());
   }
   dl->PopClipRect();
 }
@@ -930,17 +1062,28 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
   // which would otherwise take their clicks.
   const float bs = 22.0f, y = a.y + kLaneHeight * 0.5f - bs * 0.5f;
   const std::string id = t.id;
-  // More than one take: a button that shows each on a row of its own.
+  // More than one take: a button that opens them, one row each (lit while open).
   bool takesClicked = false;
   if (t.takes.size() > 1) {
     const bool open = expanded_.contains(id);
-    const std::string label = std::format("{} {}", open ? "-" : "+", t.takes.size());
-    const float w = ImGui::CalcTextSize(label.c_str()).x + 10.0f;
-    ImGui::SetCursorScreenPos(ImVec2(b.x - 2 * bs - 18.0f - w, y + 2.0f));
-    takesClicked = ImGui::SmallButton(std::format("{}##takes", label).c_str());
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip(open ? "Hide the takes underneath" : "%zu takes: show each on a row of its own,\nalso what's underneath the newest",
+    const std::string count = std::to_string(t.takes.size());
+    const float w = 26.0f + ImGui::CalcTextSize(count.c_str()).x;
+    const ImVec2 p0(b.x - 2 * bs - 18.0f - w, y), p1(p0.x + w, y + bs);
+    ImGui::SetCursorScreenPos(p0);
+    takesClicked = ImGui::InvisibleButton("##takes", ImVec2(w, bs));
+    const bool hover = ImGui::IsItemHovered();
+    if (hover)
+      ImGui::SetTooltip(open ? "Takes: %zu, one row each.\nClick to stack them again"
+                             : "Takes: %zu, stacked (the newest plays on top).\nClick to open them, one row each",
                         t.takes.size());
+    dl->AddRectFilled(p0, p1, open ? theme::kControlOn : hover ? theme::kControlButtonHover : theme::kControlButton, theme::kRadiusFrame);
+    const ImU32 ink = open ? theme::kTextOnLit : theme::kText;
+    // The icon: three takes, offset like a stack of tape strips.
+    for (int i = 0; i < 3; ++i) {
+      const float x = p0.x + 5.0f + static_cast<float>(i) * 2.0f, yy = y + 6.0f + static_cast<float>(i) * 4.0f;
+      dl->AddRectFilled(ImVec2(x, yy), ImVec2(x + 10.0f, yy + 2.5f), ink, 1.0f);
+    }
+    dl->AddText(ImVec2(p0.x + 21.0f, y + (bs - ImGui::GetTextLineHeight()) * 0.5f), ink, count.c_str());
   }
   ImGui::SetCursorScreenPos(ImVec2(b.x - 2 * bs - 12.0f, y));
   const bool recClicked = ImGui::InvisibleButton("##rec", ImVec2(bs, bs));
@@ -1042,6 +1185,7 @@ void RecorderView::drawBody(float height) {
   const float width = ImGui::GetContentRegionAvail().x;
   const float x0 = origin.x + kHeaderWidth;  // where time starts
   const float x1 = origin.x + width;
+  lanesWidth_ = x1 - x0;
   auto* dl = ImGui::GetWindowDrawList();
   editorHeight_ = std::clamp(editorHeight_, 140.0f, std::max(140.0f, height - kRulerHeight - kLaneHeight * 2 - kSplitter));
   const float topH = height - editorHeight_ - kSplitter;
@@ -1050,6 +1194,9 @@ void RecorderView::drawBody(float height) {
   if (!playing_ && playhead_ != shownPlayhead_ && (timeToX(playhead_, x0) < x0 || timeToX(playhead_, x0) > x1 - 40.0f))
     scroll_ = std::max(0.0, playhead_ - (x1 - x0) * 0.2 / zoom_);
   shownPlayhead_ = playhead_;
+  // The tape never leaves the view: its end stays at least halfway in.
+  const double visible = (x1 - x0) / zoom_;
+  scroll_ = std::clamp(scroll_, 0.0, std::max(0.0, tapeExtent() - visible * 0.5));
 
   auto playheadLine = [&](ImDrawList* d, float yA, float yB) {
     const float x = timeToX(playhead_, x0);
@@ -1090,8 +1237,8 @@ void RecorderView::drawBody(float height) {
   // The lanes: a header, then what's on the tape.
   ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + kRulerHeight));
   const auto& io = ImGui::GetIO();
-  ImGui::BeginChild("##lanes", ImVec2(width, topH - kRulerHeight), ImGuiChildFlags_None,
-                    (io.KeySuper || io.KeyCtrl || io.KeyShift) ? ImGuiWindowFlags_NoScrollWithMouse : 0);
+  ImGui::BeginChild("##lanes", ImVec2(width, topH - kRulerHeight - kTimeBar), ImGuiChildFlags_None,
+                    (io.KeySuper || io.KeyCtrl) ? 0 : ImGuiWindowFlags_NoScrollWithMouse);
   {
     auto* ldl = ImGui::GetWindowDrawList();
     const ImVec2 lo = ImGui::GetCursorScreenPos();
@@ -1106,10 +1253,15 @@ void RecorderView::drawBody(float height) {
       drawLaneContent(ldl, t, la, lb, false);
       handleLane(t, la, all, x0);
       drawTrackHeader(t, ImVec2(origin.x, y), ImVec2(x0 - 1.0f, y + h - 1.0f));
+      // A line under each track, header and lane, so the tracks don't run together.
+      ldl->AddRectFilled(ImVec2(origin.x, y + h - 2.0f), ImVec2(x1, y + h), theme::kBorderDivider);
       ImGui::PopID();
       y += h;
     }
     const float bottom = y;
+    // Over the track headers the wheel scrolls the tracks (over the lanes it zooms).
+    if (ImGui::IsWindowHovered() && io.MousePos.x < x0 && io.MouseWheel != 0.0f && !(io.KeySuper || io.KeyCtrl))
+      ImGui::SetScrollY(std::max(0.0f, ImGui::GetScrollY() - io.MouseWheel * kLaneHeight * 0.5f));
     ImGui::SetCursorScreenPos(ImVec2(lo.x, bottom));
     ImGui::Dummy(ImVec2(1, 1));
     const float yA = ImGui::GetWindowPos().y, yB = std::min(bottom, yA + ImGui::GetWindowHeight());
@@ -1119,6 +1271,7 @@ void RecorderView::drawBody(float height) {
       ldl->AddText(ImVec2(x0 + 12.0f, lo.y + 12.0f), theme::kTextCaption, "No tracks yet: MIDI tracks come from the MIDI view");
   }
   ImGui::EndChild();
+  drawTimeBar(ImVec2(x0, origin.y + topH - kTimeBar), ImVec2(x1, origin.y + topH));
 
   // The splitter: drag to give the editor more or less room.
   const float sy = origin.y + topH;
