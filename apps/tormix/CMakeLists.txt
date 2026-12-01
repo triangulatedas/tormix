@@ -39,6 +39,7 @@ add_executable(tormix MACOSX_BUNDLE
   ui_common.cpp
   midi_view.cpp
   xtouch_link.cpp
+  controller_screen.cpp
   daw_watch.cpp
   screenshot.cpp
   logo.cpp

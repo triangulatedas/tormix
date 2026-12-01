@@ -220,6 +220,12 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
       return session().getFloat(id).value_or(0.0f) >= 0.5f;
     }
     if (command == "view.toggle") return midiView();
+    if (!midiView() && (command == "track.mute" || command == "track.solo")) {
+      const auto& m = session().model();
+      if (!m) return false;
+      const int n = selectedStrip(*m, layouts_.forDevice(m->info.id));
+      return n && on(session(), std::format("mix.main.input.{}.{}", n, command == "track.mute" ? "mute" : "solo"));
+    }
     return midi_->midiCommandOn(command);
   };
   midi_->openSettings = [this](MidiView::SettingsPage p) {
@@ -296,6 +302,7 @@ void App::update() {
       if (prepared_.insert(m->info.id).second) layouts_.forDevice(m->info.id).ensureDefaults(*m);
     }
   }
+  midi_->setScreen(midiView() ? std::nullopt : std::optional(mixerScreen()));
   midi_->update();
   midi_->setAudioTarget(audioTarget());
   // Who has the devices: a running DAW takes the controller and the MIDI routing (unless
@@ -541,6 +548,87 @@ std::vector<const Channel*> App::shownStrips(const DeviceModel& m, const surface
   return out;
 }
 
+void App::stripSelection(int n) {
+  // A click where there is no control selects the channel, as a MIDI track is selected.
+  if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered())
+    selectedInput_ = n;
+  if (selectedInput_ != n) return;
+  // The same outline as a selected MIDI track, just inside the strip's edge.
+  const float th = 2.5f;
+  const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
+  auto* dl = ImGui::GetWindowDrawList();
+  dl->PushClipRect(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), false);
+  dl->AddRect(ImVec2(wp.x + th * 0.5f, wp.y + th * 0.5f), ImVec2(wp.x + ws.x - th * 0.5f, wp.y + ws.y - th * 0.5f),
+              theme::kSelectPrimary, ImGui::GetStyle().ChildRounding, 0, th);
+  dl->PopClipRect();
+}
+
+int App::selectedStrip(const DeviceModel& m, const surface::DeviceLayout& layout) {
+  // Only a channel that is shown as a strip (the first of a pair) counts.
+  for (const auto* ch : shownStrips(m, layout))
+    if (ch->number == selectedInput_) return selectedInput_;
+  return selectedInput_ = 0;
+}
+
+void App::stepInput(const DeviceModel& m, const surface::DeviceLayout& layout, int by) {
+  const auto strips = shownStrips(m, layout);
+  if (strips.empty()) return;
+  const auto it = std::ranges::find(strips, selectedStrip(m, layout), &Channel::number);
+  const int n = static_cast<int>(strips.size());
+  const int i = it == strips.end() ? (by > 0 ? 0 : n - 1) : std::clamp(static_cast<int>(it - strips.begin()) + by, 0, n - 1);
+  selectedInput_ = strips[static_cast<std::size_t>(i)]->number;
+}
+
+void App::toggleSelectedInput(const DeviceModel& m, const surface::DeviceLayout& layout, const char* what) {
+  const int n = selectedStrip(m, layout);
+  if (!n) {
+    status_ = "Select a channel first: click its strip";
+    return;
+  }
+  const auto id = std::format("mix.main.input.{}.{}", n, what);
+  if (!session().param(id)) return;
+  const float v = on(session(), id) ? 0.0f : 1.0f;
+  for (const auto& i : surface::linkedTargets(layout, m, id)) (void)session().set(i, v);
+}
+
+NowPlaying App::mixerScreen() {
+  // The MPC's screen in the mixer view: the mix the faders control; the selected channel
+  // and its level there (else the mix's own level).
+  NowPlaying n;
+  n.none = "No channel";
+  const auto& model = session().model();
+  if (!model || model->mixes.empty()) {
+    n.performance = "Mixer";
+    n.none = "No mixer";
+    return n;
+  }
+  const auto& m = *model;
+  auto& layout = layouts_.forDevice(m.info.id);
+  const auto mix = std::ranges::find(m.mixes, layout.mix, &Mix::id);
+  const std::string mixName = mix != m.mixes.end() ? layout.mixLabelFor(*mix) : layout.mix;
+  auto level = [&](const std::string& id) {
+    const auto* p = session().param(id);
+    return p ? formatValue(*p) : std::string("-");
+  };
+  const int sel = selectedStrip(m, layout);
+  const auto* ch = sel ? m.input(sel) : nullptr;
+  if (!ch) {
+    n.performance = "Mixer";
+    n.track = mixName;
+    n.sound = level(std::format("mix.{}.level", layout.mix));
+    return n;
+  }
+  n.performance = mixName;
+  const Channel* partner = nullptr;
+  if (auto soft = layout.softPartner(m, sel)) partner = m.input(*soft);
+  else if (layout.mergeStereo && ch->stereoPartner && layout.isVisible(*ch->stereoPartner)) partner = m.input(*ch->stereoPartner);
+  n.track = partner ? pairLabel(layout.labelFor(*ch), layout.labelFor(*partner)) : layout.labelFor(*ch);
+  n.sound = level(std::format("mix.{}.input.{}.level", layout.mix, sel));
+  if (on(session(), std::format("mix.main.input.{}.mute", sel))) n.sound += "  Mute";
+  if (on(session(), std::format("mix.main.input.{}.solo", sel))) n.sound += "  Solo";
+  return n;
+}
+
 void App::markOnSurface() {
   if (!markStrip_) return;
   const ImVec2 wp = ImGui::GetWindowPos();
@@ -589,6 +677,7 @@ surface::SurfaceSnapshot App::surfaceSnapshot() {
     const int n = ch->number;
     surface::SurfaceStrip s;
     s.id = std::to_string(n);
+    s.selected = n == selectedInput_;
     const Channel* partner = nullptr;
     if (auto soft = layout->softPartner(m, n)) partner = m.input(*soft);
     else if (layout->mergeStereo && ch->stereoPartner && layout->isVisible(*ch->stereoPartner)) partner = m.input(*ch->stereoPartner);
@@ -800,7 +889,8 @@ void App::applySurface(const surface::SurfaceAction& a) {
       }
       break;
     }
-    default: break;  // Select: nothing on the mixer yet
+    case K::Select: selectedInput_ = std::stoi(n); break;
+    default: break;
   }
 }
 
@@ -1712,11 +1802,23 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
     case surface::Command::PerformancePrev: midi_->stepPerformance(-1); break;
     case surface::Command::PerformanceNext: midi_->stepPerformance(1); break;
     case surface::Command::PerformanceSave: midi_->savePerformance(); break;
-    case surface::Command::TrackPrev: midi_->stepTrack(-1); break;
-    case surface::Command::TrackNext: midi_->stepTrack(1); break;
+    // In the mixer view, the track commands work on the selected channel.
+    case surface::Command::TrackPrev:
+    case surface::Command::TrackNext: {
+      const int by = command == surface::Command::TrackNext ? 1 : -1;
+      if (midiView()) midi_->stepTrack(by);
+      else if (mp && lp) stepInput(*mp, *lp, by);
+      break;
+    }
     case surface::Command::PlayModeToggle: midi_->togglePlayMode(); break;
-    case surface::Command::TrackMute: midi_->toggleMuteSelected(); break;
-    case surface::Command::TrackSolo: midi_->toggleSoloSelected(); break;
+    case surface::Command::TrackMute:
+      if (midiView()) midi_->toggleMuteSelected();
+      else if (mp && lp) toggleSelectedInput(*mp, *lp, "mute");
+      break;
+    case surface::Command::TrackSolo:
+      if (midiView()) midi_->toggleSoloSelected();
+      else if (mp && lp) toggleSelectedInput(*mp, *lp, "solo");
+      break;
     case surface::Command::TrackOctaveDown: midi_->transposeSelected(-12); break;
     case surface::Command::TrackOctaveUp: midi_->transposeSelected(12); break;
     case surface::Command::OpenInstrument: midi_->openSelectedInstrument(); break;
@@ -2032,6 +2134,7 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
   }
   faderPanel.end();
   markOnSurface();
+  stripSelection(n);
 
   ImGui::EndChild();
   ImGui::PopID();
@@ -2137,6 +2240,7 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   }
   faderPanel.end();
   markOnSurface();
+  stripSelection(a.number);
   ImGui::EndChild();
   ImGui::PopID();
 }

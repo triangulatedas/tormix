@@ -19,6 +19,7 @@
 #include "tormix/surface/commands.hpp"
 #include "tormix/surface/layout.hpp"
 #include "tormix/surface/xtouch.hpp"
+#include "controller_screen.hpp"
 #include "daw_watch.hpp"
 #include "soft_synths.hpp"
 #include "ui_common.hpp"
@@ -111,7 +112,15 @@ class App {
   [[nodiscard]] surface::SurfaceSnapshot surfaceSnapshot();
   // The aux mix for Flip and an aux encoder: the one on the faders, the last shown, or the first ticked.
   [[nodiscard]] static std::string auxMix(const DeviceModel& m, const surface::DeviceLayout& layout);
-  void markOnSurface();  // inside a strip's child window: the "on the X-Touch" bar
+  void markOnSurface();
+  // The mixer's selected channel (the first of a pair shown as one strip; 0 = none): clicked,
+  // stepped by the track commands, picked by the X-Touch's SELECT, shown on the MPC.
+  int selectedInput_ = 0;
+  void stripSelection(int n);  // at the end of a strip: click to select, the outline
+  int selectedStrip(const DeviceModel& m, const surface::DeviceLayout& layout);
+  void stepInput(const DeviceModel& m, const surface::DeviceLayout& layout, int by);
+  void toggleSelectedInput(const DeviceModel& m, const surface::DeviceLayout& layout, const char* what);
+  NowPlaying mixerScreen();  // inside a strip's child window: the "on the X-Touch" bar
   void drawStatusBar();
   [[nodiscard]] std::optional<std::uint32_t> channelColor(int channel) const;  // 0xRRGGBB set on the device
   // Smoothed meter for a device meter id (fast attack, slow fall, peak hold); nullopt if the device has none.

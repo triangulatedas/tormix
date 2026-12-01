@@ -13,6 +13,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>  // GetActiveID: is a name field being typed in
 
+#include "controller_screen.hpp"
 #include "daw_watch.hpp"
 #include "tormix/midi/cubase.hpp"
 #include "tormix/midi/integra.hpp"
@@ -239,6 +240,7 @@ MidiView::MidiView(std::filesystem::path rigFile, bool midi)
 
 MidiView::~MidiView() {
   lightsOff();  // the controllers' lights Tormix set
+  screensOff();
   save();  // also each software instrument's sound
   soft_.detach(engine_);
 }
@@ -290,7 +292,10 @@ void MidiView::update() {
     if (soft_.takeStatesChanged()) dirty_ = true;  // an editor closed or a preset loaded: save their sounds
     if (!soft_.status().empty() && soft_.status() != lastSoftStatus_) status_ = lastSoftStatus_ = soft_.status();
   }
-  if (started_) updateLights();
+  if (started_) {
+    updateLights();
+    updateScreens();
+  }
   runIntegraCheck();
   learnKeys();
   // Program changes from the performance switch (a pedal): recall right away.
@@ -1134,6 +1139,49 @@ void MidiView::lightsOff() {
       if (auto m = midi::lightMessage(*p, *c, midi::Light::Off, 0)) engine_.sendTo(l.out, *m);
   }
   lit_.clear();
+}
+
+void MidiView::updateScreens() {
+  if (paused_) {  // a DAW has the devices (the MPC software draws on its own screen)
+    screens_.clear();
+    return;
+  }
+  std::set<std::string> present;
+  std::optional<midi::Bitmap> frame;  // the same picture for every screen
+  const auto now = std::chrono::steady_clock::now();
+  for (const auto& o : engine_.outputs()) {
+    const auto* p = midi::controllerFor(controllers_, o.ref.name);
+    if (!p || p->screen != "mpc") continue;
+    present.insert(o.ref.name);
+    auto& s = screens_[o.ref.name];
+    if (s.out != o.ref) s = {o.ref, {}, {}};
+    if (now < s.nextAt) continue;
+    if (!frame && screenOverride_) frame = drawNowPlaying(*screenOverride_, midi::mpc::kWidth, midi::mpc::kHeight);
+    if (!frame) {
+      NowPlaying n;
+      const int cur = rig_.currentPerformance;
+      if (cur >= 0 && cur < static_cast<int>(rig_.performances.size()))
+        n.performance = std::format("{:02} {}{}", (cur + 1) % 100, rig_.performances[static_cast<std::size_t>(cur)].name,
+                                    rig_.performanceModified() ? "*" : "");
+      std::tie(n.track, n.sound) = selectedSound();
+      n.hasSounds = !n.sound.empty();
+      frame = drawNowPlaying(n, midi::mpc::kWidth, midi::mpc::kHeight);
+    }
+    const auto msgs = midi::mpc::frameMessages(*frame, s.shown.width ? &s.shown : nullptr);
+    if (msgs.empty()) continue;
+    bool sent = true;
+    for (const auto& m : msgs) sent = engine_.sendTo(o.ref, m) && sent;
+    if (sent) s.shown = *frame;
+    s.nextAt = now + kScreenInterval;
+  }
+  std::erase_if(screens_, [&](const auto& kv) { return !present.contains(kv.first); });
+}
+
+void MidiView::screensOff() {
+  const midi::Bitmap black(midi::mpc::kWidth, midi::mpc::kHeight, 0);
+  for (const auto& [name, s] : screens_)
+    for (const auto& m : midi::mpc::frameMessages(black, s.shown.width ? &s.shown : nullptr)) engine_.sendTo(s.out, m);
+  screens_.clear();
 }
 
 void MidiView::useSuggested(const midi::ControllerProfile& p, const midi::PortRef& in) {

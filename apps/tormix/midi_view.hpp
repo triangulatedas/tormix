@@ -15,10 +15,12 @@
 #include "tormix/midi/controllers.hpp"
 #include "tormix/midi/engine.hpp"
 #include "add_device.hpp"
+#include "controller_screen.hpp"
 #include "soft_synths.hpp"
 #include "sysex_tool.hpp"
 #include "tormix/midi/integra.hpp"
 #include "tormix/midi/rig.hpp"
+#include "tormix/midi/screen.hpp"
 #include "tormix/surface/xtouch.hpp"
 #include "ui_common.hpp"
 
@@ -57,6 +59,9 @@ class MidiView {
     engine_.setPaused(paused);
     paused_ = paused;
   }
+  // What controller screens show instead of the MIDI tracks (the mixer view's); nullopt:
+  // the performance, the selected track and its sound.
+  void setScreen(std::optional<NowPlaying> s) { screenOverride_ = std::move(s); }
   // The audio interface as the mixer knows it: which USB pairs instruments can play into.
   void setAudioTarget(AudioTarget target) { audioTarget_ = std::move(target); }
 
@@ -202,6 +207,18 @@ class MidiView {
   std::map<std::string, LitControl> lit_;  // lights Tormix set, by port/message
   void updateLights();
   void lightsOff();
+  // Controller screens (the MPC's): what plays, by output port name. Drawn when it changes,
+  // at most every kScreenInterval; forgotten while a DAW has the devices.
+  struct ControllerScreen {
+    midi::PortRef out;
+    midi::Bitmap shown;
+    std::chrono::steady_clock::time_point nextAt{};
+  };
+  static constexpr auto kScreenInterval = std::chrono::milliseconds(100);
+  std::map<std::string, ControllerScreen> screens_;
+  std::optional<NowPlaying> screenOverride_;
+  void updateScreens();
+  void screensOff();
   void useSuggested(const midi::ControllerProfile& p, const midi::PortRef& in);
   int surfaceFirst_ = 0, surfaceCount_ = 0;
   // INST encoder: the sounds a track steps through (patches whose expansion is loaded, or
