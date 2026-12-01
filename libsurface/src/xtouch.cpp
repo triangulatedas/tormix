@@ -98,6 +98,15 @@ void XTouch::moveBank(int by) {
 
 std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
   std::vector<SurfaceAction> out;
+  if (model_.auxEncoder && m.bytes.size() == 3 && m.bytes[0] == 0xB0 && m.bytes[1] == 24) {
+    const int v = m.bytes[2] & 0x3F;  // Mackie encoder format: 1.. = right, 65.. = left
+    if (v == 0) return out;
+    out.push_back({SurfaceAction::Kind::AuxLevel, page(), {}});
+    out.back().delta = (m.bytes[2] & 0x40) ? -v : v;
+    auxUntil_ = now_ + 2.0;
+    modeUntil_ = soundUntil_ = 0;
+    return out;
+  }
   auto e = mackie::decode(m);
   if (!e) return out;
   using K = mackie::Event::Kind;
@@ -393,6 +402,7 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     const SurfaceStrip* st = focus_ >= 0 && now_ < focusUntil_ && idx < last_.strips.size() ? &last_.strips[idx] : nullptr;
     std::pair<std::string, std::string> lines;
     if (now_ < greetUntil_) lines = {"Tormix", greeting_};
+    else if (now_ < auxUntil_) lines = {s.auxName.empty() ? std::string("No aux mix") : s.auxName, s.auxValue};
     else if (now_ < modeUntil_) lines = {"Encoders", std::string(modeName(mode_))};
     else if (now_ < soundUntil_) lines = {s.soundTrack.empty() ? std::string("No track") : s.soundTrack, s.soundText.empty() ? std::string("no sounds") : s.soundText};
     else if (browse_) lines = {perfText(*browse_, false), "Push to load"};

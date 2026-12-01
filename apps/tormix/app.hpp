@@ -109,6 +109,8 @@ class App {
   void updateSurface();
   void applySurface(const surface::SurfaceAction& a);
   [[nodiscard]] surface::SurfaceSnapshot surfaceSnapshot();
+  // The aux mix for Flip and an aux encoder: the one on the faders, the last shown, or the first ticked.
+  [[nodiscard]] static std::string auxMix(const DeviceModel& m, const surface::DeviceLayout& layout);
   void markOnSurface();  // inside a strip's child window: the "on the X-Touch" bar
   void drawStatusBar();
   [[nodiscard]] std::optional<std::uint32_t> channelColor(int channel) const;  // 0xRRGGBB set on the device

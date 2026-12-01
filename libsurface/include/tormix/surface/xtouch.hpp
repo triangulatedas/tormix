@@ -37,6 +37,7 @@ struct SurfaceModel {
   bool trackButtons = false;     // Channel < > select the previous/next track (as in Cubase), not move the faders by one
   bool modeButtons = false;      // Left/Right: the previous/next encoder mode (no Encoder Assign buttons)
   bool jogSounds = false;        // the jog wheel browses the selected track's sounds, its push loads one
+  bool auxEncoder = false;       // a 9th encoder (CC 24, as the KeyLab sends it): the aux mix's level
   std::string_view defaultPort;  // its usual port name ("" = choose)
   // Buttons that send another Mackie note than their label says: {sent, meant}; meant -1 =
   // a free button the surface leaves alone (commands can still be learned onto it).
@@ -75,6 +76,7 @@ inline constexpr std::array kSurfaceModels{
                  .trackButtons = true,
                  .modeButtons = true,
                  .jogSounds = true,
+                 .auxEncoder = true,
                  .defaultPort = "KeyLab mkII 88 DAW",
                  .remap = {{{54, 80}, {84, 83}, {55, -1}, {56, -1}, {57, -1}, {87, -1}}}},
 };
@@ -119,6 +121,8 @@ struct SurfaceSnapshot {
   // The selected MIDI track and its sound (">" first while browsing), for a unit whose jog
   // wheel browses sounds.
   std::string soundTrack, soundText;
+  // The aux mix (the one Flip shows) and its level, for a unit with an aux encoder.
+  std::string auxName, auxValue;
 };
 
 // What the user did on the unit, for the app to carry out.
@@ -136,6 +140,7 @@ struct SurfaceAction {
     RecallScene,        // the mixer's scene `delta` (0-based): Shift + F1-F8
     SoundBrowse,        // the selected track's sound: `delta` steps on (loaded at SoundLoad)
     SoundLoad,
+    AuxLevel,           // the aux mix's level: `delta` steps (+ = up)
   } kind;
   SurfacePage page = SurfacePage::Inputs;
   std::string strip;
@@ -208,7 +213,8 @@ class XTouch {
   double focusUntil_ = 0;
   double lcdNextAt_ = 0;
   double modeUntil_ = 0;        // the display shows the encoder mode until then
-  double soundUntil_ = 0;       // ... the selected track's sound        // Arturia's display: not sooner than this  // bottom line shows the fader value until then
+  double soundUntil_ = 0;       // ... the selected track's sound
+  double auxUntil_ = 0;         // ... the aux mix's level        // Arturia's display: not sooner than this  // bottom line shows the fader value until then
   std::array<int, 2> bank_{0, 0};
   SurfaceSnapshot last_;  // the last snapshot given to update()
   std::array<bool, mackie::kMaster + 1> touched_{};

@@ -439,3 +439,24 @@ TEST_CASE("surface models: the KeyLab switches encoder modes and browses sounds 
     if (m.bytes[0] == 0xF0 && std::string(m.bytes.begin() + 10, m.bytes.begin() + 15) == "Piano") shown = true;
   CHECK(shown);
 }
+
+TEST_CASE("surface models: the KeyLab's encoder 9 sets the aux mix's level") {
+  SurfaceSnapshot s;
+  s.auxName = "In-Ear";
+  s.auxValue = "-6.0 dB";
+  XTouch k;
+  k.setModel(*surfaceModel("keylab-mk2"));
+  auto up = k.handle(midi::Message{{0xB0, 24, 0x02}});
+  REQUIRE(up.size() == 1);
+  CHECK(up[0].kind == SurfaceAction::Kind::AuxLevel);
+  CHECK(up[0].delta == 2);
+  auto down = k.handle(midi::Message{{0xB0, 24, 0x41}});
+  REQUIRE(down.size() == 1);
+  CHECK(down[0].delta == -1);
+  bool shown = false;
+  for (const auto& m : k.update(s))
+    if (m.bytes[0] == 0xF0 && std::string(m.bytes.begin() + 10, m.bytes.begin() + 16) == "In-Ear") shown = true;
+  CHECK(shown);
+  XTouch x;  // the X-Touch has no 9th encoder: CC 24 means nothing
+  CHECK(x.handle(midi::Message{{0xB0, 24, 0x02}}).empty());
+}

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <format>
 #include <optional>
+#include <span>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -551,6 +552,15 @@ void App::markOnSurface() {
   if (ImGui::IsMouseHoveringRect(wp, ImVec2(wp.x + w, wp.y + 6))) ImGui::SetTooltip("On the X-Touch");
 }
 
+std::string App::auxMix(const DeviceModel& m, const surface::DeviceLayout& layout) {
+  // The aux mix on the faders; else the last one shown; else the first ticked one.
+  if (layout.mix != "main") return layout.mix;
+  if (!layout.lastAux.empty()) return layout.lastAux;
+  for (const auto& mix : m.mixes)
+    if (layout.activeRoutes.contains(mix.id)) return mix.id;
+  return {};
+}
+
 surface::SurfaceSnapshot App::surfaceSnapshot() {
   surface::SurfaceSnapshot snap;
   snap.page = xtouch_.page();
@@ -560,7 +570,15 @@ surface::SurfaceSnapshot App::surfaceSnapshot() {
   std::tie(snap.soundTrack, snap.soundText) = midi_->selectedSound();
   const auto& model = session().model();
   auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
-  if (model) snap.master = session().getFloat(std::format("mix.{}.level", layout->mix));
+  if (model) {
+    snap.master = session().getFloat(std::format("mix.{}.level", layout->mix));
+    if (const auto aux = auxMix(*model, *layout); !aux.empty())
+      for (const auto& mix : model->mixes)
+        if (mix.id == aux) {
+          snap.auxName = layout->mixLabelFor(mix);
+          if (const auto* p = session().param(std::format("mix.{}.level", aux))) snap.auxValue = formatValue(*p);
+        }
+  }
   if (snap.page == surface::SurfacePage::MidiTracks) {
     snap.strips = midi_->surfaceStrips(xtouch_.encoderMode());
     return snap;
@@ -654,6 +672,16 @@ void App::applySurface(const surface::SurfaceAction& a) {
   }
   if (a.kind == K::SoundLoad) {
     midi_->loadSelectedSound();
+    return;
+  }
+  if (a.kind == K::AuxLevel) {
+    if (!model || !layout) return;
+    const auto aux = auxMix(*model, *layout);
+    if (aux.empty()) return;
+    const auto id = std::format("mix.{}.level", aux);
+    if (!session().param(id)) return;
+    const float v = std::clamp(session().getFloat(id).value_or(0.0f) + 0.01f * static_cast<float>(a.delta), 0.0f, 1.0f);
+    (void)session().set(id, v);
     return;
   }
   if (a.kind == K::RecallPerformance) {
@@ -941,16 +969,37 @@ void App::drawControllerPrefs() {
   if (cs.unit.empty() || !cs.enabled) ImGui::TextDisabled("off");
   else if (connected) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateOnText), "connected");
   else if (dawHolds() && cs.releaseForDaw) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "paused: %s is running", dawWatch_.running().c_str());
-  else ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", cs.unit == "xtouch" ? "not found (switched on, in MC mode, USB?)" : "not found (switched on, USB, Mackie Control mode?)");
+  else ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", cs.unit == "xtouch"       ? "not found (switched on, in MC mode, USB?)"
+                                                                         : cs.unit == "keylab-mk2" ? "not found (switched on, USB, DAW mode Cubase?)"
+                                                                                                   : "not found (switched on, USB, Mackie Control mode?)");
   ImGui::EndDisabled();
   ImGui::Dummy(ImVec2(0, 8));
-  caption("ENCODERS");
-  midi_->drawControllerOptions();
-  ImGui::Dummy(ImVec2(0, 8));
+  const bool keylab = model && model->id == "keylab-mk2";
+  if (!keylab) {  // its jog wheel loads sounds: no Sound mode on its encoders
+    caption("ENCODERS");
+    midi_->drawControllerOptions();
+    ImGui::Dummy(ImVec2(0, 8));
+  }
   caption("BUTTONS");
-  ImGui::TextDisabled("Built in. Free buttons (Marker, Nudge, Cycle, Click ...) can run commands: Settings > Commands > MIDI.");
+  ImGui::TextDisabled("%s", keylab ? "Free buttons can run commands: Settings > Commands > MIDI."
+                                    : "Free buttons (Marker, Nudge, Cycle, Click ...) can run commands: Settings > Commands > MIDI.");
+  using Row = std::pair<const char*, const char*>;
+  static constexpr std::array<Row, 12> kKeyLab{{
+      {"Faders 1-8, select buttons, Solo, Mute", "the strips"},
+      {"Encoders 1-8", "the strips"},
+      {"< > below the display", "what the encoders do: Pan, Track, Send, Plug-in, EQ"},
+      {"Part 1 / Part 2", "move the faders along"},
+      {"Jog wheel", "the selected track's sound (push: load it)"},
+      {"Rewind / Forward", "previous / next performance"},
+      {"Stop", "panic"},
+      {"Save", "save the performance"},
+      {"Fader 9", "the level of the mix the faders control"},
+      {"Encoder 9", "the aux mix's level"},
+      {"Display", "what you move; else the performance and track"},
+      {"Punch In, Punch Out, Metro, Undo", "free"},
+  }};
   if (ImGui::BeginTable("##xtouchmap", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
-    static constexpr std::array<std::pair<const char*, const char*>, 13> kMap{{
+    static constexpr std::array<Row, 13> kMap{{
         {"Faders, Mute, Solo, Select, encoders", "the strips"},
         {"Bank / Channel", "move the faders along"},
         {"Pan, Track, Send, Inst, Plug-in, EQ", "what the encoders do"},
@@ -965,7 +1014,8 @@ void App::drawControllerPrefs() {
         {"Shift", "with F1 - F8: scenes"},
         {"Master fader", "the level of the mix the faders control"},
     }};
-    for (const auto& [button, what] : kMap) {
+    const std::span<const Row> rows = keylab ? std::span<const Row>(kKeyLab) : std::span<const Row>(kMap);
+    for (const auto& [button, what] : rows) {
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
       ImGui::TextUnformatted(button);
@@ -1724,15 +1774,7 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
         showMix(layout, "main");
         break;
       }
-      // Back to the last aux shown, else the first ticked one.
-      std::string target = layout.lastAux;
-      if (target.empty())
-        for (const auto& mix : m.mixes)
-          if (layout.activeRoutes.contains(mix.id)) {
-            target = mix.id;
-            break;
-          }
-      if (!target.empty()) showMix(layout, target);
+      if (const auto target = auxMix(m, layout); !target.empty()) showMix(layout, target);
       break;
     }
   }
