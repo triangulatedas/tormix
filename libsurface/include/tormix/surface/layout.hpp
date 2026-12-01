@@ -86,7 +86,7 @@ struct DeviceLayout {
 
 // The hardware controller (X-Touch) and how the app shares devices with a DAW.
 struct ControllerSettings {
-  std::string unit;                     // "" = none, "xtouch" = Behringer X-Touch (Mackie Control mode)
+  std::string unit;                     // "" = none, else a SurfaceModel id ("xtouch", "mackie", "keylab-mk2")
   std::string port = "X-Touch INT";     // its MIDI port (input and output of this name)
   bool enabled = false;                 // the user switched it on
   bool releaseForDaw = true;            // let go of the controller while a DAW is running

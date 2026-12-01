@@ -315,3 +315,94 @@ TEST_CASE("xtouch: a greeting on the 7-segment display after connecting") {
   CHECK(contains(after, Message::cc(1, 74, mackie::segmentChar('1'))));
   CHECK(contains(after, Message::cc(1, 73, mackie::segmentChar('J'))));
 }
+
+TEST_CASE("surface models: a plain Mackie Control unit gets no X-Touch extras") {
+  SurfaceSnapshot s;
+  s.strips.push_back({.id = "1", .name = "Kick", .value = "0.0", .color = 0xFF0000, .fader = 0.5f});
+  s.performances = {"Song"};
+  s.currentPerformance = 0;
+  auto has = [](const std::vector<midi::Message>& out, auto pred) { return std::ranges::any_of(out, pred); };
+  auto colour = [](const midi::Message& m) { return m.bytes.size() > 6 && m.bytes[0] == 0xF0 && m.bytes[5] == 0x72; };
+  auto segment = [](const midi::Message& m) { return m.bytes.size() == 3 && (m.bytes[0] & 0xF0) == 0xB0 && m.bytes[1] >= 0x40 && m.bytes[1] <= 0x4B; };
+  auto text = [](const midi::Message& m) { return m.bytes.size() > 6 && m.bytes[0] == 0xF0 && m.bytes[5] == 0x12; };
+
+  XTouch x;  // the X-Touch: everything
+  auto out = x.update(s);
+  CHECK(has(out, colour));
+  CHECK(has(out, segment));
+  CHECK(has(out, text));
+
+  XTouch mcu;
+  mcu.setModel(*surfaceModel("mackie"));
+  out = mcu.update(s);
+  CHECK_FALSE(has(out, colour));
+  CHECK(has(out, segment));
+  CHECK(has(out, text));
+
+  XTouch keylab;
+  keylab.setModel(*surfaceModel("keylab-mk2"));
+  out = keylab.update(s);
+  CHECK_FALSE(has(out, colour));
+  CHECK_FALSE(has(out, segment));
+  CHECK(surfaceModel("nothing") == nullptr);
+}
+
+TEST_CASE("surface models: the KeyLab mkII in Cubase mode") {
+  SurfaceSnapshot s;
+  s.strips.push_back({.id = "1", .name = "Kick", .value = "0.0", .color = 0xFF0000, .fader = 0.5f});
+  s.performances = {"Song A", "Song B"};
+  s.currentPerformance = 1;
+  XTouch k;
+  k.setModel(*surfaceModel("keylab-mk2"));
+  auto out = k.update(s);
+  CHECK(std::ranges::none_of(out, [](const midi::Message& m) { return (m.bytes[0] & 0xF0) == 0xE0; }));  // no motors
+  auto note = [](int n) { return midi::Message{{0x90, static_cast<std::uint8_t>(n), 0x7F}}; };
+  CHECK(k.handle(note(mackie::note::FaderTouch)).empty());  // its touch notes mean nothing
+  auto save = k.handle(note(54));                           // Save, sent as F1
+  REQUIRE(save.size() == 1);
+  CHECK(save[0].kind == SurfaceAction::Kind::Command);
+  CHECK(k.handle(note(55)).empty());  // Metro: free, not "recall performance 2"
+  // Lights: performance 2 is current, but 55 is Metro; unsaved changes light Save (54).
+  CHECK(std::ranges::none_of(out, [](const midi::Message& m) { return m.bytes[0] == 0x90 && m.bytes[1] == 55 && m.bytes[2] != 0; }));
+  s.performanceModified = true;
+  out = k.update(s);
+  CHECK(std::ranges::any_of(out, [](const midi::Message& m) { return m.bytes[0] == 0x90 && m.bytes[1] == 54 && m.bytes[2] != 0; }));
+  auto next = k.handle(note(mackie::note::Right));  // Track >
+  REQUIRE(next.size() == 1);
+  CHECK(next[0].command == Command::TrackNext);
+  auto fader = k.handle(midi::Message{{0xE0, 0x00, 0x40}});
+  REQUIRE(fader.size() == 1);
+  CHECK(fader[0].kind == SurfaceAction::Kind::Fader);
+}
+
+TEST_CASE("surface models: the KeyLab's display shows what a hand moved, then the performance") {
+  SurfaceSnapshot s;
+  s.strips.push_back({.id = "1", .name = "Kick", .value = "-3.0", .fader = 0.5f, .knob = 0.5f, .knobText = "C"});
+  s.performances = {"Song A"};
+  s.currentPerformance = 0;
+  XTouch k;
+  k.setModel(*surfaceModel("keylab-mk2"));
+  auto lcd = [](const std::vector<midi::Message>& out) {
+    std::string text;
+    for (const auto& m : out)
+      if (m.bytes.size() > 10 && m.bytes[0] == 0xF0 && m.bytes[3] == 0x6B)
+        for (std::size_t i = 10; i + 1 < m.bytes.size(); ++i) text += m.bytes[i] >= 0x20 ? static_cast<char>(m.bytes[i]) : '|';
+    return text;
+  };
+  k.setGreeting("TOR  0.2.3");
+  k.reset();
+  k.setTime(0);
+  CHECK(lcd(k.update(s)) == "Tormix||TOR  0.2.3|");
+  k.setTime(XTouch::kGreetingSeconds + 0.1);  // the greeting ends
+  CHECK(lcd(k.update(s)) == "01 Song A||Mixer|");
+  k.setTime(0.2 + XTouch::kGreetingSeconds);
+  (void)k.handle(midi::Message{{0xB0, 0x10, 0x01}});  // encoder 1
+  CHECK(lcd(k.update(s)) == "Kick||C|");
+  s.strips[0].knobText = "L10";
+  CHECK(lcd(k.update(s)).empty());  // at most 10 a second: the display lags behind a flood
+  k.setTime(0.2 + XTouch::kGreetingSeconds + XTouch::kLcdInterval);
+  CHECK(lcd(k.update(s)) == "Kick||L10|");
+  k.setTime(10);
+  CHECK(lcd(k.update(s)) == "01 Song A||Mixer|");
+  CHECK(std::ranges::none_of(k.update(s), [](const midi::Message& m) { return m.bytes[0] == 0xF0; }));  // unchanged: nothing sent
+}

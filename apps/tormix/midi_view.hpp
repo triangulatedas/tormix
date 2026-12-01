@@ -88,7 +88,7 @@ class MidiView {
   // What Tormix has for a port's controller: "X-Touch driver", "MPC profile"; "" for none.
   [[nodiscard]] std::string controllerTag(const midi::PortRef& port) const;
   // Settings > Controller: the controllers Tormix knows, connected or not.
-  void drawSupportedControllers(bool xtouchConnected);
+  void drawSupportedControllers(std::string_view connectedSurface);  // the surface model id, "" = none
   std::array<char, 40> supportedSearch_{};
   // Lights on profiled controllers: a control with a learned command glows dim, lit when its
   // command is on (the app answers for its own commands; MIDI ones here).

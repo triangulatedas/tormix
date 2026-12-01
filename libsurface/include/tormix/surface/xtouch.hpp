@@ -11,6 +11,8 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "tormix/midi/message.hpp"
@@ -18,6 +20,60 @@
 #include "tormix/surface/mackie.hpp"
 
 namespace tormix::surface {
+
+// A Mackie Control unit, and what it has beyond the plain protocol (faders, buttons,
+// encoders with rings, the text display): the X-Touch's scribble-strip colours and
+// 7-segment displays. The surface leaves out what a model doesn't have.
+struct SurfaceModel {
+  std::string_view id;           // saved in the layout ("xtouch")
+  std::string_view name;         // shown ("Behringer X-Touch")
+  bool colors = false;           // scribble-strip colours (the X-Touch's extension)
+  bool sevenSegment = false;     // timecode and assignment displays
+  bool display = true;           // Mackie scribble-strip text
+  bool arturiaLcd = false;       // Arturia's 2 x 16 display (its own SysEx, as Arturia's DAW scripts send it)
+  bool motors = true;            // motor faders: they are sent the app's levels
+  bool touch = true;             // fader touch is reported (and means a hand on the fader)
+  bool trackButtons = false;     // Channel < > select the previous/next track (as in Cubase), not move the faders by one
+  std::string_view defaultPort;  // its usual port name ("" = choose)
+  // Buttons that send another Mackie note than their label says: {sent, meant}; meant -1 =
+  // a free button the surface leaves alone (commands can still be learned onto it).
+  struct Remap {
+    int sent = -1, meant = -1;
+  };
+  std::array<Remap, 8> remap{};
+  [[nodiscard]] constexpr std::optional<int> button(int sent) const {
+    for (const auto& r : remap)
+      if (r.sent >= 0 && r.sent == sent) return r.meant;
+    return sent;
+  }
+  // The note that lights the button meaning `meant`; nullopt when no button means it (its
+  // note belongs to a button with another label).
+  [[nodiscard]] constexpr std::optional<int> light(int meant) const {
+    for (const auto& r : remap)
+      if (r.sent >= 0 && r.meant == meant) return r.sent;
+    for (const auto& r : remap)
+      if (r.sent >= 0 && r.sent == meant) return std::nullopt;
+    return meant;
+  }
+};
+inline constexpr std::array kSurfaceModels{
+    SurfaceModel{.id = "xtouch", .name = "Behringer X-Touch", .colors = true, .sevenSegment = true, .defaultPort = "X-Touch INT"},
+    SurfaceModel{.id = "mackie", .name = "Mackie Control (any compatible unit)", .sevenSegment = true},
+    // The KeyLab in its Cubase DAW mode (checked live 2026-12-01): no motors, a touch note
+    // (fader 1's) around every fader step, Save on F1, Punch In/Out, Metro, Undo on F4, Drop,
+    // F2, F3, the jog wheel's push on Marker, and Track < > on Left/Right.
+    SurfaceModel{.id = "keylab-mk2",
+                 .name = "Arturia KeyLab mkII (DAW port)",
+                 .display = false,
+                 .arturiaLcd = true,
+                 .motors = false,
+                 .touch = false,
+                 .trackButtons = true,
+                 .defaultPort = "KeyLab mkII 88 DAW",
+                 .remap = {{{54, 80}, {84, 83}, {55, -1}, {56, -1}, {57, -1}, {87, -1}, {98, 48}, {99, 49}}}},
+};
+// The model saved as `id`; nullptr for "" or unknown.
+const SurfaceModel* surfaceModel(std::string_view id);
 
 // What the X-Touch's built-in layout does with a button (its Mackie Control note); "" for
 // buttons it leaves free. For warnings when a command is learned onto one.
@@ -81,6 +137,12 @@ struct SurfaceAction {
 
 class XTouch {
  public:
+  // The unit it drives: what it shows (the X-Touch by default).
+  void setModel(const SurfaceModel& m) {
+    model_ = m;
+    reset();
+  }
+  [[nodiscard]] const SurfaceModel& model() const { return model_; }
   // The page the app shows; with "follow" on (GLOBAL VIEW) the surface shows it too.
   void setAppPage(SurfacePage page) { appPage_ = page; }
   [[nodiscard]] SurfacePage page() const { return follow_ ? appPage_ : page_; }
@@ -108,7 +170,8 @@ class XTouch {
   // it moves when no touch is reported (a sensor that doesn't see the hand); the app's value
   // is sent again once the fader has been still for a moment.
   void setTime(double seconds) { now_ = seconds; }
-  static constexpr double kHandHold = 0.5;  // seconds after the last move or touch
+  static constexpr double kHandHold = 0.5;
+  static constexpr double kLcdInterval = 0.1;  // Arturia's display lags behind a flood: at most 10 a second  // seconds after the last move or touch
 
   // First strip shown on the current page, and how many (for the desktop's bracket).
   [[nodiscard]] int bankStart() const { return bank_[pageIndex()]; }
@@ -118,6 +181,7 @@ class XTouch {
   [[nodiscard]] std::size_t pageIndex() const { return page() == SurfacePage::Inputs ? 0 : 1; }
   void moveBank(int by);
 
+  SurfaceModel model_ = kSurfaceModels[0];
   SurfacePage page_ = SurfacePage::Inputs;
   SurfacePage appPage_ = SurfacePage::Inputs;
   bool follow_ = true;
@@ -126,7 +190,11 @@ class XTouch {
   bool names_ = false;                // NAME/VALUE: bottom line shows names
   std::optional<int> browse_;         // jog: the performance browsed to (ENTER recalls it)
   double browseUntil_ = 0;            // browsing ends by itself then
-  std::array<double, mackie::kStrips> faderValueUntil_{};  // bottom line shows the fader value until then
+  std::array<double, mackie::kStrips> faderValueUntil_{};
+  int focus_ = -1;              // the strip a hand last moved (fader or encoder), for a one-display unit
+  bool focusFader_ = false;     // ... by its fader
+  double focusUntil_ = 0;
+  double lcdNextAt_ = 0;        // Arturia's display: not sooner than this  // bottom line shows the fader value until then
   std::array<int, 2> bank_{0, 0};
   SurfaceSnapshot last_;  // the last snapshot given to update()
   std::array<bool, mackie::kMaster + 1> touched_{};
@@ -147,6 +215,7 @@ class XTouch {
     std::array<std::optional<int>, mackie::kStrips> ring;  // CC value sent
     std::array<std::optional<int>, 12> segments;           // 7-segment display: 2 assignment + 10 timecode
     std::optional<std::array<mackie::Color, mackie::kStrips>> colors;
+    std::optional<std::pair<std::string, std::string>> lcd;
   } shown_;
 };
 

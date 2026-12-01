@@ -974,19 +974,22 @@ void MidiView::saveControlName() {
 
 std::string MidiView::controllerTag(const midi::PortRef& port) const {
   if (port.name.starts_with("X-Touch")) return "X-Touch driver";
+  if (port.name.starts_with("KeyLab mkII") && port.name.ends_with("DAW")) return "Mackie Control driver";
   if (const auto* p = midi::controllerFor(controllers_, port.name)) return std::format("{} profile", p->shortName);
   return {};
 }
 
-void MidiView::drawSupportedControllers(bool xtouchConnected) {
+void MidiView::drawSupportedControllers(std::string_view connectedSurface) {
   // One row each: connected light, name, what Tormix has for it.
   struct Known {
     std::string name, kind, what;
     bool connected;
     bool checked;
   };
-  std::vector<Known> known{{"Behringer X-Touch", "Built-in driver", "Mackie Control: faders, displays, encoders, lights",
-                            xtouchConnected, true}};
+  std::vector<Known> known;
+  for (const auto& m : surface::kSurfaceModels)
+    known.push_back({std::string(m.name), "Built-in driver", "Mackie Control: faders, encoders, buttons, lights",
+                     !connectedSurface.empty() && m.id == connectedSurface, true});
   for (const auto& p : controllers_) {
     const bool on = std::ranges::any_of(engine_.inputs(), [&](const midi::PortInfo& i) { return std::ranges::contains(p.ports, i.ref.name); });
     known.push_back({std::format("{} {}", p.maker, p.name), p.builtIn ? "Built-in profile" : "Your profile",

@@ -302,7 +302,12 @@ void App::update() {
   dawWatch_.poll();
   if (dawWatch_.running().empty()) dawOverride_.clear();
   const auto& cs = layouts_.controller;
-  const bool useController = cs.enabled && cs.unit == "xtouch" && !(cs.releaseForDaw && dawHolds());
+  const auto* model = surface::surfaceModel(cs.unit);
+  if (model && model->id != xtouch_.model().id) {
+    if (xtouchLink_->connected()) xtouchLink_->send(xtouch_.blank());
+    xtouch_.setModel(*model);
+  }
+  const bool useController = cs.enabled && model && !(cs.releaseForDaw && dawHolds());
   if (xtouchLink_->inUse() && !useController && xtouchLink_->connected()) xtouchLink_->send(xtouch_.blank());
   xtouchLink_->configure(useController, cs.port);
   if (const bool pause = cs.pauseMidiForDaw && dawHolds(); pause != midiPaused_) {
@@ -889,16 +894,26 @@ void App::drawControllerPrefs() {
     ImGui::SetNextItemWidth(w);
   };
   caption("CONNECTED CONTROLLERS");
-  midi_->drawSupportedControllers(xtouchLink_->connected());
+  midi_->drawSupportedControllers(xtouchLink_->connected() ? cs.unit : "");
   ImGui::Dummy(ImVec2(0, 10));
   caption("THE CONTROLLER FOR THE MIXER");
   row("Unit");
-  if (ImGui::BeginCombo("##unit", cs.unit == "xtouch" ? "Behringer X-Touch (Mackie Control)" : "None")) {
-    if (ImGui::Selectable("None", cs.unit.empty())) cs.unit.clear();
-    if (ImGui::Selectable("Behringer X-Touch (Mackie Control)", cs.unit == "xtouch")) cs.unit = "xtouch";
+  const auto* model = surface::surfaceModel(cs.unit);
+  if (ImGui::BeginCombo("##unit", model ? std::string(model->name).c_str() : "None")) {
+    if (ImGui::Selectable("None", !model)) cs.unit.clear();
+    for (const auto& m : surface::kSurfaceModels)
+      if (ImGui::Selectable(std::string(m.name).c_str(), model && model->id == m.id)) {
+        cs.unit = m.id;
+        if (!m.defaultPort.empty()) cs.port = m.defaultPort;
+      }
     ImGui::EndCombo();
   }
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("The X-Touch must be in MC mode over USB\n(hold SELECT 1 while switching it on to choose)");
+  if (ImGui::IsItemHovered()) {
+    const std::string_view id = model ? model->id : "";
+    ImGui::SetTooltip("%s", id == "xtouch"       ? "In MC mode over USB\n(hold SELECT 1 while switching it on to choose)"
+                            : id == "keylab-mk2" ? "Its DAW port, with the DAW mode set to Cubase\n(works in Cubase and Tormix without switching)"
+                                                 : "Any unit that speaks Mackie Control (MCU): faders, buttons,\nencoders and its display");
+  }
   ImGui::BeginDisabled(cs.unit.empty());
   row("Port");
   if (ImGui::BeginCombo("##port", cs.port.c_str())) {
@@ -917,13 +932,13 @@ void App::drawControllerPrefs() {
   if (cs.unit.empty() || !cs.enabled) ImGui::TextDisabled("off");
   else if (connected) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateOnText), "connected");
   else if (dawHolds() && cs.releaseForDaw) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "paused: %s is running", dawWatch_.running().c_str());
-  else ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "not found (switched on, in MC mode, USB?)");
+  else ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", cs.unit == "xtouch" ? "not found (switched on, in MC mode, USB?)" : "not found (switched on, USB, Mackie Control mode?)");
   ImGui::EndDisabled();
   ImGui::Dummy(ImVec2(0, 8));
-  caption("X-TOUCH ENCODERS");
+  caption("ENCODERS");
   midi_->drawControllerOptions();
   ImGui::Dummy(ImVec2(0, 8));
-  caption("X-TOUCH BUTTONS");
+  caption("BUTTONS");
   ImGui::TextDisabled("Built in. Free buttons (Marker, Nudge, Cycle, Click ...) can run commands: Settings > Commands > MIDI.");
   if (ImGui::BeginTable("##xtouchmap", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
     static constexpr std::array<std::pair<const char*, const char*>, 13> kMap{{

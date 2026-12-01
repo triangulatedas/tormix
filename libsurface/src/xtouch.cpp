@@ -6,6 +6,12 @@
 
 namespace tormix::surface {
 
+const SurfaceModel* surfaceModel(std::string_view id) {
+  for (const auto& m : kSurfaceModels)
+    if (m.id == id) return &m;
+  return nullptr;
+}
+
 std::string_view xtouchButtonUse(int n) {
   using namespace mackie::note;
   if (n >= Solo && n < Solo + 8) return "solo on its strip";
@@ -48,6 +54,23 @@ std::string fit7(const std::string& s) {
   return out;
 }
 
+// Arturia's display (KeyLab mkII): two lines of 16 characters. Not in Arturia's manuals;
+// the message Arturia's own Cubase and Bitwig scripts send, checked live 2026-12-01.
+midi::Message arturiaLcd(const std::string& top, const std::string& bottom) {
+  std::vector<std::uint8_t> b{0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42, 0x04, 0x00, 0x60, 0x01};
+  auto line = [&](const std::string& t) {
+    for (const char c : t.substr(0, 16)) b.push_back(c >= 0x20 && c < 0x7F ? static_cast<std::uint8_t>(c) : '?');
+    b.push_back(0x00);
+  };
+  line(top);
+  b.push_back(0x02);
+  line(bottom);
+  b.push_back(0xF7);
+  midi::Message m;
+  m.bytes = std::move(b);
+  return m;
+}
+
 }  // namespace
 
 int XTouch::shownCount() const {
@@ -63,9 +86,15 @@ void XTouch::moveBank(int by) {
 
 std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
   std::vector<SurfaceAction> out;
-  const auto e = mackie::decode(m);
+  auto e = mackie::decode(m);
   if (!e) return out;
   using K = mackie::Event::Kind;
+  if (e->kind == K::Touch && !model_.touch) return out;
+  if (e->kind == K::Button) {
+    const auto meant = model_.button(e->index);
+    if (!meant || *meant < 0) return out;
+    e->index = *meant;
+  }
   const SurfacePage pg = page();
   // The app's strip at fader position i, if the last snapshot is of the current page.
   auto stripAt = [&](int i) -> const SurfaceStrip* {
@@ -94,6 +123,11 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
   }
   if (e->kind == K::Fader && e->index < mackie::kStrips)
     faderValueUntil_[static_cast<std::size_t>(e->index)] = now_ + 1.5;  // show the level while it moves
+  if ((e->kind == K::Fader || e->kind == K::Encoder) && e->index < mackie::kStrips) {
+    focus_ = e->index;
+    focusFader_ = e->kind == K::Fader;
+    focusUntil_ = now_ + 2.0;
+  }
   switch (e->kind) {
     case K::Fader:
       if (e->index == mackie::kMaster) act(SurfaceAction::Kind::Master, {}, e->value);
@@ -142,8 +176,12 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
         case note::AssignEq: mode_ = EncoderMode::Eq; break;
         case note::BankLeft: moveBank(-mackie::kStrips); break;
         case note::BankRight: moveBank(mackie::kStrips); break;
-        case note::ChannelLeft: moveBank(-1); break;
-        case note::ChannelRight: moveBank(1); break;
+        case note::ChannelLeft:
+        case note::ChannelRight:
+          if (model_.trackButtons)
+            out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, n == note::ChannelLeft ? Command::TrackPrev : Command::TrackNext});
+          else moveBank(n == note::ChannelLeft ? -1 : 1);
+          break;
         case note::Inputs:
           follow_ = false;
           page_ = SurfacePage::Inputs;
@@ -195,14 +233,19 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
 std::vector<midi::Message> XTouch::blank() {
   std::vector<midi::Message> out;
   for (int i = 0; i < mackie::kStrips; ++i) {
-    out.push_back(mackie::scribble(i, false, ""));
-    out.push_back(mackie::scribble(i, true, ""));
+    if (model_.display) {
+      out.push_back(mackie::scribble(i, false, ""));
+      out.push_back(mackie::scribble(i, true, ""));
+    }
     out.push_back(mackie::ringOff(i));
   }
-  std::array<mackie::Color, mackie::kStrips> off{};
-  out.push_back(mackie::scribbleColors(off));
+  if (model_.colors) {
+    std::array<mackie::Color, mackie::kStrips> off{};
+    out.push_back(mackie::scribbleColors(off));
+  }
+  if (model_.arturiaLcd) out.push_back(arturiaLcd("", ""));
   for (const auto& [note, on] : shown_.leds)
-    if (on) out.push_back(mackie::led(note, false));
+    if (const auto n = model_.light(note); on && n) out.push_back(mackie::led(*n, false));
   reset();
   return out;
 }
@@ -228,9 +271,10 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     auto it = shown_.leds.find(note);
     if (it != shown_.leds.end() && it->second == on) return;
     shown_.leds[note] = on;
-    out.push_back(mackie::led(note, on));
+    if (const auto n = model_.light(note)) out.push_back(mackie::led(*n, on));
   };
   auto fader = [&](int index, std::optional<float> v) {
+    if (!model_.motors) return;
     const auto i = static_cast<std::size_t>(index);
     if (touched_[i] || now_ < handUntil_[i]) return;  // a hand is on it: don't fight it
     if (auto at = std::exchange(handAt_[i], std::nullopt)) {
@@ -252,6 +296,7 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     out.push_back(mackie::fader(index, v.value_or(0.0f)));
   };
   auto text = [&](int strip, bool bottom, const std::string& t) {
+    if (!model_.display) return;
     auto& cur = shown_.text[static_cast<std::size_t>(strip * 2 + (bottom ? 1 : 0))];
     const std::string fitted = fit7(t);
     if (cur == fitted) return;
@@ -290,7 +335,7 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     colors[static_cast<std::size_t>(i)] = st ? mackie::nearestColor(st->color) : mackie::Color::Off;
   }
   fader(mackie::kMaster, s.master);
-  if (shown_.colors != colors) {
+  if (model_.colors && shown_.colors != colors) {
     shown_.colors = colors;
     out.push_back(mackie::scribbleColors(colors));
   }
@@ -303,14 +348,38 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
   for (int i = 0; i < 8; ++i) led(note::F1 + i, s.currentPerformance == i);
   led(note::Save, s.performanceModified);
   led(note::NameValue, names_);
-  {
+  if (std::exchange(greet_, false)) greetUntil_ = now_ + kGreetingSeconds;
+  if (model_.arturiaLcd) {
+    // One display for the whole unit: what a hand just moved; the performance browsed to;
+    // otherwise the performance loaded and the selected track (or the page).
+    auto perfText = [&](int i, bool mark) {
+      if (i < 0 || i >= static_cast<int>(s.performances.size())) return std::string("Tormix");
+      return std::format("{:02} {}{}", (i + 1) % 100, s.performances[static_cast<std::size_t>(i)], mark ? "*" : "");
+    };
+    const auto idx = static_cast<std::size_t>(bankStart() + focus_);
+    const SurfaceStrip* st = focus_ >= 0 && now_ < focusUntil_ && idx < last_.strips.size() ? &last_.strips[idx] : nullptr;
+    std::pair<std::string, std::string> lines;
+    if (now_ < greetUntil_) lines = {"Tormix", greeting_};
+    else if (browse_) lines = {perfText(*browse_, false), "Push to load"};
+    else if (st) lines = {st->name, focusFader_ || !st->knob ? (st->fader ? "Level " + st->value : std::string("no level")) : st->knobText};
+    else {
+      const auto sel = std::ranges::find_if(last_.strips, &SurfaceStrip::selected);
+      lines = {perfText(s.currentPerformance, s.performanceModified),
+               sel != last_.strips.end() ? sel->name : std::string(page() == SurfacePage::Inputs ? "Mixer" : "MIDI tracks")};
+    }
+    if (shown_.lcd != lines && (now_ >= lcdNextAt_ || !shown_.lcd)) {
+      shown_.lcd = lines;
+      lcdNextAt_ = now_ + kLcdInterval;
+      out.push_back(arturiaLcd(lines.first, lines.second));
+    }
+  }
+  if (model_.sevenSegment) {
     // 7-segment display: the performance number (dot while browsing) and its name.
     const int shownPerf = browse_ ? *browse_ : s.currentPerformance;
     const bool valid = shownPerf >= 0 && shownPerf < static_cast<int>(s.performances.size());
     const std::string num = valid ? std::format("{:02}", (shownPerf + 1) % 100) : std::string("--");
     std::string name = valid ? s.performances[static_cast<std::size_t>(shownPerf)] : std::string{};
     if (!browse_ && s.performanceModified && valid) name = name.substr(0, 9) + "*";
-    if (std::exchange(greet_, false)) greetUntil_ = now_ + kGreetingSeconds;
     const bool greeting = now_ < greetUntil_;
     std::vector<midi::Message> seg = mackie::assignmentDisplay(greeting ? "" : num, !greeting && browse_.has_value());
     auto tc = mackie::timecodeDisplay(greeting ? greeting_ : name);
