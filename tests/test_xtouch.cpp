@@ -605,3 +605,23 @@ TEST_CASE("keylab: in the recorder the jog moves the playhead and its push switc
   CHECK(k.handle(Message::cc(1, 60, 1))[0].kind == SurfaceAction::Kind::SoundBrowse);
   CHECK(k.handle(Message::noteOn(1, 84, 127))[0].kind == SurfaceAction::Kind::SoundLoad);
 }
+
+TEST_CASE("xtouch: MARKER sets the left marker, Shift+MARKER the right; CYCLE loops") {
+  XTouch x;
+  x.setTime(0.0);
+  auto s = inputs(8);
+  x.update(s);
+  auto a = x.handle(Message::noteOn(1, note::Marker, 127));
+  REQUIRE(a.size() == 1);
+  CHECK(a[0].command == Command::TransportMarkerLeft);
+  x.handle(Message::noteOn(1, note::Shift, 127));
+  a = x.handle(Message::noteOn(1, note::Marker, 127));
+  REQUIRE(a.size() == 1);
+  CHECK(a[0].command == Command::TransportMarkerRight);
+  x.handle(Message::noteOff(1, note::Shift));
+  a = x.handle(Message::noteOn(1, note::Cycle, 127));
+  REQUIRE(a.size() == 1);
+  CHECK(a[0].command == Command::TransportLoop);
+  s.transport.loop = true;
+  CHECK(contains(x.update(s), mackie::led(note::Cycle, true)));
+}

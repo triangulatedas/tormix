@@ -23,7 +23,7 @@ constexpr float kLaneHeight = 54.0f;
 constexpr float kSplitter = 6.0f;
 constexpr float kVelocityHeight = 46.0f;
 constexpr float kTakeRow = 26.0f;
-constexpr float kTimeBar = 12.0f;  // the scrollbar along the tape, under the tracks
+constexpr float kTimeBar = 16.0f;  // the scrollbar along the tape, under the tracks
 constexpr double kZoomMin = 1.0, kZoomMax = 4000.0;  // px per second: a 1 ms step is 4 px at the closest
 
 // A track's colour for what a take holds but doesn't play (trimmed away): dark, nearly grey.
@@ -204,6 +204,7 @@ void RecorderView::openReel(const std::filesystem::path& dir) {
     tape.pause(now, out);
     tape.locate(0, now, out);
     tape.setTracks(std::move(reel->tracks));
+    tape.setMarkers(reel->markers);
     for (const auto& r : refs_)
       if (!tape.track(r.id)) tape.ensure(r.id);
     savedVersion_ = tape.version();
@@ -227,6 +228,7 @@ void RecorderView::newReel() {
     auto tracks = tape.tracks();
     for (auto& t : tracks) t.events.clear();
     tape.setTracks(std::move(tracks));
+    tape.setMarkers({});
   });
   scroll_ = 0;
 }
@@ -234,10 +236,11 @@ void RecorderView::newReel() {
 void RecorderView::saveNow() {
   if (!deck_ || reelsDir_.empty() || reelName_.empty()) return;
   std::vector<midi::TapeTrack> tracks;
+  midi::TapeMarkers markers;
   std::uint64_t version = 0;
   deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
     version = tape.version();
-    if (version != savedVersion_) tracks = tape.tracks();
+    if (version != savedVersion_) tracks = tape.tracks(), markers = tape.markers();
   });
   if (version == savedVersion_) return;
   // Nothing recorded on a reel that has never been saved: no folder yet.
@@ -246,7 +249,7 @@ void RecorderView::saveNow() {
     savedVersion_ = version;
     return;
   }
-  if (auto r = midi::saveReel(reelsDir_ / reelName_, tracks, [&](const std::string& id) { return nameOf(id); }); !r)
+  if (auto r = midi::saveReel(reelsDir_ / reelName_, tracks, [&](const std::string& id) { return nameOf(id); }, markers); !r)
     status_ = r.error();
   savedVersion_ = version;
 }
@@ -406,6 +409,40 @@ void RecorderView::locate(double t) {
 
 void RecorderView::wind(double seconds) { locate(std::clamp(playhead_ + seconds, 0.0, std::max(length_, playhead_))); }
 
+void RecorderView::setLeft(std::optional<double> at) {
+  if (!deck_) return;
+  const double t = at.value_or(playhead_);
+  deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) { tape.setLeft(t); });
+  status_ = std::format("Left marker at {}", clock(t));
+  sync();
+}
+
+void RecorderView::setRight(std::optional<double> at) {
+  if (!deck_) return;
+  const double t = at.value_or(playhead_);
+  deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) { tape.setRight(t); });
+  status_ = std::format("Right marker at {}", clock(t));
+  sync();
+}
+
+void RecorderView::toggleLoop() {
+  if (!deck_) return;
+  bool on = false, range = false;
+  deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
+    tape.setLoop(!tape.markers().loop);
+    on = tape.markers().loop;
+    range = tape.markers().range();
+  });
+  status_ = !on ? "Loop off" : range ? "Loop on: play and record go round between the markers"
+                                     : "Loop on, but no range yet: set the left (I) and right (O) markers";
+  sync();
+}
+
+void RecorderView::gotoLeft() { locate(markers_.left); }
+void RecorderView::gotoRight() {
+  if (markers_.range()) locate(markers_.right);
+}
+
 void RecorderView::undo() {
   if (!deck_) return;
   const bool done = deck_->edit([](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) { return tape.undo(now, out); });
@@ -523,7 +560,7 @@ void RecorderView::drawTakes(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b)
     const double begin = s.begin, end = s.end;
     const float xa = timeToX(begin, a.x), xb = timeToX(end, a.x);
     if (xb < a.x || xa > b.x) return;
-    dl->AddRectFilled(ImVec2(xa, y0 + 1), ImVec2(xb, y1 - 1), withAlpha(col, top ? 0.14f : 0.08f), 3.0f);
+    dl->AddRectFilled(ImVec2(xa, y0 + 1), ImVec2(xb, y1 - 1), withAlpha(col, top ? 0.26f : 0.16f), 3.0f);
     // The pre-recording (ARMED's caught seconds): hatched.
     if (k.pre > k.begin + 0.01) {
       const float xp = timeToX(std::min(k.pre, end), a.x);
@@ -533,7 +570,7 @@ void RecorderView::drawTakes(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b)
       dl->PopClipRect();
     }
     const bool sel = selTrack_ == t.id && selTake_ == k.id;
-    dl->AddRect(ImVec2(xa, y0 + 1), ImVec2(xb, y1 - 1), sel ? theme::kSelectPrimary : withAlpha(col, 0.6f), 3.0f, 0, sel ? 2.0f : 1.0f);
+    dl->AddRect(ImVec2(xa, y0 + 1), ImVec2(xb, y1 - 1), sel ? theme::kSelectPrimary : col, 3.0f, 0, sel ? 2.0f : 1.0f);
   };
   for (const auto& k : t.takes) box(k, a.y, a.y + kLaneHeight, true);
   // The takes, one on each row (when shown), with their own notes.
@@ -556,6 +593,33 @@ void RecorderView::drawTakes(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b)
     }
   }
   dl->PopClipRect();
+}
+
+// Where a dragged take goes, with its edge snapped to another take's edge (on any track), a
+// marker, the playhead or 0:00 when within a few pixels. Cmd held: no snapping.
+double RecorderView::snapDrag(const Drag& d, double mouse) {
+  snapLine_.reset();
+  const auto& io = ImGui::GetIO();
+  if (io.KeySuper || io.KeyCtrl) return mouse;
+  const double by = mouse - d.grabbedAt;
+  std::vector<double> edges;  // the dragged take's edges where the mouse puts them
+  if (d.kind != Drag::Kind::TrimEnd) edges.push_back(d.begin + by);
+  if (d.kind != Drag::Kind::TrimBegin) edges.push_back(d.end + by);
+  std::vector<double> targets{0.0, playhead_};
+  if (markers_.left > 0 || markers_.range()) targets.push_back(markers_.left);
+  if (markers_.right > 0) targets.push_back(markers_.right);
+  for (const auto& t : tracks_)
+    for (const auto& k : t.takes) {
+      if (t.id == d.track && k.id == d.take) continue;
+      targets.push_back(k.begin);
+      targets.push_back(k.end);
+    }
+  const double reach = 8.0 / zoom_;  // 8 pixels
+  double best = reach, shift = 0;
+  for (const double e : edges)
+    for (const double g : targets)
+      if (std::abs(g - e) < best) best = std::abs(g - e), shift = g - e, snapLine_ = g;
+  return mouse + shift;
 }
 
 void RecorderView::handleLane(Track& t, ImVec2 a, ImVec2 b, float x0) {
@@ -595,8 +659,8 @@ void RecorderView::handleLane(Track& t, ImVec2 a, ImVec2 b, float x0) {
   }
   if (active) {
     if (drag_ && drag_->track == t.id) {
-      drag_->now = tm;
-      const double d = tm - drag_->grabbedAt;
+      drag_->now = snapDrag(*drag_, tm);
+      const double d = drag_->now - drag_->grabbedAt;
       if (std::abs(d) > 0.005) ImGui::SetTooltip("%s%.2f s", d > 0 ? "+" : "", d);
     } else if (scrubbing_ && std::abs(tm - playhead_) > 1e-3) {
       locate(tm);
@@ -605,6 +669,7 @@ void RecorderView::handleLane(Track& t, ImVec2 a, ImVec2 b, float x0) {
   if (ImGui::IsItemDeactivated() && drag_ && drag_->track == t.id) {
     const Drag d = *drag_;
     drag_.reset();
+    snapLine_.reset();
     const double by = d.now - d.grabbedAt;
     if (std::abs(by) > 0.005) {
       editTape([&](midi::Tape& tape) {
@@ -641,7 +706,7 @@ void RecorderView::handleLane(Track& t, ImVec2 a, ImVec2 b, float x0) {
 
 void RecorderView::drawEditTools() {
   const std::array<std::tuple<const char*, ui::Icon, Tool, const char*>, 2> tools{
-      {{"##ptr", ui::Icon::Pointer, Tool::Select, "Select: click a take to select it, drag it to move it,\ndrag its edge to trim it"},
+      {{"##ptr", ui::Icon::Pointer, Tool::Select, "Select: click a take to select it, drag it to move it,\ndrag its edge to trim it. Edges snap to other takes,\nthe markers and the playhead (hold Cmd: no snapping)"},
        {"##razor", ui::Icon::Razor, Tool::Razor, "Cut: click a take to cut it there\n(C cuts at the playhead)"}}};
   for (std::size_t i = 0; i < tools.size(); ++i) {
     if (i) ImGui::SameLine(0, 1);
@@ -676,6 +741,7 @@ void RecorderView::sync() {
     playhead_ = tape.position(now);
     countdown_ = tape.preRollLeft(now);
     canUndo_ = tape.canUndo();
+    markers_ = tape.markers();
     canRedo_ = tape.canRedo();
     if (tape.lastTake() != lastSeenTake_) {  // a new take: select it
       lastSeenTake_ = tape.lastTake();
@@ -750,7 +816,7 @@ void RecorderView::drawToolbar(Toolbar& tb) {
   drawReelMenu();
   tb.endGroup();
   const float seg = ui::iconSegmentWidth();
-  tb.beginGroup("TRANSPORT", seg * 5 + 4);
+  tb.beginGroup("TRANSPORT", seg * 6 + 5);
   struct Btn {
     const char* id;
     ui::Icon icon;
@@ -764,6 +830,10 @@ void RecorderView::drawToolbar(Toolbar& tb) {
       {"##stop", ui::Icon::Stop, false, theme::kControlOn, "Stop  (Space)\nWhen stopped: back to the start  (Home)"},
       {"##play", ui::Icon::Play, playing_ && !recording_, theme::kStateOn, "Play; again: pause  (Space)"},
       {"##rec", ui::Icon::Record, recording_, theme::kStateRecord, "Record on the tracks marked with the red dot  (R)"},
+      {"##loop", ui::Icon::Loop, markers_.loop, theme::kSurfaceMark,
+       "Loop: play and record go round between the left and right markers  (L)\n"
+       "Markers: I = left, O = right (X-Touch: MARKER, Shift+MARKER), or drag them on the ruler.\n"
+       "Recording in a loop makes a take each time round."},
   };
   for (std::size_t i = 0; i < std::size(buttons); ++i) {
     if (i) ImGui::SameLine(0, 1);
@@ -774,7 +844,8 @@ void RecorderView::drawToolbar(Toolbar& tb) {
         case 1: wind(5); break;
         case 2: stop(); break;
         case 3: playStop(); break;
-        default: record(); break;
+        case 4: record(); break;
+        default: toggleLoop(); break;
       }
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", b.tip);
@@ -907,9 +978,13 @@ void RecorderView::drawTimeBar(ImVec2 a, ImVec2 b) {
     scroll_ = 0.0;
   }
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Drag to move along the tape.  Double-click: the whole reel");
+  // A groove with a handle in it, like the faders' slot and cap: plainly something to drag.
   const bool lit = ImGui::IsItemHovered() || ImGui::IsItemActive();
-  dl->AddRectFilled(ImVec2(tx, a.y + 2.0f), ImVec2(tx + tw, b.y - 2.0f), lit ? theme::kControlButtonHover : theme::kControlButton,
-                    (b.y - a.y) * 0.5f);
+  const float r = (b.y - a.y) * 0.5f;
+  dl->AddRectFilled(ImVec2(a.x, a.y + 2.0f), ImVec2(b.x, b.y - 2.0f), theme::kSurfaceWell, r);
+  dl->AddRect(ImVec2(a.x, a.y + 2.0f), ImVec2(b.x, b.y - 2.0f), theme::kBorderDivider, r);
+  dl->AddRectFilled(ImVec2(tx + 1.0f, a.y + 3.0f), ImVec2(tx + tw - 1.0f, b.y - 3.0f),
+                    ImGui::IsItemActive() ? theme::kSliderGrabActive : lit ? theme::kFaderCapHot : theme::kSliderGrab, r);
 }
 
 void RecorderView::zoomAround(float factor, float mouseX, float x0) {
@@ -930,6 +1005,52 @@ void RecorderView::handleTimeArea(const char* id, ImVec2 a, ImVec2 b, float x0, 
     const auto& io = ImGui::GetIO();
     wheelOverTime(x0);
   }
+}
+
+// The left and right markers on the ruler: flags to drag, and the range between them as a
+// bar along the ruler's foot (blue while looping).
+void RecorderView::drawMarkers(ImDrawList* dl, ImVec2 a, ImVec2 b, float lanesBottom) {
+  (void)lanesBottom;
+  const float x0 = a.x;
+  const auto& io = ImGui::GetIO();
+  const bool any = markers_.left > 0 || markers_.right > 0;
+  if (!any) return;
+  const ImU32 col = markers_.loop ? theme::kSurfaceMark : theme::kTextCaption;
+  if (markers_.range()) {
+    const float la = std::max(a.x, timeToX(markers_.left, x0)), lb = std::min(b.x, timeToX(markers_.right, x0));
+    if (lb > la) dl->AddRectFilled(ImVec2(la, b.y - 5.0f), ImVec2(lb, b.y), withAlpha(col, markers_.loop ? 0.8f : 0.45f));
+  }
+  const float fh = b.y - a.y - 6.0f, fw = 13.0f;
+  auto flag = [&](const char* id, double t, bool left, MarkerDrag kind) {
+    const float x = timeToX(t, x0);
+    if (x < a.x - fw || x > b.x + fw) return;
+    // The flag: a pole at the marker and a pennant pointing into the range, with L or R on it.
+    const float px = left ? x : x - fw;
+    ImGui::SetCursorScreenPos(ImVec2(px, b.y - fh * 0.6f));
+    ImGui::InvisibleButton(id, ImVec2(fw, fh * 0.6f));
+    const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
+    if (ImGui::IsItemActivated()) markerDrag_ = kind;
+    if (ImGui::IsItemActive() && markerDrag_ == kind && io.MouseDelta.x != 0.0f) {
+      const double to = std::max(0.0, xToTime(io.MousePos.x, x0));
+      if (left) setLeft(to);
+      else setRight(to);
+    }
+    if (ImGui::IsItemDeactivated()) markerDrag_ = MarkerDrag::None;
+    if (hot) {
+      ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+      ImGui::SetTooltip(left ? "Left marker %s: drag to move  (I: here)" : "Right marker %s: drag to move  (O: here)", clock(t).c_str());
+    }
+    const ImU32 c = hot ? theme::kText : col;
+    dl->AddLine(ImVec2(x, a.y + 2.0f), ImVec2(x, b.y), c, 1.5f);
+    // Low on the ruler, just above the range bar, so the time labels stay readable.
+    const ImVec2 p0(left ? x : x - fw, b.y - 5.0f - 15.0f), p1(left ? x + fw : x, b.y - 5.0f);
+    dl->AddRectFilled(p0, p1, c, 2.0f, left ? ImDrawFlags_RoundCornersRight : ImDrawFlags_RoundCornersLeft);
+    const char* letter = left ? "L" : "R";
+    const ImVec2 ts = ImGui::CalcTextSize(letter);
+    dl->AddText(ImVec2((p0.x + p1.x - ts.x) * 0.5f, (p0.y + p1.y - ts.y) * 0.5f), theme::kTextOnLit, letter);
+  };
+  if (markers_.left > 0 || markers_.range()) flag("##markL", markers_.left, true, MarkerDrag::Left);
+  if (markers_.right > 0) flag("##markR", markers_.right, false, MarkerDrag::Right);
 }
 
 void RecorderView::drawRuler(ImDrawList* dl, ImVec2 a, ImVec2 b) {
@@ -959,7 +1080,18 @@ void RecorderView::drawRuler(ImDrawList* dl, ImVec2 a, ImVec2 b) {
     if (x >= b.x) break;
     const bool major = i % per == 0;
     dl->AddLine(ImVec2(x, b.y - (major ? 9.0f : 4.0f)), ImVec2(x, b.y), major ? theme::kTextCaption : theme::kBorderDivider);
-    if (major) dl->AddText(ImVec2(x + 3, a.y + 3), theme::kTextCaption, label(t).c_str());
+    if (major) {
+      // Not under a marker's flag (the flags sit low on the ruler, but a label is tall).
+      const std::string text = label(t);
+      const float lx0 = x + 3.0f, lx1 = lx0 + ImGui::CalcTextSize(text.c_str()).x;
+      auto under = [&](double m, bool left) {
+        const float fx = timeToX(m, a.x), f0 = left ? fx : fx - 13.0f, f1 = left ? fx + 13.0f : fx;
+        return lx1 > f0 - 2.0f && lx0 < f1 + 2.0f;
+      };
+      const bool hidden = ((markers_.left > 0 || markers_.range()) && under(markers_.left, true)) ||
+                          (markers_.right > 0 && under(markers_.right, false));
+      if (!hidden) dl->AddText(ImVec2(lx0, a.y + 3), theme::kTextCaption, text.c_str());
+    }
   }
   dl->PopClipRect();
 }
@@ -1047,7 +1179,7 @@ void RecorderView::drawPianoKeys(ImDrawList* dl, const Track& t, ImVec2 a, ImVec
 void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
   auto* dl = ImGui::GetWindowDrawList();
   const bool sel = t.id == selected_;
-  dl->AddRectFilled(a, b, sel ? theme::kSurfaceFloating : theme::kSurfacePanel);
+  dl->AddRectFilled(a, b, sel ? theme::kControlRow : theme::kSurfaceFloating);
   const ImU32 col = t.color ? fromRgb(t.color) : t.kind == Track::Kind::Audio ? theme::kKindAnalog : theme::kTrackDefault;
   dl->AddRectFilled(a, ImVec2(a.x + 4.0f, b.y), col);
   const float pad = 10.0f;
@@ -1222,7 +1354,19 @@ void RecorderView::drawBody(float height) {
   }
   drawAddAudio(origin, ImVec2(x0, origin.y + kRulerHeight));
   drawRuler(dl, ImVec2(x0, origin.y), ImVec2(x1, origin.y + kRulerHeight));
+  drawMarkers(dl, ImVec2(x0, origin.y), ImVec2(x1, origin.y + kRulerHeight), origin.y + topH - kTimeBar);
   handleTimeArea("##ruler", ImVec2(x0, origin.y), ImVec2(x1, origin.y + kRulerHeight), x0, nullptr);
+  if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+    rulerMenuAt_ = std::max(0.0, xToTime(ImGui::GetIO().MousePos.x, x0));
+    ImGui::OpenPopup("##rulermenu");
+  }
+  if (ImGui::BeginPopup("##rulermenu")) {
+    ImGui::TextDisabled("At %s", clock(rulerMenuAt_).c_str());
+    if (ImGui::MenuItem("Left marker here", "I at the playhead")) setLeft(rulerMenuAt_);
+    if (ImGui::MenuItem("Right marker here", "O at the playhead")) setRight(rulerMenuAt_);
+    if (ImGui::MenuItem("Loop between the markers", "L", markers_.loop)) toggleLoop();
+    ImGui::EndPopup();
+  }
   armedBand(dl, origin.y, origin.y + kRulerHeight);
   playheadLine(dl, origin.y, origin.y + kRulerHeight);
   if (countdown_ > 0)  // the pre-roll's punch-in: a red mark on the ruler and down the lanes
@@ -1266,6 +1410,16 @@ void RecorderView::drawBody(float height) {
     ImGui::Dummy(ImVec2(1, 1));
     const float yA = ImGui::GetWindowPos().y, yB = std::min(bottom, yA + ImGui::GetWindowHeight());
     armedBand(ldl, yA, yB);
+    if (snapLine_ && drag_)  // a dragged edge snapped here
+      if (const float sx = timeToX(*snapLine_, x0); sx >= x0 && sx <= x1)
+        ldl->AddLine(ImVec2(sx, yA), ImVec2(sx, yB), theme::kSelectPrimary, 1.0f);
+    if (markers_.range()) {  // the loop's range down the lanes: its edges, and a tint when looping
+      const float la = timeToX(markers_.left, x0), lb = timeToX(markers_.right, x0);
+      const ImU32 edge = withAlpha(markers_.loop ? theme::kSurfaceMark : theme::kTextCaption, markers_.loop ? 0.55f : 0.3f);
+      if (markers_.loop) ldl->AddRectFilled(ImVec2(std::max(x0, la), yA), ImVec2(std::min(x1, lb), yB), withAlpha(theme::kSurfaceMark, 0.05f));
+      for (const float x : {la, lb})
+        if (x >= x0 && x <= x1) ldl->AddLine(ImVec2(x, yA), ImVec2(x, yB), edge, 1.0f);
+    }
     playheadLine(ldl, yA, yB);
     if (tracks_.empty())
       ldl->AddText(ImVec2(x0 + 12.0f, lo.y + 12.0f), theme::kTextCaption, "No tracks yet: MIDI tracks come from the MIDI view");

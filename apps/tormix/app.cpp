@@ -783,7 +783,7 @@ surface::SurfaceSnapshot App::surfaceSnapshot() {
   }
   snap.transport = {recorder_.playing(), recorder_.recording(), recorder_.armed(),
                     recorderView() || recorder_.playing(), recorder_.position(),
-                    recorder_.preRollLeft(), recorderView()};
+                    recorder_.preRollLeft(), recorder_.looping(), recorderView()};
   if (snap.page == surface::SurfacePage::MidiTracks) {
     snap.strips = midi_->surfaceStrips(xtouch_.encoderMode());
     for (auto& st : snap.strips) st.record = recorder_.recordMarked(st.id);
@@ -1952,6 +1952,11 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
     case surface::Command::TransportPunch: recorder_.punch(); break;
     case surface::Command::TransportPunchIn: recorder_.punchIn(); break;
     case surface::Command::TransportPunchOut: recorder_.punchOut(); break;
+    case surface::Command::TransportMarkerLeft: recorder_.setLeft(); break;
+    case surface::Command::TransportMarkerRight: recorder_.setRight(); break;
+    case surface::Command::TransportLoop: recorder_.toggleLoop(); break;
+    case surface::Command::TransportGotoLeft: recorder_.gotoLeft(); break;
+    case surface::Command::TransportGotoRight: recorder_.gotoRight(); break;
     case surface::Command::PerformancePrev: midi_->stepPerformance(-1); break;
     case surface::Command::PerformanceNext: midi_->stepPerformance(1); break;
     case surface::Command::PerformanceSave: midi_->savePerformance(); break;

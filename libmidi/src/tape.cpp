@@ -138,6 +138,29 @@ double Tape::length() const {
   return end;
 }
 
+void Tape::setMarkers(const TapeMarkers& m) {
+  markers_ = m;
+  markers_.left = std::max(0.0, markers_.left);
+  markers_.right = std::max(0.0, markers_.right);
+}
+
+void Tape::setLeft(double at) {
+  markers_.left = std::max(0.0, at);
+  if (markers_.right > 0 && markers_.left > markers_.right) std::swap(markers_.left, markers_.right);
+  ++version_;
+}
+
+void Tape::setRight(double at) {
+  markers_.right = std::max(0.0, at);
+  if (markers_.left > markers_.right) std::swap(markers_.left, markers_.right);
+  ++version_;
+}
+
+void Tape::setLoop(bool on) {
+  markers_.loop = on;
+  ++version_;
+}
+
 void Tape::play(double now) {
   if (playing_) return;
   startWall_ = now;
@@ -286,7 +309,7 @@ void Tape::record(double now, std::vector<TapeOut>& out) {
   playing_ = recording_ = true;
 }
 
-void Tape::finishTake(double now) {
+void Tape::finishTake(double now, std::optional<double> endAt) {
   if (!recording_) return;
   recording_ = false;
   auto before = beforeTake_ ? std::move(*beforeTake_) : tracks_;
@@ -313,7 +336,7 @@ void Tape::finishTake(double now) {
     takePre_ += by;
     startPos_ += by;
   }
-  const double takeEnd = position(now);
+  const double takeEnd = endAt ? *endAt : position(now);
   for (auto& [id, events] : take_) {
     if (events.empty()) continue;
     auto& t = ensure(id);
@@ -504,9 +527,7 @@ void Tape::input(const std::string& id, const Message& m, double now) {
     if (auto* events = takeFor(id)) events->push_back({position(now), m});
 }
 
-void Tape::advance(double now, std::vector<TapeOut>& out) {
-  if (!playing_) return;
-  const double pos = position(now);
+void Tape::playUpTo(double pos, std::vector<TapeOut>& out) {
   for (const auto& t : tracks_) {
     if (t.mute || t.audio) continue;
     if (recording_ && std::ranges::contains(recTracks_, t.id)) continue;  // being replaced
@@ -527,8 +548,38 @@ void Tape::advance(double now, std::vector<TapeOut>& out) {
   }
   played_ = pos;
   fromHere_ = false;
-  // The end of the tape: stop there (unless recording, which makes the tape longer).
-  if (!recording_ && pos > length() + 0.5 && length() > 0) {
+}
+
+void Tape::advance(double now, std::vector<TapeOut>& out) {
+  if (!playing_) return;
+  const double pos = position(now);
+  // The loop: reaching the right marker from before it, back to the left one.
+  if (looping() && played_ < markers_.right && pos >= markers_.right) {
+    const double over = pos - markers_.right;  // keep the time the tape ran past it
+    playUpTo(markers_.right - 1e-9, out);
+    releaseAll(out);
+    if (recording_) {
+      // This pass is a take; the next one starts at once, on the same tracks.
+      auto tracks = recTracks_;
+      finishTake(now, markers_.right);
+      beforeTake_ = tracks_;
+      recTracks_ = std::move(tracks);
+      for (const auto& id : recTracks_) take_.emplace_back(id, std::vector<TapeEvent>{});
+      takeStart_ = takePre_ = markers_.left;
+      countEnd_ = 0;
+      recording_ = true;
+    }
+    startPos_ = markers_.left;
+    startWall_ = now - over;
+    played_ = markers_.left;
+    fromHere_ = true;
+    playUpTo(position(now), out);
+    return;
+  }
+  playUpTo(pos, out);
+  // The end of the tape: stop there (unless recording, which makes the tape longer, or
+  // looping to a right marker beyond it).
+  if (!recording_ && pos > length() + 0.5 && length() > 0 && !(looping() && pos < markers_.right)) {
     startPos_ = pos;
     playing_ = false;
     releaseAll(out);

@@ -460,3 +460,73 @@ TEST_CASE("reel: saved and loaded, files named after the tracks") {
   CHECK(listReels(dir.parent_path()).size() >= 1);
   std::filesystem::remove_all(dir);
 }
+
+TEST_CASE("loop: play goes round between the markers") {
+  Tape tape;
+  auto& t = tape.ensure("piano");
+  t.events = {{1.5, Message::noteOn(1, 60, 100)}, {1.8, Message::noteOff(1, 60)}, {5.0, Message::noteOn(1, 62, 100)}, {5.1, Message::noteOff(1, 62)}};
+  tape.setLeft(1.0);
+  tape.setRight(3.0);
+  tape.setLoop(true);
+  CHECK(tape.looping());
+  std::vector<TapeOut> out;
+  tape.locate(1.0, 0.0, out);
+  tape.play(0.0);
+  out = playUntil(tape, 0.0, 5.0);  // 5 s of playing: 2.5 times round the 2 s loop
+  CHECK(noteOns(out) == 3);         // the note at 1.5 s each time round, never the one at 5 s
+  CHECK(tape.position(5.0) == doctest::Approx(2.0).epsilon(0.01));
+  // Started after the right marker: plays on, no loop.
+  tape.locate(4.0, 10.0, out);
+  out = playUntil(tape, 10.0, 11.5);
+  CHECK(noteOns(out) == 1);
+}
+
+TEST_CASE("loop: markers swap when set the wrong way round; loop off without a range") {
+  Tape tape;
+  tape.setRight(2.0);
+  tape.setLeft(5.0);
+  CHECK(tape.markers().left == doctest::Approx(2.0));
+  CHECK(tape.markers().right == doctest::Approx(5.0));
+  Tape empty;
+  empty.setLoop(true);
+  CHECK_FALSE(empty.looping());
+}
+
+TEST_CASE("loop: recording in a loop makes a take each time round") {
+  Tape tape;
+  tape.ensure("piano").record = true;
+  tape.setLeft(0.0);
+  tape.setRight(2.0);
+  tape.setLoop(true);
+  std::vector<TapeOut> out;
+  tape.record(0.0, out);
+  playUntil(tape, 0.0, 0.4);
+  tape.input("piano", Message::noteOn(1, 60, 100), 0.5);
+  tape.input("piano", Message::noteOff(1, 60), 0.7);
+  playUntil(tape, 0.4, 2.4);  // round once
+  tape.input("piano", Message::noteOn(1, 64, 100), 2.5);  // at 0.5 on the tape again
+  tape.input("piano", Message::noteOff(1, 64), 2.7);
+  playUntil(tape, 2.4, 3.0);
+  tape.pause(3.0, out);
+  const auto* p = tape.track("piano");
+  REQUIRE(p->takes.size() == 2);
+  CHECK(p->takes[0].begin == doctest::Approx(0.0));
+  CHECK(p->takes[0].end == doctest::Approx(2.0));
+  CHECK(p->takes[1].begin == doctest::Approx(0.0));
+  CHECK(p->takes[1].events[0].time == doctest::Approx(0.5).epsilon(0.01));
+  // The newest plays on top: E where it covers, C after its end.
+  REQUIRE(p->events.size() >= 2);
+  CHECK(p->events[0].msg.note() == 64);
+  CHECK(tape.canUndo());
+}
+
+TEST_CASE("reel: markers and loop are saved with the reel") {
+  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-reel-markers";
+  std::filesystem::remove_all(dir);
+  std::vector<TapeTrack> tracks{{.id = "t1", .events = {{1.0, Message::noteOn(1, 60, 100)}, {2.0, Message::noteOff(1, 60)}}}};
+  REQUIRE(saveReel(dir, tracks, {}, TapeMarkers{1.5, 4.0, true}));
+  const auto reel = loadReel(dir);
+  REQUIRE(reel);
+  CHECK(reel->markers == TapeMarkers{1.5, 4.0, true});
+  std::filesystem::remove_all(dir);
+}

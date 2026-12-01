@@ -45,6 +45,11 @@ enum class Command {
   TransportPunch,   // punch in / out (one footswitch)
   TransportPunchIn,
   TransportPunchOut,
+  TransportMarkerLeft,   // the left marker at the playhead
+  TransportMarkerRight,  // the right marker at the playhead
+  TransportLoop,         // loop between the markers on/off
+  TransportGotoLeft,     // the playhead to the left marker
+  TransportGotoRight,
 };
 
 struct CommandInfo {
@@ -95,6 +100,11 @@ inline constexpr std::array kCommands{
     CommandInfo{Command::TransportPunch, "transport.punch", "Recorder: punch in / out (a footswitch)", ""},
     CommandInfo{Command::TransportPunchIn, "transport.punchin", "Recorder: punch in", ""},
     CommandInfo{Command::TransportPunchOut, "transport.punchout", "Recorder: punch out", ""},
+    CommandInfo{Command::TransportMarkerLeft, "transport.marker.left", "Recorder: left marker here", "I"},
+    CommandInfo{Command::TransportMarkerRight, "transport.marker.right", "Recorder: right marker here", "O"},
+    CommandInfo{Command::TransportLoop, "transport.loop", "Recorder: loop between the markers", "L"},
+    CommandInfo{Command::TransportGotoLeft, "transport.goto.left", "Recorder: to the left marker", "Shift+I"},
+    CommandInfo{Command::TransportGotoRight, "transport.goto.right", "Recorder: to the right marker", "Shift+O"},
 };
 
 }  // namespace tormix::surface

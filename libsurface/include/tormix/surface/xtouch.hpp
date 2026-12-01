@@ -131,6 +131,7 @@ struct SurfaceSnapshot {
     bool playing = false, recording = false, armed = false, showTime = false;
     double position = 0;  // seconds
     double preRoll = 0;   // seconds to the punch-in, in a pre-roll (shown instead of the position)
+    bool loop = false;          // the recorder loops between its markers
     bool jogMovesTape = false;  // the recorder is shown: the jog wheel moves the playhead
     bool operator==(const Transport&) const = default;
   } transport;

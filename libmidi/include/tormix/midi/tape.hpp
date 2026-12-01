@@ -52,6 +52,14 @@ struct TapeTrack {
   bool operator==(const TapeTrack&) const = default;
 };
 
+// The left and right markers, and whether play and record loop between them.
+struct TapeMarkers {
+  double left = 0, right = 0;  // right <= left: no range set
+  bool loop = false;
+  [[nodiscard]] bool range() const { return right - left > 0.05; }
+  bool operator==(const TapeMarkers&) const = default;
+};
+
 // What the tape plays: a message for a track.
 struct TapeOut {
   std::string track;
@@ -93,6 +101,14 @@ class Tape {
   void punchOut(double now, std::vector<TapeOut>& out) {
     if (recording_) record(now, out);
   }
+  // Markers and loop: when looping, the tape jumps from the right marker back to the left one
+  // (when it reaches the right marker from before it). Recording goes on: each pass is a take.
+  [[nodiscard]] const TapeMarkers& markers() const { return markers_; }
+  void setMarkers(const TapeMarkers& m);  // a loaded reel
+  void setLeft(double at);   // the markers swap if left would be after right
+  void setRight(double at);
+  void setLoop(bool on);
+  [[nodiscard]] bool looping() const { return markers_.loop && markers_.range(); }
   [[nodiscard]] double position(double now) const;
   [[nodiscard]] double length() const;  // the end of the last event
   void play(double now);
@@ -137,6 +153,7 @@ class Tape {
   };
   std::vector<TapeTrack> tracks_;
   std::uint64_t version_ = 0;
+  TapeMarkers markers_;
   bool playing_ = false, recording_ = false, armed_ = false;
   double armedSeconds_ = 15;
   double preRoll_ = 0, countEnd_ = 0;
@@ -163,7 +180,8 @@ class Tape {
   static bool recordable(const Message& m);
   std::vector<TapeEvent>* takeFor(const std::string& track);
   void releaseAll(std::vector<TapeOut>& out);
-  void finishTake(double now);
+  void finishTake(double now, std::optional<double> endAt = std::nullopt);
+  void playUpTo(double pos, std::vector<TapeOut>& out);
 };
 
 // Drops note-offs (and pedal-ups) that have nothing to end, in time order.

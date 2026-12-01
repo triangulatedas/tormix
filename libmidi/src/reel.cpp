@@ -159,7 +159,7 @@ std::expected<std::vector<TapeEvent>, std::string> readSmf(std::span<const std::
 }
 
 std::expected<void, std::string> saveReel(const fs::path& dir, const std::vector<TapeTrack>& tracks,
-                                          const std::function<std::string(const std::string&)>& nameOf) {
+                                          const std::function<std::string(const std::string&)>& nameOf, const TapeMarkers& markers) {
   std::error_code ec;
   fs::create_directories(dir, ec);
   if (ec) return std::unexpected(std::format("{}: {}", dir.string(), ec.message()));
@@ -203,7 +203,8 @@ std::expected<void, std::string> saveReel(const fs::path& dir, const std::vector
   // MIDI files of tracks that no longer hold anything (or were renamed) go.
   for (const auto& e : fs::directory_iterator(dir, ec))
     if (e.path().extension() == ".mid" && !written.contains(e.path().filename().string())) fs::remove(e.path(), ec);
-  const json root{{"version", 1}, {"tracks", std::move(list)}};
+  json root{{"version", 1}, {"tracks", std::move(list)}};
+  if (markers != TapeMarkers{}) root["markers"] = {{"left", markers.left}, {"right", markers.right}, {"loop", markers.loop}};
   const auto tmp = dir / "reel.json.tmp";
   {
     std::ofstream f(tmp, std::ios::trunc);
@@ -220,7 +221,9 @@ std::expected<Reel, std::string> loadReel(const fs::path& dir) {
   if (!f) return std::unexpected(std::format("{}: no reel.json", dir.string()));
   const auto root = json::parse(f, nullptr, false);
   if (root.is_discarded() || !root.is_object()) return std::unexpected(std::format("{}: reel.json is broken", dir.string()));
-  Reel reel{dir.filename().string(), {}};
+  Reel reel{dir.filename().string(), {}, {}};
+  if (const auto m = root.find("markers"); m != root.end() && m->is_object())
+    reel.markers = {m->value("left", 0.0), m->value("right", 0.0), m->value("loop", false)};
   for (const auto& j : root.value("tracks", json::array())) {
     if (!j.is_object()) continue;
     TapeTrack t;

@@ -49,6 +49,9 @@ std::string_view xtouchButtonUse(int n) {
     case Drop: return "punch in / out";
     case PunchIn: return "punch in";
     case PunchOut: return "punch out";
+    case Marker: return "the left marker (with Shift: the right one)";
+    case Cycle: return "loop between the markers";
+    case Zoom: return "the jog wheel: playhead or zoom (in the recorder)";
     default: return "";
   }
 }
@@ -254,6 +257,10 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
           break;
         case note::Save: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::PerformanceSave}); break;
         case note::Drop: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportPunch}); break;
+        case note::Marker:  // the left marker here; with Shift the right one
+          out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, shift_ ? Command::TransportMarkerRight : Command::TransportMarkerLeft});
+          break;
+        case note::Cycle: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportLoop}); break;
         case note::PunchIn: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportPunchIn}); break;
         case note::PunchOut: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportPunchOut}); break;
         case note::Rewind:
@@ -484,6 +491,7 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
   led(note::Play, s.transport.playing);
   led(note::Record, s.transport.recording || (s.transport.armed && std::fmod(now_, 1.0) < 0.5));
   led(note::Zoom, s.transport.jogMovesTape && jogZoom_);
+  led(note::Cycle, s.transport.loop);
   // Which encoder mode.
   led(note::AssignPan, mode_ == EncoderMode::Pan);
   led(note::AssignTrack, mode_ == EncoderMode::Track);

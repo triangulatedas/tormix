@@ -386,14 +386,27 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col, ImU32 acc
         const auto a = static_cast<ImU32>(static_cast<float>((col >> IM_COL32_A_SHIFT) & 0xFF) * f);
         return (col & ~IM_COL32_A_MASK) | (a << IM_COL32_A_SHIFT);
       };
-      const float top = c.y - s * 0.40f, mouth = top + s * 0.16f, spotY = c.y + s * 0.30f;
-      const float backW = s * 0.07f, lampW = s * 0.14f, spotW = s * 0.36f;
-      const ImVec2 lamp[] = {{c.x - backW, top}, {c.x + backW, top}, {c.x + lampW, mouth}, {c.x - lampW, mouth}};
+      // The lamp hangs up to the right and points down-left, so its pool of light on the floor
+      // is stretched sideways, longer away from the lamp and brightest near it.
+      const ImVec2 lampC(c.x + s * 0.26f, c.y - s * 0.28f), spot(c.x - s * 0.08f, c.y + s * 0.30f);
+      ImVec2 d(spot.x - lampC.x, spot.y - lampC.y);
+      const float len = std::sqrt(d.x * d.x + d.y * d.y);
+      d = ImVec2(d.x / len, d.y / len);
+      const ImVec2 n(-d.y, d.x);  // across the lamp
+      auto at = [&](ImVec2 p, float along, float across) {
+        return ImVec2(p.x + d.x * along + n.x * across, p.y + d.y * along + n.y * across);
+      };
+      const float backW = s * 0.06f, lampW = s * 0.14f, depth = s * 0.09f;
+      const ImVec2 lamp[] = {at(lampC, -depth, -backW), at(lampC, -depth, backW), at(lampC, depth, lampW), at(lampC, depth, -lampW)};
       dl->AddConvexPolyFilled(lamp, 4, alpha(0.35f));
       dl->AddPolyline(lamp, 4, alpha(0.6f), ImDrawFlags_Closed, std::max(1.0f, th * 0.6f));
-      const ImVec2 beam[] = {{c.x - lampW, mouth}, {c.x + lampW, mouth}, {c.x + spotW, spotY}, {c.x - spotW, spotY}};
+      const float rx = s * 0.36f, ry = s * 0.09f;
+      // The beam: from the lamp's mouth (its left and right corners) to the ends of the pool.
+      const ImVec2 mouthL = lamp[2].x < lamp[3].x ? lamp[2] : lamp[3], mouthR = lamp[2].x < lamp[3].x ? lamp[3] : lamp[2];
+      const ImVec2 beam[] = {mouthL, mouthR, ImVec2(spot.x + rx * 0.8f, spot.y), ImVec2(spot.x - rx, spot.y)};
       dl->AddConvexPolyFilled(beam, 4, alpha(0.22f));
-      dl->AddEllipseFilled(ImVec2(c.x, spotY), ImVec2(spotW, s * 0.11f), col, 0.0f, 20);
+      dl->AddEllipseFilled(spot, ImVec2(rx, ry), alpha(0.75f), 0.0f, 24);
+      dl->AddEllipseFilled(ImVec2(spot.x + rx * 0.25f, spot.y), ImVec2(rx * 0.6f, ry * 0.8f), col, 0.0f, 20);
       break;
     }
     case Icon::Lock:
@@ -590,6 +603,24 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col, ImU32 acc
       dl->AddTriangleFilled(ImVec2(head.x + dir.x * l, head.y + dir.y * l), ImVec2(head.x + n.x * w, head.y + n.y * w),
                             ImVec2(head.x - n.x * w, head.y - n.y * w), col);
       dl->AddCircleFilled(c, s * 0.12f, accent, 16);
+      break;
+    }
+    case Icon::Loop: {
+      // Going round: a rounded loop with an arrow on its top run (going right) and on its
+      // bottom run (going left, accent), and a gap before each arrowhead.
+      const float w = s * 0.32f, h = s * 0.20f, r = h;
+      const float g = s * 0.10f;  // the gap
+      dl->PathLineTo(ImVec2(c.x + w - r, c.y - h));
+      dl->PathArcTo(ImVec2(c.x + w - r, c.y), r, -kPi * 0.5f, kPi * 0.5f, 10);
+      dl->PathLineTo(ImVec2(c.x - g, c.y + h));
+      dl->PathStroke(col, ImDrawFlags_None, th);
+      dl->PathLineTo(ImVec2(c.x - w + r, c.y + h));
+      dl->PathArcTo(ImVec2(c.x - w + r, c.y), r, kPi * 0.5f, kPi * 1.5f, 10);
+      dl->PathLineTo(ImVec2(c.x + g, c.y - h));
+      dl->PathStroke(accent, ImDrawFlags_None, th);
+      const float a = s * 0.15f;
+      dl->AddTriangleFilled(ImVec2(c.x + g + a, c.y - h), ImVec2(c.x + g - a * 0.2f, c.y - h - a * 0.8f), ImVec2(c.x + g - a * 0.2f, c.y - h + a * 0.8f), accent);
+      dl->AddTriangleFilled(ImVec2(c.x - g - a, c.y + h), ImVec2(c.x - g + a * 0.2f, c.y + h - a * 0.8f), ImVec2(c.x - g + a * 0.2f, c.y + h + a * 0.8f), col);
       break;
     }
     case Icon::Undo:

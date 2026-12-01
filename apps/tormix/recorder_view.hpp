@@ -60,6 +60,13 @@ class RecorderView {
   [[nodiscard]] double position() const { return std::max(0.0, playhead_); }
   // Seconds to the punch-in, in a pre-roll (0 when not in one).
   [[nodiscard]] double preRollLeft() const { return countdown_; }
+  // The left and right markers (at the playhead, or at a time) and the loop between them.
+  void setLeft(std::optional<double> at = std::nullopt);
+  void setRight(std::optional<double> at = std::nullopt);
+  void toggleLoop();
+  void gotoLeft();
+  void gotoRight();
+  [[nodiscard]] bool looping() const { return markers_.loop; }
   void punch();     // punch in, or out when recording
   void punchIn();
   void punchOut();
@@ -120,6 +127,11 @@ class RecorderView {
   std::string status_;
   // The transport as of the last sync().
   double playhead_ = 0, length_ = 0;
+  midi::TapeMarkers markers_;
+  enum class MarkerDrag : std::uint8_t { None, Left, Right };
+  MarkerDrag markerDrag_ = MarkerDrag::None;
+  double rulerMenuAt_ = 0;
+  void drawMarkers(ImDrawList* dl, ImVec2 a, ImVec2 b, float lanesBottom);
   bool playing_ = false, recording_ = false, armed_ = false, canUndo_ = false;
   double armedSeconds_ = 15;
   double preRoll_ = 0, countdown_ = 0;
@@ -145,6 +157,8 @@ class RecorderView {
     double now = 0;                            // where the mouse is (tape time)
   };
   std::optional<Drag> drag_;
+  std::optional<double> snapLine_;  // where a dragged edge snapped (drawn as a guide)
+  double snapDrag(const Drag& d, double mouse);
   bool scrubbing_ = false;  // dragging the playhead along a lane
 
   void sync();
