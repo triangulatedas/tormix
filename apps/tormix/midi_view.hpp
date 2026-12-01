@@ -65,6 +65,12 @@ class MidiView {
   // The audio interface as the mixer knows it: which USB pairs instruments can play into.
   void setAudioTarget(AudioTarget target) { audioTarget_ = std::move(target); }
 
+  // The MIDI tracks, for the recorder: id, name, colour (0xRRGGBB, 0 = none), output.
+  struct TrackSummary {
+    std::string id, name, output;
+    std::uint32_t color = 0;
+  };
+  [[nodiscard]] std::vector<TrackSummary> trackSummaries() const;
   // Performances, for the X-Touch and keyboard shortcuts.
   [[nodiscard]] std::vector<std::string> performanceNames() const;
   [[nodiscard]] int currentPerformance() const { return rig_.currentPerformance; }

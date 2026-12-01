@@ -302,6 +302,11 @@ void App::update() {
       if (prepared_.insert(m->info.id).second) layouts_.forDevice(m->info.id).ensureDefaults(*m);
     }
   }
+  {
+    const auto now = std::chrono::steady_clock::now();
+    if (lastFrame_ != std::chrono::steady_clock::time_point{}) recorder_.update(std::chrono::duration<double>(now - lastFrame_).count());
+    lastFrame_ = now;
+  }
   midi_->setScreen(midiView() ? std::nullopt : std::optional(mixerScreen()));
   midi_->update();
   midi_->setAudioTarget(audioTarget());
@@ -416,7 +421,10 @@ void App::draw() {
   {
     Toolbar tb(false);  // an icon toolbar: no caption row; icons and hover texts say what each group is
     drawViewSwitch(tb);
-    if (midiView()) {
+    if (recorderView()) {
+      recorder_.drawToolbar(tb);
+      drawRightGroup(tb, nullptr);
+    } else if (midiView()) {
       midi_->drawToolbar(tb);
       drawRightGroup(tb, nullptr);
     } else {
@@ -431,7 +439,12 @@ void App::draw() {
     }
     tb.finish();
   }
-  if (midiView()) {
+  if (recorderView()) {
+    std::vector<RecorderView::MidiTrackRef> refs;
+    for (const auto& t : midi_->trackSummaries()) refs.push_back({t.id, t.name, t.output, t.color});
+    recorder_.setMidiTracks(refs);
+    recorder_.drawBody(ImGui::GetContentRegionAvail().y - statusH);
+  } else if (midiView()) {
     midi_->drawBody(ImGui::GetContentRegionAvail().y - statusH);
   } else if (model && pageOf(*model, *layout) == "routing") {
     drawRouterView(*model, ImGui::GetContentRegionAvail().y - statusH);
@@ -1241,8 +1254,9 @@ void App::drawPrefsWindow() {
 }
 
 void App::drawViewSwitch(Toolbar& tb) {
-  tb.beginGroup("PAGE", ui::iconSegmentWidth() * 2 + 1);
-  const std::array items{std::tuple{"##mixer", "mixer", ui::Icon::Mixer}, std::tuple{"##midi", "midi", ui::Icon::Midi}};
+  tb.beginGroup("PAGE", ui::iconSegmentWidth() * 3 + 2);
+  const std::array items{std::tuple{"##mixer", "mixer", ui::Icon::Mixer}, std::tuple{"##midi", "midi", ui::Icon::Midi},
+                         std::tuple{"##recorder", "recorder", ui::Icon::Tape}};
   for (std::size_t i = 0; i < items.size(); ++i) {
     auto [label, id, icon] = items[i];
     if (i) ImGui::SameLine(0, 1);
@@ -1251,7 +1265,9 @@ void App::drawViewSwitch(Toolbar& tb) {
       markLayoutDirty();
     }
     if (ImGui::IsItemHovered())
-      ImGui::SetTooltip(i == 0 ? "Mixer\nYour devices: mixer, routing, levels (V switches)" : "MIDI\nMIDI tracks: keyboards to sound modules (V switches)");
+      ImGui::SetTooltip("%s", i == 0   ? "Mixer\nYour devices: mixer, routing, levels (V switches)"
+                              : i == 1 ? "MIDI\nMIDI tracks: keyboards to sound modules (V switches)"
+                                       : "Recorder\nA tape machine for your MIDI tracks and audio inputs");
   }
   tb.endGroup();
 }
@@ -1799,6 +1815,12 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
       markLayoutDirty();
       break;
     case surface::Command::MidiPanic: midi_->panic(); break;
+    case surface::Command::TransportPlay: recorder_.playStop(); break;
+    case surface::Command::TransportRecord: recorder_.record(); break;
+    case surface::Command::TransportArmed: recorder_.toggleArmed(); break;
+    case surface::Command::TransportHome: recorder_.home(); break;
+    case surface::Command::TransportRewind: recorder_.wind(-5); break;
+    case surface::Command::TransportForward: recorder_.wind(5); break;
     case surface::Command::PerformancePrev: midi_->stepPerformance(-1); break;
     case surface::Command::PerformanceNext: midi_->stepPerformance(1); break;
     case surface::Command::PerformanceSave: midi_->savePerformance(); break;

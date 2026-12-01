@@ -977,6 +977,16 @@ void MidiView::saveControlName() {
   engine_.setLearning(true);  // the next one
 }
 
+std::vector<MidiView::TrackSummary> MidiView::trackSummaries() const {
+  std::vector<TrackSummary> out;
+  for (const auto& t : rig_.tracks) {
+    TrackSummary s{t.id, t.name, t.out.none() ? std::string{} : rig_.sinkName(t.out)};
+    if (t.color.size() == 7 && t.color[0] == '#') s.color = static_cast<std::uint32_t>(std::stoul(t.color.substr(1), nullptr, 16));
+    out.push_back(std::move(s));
+  }
+  return out;
+}
+
 std::pair<std::string, std::string> MidiView::selectedSound() const {
   const auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
   if (it == rig_.tracks.end()) return {};

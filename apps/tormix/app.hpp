@@ -21,6 +21,7 @@
 #include "tormix/surface/xtouch.hpp"
 #include "controller_screen.hpp"
 #include "daw_watch.hpp"
+#include "recorder_view.hpp"
 #include "soft_synths.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
@@ -45,7 +46,7 @@ class App {
   void saveLayout();
 
   [[nodiscard]] std::string windowTitle() const;
-  void setView(const std::string& view) { layouts_.view = view; }  // "mixer" or "midi"
+  void setView(const std::string& view) { layouts_.view = view; }  // "mixer", "midi" or "recorder"
   void openAbout() { showAbout_ = true; }
   // Settings, in one window (⌘,): its pages.
   enum class Prefs { General, Devices, Hardware, Midi, Audio, Controller, Daw, Shortcuts };
@@ -67,6 +68,7 @@ class App {
 
  private:
   [[nodiscard]] bool midiView() const { return layouts_.view == "midi"; }
+  [[nodiscard]] bool recorderView() const { return layouts_.view == "recorder"; }
   void drawViewSwitch(Toolbar& tb);
   void drawOutputsSection(float width);
   void drawPageSwitch(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& layout);
@@ -116,6 +118,8 @@ class App {
   // The mixer's selected channel (the first of a pair shown as one strip; 0 = none): clicked,
   // stepped by the track commands, picked by the X-Touch's SELECT, shown on the MPC.
   int selectedInput_ = 0;
+  RecorderView recorder_;
+  std::chrono::steady_clock::time_point lastFrame_{};
   void stripSelection(int n);  // at the end of a strip: click to select, the outline
   int selectedStrip(const DeviceModel& m, const surface::DeviceLayout& layout);
   void stepInput(const DeviceModel& m, const surface::DeviceLayout& layout, int by);

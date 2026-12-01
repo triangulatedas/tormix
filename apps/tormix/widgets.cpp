@@ -501,6 +501,42 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col, ImU32 acc
       dl->AddRectFilled(ImVec2(c.x - w - o, c.y - h + o), ImVec2(c.x + w - o, c.y + h + o), col, 2.0f);
       break;
     }
+    case Icon::Tape: {
+      // Two reels (hubs in the accent), the tape running under them.
+      const float r = s * 0.19f, dx = s * 0.22f, y = c.y - s * 0.06f;
+      for (const float x : {c.x - dx, c.x + dx}) {
+        dl->AddCircle(ImVec2(x, y), r, col, 20, th);
+        dl->AddCircleFilled(ImVec2(x, y), r * 0.35f, accent, 10);
+      }
+      dl->AddLine(ImVec2(c.x - dx, y + r), ImVec2(c.x + dx, y + r), col, th);
+      dl->AddLine(ImVec2(c.x - dx - r, y), ImVec2(c.x - dx - r * 0.6f, c.y + s * 0.32f), col, th * 0.8f);
+      dl->AddLine(ImVec2(c.x + dx + r, y), ImVec2(c.x + dx + r * 0.6f, c.y + s * 0.32f), col, th * 0.8f);
+      dl->AddLine(ImVec2(c.x - dx - r * 0.6f, c.y + s * 0.32f), ImVec2(c.x + dx + r * 0.6f, c.y + s * 0.32f), col, th * 0.8f);
+      break;
+    }
+    case Icon::Rewind:
+    case Icon::Forward: {
+      // Two triangles pointing the way the tape winds.
+      const float d = icon == Icon::Forward ? 1.0f : -1.0f, h = s * 0.22f, w = s * 0.2f;
+      for (const float off : {-w * 0.5f, w * 0.5f}) {
+        const float x = c.x + off * d;
+        const ImVec2 a(x - d * w * 0.5f, c.y - h), b(x + d * w * 0.5f, c.y), e(x - d * w * 0.5f, c.y + h);
+        if (d > 0) dl->AddTriangleFilled(a, b, e, col);
+        else dl->AddTriangleFilled(a, e, b, col);
+      }
+      break;
+    }
+    case Icon::Stop: {
+      const float h = s * 0.22f;
+      dl->AddRectFilled(ImVec2(c.x - h, c.y - h), ImVec2(c.x + h, c.y + h), col, 1.5f);
+      break;
+    }
+    case Icon::Play: {
+      const float h = s * 0.26f;
+      dl->AddTriangleFilled(ImVec2(c.x - h * 0.75f, c.y - h), ImVec2(c.x + h * 0.95f, c.y), ImVec2(c.x - h * 0.75f, c.y + h), col);
+      break;
+    }
+    case Icon::Record: dl->AddCircleFilled(c, s * 0.24f, col, 20); break;
     case Icon::Prev:
     case Icon::Next: {
       const float d = icon == Icon::Next ? 1.0f : -1.0f, h = s * 0.26f;

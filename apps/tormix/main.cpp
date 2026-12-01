@@ -1,7 +1,7 @@
 // tormix: Dear ImGui mixer UI.
 //
 //   tormix [--backend mock|quantum] [--host H] [--port P] [--layout file.json]
-//               [--rig file.json] [--view mixer|midi] [--screenshot out.png [--frames N]] [--no-midi] [--about] [--sysex] [--instruments]
+//               [--rig file.json] [--view mixer|midi|recorder] [--screenshot out.png [--frames N]] [--no-midi] [--about] [--sysex] [--instruments]
 //   tormix --version
 //   tormix --write-icons Tormix.iconset   (the app icon as PNGs; then: iconutil -c icns Tormix.iconset)
 //   tormix --write-ico Tormix.ico          (the Windows icon)

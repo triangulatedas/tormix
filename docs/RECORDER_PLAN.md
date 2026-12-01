@@ -1,6 +1,6 @@
 # The recorder: plan (draft 2)
 
-Status: **agreed, ready to build** (2026-12-01, after two rounds with the user). Next: step 1.
+Status: **step 1 done** (2026-12-01): the view as a prototype, liked by the user. Next: step 2.
 
 ## The wish (the user's, 2026-12-01)
 

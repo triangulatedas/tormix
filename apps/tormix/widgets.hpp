@@ -55,6 +55,8 @@ enum class Icon {
   Rack,                                               // software instruments: stacked units
   OpenWindow,                                         // a plug-in's own window (a window, an arrow out)
   Out, Wave, Curve, Filter,                           // track settings: output, sound, velocity, messages
+  Tape,                                               // the recorder: two reels and the tape
+  Rewind, Forward, Stop, Play, Record,                // transport
 };
 // A dropdown button for a toolbar: an icon (the logo's colours), a status dot or a colour mark,
 // the current choice and a chevron. `width` fixed, so the toolbar doesn't jump. `markBar`
