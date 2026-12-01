@@ -972,6 +972,40 @@ void MidiView::saveControlName() {
   engine_.setLearning(true);  // the next one
 }
 
+std::pair<std::string, std::string> MidiView::selectedSound() const {
+  const auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
+  if (it == rig_.tracks.end()) return {};
+  const auto steps = soundSteps(*it);
+  if (steps.empty()) return {it->name, ""};
+  int pos = soundPosition(*it, steps);
+  std::string prefix;
+  if (auto p = instPending_.find(it->id); p != instPending_.end() && p->second != pos) {
+    pos = p->second;
+    prefix = ">";
+  }
+  return {it->name, pos < 0 ? std::string("-") : prefix + soundName(*it, steps[static_cast<std::size_t>(pos)])};
+}
+
+void MidiView::browseSelectedSound(int delta) {
+  const auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
+  if (it == rig_.tracks.end()) return;
+  const auto steps = soundSteps(*it);
+  if (steps.empty()) return;
+  int pos = soundPosition(*it, steps);
+  if (auto p = instPending_.find(it->id); p != instPending_.end()) pos = p->second;
+  instPending_[it->id] = std::clamp((pos < 0 ? 0 : pos) + delta, 0, static_cast<int>(steps.size()) - 1);
+}
+
+void MidiView::loadSelectedSound() {
+  const auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
+  if (it == rig_.tracks.end()) return;
+  if (auto p = instPending_.find(it->id); p != instPending_.end()) {
+    const auto steps = soundSteps(*it);
+    if (p->second >= 0 && p->second < static_cast<int>(steps.size())) setSound(*it, steps[static_cast<std::size_t>(p->second)]);
+    instPending_.erase(p);
+  }
+}
+
 std::string MidiView::controllerTag(const midi::PortRef& port) const {
   if (port.name.starts_with("X-Touch")) return "X-Touch driver";
   if (port.name.starts_with("KeyLab mkII") && port.name.ends_with("DAW")) return "Mackie Control driver";

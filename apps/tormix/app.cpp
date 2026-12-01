@@ -557,6 +557,7 @@ surface::SurfaceSnapshot App::surfaceSnapshot() {
   snap.performances = midi_->performanceNames();
   snap.currentPerformance = midi_->currentPerformance();
   snap.performanceModified = midi_->performanceModified();
+  std::tie(snap.soundTrack, snap.soundText) = midi_->selectedSound();
   const auto& model = session().model();
   auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
   if (model) snap.master = session().getFloat(std::format("mix.{}.level", layout->mix));
@@ -645,6 +646,14 @@ void App::applySurface(const surface::SurfaceAction& a) {
   auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
   if (a.kind == K::Command) {
     run(a.command, model ? &*model : nullptr, layout);
+    return;
+  }
+  if (a.kind == K::SoundBrowse) {
+    midi_->browseSelectedSound(a.delta);
+    return;
+  }
+  if (a.kind == K::SoundLoad) {
+    midi_->loadSelectedSound();
     return;
   }
   if (a.kind == K::RecallPerformance) {

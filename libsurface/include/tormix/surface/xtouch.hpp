@@ -32,8 +32,11 @@ struct SurfaceModel {
   bool display = true;           // Mackie scribble-strip text
   bool arturiaLcd = false;       // Arturia's 2 x 16 display (its own SysEx, as Arturia's DAW scripts send it)
   bool motors = true;            // motor faders: they are sent the app's levels
+  bool rings = true;             // LED rings round the encoders (the KeyLab shows them as its own Pan screen)
   bool touch = true;             // fader touch is reported (and means a hand on the fader)
   bool trackButtons = false;     // Channel < > select the previous/next track (as in Cubase), not move the faders by one
+  bool modeButtons = false;      // Left/Right: the previous/next encoder mode (no Encoder Assign buttons)
+  bool jogSounds = false;        // the jog wheel browses the selected track's sounds, its push loads one
   std::string_view defaultPort;  // its usual port name ("" = choose)
   // Buttons that send another Mackie note than their label says: {sent, meant}; meant -1 =
   // a free button the surface leaves alone (commands can still be learned onto it).
@@ -61,16 +64,19 @@ inline constexpr std::array kSurfaceModels{
     SurfaceModel{.id = "mackie", .name = "Mackie Control (any compatible unit)", .sevenSegment = true},
     // The KeyLab in its Cubase DAW mode (checked live 2026-12-01): no motors, a touch note
     // (fader 1's) around every fader step, Save on F1, Punch In/Out, Metro, Undo on F4, Drop,
-    // F2, F3, the jog wheel's push on Marker, and Track < > on Left/Right.
+    // F2, F3, the jog wheel's push on Marker, and the < > below the display on Left/Right.
     SurfaceModel{.id = "keylab-mk2",
                  .name = "Arturia KeyLab mkII (DAW port)",
                  .display = false,
                  .arturiaLcd = true,
                  .motors = false,
+                 .rings = false,
                  .touch = false,
                  .trackButtons = true,
+                 .modeButtons = true,
+                 .jogSounds = true,
                  .defaultPort = "KeyLab mkII 88 DAW",
-                 .remap = {{{54, 80}, {84, 83}, {55, -1}, {56, -1}, {57, -1}, {87, -1}, {98, 48}, {99, 49}}}},
+                 .remap = {{{54, 80}, {84, 83}, {55, -1}, {56, -1}, {57, -1}, {87, -1}}}},
 };
 // The model saved as `id`; nullptr for "" or unknown.
 const SurfaceModel* surfaceModel(std::string_view id);
@@ -110,6 +116,9 @@ struct SurfaceSnapshot {
   std::vector<std::string> performances;
   int currentPerformance = -1;
   bool performanceModified = false;
+  // The selected MIDI track and its sound (">" first while browsing), for a unit whose jog
+  // wheel browses sounds.
+  std::string soundTrack, soundText;
 };
 
 // What the user did on the unit, for the app to carry out.
@@ -125,6 +134,8 @@ struct SurfaceAction {
     Command,      // a surface::Command (Flip, Stop, Save ...)
     RecallPerformance,  // performance `delta` (0-based): F1-F8, << >>, jog + ENTER
     RecallScene,        // the mixer's scene `delta` (0-based): Shift + F1-F8
+    SoundBrowse,        // the selected track's sound: `delta` steps on (loaded at SoundLoad)
+    SoundLoad,
   } kind;
   SurfacePage page = SurfacePage::Inputs;
   std::string strip;
@@ -149,6 +160,7 @@ class XTouch {
   [[nodiscard]] bool followsApp() const { return follow_; }
   [[nodiscard]] EncoderMode encoderMode() const { return mode_; }
   [[nodiscard]] bool showsNames() const { return names_; }  // NAME/VALUE
+  static std::string_view modeName(EncoderMode m);
 
   // A message from the unit. `current` is what the app shows now (the last snapshot is
   // used to find a strip by its position). Page and bank buttons are handled here.
@@ -194,7 +206,9 @@ class XTouch {
   int focus_ = -1;              // the strip a hand last moved (fader or encoder), for a one-display unit
   bool focusFader_ = false;     // ... by its fader
   double focusUntil_ = 0;
-  double lcdNextAt_ = 0;        // Arturia's display: not sooner than this  // bottom line shows the fader value until then
+  double lcdNextAt_ = 0;
+  double modeUntil_ = 0;        // the display shows the encoder mode until then
+  double soundUntil_ = 0;       // ... the selected track's sound        // Arturia's display: not sooner than this  // bottom line shows the fader value until then
   std::array<int, 2> bank_{0, 0};
   SurfaceSnapshot last_;  // the last snapshot given to update()
   std::array<bool, mackie::kMaster + 1> touched_{};

@@ -65,7 +65,12 @@ class MidiView {
   [[nodiscard]] int currentPerformance() const { return rig_.currentPerformance; }
   [[nodiscard]] bool performanceModified() const { return rig_.performanceModified(); }
   void stepPerformance(int by);              // asks first when there are unsaved changes
-  void recallFromSurface(int index);         // at once, like a pedal (the SAVE LED warns)
+  void recallFromSurface(int index);
+  // The selected track's sound, for a controller's jog wheel: its name and the sound (">"
+  // first while browsing); browse by `delta` steps, then load what was browsed to.
+  [[nodiscard]] std::pair<std::string, std::string> selectedSound() const;
+  void browseSelectedSound(int delta);
+  void loadSelectedSound();         // at once, like a pedal (the SAVE LED warns)
   void savePerformance();                    // Update, when there are changes
   // Commands (keys, controller buttons) on the selected track.
   void stepTrack(int by);

@@ -356,6 +356,7 @@ TEST_CASE("surface models: the KeyLab mkII in Cubase mode") {
   k.setModel(*surfaceModel("keylab-mk2"));
   auto out = k.update(s);
   CHECK(std::ranges::none_of(out, [](const midi::Message& m) { return (m.bytes[0] & 0xF0) == 0xE0; }));  // no motors
+  CHECK(std::ranges::none_of(out, [](const midi::Message& m) { return m.bytes[0] == 0xB0 && m.bytes[1] >= 0x30 && m.bytes[1] <= 0x37; }));  // no rings
   auto note = [](int n) { return midi::Message{{0x90, static_cast<std::uint8_t>(n), 0x7F}}; };
   CHECK(k.handle(note(mackie::note::FaderTouch)).empty());  // its touch notes mean nothing
   auto save = k.handle(note(54));                           // Save, sent as F1
@@ -367,7 +368,7 @@ TEST_CASE("surface models: the KeyLab mkII in Cubase mode") {
   s.performanceModified = true;
   out = k.update(s);
   CHECK(std::ranges::any_of(out, [](const midi::Message& m) { return m.bytes[0] == 0x90 && m.bytes[1] == 54 && m.bytes[2] != 0; }));
-  auto next = k.handle(note(mackie::note::Right));  // Track >
+  auto next = k.handle(note(mackie::note::ChannelRight));
   REQUIRE(next.size() == 1);
   CHECK(next[0].command == Command::TrackNext);
   auto fader = k.handle(midi::Message{{0xE0, 0x00, 0x40}});
@@ -397,12 +398,44 @@ TEST_CASE("surface models: the KeyLab's display shows what a hand moved, then th
   CHECK(lcd(k.update(s)) == "01 Song A||Mixer|");
   k.setTime(0.2 + XTouch::kGreetingSeconds);
   (void)k.handle(midi::Message{{0xB0, 0x10, 0x01}});  // encoder 1
-  CHECK(lcd(k.update(s)) == "Kick||C|");
+  CHECK(lcd(k.update(s)) == "Kick||Pan C|");
   s.strips[0].knobText = "L10";
   CHECK(lcd(k.update(s)).empty());  // at most 10 a second: the display lags behind a flood
   k.setTime(0.2 + XTouch::kGreetingSeconds + XTouch::kLcdInterval);
-  CHECK(lcd(k.update(s)) == "Kick||L10|");
+  CHECK(lcd(k.update(s)) == "Kick||Pan L10|");
   k.setTime(10);
   CHECK(lcd(k.update(s)) == "01 Song A||Mixer|");
   CHECK(std::ranges::none_of(k.update(s), [](const midi::Message& m) { return m.bytes[0] == 0xF0; }));  // unchanged: nothing sent
+}
+
+TEST_CASE("surface models: the KeyLab switches encoder modes and browses sounds with the jog wheel") {
+  SurfaceSnapshot s;
+  s.page = SurfacePage::MidiTracks;
+  s.soundTrack = "Piano";
+  s.soundText = ">Grand";
+  XTouch k;
+  k.setAppPage(SurfacePage::MidiTracks);
+  k.setModel(*surfaceModel("keylab-mk2"));
+  auto note = [](int n) { return midi::Message{{0x90, static_cast<std::uint8_t>(n), 0x7F}}; };
+  CHECK(k.encoderMode() == EncoderMode::Pan);
+  CHECK(k.handle(note(mackie::note::Right)).empty());
+  CHECK(k.encoderMode() == EncoderMode::Track);
+  (void)k.handle(note(mackie::note::Left));
+  (void)k.handle(note(mackie::note::Left));
+  CHECK(k.encoderMode() == EncoderMode::Eq);  // wraps around
+  (void)k.handle(note(mackie::note::Left));
+  CHECK(k.encoderMode() == EncoderMode::Plugin);  // Sound skipped: the jog wheel does that
+  (void)k.handle(note(mackie::note::Left));
+  CHECK(k.encoderMode() == EncoderMode::Send);
+  auto jog = k.handle(midi::Message{{0xB0, 0x3C, 0x01}});
+  REQUIRE(jog.size() == 1);
+  CHECK(jog[0].kind == SurfaceAction::Kind::SoundBrowse);
+  CHECK(jog[0].delta == 1);
+  auto push = k.handle(note(84));  // the jog's push (Marker)
+  REQUIRE(push.size() == 1);
+  CHECK(push[0].kind == SurfaceAction::Kind::SoundLoad);
+  bool shown = false;
+  for (const auto& m : k.update(s))
+    if (m.bytes[0] == 0xF0 && std::string(m.bytes.begin() + 10, m.bytes.begin() + 15) == "Piano") shown = true;
+  CHECK(shown);
 }

@@ -6,6 +6,18 @@
 
 namespace tormix::surface {
 
+std::string_view XTouch::modeName(EncoderMode m) {
+  switch (m) {
+    case EncoderMode::Pan: return "Pan";
+    case EncoderMode::Track: return "Track";
+    case EncoderMode::Send: return "Send";
+    case EncoderMode::Inst: return "Sound";
+    case EncoderMode::Plugin: return "Plug-in";
+    case EncoderMode::Eq: return "EQ";
+  }
+  return {};
+}
+
 const SurfaceModel* surfaceModel(std::string_view id) {
   for (const auto& m : kSurfaceModels)
     if (m.id == id) return &m;
@@ -150,6 +162,20 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
         out.push_back({k, pg, {}});
         out.back().delta = index;
       };
+      if (model_.modeButtons && (n == note::Left || n == note::Right)) {
+        constexpr int kModes = static_cast<int>(EncoderMode::Eq) + 1;
+        do  // with the jog wheel on sounds, the Sound mode would only double it
+          mode_ = static_cast<EncoderMode>((static_cast<int>(mode_) + (n == note::Right ? 1 : kModes - 1)) % kModes);
+        while (model_.jogSounds && mode_ == EncoderMode::Inst);
+        modeUntil_ = now_ + 1.5;
+        soundUntil_ = 0;
+        break;
+      }
+      if (model_.jogSounds && n == note::Enter) {
+        out.push_back({SurfaceAction::Kind::SoundLoad, pg, {}});
+        soundUntil_ = now_ + 1.5;  // show what was loaded
+        break;
+      }
       if (n >= note::F1 && n < note::F1 + 8) {
         const int i = n - note::F1;
         if (shift_) recall(SurfaceAction::Kind::RecallScene, i);
@@ -218,6 +244,13 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
       }
       break;
     case K::Jog: {
+      if (model_.jogSounds) {
+        out.push_back({SurfaceAction::Kind::SoundBrowse, pg, {}});
+        out.back().delta = e->delta;
+        soundUntil_ = now_ + 4.0;
+        modeUntil_ = 0;
+        break;
+      }
       // Browse the setlist; ENTER recalls, CANCEL (or 8 s without a turn) goes back.
       const int count = static_cast<int>(last_.performances.size());
       if (count == 0) break;
@@ -237,7 +270,7 @@ std::vector<midi::Message> XTouch::blank() {
       out.push_back(mackie::scribble(i, false, ""));
       out.push_back(mackie::scribble(i, true, ""));
     }
-    out.push_back(mackie::ringOff(i));
+    if (model_.rings) out.push_back(mackie::ringOff(i));
   }
   if (model_.colors) {
     std::array<mackie::Color, mackie::kStrips> off{};
@@ -324,7 +357,7 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     }
     text(i, true, bottom);
     // The encoder's ring.
-    {
+    if (model_.rings) {
       const midi::Message r = st && st->knob ? mackie::ring(i, *st->knob, st->knobCentred) : mackie::ringOff(i);
       auto& cur = shown_.ring[static_cast<std::size_t>(i)];
       if (cur != r.data2()) {
@@ -360,7 +393,10 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     const SurfaceStrip* st = focus_ >= 0 && now_ < focusUntil_ && idx < last_.strips.size() ? &last_.strips[idx] : nullptr;
     std::pair<std::string, std::string> lines;
     if (now_ < greetUntil_) lines = {"Tormix", greeting_};
+    else if (now_ < modeUntil_) lines = {"Encoders", std::string(modeName(mode_))};
+    else if (now_ < soundUntil_) lines = {s.soundTrack.empty() ? std::string("No track") : s.soundTrack, s.soundText.empty() ? std::string("no sounds") : s.soundText};
     else if (browse_) lines = {perfText(*browse_, false), "Push to load"};
+    else if (st && !focusFader_ && st->knob) lines = {st->name, std::format("{} {}", modeName(mode_), st->knobText)};
     else if (st) lines = {st->name, focusFader_ || !st->knob ? (st->fader ? "Level " + st->value : std::string("no level")) : st->knobText};
     else {
       const auto sel = std::ranges::find_if(last_.strips, &SurfaceStrip::selected);
