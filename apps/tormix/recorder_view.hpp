@@ -7,6 +7,7 @@
 // The MIDI lanes are the rig's tracks; audio lanes are the mixer channels marked to record.
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -41,12 +42,22 @@ class RecorderView {
   [[nodiscard]] bool recording() const { return recording_; }
   [[nodiscard]] bool armed() const { return armed_; }
   [[nodiscard]] double position() const { return playhead_; }
-  // A track's Record mark (by track id), for controllers' REC buttons.
+  // Two things per track (docs/RECORDER_PLAN.md):
+  // - on tape: it is a track in the recorder; its recordings live there. MIDI tracks always
+  //   are (the MIDI view decides which exist); audio tracks are added and removed on purpose.
+  // - Record (the red dot): it records when you press Record. Taking it off removes nothing.
+  [[nodiscard]] bool onTape(const std::string& id) const;
+  [[nodiscard]] bool hasRecording(const std::string& id) const;
   [[nodiscard]] bool recordMarked(const std::string& id) const;
   void toggleRecordMark(const std::string& id);
-  // A mixer channel marked to record: an audio track (added, or removed while empty).
-  void toggleAudioMark(const std::string& id, const std::string& name, const std::string& source);
+  void addAudio(const std::string& id, const std::string& name, const std::string& source);
+  void removeTrack(const std::string& id);  // an audio track, with what it holds
   void renameAudio(const std::string& id, const std::string& name);
+  // The audio channels that can be added (the app's mixer channels), for "+ Audio track".
+  struct AudioChoice {
+    std::string id, name, source;
+  };
+  std::function<std::vector<AudioChoice>()> audioChoices;
 
  private:
   struct Note {
@@ -72,6 +83,7 @@ class RecorderView {
   double zoom_ = 14;       // px per second
   double scroll_ = 0;      // the time at the lanes' left edge
   float editorHeight_ = 340;
+  std::string removeAsk_;  // a track whose removal (and recording) waits for a yes
 
   static void makeDemoNotes(Track& t, std::size_t index);
   Track* selectedTrack();
@@ -82,6 +94,9 @@ class RecorderView {
   void drawRuler(ImDrawList* dl, ImVec2 a, ImVec2 b);
   void drawLaneContent(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b, bool large);
   void drawTrackHeader(Track& t, ImVec2 a, ImVec2 b);
+  void drawAddAudio(ImVec2 a, ImVec2 b);
+  void drawRemoveAsk();
+  [[nodiscard]] static double recordedSeconds(const Track& t);
   void drawPianoKeys(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b);
   void handleTimeArea(const char* id, ImVec2 a, ImVec2 b, float x0, Track* lane);
   void zoomAround(float factor, float mouseX, float x0);

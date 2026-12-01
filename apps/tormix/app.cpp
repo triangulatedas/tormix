@@ -235,6 +235,7 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
   };
   midi_->recordMarked = [this](const std::string& id) { return recorder_.recordMarked(id); };
   midi_->toggleRecordMark = [this](const std::string& id) { recorder_.toggleRecordMark(id); };
+  recorder_.audioChoices = [this] { return audioChoices(); };
   midi_->openSettings = [this](MidiView::SettingsPage p) {
     openPrefs(p == MidiView::SettingsPage::Midi ? Prefs::Midi : Prefs::Audio);
   };
@@ -595,15 +596,64 @@ void App::toggleChannelRecord(const DeviceModel& m, const surface::DeviceLayout&
   else if (layout.mergeStereo && ch->stereoPartner && layout.isVisible(*ch->stereoPartner)) partner = m.input(*ch->stereoPartner);
   const auto name = partner ? pairLabel(layout.labelFor(*ch), layout.labelFor(*partner)) : layout.labelFor(*ch);
   const auto source = partner ? pairHardwareLabel(ch->hardwareLabel, partner->hardwareLabel) : ch->hardwareLabel;
-  recorder_.toggleAudioMark(recordId(m, n), name, source);
+  // Record on a channel not on the tape yet: put it there and mark it, in one click.
+  const auto id = recordId(m, n);
+  if (!recorder_.onTape(id)) {
+    recorder_.addAudio(id, name, source);
+    if (!recorder_.recordMarked(id)) recorder_.toggleRecordMark(id);
+    return;
+  }
+  recorder_.toggleRecordMark(id);
+}
+
+std::vector<RecorderView::AudioChoice> App::audioChoices() {
+  std::vector<RecorderView::AudioChoice> out;
+  const auto& model = session().model();
+  if (!model) return out;
+  const auto& m = *model;
+  const auto& layout = layouts_.forDevice(m.info.id);
+  for (const auto* ch : shownStrips(m, layout)) {
+    const Channel* partner = nullptr;
+    if (auto soft = layout.softPartner(m, ch->number)) partner = m.input(*soft);
+    else if (layout.mergeStereo && ch->stereoPartner && layout.isVisible(*ch->stereoPartner)) partner = m.input(*ch->stereoPartner);
+    out.push_back({recordId(m, ch->number),
+                   partner ? pairLabel(layout.labelFor(*ch), layout.labelFor(*partner)) : layout.labelFor(*ch),
+                   partner ? pairHardwareLabel(ch->hardwareLabel, partner->hardwareLabel) : ch->hardwareLabel});
+  }
+  return out;
+}
+
+void App::recordButton(const DeviceModel& m, const surface::DeviceLayout& layout, int n, float width) {
+  const bool marked = recorder_.recordMarked(recordId(m, n));
+  if (ui::iconToggle("##rec", ui::Icon::Record, marked, ImVec2(width, ImGui::GetFrameHeight()), theme::kStateRecord))
+    toggleChannelRecord(m, layout, n);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip(marked ? "Records when you press Record (the recorder).\nClick: no longer (it stays on the tape)"
+                             : "Record: click to record this channel when you press Record.\n"
+                               "Puts it on the recorder's tape too, if it isn't there yet");
 }
 
 void App::recordMenuItem(const DeviceModel& m, const surface::DeviceLayout& layout, int n) {
   ImGui::Separator();
-  bool marked = recorder_.recordMarked(recordId(m, n));
+  const auto id = recordId(m, n);
+  bool here = recorder_.onTape(id);
+  const bool holds = recorder_.hasRecording(id);
+  ImGui::BeginDisabled(here && holds);
+  if (ImGui::Checkbox("In the recorder", &here)) {
+    if (here) {
+      for (const auto& c : audioChoices())
+        if (c.id == id) recorder_.addAudio(c.id, c.name, c.source);
+    } else {
+      recorder_.removeTrack(id);
+    }
+  }
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  ImGui::TextDisabled(here && holds ? "it holds a recording: remove it in the recorder" : "an audio track on the tape");
+  bool marked = recorder_.recordMarked(id);
   if (ImGui::Checkbox("Record", &marked)) toggleChannelRecord(m, layout, n);
   ImGui::SameLine();
-  ImGui::TextDisabled("in the recorder (red line on the fader)");
+  ImGui::TextDisabled("records when you press Record (red line on the fader)");
 }
 
 int App::selectedStrip(const DeviceModel& m, const surface::DeviceLayout& layout) {
@@ -2157,7 +2207,7 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
     }
     headerMenu("##hdrmenu", hp, w, hw, names, cols, [&] { recordMenuItem(m, layout, n); });
   }
-  if (recorder_.recordMarked(recordId(m, n))) recorder_.renameAudio(recordId(m, n), label);
+  if (recorder_.onTape(recordId(m, n))) recorder_.renameAudio(recordId(m, n), label);
   ImGui::Dummy(ImVec2(0, 4));
 
   drawPreamp(ch, w, partner);
@@ -2176,19 +2226,23 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
   ImGui::Dummy(ImVec2(0, 4));
   Inset faderPanel(w);
   const std::string mainSend = std::format("mix.main.input.{}", n);
-  const float half = (w - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+  // Mute, Solo and Record (the recorder), a third each, as M S R on a console.
+  const float sp = ImGui::GetStyle().ItemSpacing.x;
+  const float third = (w - 2.0f * sp) / 3.0f;
   const std::string inMixer = std::format("input.{}.mixer", n);
   if (!session().param(mainSend + ".mute") && session().param(inMixer)) {
     // A mixer without mute/solo whose inputs are routed into it (Scarlett): in it or not.
-    linkedToggle(m, layout, inMixer, "In mix", w, kNeutralOn);
+    linkedToggle(m, layout, inMixer, "In mix", w - third - sp, kNeutralOn);
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip(on(session(), inMixer) ? "In the mixer. Click to take it out (frees its mixer input)"
                                                : "Not in the mixer. Click (or move the fader) to add it");
   } else {
-    linkedToggle(m, layout, mainSend + ".mute", "Mute", half, kMuteColor, ui::Icon::Mute);
+    linkedToggle(m, layout, mainSend + ".mute", "Mute", third, kMuteColor, ui::Icon::Mute);
     ImGui::SameLine();
-    linkedToggle(m, layout, mainSend + ".solo", kSoloTip, half, kSoloColor, ui::Icon::Solo);
+    linkedToggle(m, layout, mainSend + ".solo", kSoloTip, third, kSoloColor, ui::Icon::Solo);
   }
+  ImGui::SameLine();
+  recordButton(m, layout, n, third);
 
   const std::string levelId = std::format("mix.{}.input.{}.level", layout.mix, n);
   const float valueH = ImGui::GetTextLineHeightWithSpacing() + 4.0f;
@@ -2278,22 +2332,24 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   ImGui::Dummy(ImVec2(0, 4));
   Inset faderPanel(w);
   const std::string mainSend = std::format("mix.main.input.{}", a.number);
-  const float half = (w - style.ItemSpacing.x) * 0.5f;
+  const float sp = style.ItemSpacing.x, third = (w - 2.0f * sp) / 3.0f;  // Mute, Solo, Record
   const std::string inMixA = std::format("input.{}.mixer", a.number), inMixB = std::format("input.{}.mixer", b.number);
   if (!session().param(mainSend + ".mute") && session().param(inMixA)) {
     // In the mixer or not, for both (Scarlett).
     const bool in = on(session(), inMixA) && on(session(), inMixB);
-    if (ui::toggle("In mix", in, ImVec2(w, ImGui::GetFrameHeight()), kNeutralOn)) {
+    if (ui::toggle("In mix", in, ImVec2(w - third - sp, ImGui::GetFrameHeight()), kNeutralOn)) {
       (void)session().set(inMixA, in ? 0.0f : 1.0f);
       (void)session().set(inMixB, in ? 0.0f : 1.0f);
     }
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip(in ? "Both in the mixer. Click to take them out" : "Not both in the mixer. Click to add them");
   } else {
-    linkedToggle(m, layout, mainSend + ".mute", "Mute", half, kMuteColor, ui::Icon::Mute);
+    linkedToggle(m, layout, mainSend + ".mute", "Mute", third, kMuteColor, ui::Icon::Mute);
     ImGui::SameLine();
-    linkedToggle(m, layout, mainSend + ".solo", kSoloTip, half, kSoloColor, ui::Icon::Solo);
+    linkedToggle(m, layout, mainSend + ".solo", kSoloTip, third, kSoloColor, ui::Icon::Solo);
   }
+  ImGui::SameLine();
+  recordButton(m, layout, a.number, third);
 
   const std::string levelA = std::format("mix.{}.input.{}.level", layout.mix, a.number);
   const std::string levelB = std::format("mix.{}.input.{}.level", layout.mix, b.number);

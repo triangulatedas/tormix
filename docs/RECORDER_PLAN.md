@@ -19,25 +19,23 @@ Record MIDI and audio, not as a DAW with bars, a grid and quantising, but like a
 
 ## Sorted: what goes on tape
 
-**One mark, ● Record, on the things that are already there.** No second track list to
-maintain:
-- **MIDI tracks** (MIDI view): a ● button in the track header. On the X-Touch and other
-  Mackie surfaces, the strip's REC button (MIDI TRACKS page).
-- **Mixer channels** (mixer view, any device with inputs): a ● button on the strip. On the
-  X-Touch, the strip's REC button (INPUTS page). A marked channel becomes an audio track.
-- **In the recorder view**, the same ● is in each track's header.
+Two things per track (changed 2026-12-01 at the user's request; one merged flag lost the
+difference between "on the tape" and "records now"):
 
-The recorder view shows every track that is ● marked **or already has something
-recorded**. Taking the ● off doesn't delete anything; the track simply stops recording.
-Pressing REC records all ● tracks at once.
+| | What it means | Where |
+|---|---|---|
+| **On tape** | a track in the recorder; its recordings live there | MIDI tracks: always (the MIDI view decides which exist). Audio: "+ Audio track" in the recorder, or "In the recorder" in a mixer channel's header menu |
+| **● Record** | records when you press REC | the ● on a mixer strip (next to Mute and Solo; a red line on its fader cap), in a MIDI track's row, in the recorder's track header, the X-Touch's strip REC |
 
-> Pushback: this replaces both "add/remove tracks in the recorder" and a separate
-> "record-enable" per track. One flag is both "it is on the tape" and "it records now". To
-> overdub a new part, take the ● off the tracks you want to keep. The MIDI view still
-> decides which MIDI tracks exist; the recorder adds and removes none.
-
-> Pushback, wording: Cubase calls a track's record button "arm". To keep ARMED meaning
-> only "the last 15 seconds are kept", the track mark is called **Record** (●), never "arm".
+- Taking the ● off never removes anything: the track stays on the tape with its recordings.
+- ● on a channel not on the tape yet puts it there and marks it, in one click.
+- Removing an audio track is explicit (right-click its header in the recorder); when it
+  holds a recording, Tormix asks first ("Remove Guitar and delete its recording (2:31)?").
+- Words: **ARMED** is only the 15-second buffer; the track mark is **Record**, never "arm".
+- MIDI tracks can be **hidden** in the recorder (decided 2026-12-01, step 3): a view choice,
+  not removal. A hidden track still exists and ARMED still listens to it; it comes back by
+  itself when it gets a recording; "N hidden" at the top of the list shows them again.
+  Saved in the reel.
 
 **Not recorded on MIDI tracks:** program and bank changes (sound choice belongs to the
 track and the performance, not the take). Notes, the sustain pedal, controllers, pitch

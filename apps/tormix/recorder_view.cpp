@@ -147,30 +147,38 @@ bool RecorderView::recordMarked(const std::string& id) const {
 }
 
 void RecorderView::toggleRecordMark(const std::string& id) {
-  auto it = std::ranges::find(tracks_, id, &Track::id);
-  if (it == tracks_.end()) return;
-  if (it->kind == Track::Kind::Audio) toggleAudioMark(id, it->name, it->source);
-  else it->record = !it->record;
+  if (auto it = std::ranges::find(tracks_, id, &Track::id); it != tracks_.end()) it->record = !it->record;
 }
 
-void RecorderView::toggleAudioMark(const std::string& id, const std::string& name, const std::string& source) {
-  auto it = std::ranges::find(tracks_, id, &Track::id);
-  if (it == tracks_.end()) {
-    Track t;
-    t.kind = Track::Kind::Audio;
-    t.id = id;
-    t.name = name;
-    t.source = source;
-    t.record = true;
-    tracks_.push_back(std::move(t));
-    return;
-  }
-  it->record = !it->record;
-  // Shown while marked or holding something; an empty, unmarked track goes.
-  if (!it->record && it->peaks.empty()) {
-    if (selected_ == id) selected_.clear();
-    tracks_.erase(it);
-  }
+bool RecorderView::onTape(const std::string& id) const { return std::ranges::contains(tracks_, id, &Track::id); }
+
+double RecorderView::recordedSeconds(const Track& t) {
+  if (t.kind == Track::Kind::Audio) return static_cast<double>(t.peaks.size()) / kPeakRate;
+  double end = 0;
+  for (const auto& n : t.notes) end = std::max(end, n.start + n.length);
+  return end;
+}
+
+bool RecorderView::hasRecording(const std::string& id) const {
+  const auto it = std::ranges::find(tracks_, id, &Track::id);
+  return it != tracks_.end() && recordedSeconds(*it) > 0;
+}
+
+void RecorderView::addAudio(const std::string& id, const std::string& name, const std::string& source) {
+  if (onTape(id)) return;
+  Track t;
+  t.kind = Track::Kind::Audio;
+  t.id = id;
+  t.name = name;
+  t.source = source;
+  tracks_.push_back(std::move(t));
+}
+
+void RecorderView::removeTrack(const std::string& id) {
+  const auto it = std::ranges::find(tracks_, id, &Track::id);
+  if (it == tracks_.end() || it->kind != Track::Kind::Audio) return;
+  if (selected_ == id) selected_.clear();
+  tracks_.erase(it);
 }
 
 void RecorderView::renameAudio(const std::string& id, const std::string& name) {
@@ -437,13 +445,65 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
     const ImVec2 ts = ImGui::CalcTextSize("M");
     dl->AddText(ImVec2((p0.x + p1.x - ts.x) * 0.5f, (p0.y + p1.y - ts.y) * 0.5f), t.mute ? theme::kTextOnLit : theme::kText, "M");
   }
-  // The rest of the header: select the track.
+  // The rest of the header: select the track; right-click for its menu.
   ImGui::SetCursorScreenPos(a);
   ImGui::InvisibleButton("##hdr", ImVec2(b.x - a.x, b.y - a.y));
   if (ImGui::IsItemClicked()) selected_ = id;
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click: show it below.  Right-click: more");
+  if (ImGui::BeginPopupContextItem("##hdrmenu")) {
+    ImGui::TextDisabled("%s", t.name.c_str());
+    if (t.kind == Track::Kind::Midi) {
+      ImGui::TextDisabled("A MIDI track: it is here while it is in the MIDI view");
+    } else if (ImGui::MenuItem("Remove from the recorder")) {
+      if (recordedSeconds(t) > 0) removeAsk_ = id;  // it holds a recording: ask first
+      else removeTrack(id);
+    }
+    ImGui::EndPopup();
+  }
   if (sel) dl->AddRect(a, b, theme::kSelectPrimary, 0.0f, 0, 1.5f);
   // Last: toggling may remove this track (an empty audio track), so `t` is not used after.
   if (recClicked) toggleRecordMark(id);
+}
+
+void RecorderView::drawAddAudio(ImVec2 a, ImVec2 b) {
+  ImGui::SetCursorScreenPos(ImVec2(b.x - 112.0f, a.y + 1.0f));
+  if (ImGui::SmallButton("+ Audio track")) ImGui::OpenPopup("##addaudio");
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Put a mixer channel on the tape, as an audio track");
+  if (ImGui::BeginPopup("##addaudio")) {
+    ImGui::TextDisabled("Mixer channels");
+    const auto choices = audioChoices ? audioChoices() : std::vector<AudioChoice>{};
+    if (choices.empty()) ImGui::TextDisabled("No mixer connected");
+    for (const auto& c : choices) {
+      const bool here = onTape(c.id);
+      if (ImGui::MenuItem(c.name.c_str(), c.source.c_str(), here, !here)) addAudio(c.id, c.name, c.source);
+    }
+    ImGui::EndPopup();
+  }
+}
+
+void RecorderView::drawRemoveAsk() {
+  if (removeAsk_.empty()) return;
+  const auto it = std::ranges::find(tracks_, removeAsk_, &Track::id);
+  if (it == tracks_.end()) {
+    removeAsk_.clear();
+    return;
+  }
+  if (!ImGui::IsPopupOpen("##removeask")) ImGui::OpenPopup("##removeask");
+  if (ImGui::BeginPopupModal("##removeask", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+    ImGui::Text("Remove %s and delete its recording (%s)?", it->name.c_str(), clock(recordedSeconds(*it), false).c_str());
+    ImGui::TextDisabled("This can't be undone.");
+    if (ImGui::Button("Remove and delete")) {
+      removeTrack(removeAsk_);
+      removeAsk_.clear();
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Keep it") || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+      removeAsk_.clear();
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+  }
 }
 
 void RecorderView::drawBody(float height) {
@@ -471,7 +531,8 @@ void RecorderView::drawBody(float height) {
   // The ruler, over the lanes.
   dl->AddRectFilled(origin, ImVec2(x0, origin.y + kRulerHeight), theme::kSurfacePanel);
   dl->AddText(ImVec2(origin.x + 10.0f, origin.y + 4.0f), theme::kTextCaption,
-              std::format("{} tracks  ·  {}", tracks_.size(), clock(length_, false)).c_str());
+              std::format("{} tracks", tracks_.size()).c_str());
+  drawAddAudio(origin, ImVec2(x0, origin.y + kRulerHeight));
   drawRuler(dl, ImVec2(x0, origin.y), ImVec2(x1, origin.y + kRulerHeight));
   handleTimeArea("##ruler", ImVec2(x0, origin.y), ImVec2(x1, origin.y + kRulerHeight), x0, nullptr);
   armedBand(dl, origin.y, origin.y + kRulerHeight);
@@ -537,6 +598,7 @@ void RecorderView::drawBody(float height) {
   } else {
     dl->AddText(ImVec2(x0 + 12.0f, ey + 12.0f), theme::kTextCaption, "Click a track to see it here");
   }
+  drawRemoveAsk();
   ImGui::SetCursorScreenPos(ImVec2(origin.x, eb));
 }
 

@@ -132,7 +132,9 @@ class App {
   // Mixer channels marked to record (audio tracks in the recorder), by "in:<device>:<n>".
   static std::string recordId(const DeviceModel& m, int n);
   void toggleChannelRecord(const DeviceModel& m, const surface::DeviceLayout& layout, int n);
-  void recordMenuItem(const DeviceModel& m, const surface::DeviceLayout& layout, int n);  // inside a strip's child window: the "on the X-Touch" bar
+  void recordMenuItem(const DeviceModel& m, const surface::DeviceLayout& layout, int n);
+  std::vector<RecorderView::AudioChoice> audioChoices();
+  void recordButton(const DeviceModel& m, const surface::DeviceLayout& layout, int n, float width);  // inside a strip's child window: the "on the X-Touch" bar
   void drawStatusBar();
   [[nodiscard]] std::optional<std::uint32_t> channelColor(int channel) const;  // 0xRRGGBB set on the device
   // Smoothed meter for a device meter id (fast attack, slow fall, peak hold); nullopt if the device has none.
