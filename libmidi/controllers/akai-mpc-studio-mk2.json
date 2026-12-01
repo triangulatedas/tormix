@@ -8,6 +8,7 @@
  ],
  "source": "From bcrowe306's community chart (github.com/bcrowe306/MPC-Studio-Mk2-Midi-Sysex-Charts), checked on a unit (2026-12-01): buttons on channel 1 (Track Select 13, Play 82, Play Start 83; a button's light is the CC with its number), pads on channel 10 (pad 1 = 37, pad 4 = 82), touch strip (note 78, position CC 33 + CC 34), jog wheel CC 100.",
  "verified": true,
+ "screen": "mpc",
  "lights": {
   "cc": {
    "off": 0,

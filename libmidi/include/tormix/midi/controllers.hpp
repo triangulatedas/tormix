@@ -44,6 +44,8 @@ struct ControllerProfile {
   // {b} for hex bytes (0-127 each), e.g. "F0 47 47 4A 65 00 04 {pad} {r} {g} {b} F7".
   int ccOff = 0, ccDim = 1, ccOn = 2;
   std::string rgbSysex;
+  // Its screen, if Tormix can draw on it: "mpc" (the MPC Studio Mk2's 160 x 80, see screen.hpp).
+  std::string screen;
   // Commands it suggests for its controls: control name -> command id.
   std::vector<std::pair<std::string, std::string>> suggest;
   bool operator==(const ControllerProfile&) const = default;

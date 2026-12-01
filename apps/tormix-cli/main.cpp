@@ -50,6 +50,7 @@
 
 #include "tormix/midi/sound_files.hpp"
 #include "tormix/midi/sound_import.hpp"
+#include "tormix/midi/screen.hpp"
 #include "tormix/midi/sysex.hpp"
 #include "tormix/version.hpp"
 #include "tormix/backends/registry.hpp"
@@ -132,6 +133,7 @@ void usage() {
                "       midi integra                 which expansions are loaded in the INTEGRA-7 (asks it; read-only)\n"
                "       midi integra sets            its Studio Set names and the loaded one's parts (read-only)\n"
                "       midi send --out NAME BYTES   one message (hex bytes, e.g. B0 52 02) to one output\n"
+               "       midi mpc-screen --out NAME [clear]  a test picture (or black) on an MPC Studio Mk2\n"
                "       midi panic [--out NAME]      all notes/sound off on the output (default: every output\n"
                "                                  except control surfaces)\n"
                "       audio devices                audio outputs: channels and the rate each runs at\n"
@@ -995,6 +997,39 @@ int cmdMidiSend(const Options& o) {
   return 0;
 }
 
+// midi mpc-screen --out NAME [clear]: a test picture on an MPC Studio Mk2's screen, one
+// colour per tile (red, green / blue, yellow / white, magenta, top / bottom), or black.
+int cmdMidiMpcScreen(const Options& o) {
+  using namespace tormix::midi;
+  if (o.midiOut.empty()) return usage(), 2;
+  const bool clear = o.args.size() > 1 && o.args[1] == "clear";
+  Bitmap frame(mpc::kWidth, mpc::kHeight, 0);
+  if (!clear) {
+    constexpr std::array<std::uint32_t, 6> colours{0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0xFFFFFF, 0xFF00FF};
+    for (std::size_t i = 0; i < mpc::kTiles.size(); ++i) {
+      const auto& t = mpc::kTiles[i];
+      frame.fillRect(t.x + 2, t.y + 2, t.w - 4, t.h - 4, colours[i]);
+    }
+  }
+  Ports ports;
+  auto ref = findPort(ports.outputs(), o.midiOut, "output");
+  if (!ref) return 1;
+  auto out = ports.openOutput(*ref);
+  if (!out) {
+    std::println(stderr, "cannot open {}", out.error());
+    return 1;
+  }
+  std::size_t bytes = 0;
+  for (const auto& m : mpc::frameMessages(frame)) {
+    (*out)->send(m);
+    bytes += m.bytes.size();
+    std::this_thread::sleep_for(20ms);
+  }
+  std::this_thread::sleep_for(100ms);  // let it leave before the port closes
+  std::println("sent {} picture to {} ({} bytes)", clear ? "a black" : "the test", ref->label(), bytes);
+  return 0;
+}
+
 int cmdMidiPanic(const Options& o) {
   using namespace tormix::midi;
   Ports ports;
@@ -1241,6 +1276,7 @@ int cmdMidi(const Options& o) {
   if (sub == "patches") return cmdMidiPatches(o);
   if (sub == "panic") return cmdMidiPanic(o);
   if (sub == "send") return cmdMidiSend(o);
+  if (sub == "mpc-screen") return cmdMidiMpcScreen(o);
   if (sub == "library") return cmdMidiLibrary();
   if (sub == "soundfile") return cmdMidiSoundFile(o);
   if (sub == "cubase") return o.args.size() > 1 && o.args[1] == "export" ? cmdMidiCubaseExport(o) : cmdMidiCubase();

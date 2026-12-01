@@ -54,10 +54,11 @@ std::string controllerToJson(const ControllerProfile& p) {
     }
     controls.push_back(std::move(j));
   }
-  return json{{"id", p.id},         {"name", p.name},        {"short", p.shortName}, {"maker", p.maker},
-              {"ports", p.ports},   {"source", p.source},    {"verified", p.verified},
-              {"controls", std::move(controls)}}
-      .dump(1);
+  json j{{"id", p.id},         {"name", p.name},        {"short", p.shortName}, {"maker", p.maker},
+         {"ports", p.ports},   {"source", p.source},    {"verified", p.verified},
+         {"controls", std::move(controls)}};
+  if (!p.screen.empty()) j["screen"] = p.screen;
+  return j.dump(1);
 }
 
 std::expected<ControllerProfile, std::string> controllerFromJson(std::string_view text) {
@@ -73,6 +74,7 @@ std::expected<ControllerProfile, std::string> controllerFromJson(std::string_vie
       if (x.is_string()) p.ports.push_back(x.get<std::string>());
   p.source = j.value("source", "");
   p.verified = j.value("verified", false);
+  p.screen = j.value("screen", "");
   for (const auto& c : j.value("controls", json::array())) {
     if (!c.is_object()) continue;
     ControllerControl cc;

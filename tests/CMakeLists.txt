@@ -7,6 +7,7 @@ add_executable(tormix_tests
   test_taper.cpp
   test_midi_message.cpp
   test_midi_sysex.cpp
+  test_midi_screen.cpp
   test_midi_sound_files.cpp
   test_midi_backups.cpp
   test_audio.cpp

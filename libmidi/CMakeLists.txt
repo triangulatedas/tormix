@@ -57,6 +57,7 @@ add_library(tormix_midi STATIC
   src/sound_files.cpp
   src/backups.cpp
   src/controllers.cpp
+  src/screen.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/controller_table.cpp"
   ${TORMIX_CONTROLLER_SOURCES}
   src/profiles.cpp
@@ -66,4 +67,4 @@ add_library(tormix_midi STATIC
   "${CMAKE_CURRENT_BINARY_DIR}/profile_table.cpp"
   ${TORMIX_PROFILE_SOURCES})
 target_include_directories(tormix_midi PUBLIC include)
-target_link_libraries(tormix_midi PRIVATE libremidi::libremidi nlohmann_json::nlohmann_json tormix_warnings)
+target_link_libraries(tormix_midi PRIVATE ZLIB::ZLIB libremidi::libremidi nlohmann_json::nlohmann_json tormix_warnings)
