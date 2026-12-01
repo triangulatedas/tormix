@@ -1,6 +1,6 @@
 # The recorder: plan (draft 2)
 
-Status: **step 1 done** (2026-12-01): the view as a prototype, liked by the user. Next: step 2.
+Status: **steps 1-2 done** (2026-12-01): the view as a prototype, liked by the user; the transport on the controllers (PLAY pauses when pressed again: the user's wish), and the Record mark on MIDI tracks, mixer channels (header menu, red fader-cap line) and the X-Touch's strip REC. Next: step 3.
 
 ## The wish (the user's, 2026-12-01)
 

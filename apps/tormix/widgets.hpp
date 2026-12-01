@@ -27,9 +27,10 @@ inline constexpr float kMeterFloorDb = -60.0f;  // bottom of the meter scale
 // Vertical fader, relative drag (Shift = fine), mouse wheel. Returns true when *v changed.
 // `meters` (0-2 bars) are drawn to the right of the fader cap on a -60..0 dBFS scale.
 // `detent` (0..1, usually 0 dB; < 0 for none): marked on the scale, dragging sticks there for a moment,
-// the wheel stops on it, double-click jumps to it.
+// the wheel stops on it, double-click jumps to it. `record`: the cap's line is red (the
+// channel is marked to record).
 bool fader(const char* id, float* v, ImVec2 size, ImU32 accent, std::span<const MeterView> meters = {},
-           float detent = -1.0f);
+           float detent = -1.0f, bool record = false);
 
 // Latching button drawn "lit" when on. Returns true when clicked.
 bool toggle(const char* label, bool on, ImVec2 size, ImU32 onColor);

@@ -101,6 +101,7 @@ struct SurfaceStrip {
   std::uint32_t color = 0xFFFFFF;  // 0xRRGGBB
   std::optional<float> fader;      // 0..1; nullopt = no fader (it parks at the bottom)
   bool mute = false, solo = false, selected = false;
+  bool record = false;  // marked to record (the strip's REC button)
   // The encoder in the current mode: its ring (0..1; from the centre when centred) and the
   // text for the bottom line. nullopt = this strip has nothing in this mode.
   std::optional<float> knob;
@@ -123,6 +124,13 @@ struct SurfaceSnapshot {
   std::string soundTrack, soundText;
   // The aux mix (the one Flip shows) and its level, for a unit with an aux encoder.
   std::string auxName, auxValue;
+  // The recorder's transport: lights PLAY and REC (blinking while ARMED); `showTime` puts the
+  // tape position on the time display instead of the performance.
+  struct Transport {
+    bool playing = false, recording = false, armed = false, showTime = false;
+    double position = 0;  // seconds
+    bool operator==(const Transport&) const = default;
+  } transport;
 };
 
 // What the user did on the unit, for the app to carry out.
@@ -132,6 +140,7 @@ struct SurfaceAction {
     FaderTouch,   // strip's fader touched (begin an edit)
     FaderRelease, // ... released (end the edit)
     Mute, Solo, Select,  // strip's button pressed (toggle / select)
+    Record,              // strip's REC button: mark it to record, or not
     Master, MasterTouch, MasterRelease,
     Encoder,      // strip's encoder turned by `delta` steps (+ = right) in `mode`
     EncoderPush,  // strip's encoder pushed, in `mode`

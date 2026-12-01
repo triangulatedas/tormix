@@ -839,5 +839,7 @@ TEST_CASE("controllers: light messages and suggestions from the profile") {
   // Full red on pad 4 (index 3): 0..255 to 0..127.
   CHECK(lightMessage(*mpc, *pad4, Light::On, 0xFF0000) == Message{0xF0, 0x47, 0x47, 0x4A, 0x65, 0x00, 0x04, 0x03, 0x7F, 0x00, 0x00, 0xF7});
   CHECK(lightMessage(*mpc, *pad4, Light::Off, 0xFF0000) == Message{0xF0, 0x47, 0x47, 0x4A, 0x65, 0x00, 0x04, 0x03, 0x00, 0x00, 0x00, 0xF7});
-  CHECK(std::ranges::contains(mpc->suggest, std::pair<std::string, std::string>{">>", "performance.next"}));
+  CHECK(std::ranges::contains(mpc->suggest, std::pair<std::string, std::string>{">>", "transport.forward"}));
+  CHECK(std::ranges::contains(mpc->suggest, std::pair<std::string, std::string>{">", "performance.next"}));
+  CHECK(std::ranges::contains(mpc->suggest, std::pair<std::string, std::string>{"Overdub", "transport.armed"}));
 }

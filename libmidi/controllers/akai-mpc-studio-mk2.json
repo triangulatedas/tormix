@@ -754,16 +754,40 @@
  ],
  "suggest": [
   {
-   "control": "<<",
+   "control": "<",
    "command": "performance.prev"
   },
   {
-   "control": ">>",
+   "control": ">",
    "command": "performance.next"
   },
   {
+   "control": "<<",
+   "command": "transport.rewind"
+  },
+  {
+   "control": ">>",
+   "command": "transport.forward"
+  },
+  {
    "control": "Stop",
-   "command": "midi.panic"
+   "command": "transport.stop"
+  },
+  {
+   "control": "Play",
+   "command": "transport.play"
+  },
+  {
+   "control": "Play Start",
+   "command": "transport.home"
+  },
+  {
+   "control": "Record",
+   "command": "transport.record"
+  },
+  {
+   "control": "Overdub",
+   "command": "transport.armed"
   },
   {
    "control": "Pad Mute",

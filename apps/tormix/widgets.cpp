@@ -136,7 +136,7 @@ void drawMeter(ImDrawList* dl, float x0, float x1, float top, float bottom, cons
 
 }  // namespace
 
-bool fader(const char* id, float* v, ImVec2 size, ImU32 accent, std::span<const MeterView> meters, float detent) {
+bool fader(const char* id, float* v, ImVec2 size, ImU32 accent, std::span<const MeterView> meters, float detent, bool record) {
   ImGui::PushID(id);
   const ImVec2 pos = ImGui::GetCursorScreenPos();
   ImGui::InvisibleButton("##fader", size);
@@ -179,7 +179,8 @@ bool fader(const char* id, float* v, ImVec2 size, ImU32 accent, std::span<const 
   const ImVec2 c0(cx - capW * 0.5f, capY - capH * 0.5f);
   const ImVec2 c1(cx + capW * 0.5f, capY + capH * 0.5f);
   dl->AddRectFilled(c0, c1, hot ? theme::kFaderCapHot : theme::kFaderCap, theme::kRadiusFrame);
-  dl->AddLine(ImVec2(c0.x + 3.0f, capY), ImVec2(c1.x - 3.0f, capY), theme::kFaderCapLine, 2.0f);
+  if (record) dl->AddLine(ImVec2(c0.x + 3.0f, capY), ImVec2(c1.x - 3.0f, capY), theme::kStateRecord, 3.5f);
+  else dl->AddLine(ImVec2(c0.x + 3.0f, capY), ImVec2(c1.x - 3.0f, capY), theme::kFaderCapLine, 2.0f);
   // meters, right-aligned in the space beside the cap
   constexpr float kBarW = 5.0f;
   constexpr float kGap = 2.0f;
@@ -380,13 +381,19 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col, ImU32 acc
       break;
     }
     case Icon::Solo: {
-      const float r = s * 0.36f;
-      const ImVec2 cc(c.x, c.y + s * 0.06f);
-      dl->PathArcTo(cc, r, kPi, kPi * 2.0f, 20);
-      dl->PathStroke(col, ImDrawFlags_None, th);
-      const float cw = s * 0.17f, ch = s * 0.30f;
-      dl->AddRectFilled(ImVec2(cc.x - r - th * 0.5f, cc.y - s * 0.02f), ImVec2(cc.x - r + cw, cc.y + ch), col, 2.0f);
-      dl->AddRectFilled(ImVec2(cc.x + r - cw, cc.y - s * 0.02f), ImVec2(cc.x + r + th * 0.5f, cc.y + ch), col, 2.0f);
+      // A spotlight: a dim lamp housing above, a faint beam, and the one spot it lights, bright.
+      auto alpha = [&](float f) {
+        const auto a = static_cast<ImU32>(static_cast<float>((col >> IM_COL32_A_SHIFT) & 0xFF) * f);
+        return (col & ~IM_COL32_A_MASK) | (a << IM_COL32_A_SHIFT);
+      };
+      const float top = c.y - s * 0.40f, mouth = top + s * 0.16f, spotY = c.y + s * 0.30f;
+      const float backW = s * 0.07f, lampW = s * 0.14f, spotW = s * 0.36f;
+      const ImVec2 lamp[] = {{c.x - backW, top}, {c.x + backW, top}, {c.x + lampW, mouth}, {c.x - lampW, mouth}};
+      dl->AddConvexPolyFilled(lamp, 4, alpha(0.35f));
+      dl->AddPolyline(lamp, 4, alpha(0.6f), ImDrawFlags_Closed, std::max(1.0f, th * 0.6f));
+      const ImVec2 beam[] = {{c.x - lampW, mouth}, {c.x + lampW, mouth}, {c.x + spotW, spotY}, {c.x - spotW, spotY}};
+      dl->AddConvexPolyFilled(beam, 4, alpha(0.22f));
+      dl->AddEllipseFilled(ImVec2(c.x, spotY), ImVec2(spotW, s * 0.11f), col, 0.0f, 20);
       break;
     }
     case Icon::Lock:

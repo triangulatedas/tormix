@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <vector>
@@ -96,8 +97,10 @@ class App {
   void drawScenesWindow();
   // Right-click on a strip header: rename on the device and pick its color.
   // `nameIds` are the name params to edit (two for a stereo pair), `colorIds` get the same color.
+  // `extra`: more items at the end of the menu (e.g. the channel's Record mark).
   void headerMenu(const char* popupId, ImVec2 headerPos, float width, const std::string& title,
-                  const std::vector<std::string>& nameIds, const std::vector<std::string>& colorIds);
+                  const std::vector<std::string>& nameIds, const std::vector<std::string>& colorIds,
+                  const std::function<void()>& extra = {});
   void enumCombo(const std::string& id, float width);
   void volumeKnob(const std::string& id, const char* label, float width);
   // `m`/`layout` are null when no mixer is connected (mixer commands are skipped then).
@@ -124,7 +127,12 @@ class App {
   int selectedStrip(const DeviceModel& m, const surface::DeviceLayout& layout);
   void stepInput(const DeviceModel& m, const surface::DeviceLayout& layout, int by);
   void toggleSelectedInput(const DeviceModel& m, const surface::DeviceLayout& layout, const char* what);
-  NowPlaying mixerScreen();  // inside a strip's child window: the "on the X-Touch" bar
+  NowPlaying mixerScreen();
+  NowPlaying recorderScreen();
+  // Mixer channels marked to record (audio tracks in the recorder), by "in:<device>:<n>".
+  static std::string recordId(const DeviceModel& m, int n);
+  void toggleChannelRecord(const DeviceModel& m, const surface::DeviceLayout& layout, int n);
+  void recordMenuItem(const DeviceModel& m, const surface::DeviceLayout& layout, int n);  // inside a strip's child window: the "on the X-Touch" bar
   void drawStatusBar();
   [[nodiscard]] std::optional<std::uint32_t> channelColor(int channel) const;  // 0xRRGGBB set on the device
   // Smoothed meter for a device meter id (fast attack, slow fall, peak hold); nullopt if the device has none.

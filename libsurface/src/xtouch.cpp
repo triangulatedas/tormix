@@ -26,6 +26,7 @@ const SurfaceModel* surfaceModel(std::string_view id) {
 
 std::string_view xtouchButtonUse(int n) {
   using namespace mackie::note;
+  if (n >= Rec && n < Rec + 8) return "record on its track";
   if (n >= Solo && n < Solo + 8) return "solo on its strip";
   if (n >= Mute && n < Mute + 8) return "mute on its strip";
   if (n >= Select && n < Select + 8) return "select on its strip";
@@ -40,9 +41,11 @@ std::string_view xtouchButtonUse(int n) {
     case Shift: return "Shift";
     case Save: return "saving the performance";
     case Cancel: case Enter: return "browsing the setlist";
-    case Rewind: return "the previous performance";
-    case Forward: return "the next performance";
-    case Stop: return "panic";
+    case Rewind: return "wind back (with Shift: the previous performance)";
+    case Forward: return "wind forward (with Shift: the next performance)";
+    case Stop: return "stop; stopped: back to the start (with Shift: panic)";
+    case Play: return "play; again: pause";
+    case Record: return "record (with Shift: ARMED)";
     default: return "";
   }
 }
@@ -194,6 +197,7 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
         if (n >= base && n < base + mackie::kStrips)
           if (const auto* s = stripAt(n - base)) act(k, s->id);
       };
+      stripButton(note::Rec, SurfaceAction::Kind::Record);
       stripButton(note::Mute, SurfaceAction::Kind::Mute);
       stripButton(note::Solo, SurfaceAction::Kind::Solo);
       stripButton(note::Select, SurfaceAction::Kind::Select);
@@ -227,13 +231,25 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
           break;
         case note::GlobalView: follow_ = true; break;
         case note::Flip: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::ToggleMainAux}); break;
-        case note::Stop: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::MidiPanic}); break;
+        // The transport; with Shift, what these buttons did before the recorder.
+        case note::Stop: {
+          out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, shift_ ? Command::MidiPanic : Command::TransportStop});
+          break;
+        }
+        case note::Play:  // play; again: pause (stop where it is)
+          out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportPlay});
+          break;
+        case note::Record:
+          out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, shift_ ? Command::TransportArmed : Command::TransportRecord});
+          break;
         case note::Save: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::PerformanceSave}); break;
         case note::Rewind:
-          if (last_.currentPerformance > 0) recall(SurfaceAction::Kind::RecallPerformance, last_.currentPerformance - 1);
+          if (!shift_) out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportRewind});
+          else if (last_.currentPerformance > 0) recall(SurfaceAction::Kind::RecallPerformance, last_.currentPerformance - 1);
           break;
         case note::Forward:
-          if (last_.currentPerformance + 1 < perfCount) recall(SurfaceAction::Kind::RecallPerformance, last_.currentPerformance + 1);
+          if (!shift_) out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportForward});
+          else if (last_.currentPerformance + 1 < perfCount) recall(SurfaceAction::Kind::RecallPerformance, last_.currentPerformance + 1);
           break;
         case note::Enter:
           if (browse_ && *browse_ < perfCount) recall(SurfaceAction::Kind::RecallPerformance, *browse_);
@@ -351,6 +367,7 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     const auto idx = static_cast<std::size_t>(bankStart() + i);
     const SurfaceStrip* st = idx < last_.strips.size() ? &last_.strips[idx] : nullptr;
     fader(i, st ? st->fader : std::nullopt);
+    led(note::Rec + i, st && st->record);
     led(note::Mute + i, st && st->mute);
     led(note::Solo + i, st && st->solo);
     led(note::Select + i, st && st->selected);
@@ -428,6 +445,12 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     if (!browse_ && s.performanceModified && valid) name = name.substr(0, 9) + "*";
     const bool greeting = now_ < greetUntil_;
     std::vector<midi::Message> seg = mackie::assignmentDisplay(greeting ? "" : num, !greeting && browse_.has_value());
+    // The tape's position, like a tape machine's counter: minutes.seconds.tenths.
+    const auto& tr = s.transport;
+    if (!greeting && !browse_ && tr.showTime) {
+      const auto tenths = static_cast<long long>(std::max(0.0, tr.position) * 10.0);
+      name = std::format("{:>6}.{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10);
+    }
     auto tc = mackie::timecodeDisplay(greeting ? greeting_ : name);
     seg.insert(seg.end(), tc.begin(), tc.end());
     for (std::size_t k = 0; k < seg.size(); ++k) {
@@ -437,6 +460,9 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
       out.push_back(seg[k]);
     }
   }
+  // The transport: PLAY while playing, REC while recording, REC blinking while ARMED.
+  led(note::Play, s.transport.playing);
+  led(note::Record, s.transport.recording || (s.transport.armed && std::fmod(now_, 1.0) < 0.5));
   // Which encoder mode.
   led(note::AssignPan, mode_ == EncoderMode::Pan);
   led(note::AssignTrack, mode_ == EncoderMode::Track);

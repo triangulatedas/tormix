@@ -109,6 +109,9 @@ class MidiView {
   // Lights on profiled controllers: a control with a learned command glows dim, lit when its
   // command is on (the app answers for its own commands; MIDI ones here).
   std::function<bool(std::string_view command)> commandIsOn;
+  // The recorder's Record mark on a track (by track id): shown and toggled in the track header.
+  std::function<bool(const std::string& trackId)> recordMarked;
+  std::function<void(const std::string& trackId)> toggleRecordMark;
   [[nodiscard]] bool midiCommandOn(std::string_view command) const;
   std::vector<std::string> takeCommandRequests() { return engine_.takeCommandRequests(); }
   void openSelectedInstrument();  // its instrument's own window (software instruments)

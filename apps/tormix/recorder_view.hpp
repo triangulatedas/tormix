@@ -3,8 +3,8 @@
 // are swim lanes with time running right; below them, the selected track larger (a piano
 // roll, or the waveform). The transport works on the view's own playhead.
 //
-// PROTOTYPE (step 1): the reel is made up (notes and waveforms generated per track); nothing
-// records or plays sound yet. The MIDI lanes are the rig's real tracks.
+// PROTOTYPE (step 1): the MIDI tracks' notes are made up; nothing records or plays sound yet.
+// The MIDI lanes are the rig's tracks; audio lanes are the mixer channels marked to record.
 
 #include <cstdint>
 #include <string>
@@ -29,6 +29,7 @@ class RecorderView {
   void drawBody(float height);
   // The transport (commands, keys, controllers).
   void playStop();
+  void stop();  // stop; when stopped, back to the start
   void record();
   void toggleArmed();
   void home();
@@ -40,6 +41,12 @@ class RecorderView {
   [[nodiscard]] bool recording() const { return recording_; }
   [[nodiscard]] bool armed() const { return armed_; }
   [[nodiscard]] double position() const { return playhead_; }
+  // A track's Record mark (by track id), for controllers' REC buttons.
+  [[nodiscard]] bool recordMarked(const std::string& id) const;
+  void toggleRecordMark(const std::string& id);
+  // A mixer channel marked to record: an audio track (added, or removed while empty).
+  void toggleAudioMark(const std::string& id, const std::string& name, const std::string& source);
+  void renameAudio(const std::string& id, const std::string& name);
 
  private:
   struct Note {
@@ -66,9 +73,7 @@ class RecorderView {
   double scroll_ = 0;      // the time at the lanes' left edge
   float editorHeight_ = 340;
 
-  void addDemoAudio();
   static void makeDemoNotes(Track& t, std::size_t index);
-  static void makeDemoPeaks(Track& t, std::size_t index);
   Track* selectedTrack();
 
   // Drawing parts; x0/x1 the lanes' time area on screen.

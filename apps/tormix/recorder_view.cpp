@@ -96,44 +96,6 @@ void RecorderView::makeDemoNotes(Track& t, std::size_t index) {
   if (t.notes.empty()) t.lowPitch = 48, t.highPitch = 72;
 }
 
-void RecorderView::makeDemoPeaks(Track& t, std::size_t index) {
-  Rng r(static_cast<std::uint32_t>(index * 7919 + 13));
-  const auto n = static_cast<std::size_t>(170.0 * kPeakRate);
-  t.peaks.assign(n, 0.0f);
-  float env = 0.0f;
-  bool on = false;
-  double nextChange = 3.0;
-  for (std::size_t i = 0; i < n; ++i) {
-    const double time = static_cast<double>(i) / kPeakRate;
-    if (time >= nextChange) {
-      on = !on;
-      nextChange = time + (on ? 8.0 + r.next() * 18.0 : 3.0 + r.next() * 9.0);
-    }
-    if (index == 0) {  // a strummed guitar: a hit every half second or so, ringing out
-      if (on && r.next() < 0.022f) env = 0.55f + r.next() * 0.4f;
-      env *= 0.985f;
-    } else {  // a voice: phrases that swell and fall
-      const float target = on ? 0.35f + 0.3f * std::sin(static_cast<float>(time) * 1.7f) * std::sin(static_cast<float>(time) * 0.31f) : 0.0f;
-      env += (std::max(0.0f, target) - env) * 0.03f;
-    }
-    t.peaks[i] = std::clamp(env * (0.65f + 0.35f * r.next()), 0.0f, 1.0f);
-  }
-}
-
-void RecorderView::addDemoAudio() {
-  const std::pair<const char*, const char*> demo[] = {{"Guitar", "In 3"}, {"Vocal", "In 1"}};
-  for (std::size_t i = 0; i < std::size(demo); ++i) {
-    Track t;
-    t.kind = Track::Kind::Audio;
-    t.id = std::format("audio-{}", i);
-    t.name = demo[i].first;
-    t.source = demo[i].second;
-    t.record = i == 0;
-    makeDemoPeaks(t, i);
-    tracks_.push_back(std::move(t));
-  }
-}
-
 void RecorderView::setMidiTracks(const std::vector<MidiTrackRef>& refs) {
   // The MIDI view decides the MIDI tracks: follow it, keeping what each lane holds.
   std::vector<Track> next;
@@ -153,11 +115,9 @@ void RecorderView::setMidiTracks(const std::vector<MidiTrackRef>& refs) {
     next.push_back(std::move(t));
     ++i;
   }
-  const bool firstTime = std::ranges::none_of(tracks_, [](const Track& t) { return t.kind == Track::Kind::Audio; });
   for (auto& t : tracks_)
     if (t.kind == Track::Kind::Audio) next.push_back(std::move(t));
   tracks_ = std::move(next);
-  if (firstTime) addDemoAudio();
   if (!selectedTrack() && !tracks_.empty()) selected_ = tracks_.front().id;
 }
 
@@ -174,6 +134,47 @@ void RecorderView::playStop() {
   } else {
     playing_ = true;
   }
+}
+
+void RecorderView::stop() {
+  if (playing_) playing_ = recording_ = false;
+  else home();
+}
+
+bool RecorderView::recordMarked(const std::string& id) const {
+  const auto it = std::ranges::find(tracks_, id, &Track::id);
+  return it != tracks_.end() && it->record;
+}
+
+void RecorderView::toggleRecordMark(const std::string& id) {
+  auto it = std::ranges::find(tracks_, id, &Track::id);
+  if (it == tracks_.end()) return;
+  if (it->kind == Track::Kind::Audio) toggleAudioMark(id, it->name, it->source);
+  else it->record = !it->record;
+}
+
+void RecorderView::toggleAudioMark(const std::string& id, const std::string& name, const std::string& source) {
+  auto it = std::ranges::find(tracks_, id, &Track::id);
+  if (it == tracks_.end()) {
+    Track t;
+    t.kind = Track::Kind::Audio;
+    t.id = id;
+    t.name = name;
+    t.source = source;
+    t.record = true;
+    tracks_.push_back(std::move(t));
+    return;
+  }
+  it->record = !it->record;
+  // Shown while marked or holding something; an empty, unmarked track goes.
+  if (!it->record && it->peaks.empty()) {
+    if (selected_ == id) selected_.clear();
+    tracks_.erase(it);
+  }
+}
+
+void RecorderView::renameAudio(const std::string& id, const std::string& name) {
+  if (auto it = std::ranges::find(tracks_, id, &Track::id); it != tracks_.end()) it->name = name;
 }
 
 void RecorderView::record() {
@@ -219,7 +220,7 @@ void RecorderView::drawToolbar(Toolbar& tb) {
       {"##rew", ui::Icon::Rewind, false, theme::kControlOn, "Wind back 5 s  (,)"},
       {"##fwd", ui::Icon::Forward, false, theme::kControlOn, "Wind forward 5 s  (.)"},
       {"##stop", ui::Icon::Stop, false, theme::kControlOn, "Stop  (Space)\nWhen stopped: back to the start  (Home)"},
-      {"##play", ui::Icon::Play, playing_ && !recording_, theme::kStateOn, "Play  (Space)"},
+      {"##play", ui::Icon::Play, playing_ && !recording_, theme::kStateOn, "Play; again: pause  (Space)"},
       {"##rec", ui::Icon::Record, recording_, theme::kStateRecord, "Record on the tracks marked with the red dot  (R)"},
   };
   for (std::size_t i = 0; i < std::size(buttons); ++i) {
@@ -229,13 +230,8 @@ void RecorderView::drawToolbar(Toolbar& tb) {
       switch (i) {
         case 0: wind(-5); break;
         case 1: wind(5); break;
-        case 2:
-          if (playing_) playStop();
-          else home();
-          break;
-        case 3:
-          if (!playing_) playStop();
-          break;
+        case 2: stop(); break;
+        case 3: playStop(); break;
         default: record(); break;
       }
     }
@@ -366,6 +362,7 @@ void RecorderView::drawLaneContent(ImDrawList* dl, const Track& t, ImVec2 a, ImV
         dl->AddLine(ImVec2(a.x, mid + h), ImVec2(b.x, mid + h), theme::kSurfaceSlot);
       }
     dl->AddLine(ImVec2(a.x, mid), ImVec2(b.x, mid), theme::kBorderDivider);
+    if (t.peaks.empty()) dl->AddText(ImVec2(a.x + 12.0f, mid - ImGui::GetFontSize() - 4.0f), theme::kTextCaption, "Nothing recorded yet");
     const auto n = t.peaks.size();
     for (float x = a.x; x < b.x; x += 1.0f) {
       const double t0 = xToTime(x, a.x), t1 = xToTime(x + 1.0f, a.x);
@@ -408,41 +405,45 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
   dl->AddRectFilled(a, b, sel ? theme::kSurfaceFloating : theme::kSurfacePanel);
   const ImU32 col = t.color ? fromRgb(t.color) : t.kind == Track::Kind::Audio ? theme::kKindAnalog : theme::kTrackDefault;
   dl->AddRectFilled(a, ImVec2(a.x + 4.0f, b.y), col);
-  // Click on the header (not its buttons): select the track.
-  ImGui::SetCursorScreenPos(a);
-  ImGui::InvisibleButton("##hdr", ImVec2(b.x - a.x, b.y - a.y));
-  if (ImGui::IsItemClicked()) selected_ = t.id;
   const float pad = 10.0f;
   dl->AddText(ImVec2(a.x + pad + 2.0f, a.y + 8.0f), t.mute ? theme::kTextMuted : theme::kText, t.name.c_str());
   const std::string src = std::format("{}  {}", t.kind == Track::Kind::Midi ? "MIDI" : "Audio", t.source);
   dl->PushClipRect(a, ImVec2(b.x - 60.0f, b.y), true);
   dl->AddText(ImVec2(a.x + pad + 2.0f, a.y + 28.0f), theme::kTextCaption, src.c_str());
   dl->PopClipRect();
-  // Record (red dot) and Mute, at the right.
+  // Record (red dot) and Mute, at the right. Submitted before the header's own click area,
+  // which would otherwise take their clicks.
   const float bs = 22.0f, y = (a.y + b.y) * 0.5f - bs * 0.5f;
+  const std::string id = t.id;
   ImGui::SetCursorScreenPos(ImVec2(b.x - 2 * bs - 12.0f, y));
-  ImGui::InvisibleButton("##rec", ImVec2(bs, bs));
-  if (ImGui::IsItemClicked()) t.record = !t.record;
-  if (ImGui::IsItemHovered())
+  const bool recClicked = ImGui::InvisibleButton("##rec", ImVec2(bs, bs));
+  const bool recHover = ImGui::IsItemHovered();
+  if (recHover)
     ImGui::SetTooltip(t.record ? "Records when you press Record (click: no longer)" : "Click to record on this track when you press Record");
   {
     const ImVec2 c(b.x - 1.5f * bs - 12.0f, y + bs * 0.5f);
-    dl->AddCircleFilled(c, bs * 0.5f, ImGui::IsItemHovered() ? theme::kControlButtonHover : theme::kControlButton, 20);
+    dl->AddCircleFilled(c, bs * 0.5f, recHover ? theme::kControlButtonHover : theme::kControlButton, 20);
     if (t.record) dl->AddCircleFilled(c, bs * 0.3f, recording_ ? theme::kStateRecord : withAlpha(theme::kStateRecord, 0.8f), 16);
     else dl->AddCircle(c, bs * 0.3f, theme::kTextMuted, 16, 1.5f);
   }
   ImGui::SetCursorScreenPos(ImVec2(b.x - bs - 6.0f, y));
-  ImGui::InvisibleButton("##mute", ImVec2(bs, bs));
-  if (ImGui::IsItemClicked()) t.mute = !t.mute;
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip(t.mute ? "Muted when playing back (click: unmute)" : "Mute when playing back");
+  if (ImGui::InvisibleButton("##mute", ImVec2(bs, bs))) t.mute = !t.mute;
+  const bool muteHover = ImGui::IsItemHovered();
+  if (muteHover) ImGui::SetTooltip(t.mute ? "Muted when playing back (click: unmute)" : "Mute when playing back");
   {
     const ImVec2 p0(b.x - bs - 6.0f, y), p1(b.x - 6.0f, y + bs);
-    dl->AddRectFilled(p0, p1, t.mute ? theme::kStateMute : ImGui::IsItemHovered() ? theme::kControlButtonHover : theme::kControlButton,
+    dl->AddRectFilled(p0, p1, t.mute ? theme::kStateMute : muteHover ? theme::kControlButtonHover : theme::kControlButton,
                       theme::kRadiusFrame);
     const ImVec2 ts = ImGui::CalcTextSize("M");
     dl->AddText(ImVec2((p0.x + p1.x - ts.x) * 0.5f, (p0.y + p1.y - ts.y) * 0.5f), t.mute ? theme::kTextOnLit : theme::kText, "M");
   }
+  // The rest of the header: select the track.
+  ImGui::SetCursorScreenPos(a);
+  ImGui::InvisibleButton("##hdr", ImVec2(b.x - a.x, b.y - a.y));
+  if (ImGui::IsItemClicked()) selected_ = id;
   if (sel) dl->AddRect(a, b, theme::kSelectPrimary, 0.0f, 0, 1.5f);
+  // Last: toggling may remove this track (an empty audio track), so `t` is not used after.
+  if (recClicked) toggleRecordMark(id);
 }
 
 void RecorderView::drawBody(float height) {

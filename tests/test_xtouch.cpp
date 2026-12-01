@@ -179,7 +179,9 @@ TEST_CASE("xtouch: pages, follow the app, commands") {
   auto flip = x.handle(Message::noteOn(1, note::Flip, 127));
   REQUIRE(flip.size() == 1);
   CHECK(flip[0].command == Command::ToggleMainAux);
-  CHECK(x.handle(Message::noteOn(1, note::Stop, 127))[0].command == Command::MidiPanic);
+  CHECK(x.handle(Message::noteOn(1, note::Stop, 127))[0].command == Command::TransportStop);
+  x.handle(Message::noteOn(1, note::Shift, 127));
+  CHECK(x.handle(Message::noteOn(1, note::Stop, 127))[0].command == Command::MidiPanic);  // Shift+STOP: panic
 }
 
 TEST_CASE("xtouch: encoder modes, rings, turns and pushes") {
@@ -247,9 +249,12 @@ TEST_CASE("xtouch master section: performances, scenes, jog, save, display") {
   x.handle(Message::noteOff(1, note::Shift));
   CHECK(x.handle(Message::noteOn(1, note::F1, 127))[0].kind == A::RecallPerformance);
 
-  // << and >>.
+  // << and >> wind the tape; with Shift they step through the performances.
+  CHECK(x.handle(Message::noteOn(1, note::Rewind, 127))[0].command == Command::TransportRewind);
+  x.handle(Message::noteOn(1, note::Shift, 127));
   CHECK(x.handle(Message::noteOn(1, note::Rewind, 127))[0].delta == 0);
   CHECK(x.handle(Message::noteOn(1, note::Forward, 127))[0].delta == 2);
+  x.handle(Message::noteOff(1, note::Shift));
 
   // Jog browses (display shows it), ENTER recalls, CANCEL forgets.
   x.handle(Message::cc(1, 60, 1));
@@ -459,4 +464,48 @@ TEST_CASE("surface models: the KeyLab's encoder 9 sets the aux mix's level") {
   CHECK(shown);
   XTouch x;  // the X-Touch has no 9th encoder: CC 24 means nothing
   CHECK(x.handle(midi::Message{{0xB0, 24, 0x02}}).empty());
+}
+
+TEST_CASE("xtouch: the transport, REC on the strips, and the tape counter") {
+  XTouch x;
+  x.setTime(0.0);
+  auto s = inputs(8);
+  x.update(s);
+  auto cmd = [&](int n) { return x.handle(Message::noteOn(1, n, 127)); };
+  // PLAY plays, and pauses when pressed again; STOP stops (stopped: back to the start).
+  REQUIRE(cmd(note::Play).size() == 1);
+  CHECK(cmd(note::Play)[0].command == Command::TransportPlay);
+  CHECK(cmd(note::Record)[0].command == Command::TransportRecord);
+  s.transport.playing = true;
+  x.update(s);
+  CHECK(cmd(note::Play)[0].command == Command::TransportPlay);  // pause
+  // Shift+REC: ARMED.
+  x.handle(Message::noteOn(1, note::Shift, 127));
+  CHECK(cmd(note::Record)[0].command == Command::TransportArmed);
+  x.handle(Message::noteOff(1, note::Shift));
+
+  // A strip's REC button marks its track; its light shows the mark.
+  auto rec = cmd(note::Rec + 2);
+  REQUIRE(rec.size() == 1);
+  CHECK(rec[0].kind == SurfaceAction::Kind::Record);
+  CHECK(rec[0].strip == s.strips[2].id);
+  s.strips[2].record = true;
+  CHECK(contains(x.update(s), mackie::led(note::Rec + 2, true)));
+  // PLAY lit while playing.
+  CHECK_FALSE(contains(x.update(s), mackie::led(note::Play, true)));  // sent with the REC light already
+  // REC blinks while ARMED: on in the first half second, off in the second.
+  s.transport.armed = true;
+  x.setTime(10.2);
+  CHECK(contains(x.update(s), mackie::led(note::Record, true)));
+  x.setTime(10.7);
+  CHECK(contains(x.update(s), mackie::led(note::Record, false)));
+
+  // The time display shows the tape's position: 1 minute 42.3 seconds.
+  s.transport.showTime = true;
+  s.transport.position = 102.3;
+  const auto out = x.update(s);
+  CHECK(contains(out, Message::cc(1, 68, mackie::segmentChar('1', true))));
+  CHECK(contains(out, Message::cc(1, 67, mackie::segmentChar('4'))));
+  CHECK(contains(out, Message::cc(1, 66, mackie::segmentChar('2', true))));
+  CHECK(contains(out, Message::cc(1, 65, mackie::segmentChar('3'))));
 }

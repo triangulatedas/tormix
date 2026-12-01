@@ -35,9 +35,10 @@ enum class Command {
   ToggleKeyboard,   // window: the keyboard with the key ranges (bottom)
   FullScreen,
   CloseWindow,      // to the menu bar (or quit, as the window's close button)
-  TransportPlay,    // the recorder: play, or stop when playing
+  TransportPlay,    // the recorder: play; when playing, pause (stop where it is)
   TransportRecord,  // record on the tracks marked Record
   TransportArmed,   // ARMED on/off: keep the last seconds of every MIDI track
+  TransportStop,    // stop; when stopped: back to the start
   TransportHome,    // back to the start
   TransportRewind,  // wind back
   TransportForward, // wind forward
@@ -81,9 +82,10 @@ inline constexpr std::array kCommands{
     CommandInfo{Command::ToggleKeyboard, "panel.keyboard", "Keyboard with key ranges", "Cmd+Opt+E"},  // Cubase: lower zone
     CommandInfo{Command::FullScreen, "window.fullscreen", "Full screen", "Cmd+Ctrl+F"},
     CommandInfo{Command::CloseWindow, "window.close", "Close the window", "Cmd+W"},
-    CommandInfo{Command::TransportPlay, "transport.play", "Recorder: play / stop", "Space"},
+    CommandInfo{Command::TransportPlay, "transport.play", "Recorder: play / pause", "Space"},
     CommandInfo{Command::TransportRecord, "transport.record", "Recorder: record", "R"},
     CommandInfo{Command::TransportArmed, "transport.armed", "Recorder: ARMED (keep the last seconds)", "Shift+R"},
+    CommandInfo{Command::TransportStop, "transport.stop", "Recorder: stop (stopped: back to the start)", ""},
     CommandInfo{Command::TransportHome, "transport.home", "Recorder: back to the start", "Home"},
     CommandInfo{Command::TransportRewind, "transport.rewind", "Recorder: wind back", "Comma"},  // Cubase: numpad -
     CommandInfo{Command::TransportForward, "transport.forward", "Recorder: wind forward", "Period"},

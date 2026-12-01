@@ -1197,10 +1197,13 @@ void MidiView::screensOff() {
 void MidiView::useSuggested(const midi::ControllerProfile& p, const midi::PortRef& in) {
   int added = 0;
   for (const auto& [control, command] : p.suggest) {
-    if (trigger(command)) continue;  // already has one: the user's choice stays
     const auto c = std::ranges::find(p.controls, control, &midi::ControllerControl::name);
     if (c == p.controls.end()) continue;
-    setTrigger(command, midi::MidiTrigger{command, in, c->message, c->channel, c->number});
+    const midi::MidiTrigger want{command, in, c->message, c->channel, c->number};
+    // A command on another device (a pedal) stays the user's; on this controller it takes the
+    // suggested control, which also frees that control from what it did before.
+    if (const auto* t = trigger(command); t && (t->port.name != in.name || *t == want)) continue;
+    setTrigger(command, want);
     ++added;
   }
   status_ = added ? std::format("{}: {} commands set up", p.shortName, added) : std::format("{}: its commands are set up already", p.shortName);
@@ -1228,7 +1231,7 @@ void MidiView::drawControllerProfiles() {
       ImGui::PushID(prof->id.c_str());
       if (ImGui::SmallButton("Use its suggested commands")) useSuggested(*prof, ref);
       if (ImGui::IsItemHovered()) {
-        std::string tip = "Learns these (commands that have a MIDI trigger already keep it):";
+        std::string tip = "Learns these; a command already on another device (a pedal) keeps it:";
         for (const auto& [control, command] : prof->suggest) {
           std::string label = command;
           for (const auto& info : surface::kCommands)
@@ -2392,7 +2395,8 @@ void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, f
   // On / Mute / Solo, and in play mode Selected the pin: small icon buttons.
   {
     const bool pinRow = rig_.playMode == midi::Rig::PlayMode::Selected;
-    const int n = pinRow ? 4 : 3;
+    const bool recRow = recordMarked && toggleRecordMark;
+    const int n = 3 + (pinRow ? 1 : 0) + (recRow ? 1 : 0);
     const float gap = 3.0f;
     const ImVec2 size((w - gap * static_cast<float>(n - 1)) / static_cast<float>(n), ImGui::GetFrameHeight());
     if (ui::iconToggle("##on", ui::Icon::Power, t.enabled, size, kOnColor)) {
@@ -2412,6 +2416,14 @@ void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, f
       changed();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Solo: only soloed tracks play");
+    if (recRow) {
+      ImGui::SameLine(0, gap);
+      const bool marked = recordMarked(t.id);
+      if (ui::iconToggle("##rec", ui::Icon::Record, marked, size, theme::kStateRecord)) toggleRecordMark(t.id);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(marked ? "Records when you press Record (the recorder).\nClick: no longer"
+                                 : "Record: click to record this track when you press Record (the recorder)");
+    }
     if (pinRow) {
       ImGui::SameLine(0, gap);
       if (ui::iconToggle("##pin", t.pinned ? ui::Icon::Lock : ui::Icon::LockOpen, t.pinned, size, kOnColor)) {

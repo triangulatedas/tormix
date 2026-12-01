@@ -209,6 +209,11 @@ std::vector<std::pair<std::string, std::string>> settingRows(const DeviceModel& 
 
 }  // namespace
 
+namespace {
+// What the Quantum's solo does (measured on the unit, 2026-12-01).
+constexpr const char* kSoloTip = "Solo: in the main mix only the soloed channels play.\nAux mixes are not affected.";
+}  // namespace
+
 App::App(std::vector<std::string> backends, BackendOptions options, std::filesystem::path layoutFile,
          std::filesystem::path rigFile, bool midi)
     : backendOptions_(std::move(options)), fixedDevices_(!backends.empty()),
@@ -228,6 +233,8 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
     }
     return midi_->midiCommandOn(command);
   };
+  midi_->recordMarked = [this](const std::string& id) { return recorder_.recordMarked(id); };
+  midi_->toggleRecordMark = [this](const std::string& id) { recorder_.toggleRecordMark(id); };
   midi_->openSettings = [this](MidiView::SettingsPage p) {
     openPrefs(p == MidiView::SettingsPage::Midi ? Prefs::Midi : Prefs::Audio);
   };
@@ -307,7 +314,12 @@ void App::update() {
     if (lastFrame_ != std::chrono::steady_clock::time_point{}) recorder_.update(std::chrono::duration<double>(now - lastFrame_).count());
     lastFrame_ = now;
   }
-  midi_->setScreen(midiView() ? std::nullopt : std::optional(mixerScreen()));
+  {
+    std::vector<RecorderView::MidiTrackRef> refs;
+    for (const auto& t : midi_->trackSummaries()) refs.push_back({t.id, t.name, t.output, t.color});
+    recorder_.setMidiTracks(refs);
+  }
+  midi_->setScreen(recorderView() ? std::optional(recorderScreen()) : midiView() ? std::nullopt : std::optional(mixerScreen()));
   midi_->update();
   midi_->setAudioTarget(audioTarget());
   // Who has the devices: a running DAW takes the controller and the MIDI routing (unless
@@ -440,9 +452,6 @@ void App::draw() {
     tb.finish();
   }
   if (recorderView()) {
-    std::vector<RecorderView::MidiTrackRef> refs;
-    for (const auto& t : midi_->trackSummaries()) refs.push_back({t.id, t.name, t.output, t.color});
-    recorder_.setMidiTracks(refs);
     recorder_.drawBody(ImGui::GetContentRegionAvail().y - statusH);
   } else if (midiView()) {
     midi_->drawBody(ImGui::GetContentRegionAvail().y - statusH);
@@ -576,6 +585,27 @@ void App::stripSelection(int n) {
   dl->PopClipRect();
 }
 
+std::string App::recordId(const DeviceModel& m, int n) { return std::format("in:{}:{}", m.info.id, n); }
+
+void App::toggleChannelRecord(const DeviceModel& m, const surface::DeviceLayout& layout, int n) {
+  const auto* ch = m.input(n);
+  if (!ch) return;
+  const Channel* partner = nullptr;
+  if (auto soft = layout.softPartner(m, n)) partner = m.input(*soft);
+  else if (layout.mergeStereo && ch->stereoPartner && layout.isVisible(*ch->stereoPartner)) partner = m.input(*ch->stereoPartner);
+  const auto name = partner ? pairLabel(layout.labelFor(*ch), layout.labelFor(*partner)) : layout.labelFor(*ch);
+  const auto source = partner ? pairHardwareLabel(ch->hardwareLabel, partner->hardwareLabel) : ch->hardwareLabel;
+  recorder_.toggleAudioMark(recordId(m, n), name, source);
+}
+
+void App::recordMenuItem(const DeviceModel& m, const surface::DeviceLayout& layout, int n) {
+  ImGui::Separator();
+  bool marked = recorder_.recordMarked(recordId(m, n));
+  if (ImGui::Checkbox("Record", &marked)) toggleChannelRecord(m, layout, n);
+  ImGui::SameLine();
+  ImGui::TextDisabled("in the recorder (red line on the fader)");
+}
+
 int App::selectedStrip(const DeviceModel& m, const surface::DeviceLayout& layout) {
   // Only a channel that is shown as a strip (the first of a pair) counts.
   for (const auto* ch : shownStrips(m, layout))
@@ -602,6 +632,17 @@ void App::toggleSelectedInput(const DeviceModel& m, const surface::DeviceLayout&
   if (!session().param(id)) return;
   const float v = on(session(), id) ? 0.0f : 1.0f;
   for (const auto& i : surface::linkedTargets(layout, m, id)) (void)session().set(i, v);
+}
+
+NowPlaying App::recorderScreen() {
+  // The MPC's screen in the recorder view: what the tape does, where it is, ARMED.
+  NowPlaying n;
+  n.performance = recorder_.recording() ? "Recording" : recorder_.playing() ? "Playing" : "Recorder";
+  const auto tenths = static_cast<long long>(std::max(0.0, recorder_.position()) * 10.0);
+  n.track = std::format("{:02}:{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10);
+  n.sound = recorder_.armed() ? "ARMED" : "";
+  n.hasSounds = true;
+  return n;
 }
 
 NowPlaying App::mixerScreen() {
@@ -680,8 +721,11 @@ surface::SurfaceSnapshot App::surfaceSnapshot() {
           if (const auto* p = session().param(std::format("mix.{}.level", aux))) snap.auxValue = formatValue(*p);
         }
   }
+  snap.transport = {recorder_.playing(), recorder_.recording(), recorder_.armed(),
+                    recorderView() || recorder_.playing(), recorder_.position()};
   if (snap.page == surface::SurfacePage::MidiTracks) {
     snap.strips = midi_->surfaceStrips(xtouch_.encoderMode());
+    for (auto& st : snap.strips) st.record = recorder_.recordMarked(st.id);
     return snap;
   }
   if (!model) return snap;
@@ -691,6 +735,7 @@ surface::SurfaceSnapshot App::surfaceSnapshot() {
     surface::SurfaceStrip s;
     s.id = std::to_string(n);
     s.selected = n == selectedInput_;
+    s.record = recorder_.recordMarked(recordId(m, n));
     const Channel* partner = nullptr;
     if (auto soft = layout->softPartner(m, n)) partner = m.input(*soft);
     else if (layout->mergeStereo && ch->stereoPartner && layout->isVisible(*ch->stereoPartner)) partner = m.input(*ch->stereoPartner);
@@ -766,6 +811,12 @@ void App::applySurface(const surface::SurfaceAction& a) {
   auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
   if (a.kind == K::Command) {
     run(a.command, model ? &*model : nullptr, layout);
+    return;
+  }
+  if (a.kind == K::Record) {
+    // A strip's REC: mark its track to record. Mixer channels as audio tracks come later.
+    if (a.page == surface::SurfacePage::MidiTracks) recorder_.toggleRecordMark(a.strip);
+    else if (model && layout) toggleChannelRecord(*model, *layout, std::stoi(a.strip));
     return;
   }
   if (a.kind == K::SoundBrowse) {
@@ -952,7 +1003,7 @@ void App::updateSurface() {
     status_ = "X-Touch connected";
   }
   xtouch_.setTime(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
-  xtouch_.setAppPage(midiView() ? surface::SurfacePage::MidiTracks : surface::SurfacePage::Inputs);
+  xtouch_.setAppPage(midiView() || recorderView() ? surface::SurfacePage::MidiTracks : surface::SurfacePage::Inputs);
   for (const auto& msg : xtouchLink_->take())
     for (const auto& act : xtouch_.handle(msg)) applySurface(act);
   if (!xtouchLink_->connected()) {
@@ -1818,6 +1869,7 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
     case surface::Command::TransportPlay: recorder_.playStop(); break;
     case surface::Command::TransportRecord: recorder_.record(); break;
     case surface::Command::TransportArmed: recorder_.toggleArmed(); break;
+    case surface::Command::TransportStop: recorder_.stop(); break;
     case surface::Command::TransportHome: recorder_.home(); break;
     case surface::Command::TransportRewind: recorder_.wind(-5); break;
     case surface::Command::TransportForward: recorder_.wind(5); break;
@@ -2103,8 +2155,9 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
       names.push_back(i + ".name");
       cols.push_back(i + ".color");
     }
-    headerMenu("##hdrmenu", hp, w, hw, names, cols);
+    headerMenu("##hdrmenu", hp, w, hw, names, cols, [&] { recordMenuItem(m, layout, n); });
   }
+  if (recorder_.recordMarked(recordId(m, n))) recorder_.renameAudio(recordId(m, n), label);
   ImGui::Dummy(ImVec2(0, 4));
 
   drawPreamp(ch, w, partner);
@@ -2134,7 +2187,7 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
   } else {
     linkedToggle(m, layout, mainSend + ".mute", "Mute", half, kMuteColor, ui::Icon::Mute);
     ImGui::SameLine();
-    linkedToggle(m, layout, mainSend + ".solo", "Solo", half, kSoloColor, ui::Icon::Solo);
+    linkedToggle(m, layout, mainSend + ".solo", kSoloTip, half, kSoloColor, ui::Icon::Solo);
   }
 
   const std::string levelId = std::format("mix.{}.input.{}.level", layout.mix, n);
@@ -2144,8 +2197,8 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
     float v = session().getFloat(levelId).value_or(0.0f);
     const auto meters = partner ? meterViews({std::format("input.{}", n), std::format("input.{}", partner->number)})
                                 : meterViews({std::format("input.{}", n)});
-    const bool changed =
-        ui::fader("level", &v, ImVec2(w, faderH), colors.header, meters, unityDetent(lp));
+    const bool changed = ui::fader("level", &v, ImVec2(w, faderH), colors.header, meters, unityDetent(lp),
+                                   recorder_.recordMarked(recordId(m, n)));
     linkedFloat(m, layout, levelId, changed, v);
     const bool outOfMixer = session().param(inMixer) && !on(session(), inMixer);
     centeredText(outOfMixer ? std::string("not in mix") : formatValue(*lp), w, outOfMixer ? theme::kTextMuted : 0u);
@@ -2191,7 +2244,7 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   centeredText(pairLabel(layout.labelFor(a), layout.labelFor(b)), w, colors.text);
   centeredText(pairHardwareLabel(a.hardwareLabel, b.hardwareLabel), w, colors.subText);
   headerMenu("##hdrmenu", hp, w, pairHardwareLabel(a.hardwareLabel, b.hardwareLabel), {a.id + ".name", b.id + ".name"},
-             {a.id + ".color", b.id + ".color"});
+             {a.id + ".color", b.id + ".color"}, [&] { recordMenuItem(m, layout, a.number); });
   ImGui::Dummy(ImVec2(0, 4));
 
   const float icon = ImGui::GetFrameHeight();
@@ -2239,7 +2292,7 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   } else {
     linkedToggle(m, layout, mainSend + ".mute", "Mute", half, kMuteColor, ui::Icon::Mute);
     ImGui::SameLine();
-    linkedToggle(m, layout, mainSend + ".solo", "Solo", half, kSoloColor, ui::Icon::Solo);
+    linkedToggle(m, layout, mainSend + ".solo", kSoloTip, half, kSoloColor, ui::Icon::Solo);
   }
 
   const std::string levelA = std::format("mix.{}.input.{}.level", layout.mix, a.number);
@@ -2249,8 +2302,8 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   if (const auto* lp = session().param(levelA)) {
     float v = session().getFloat(levelA).value_or(0.0f);
     const auto meters = meterViews({std::format("input.{}", a.number), std::format("input.{}", b.number)});
-    const bool changed =
-        ui::fader("level", &v, ImVec2(w, faderH), colors.header, meters, unityDetent(lp));
+    const bool changed = ui::fader("level", &v, ImVec2(w, faderH), colors.header, meters, unityDetent(lp),
+                                   recorder_.recordMarked(recordId(m, a.number)));
     linkedFloat(m, layout, levelA, changed, v);
     const float vb = session().getFloat(levelB).value_or(v);
     if (std::abs(vb - v) > 0.002f) {
@@ -2455,7 +2508,8 @@ void App::drawHardwarePrefs(std::size_t device) {
 }
 
 void App::headerMenu(const char* popupId, ImVec2 hp, float w, const std::string& title,
-                     const std::vector<std::string>& nameIds, const std::vector<std::string>& colorIds) {
+                     const std::vector<std::string>& nameIds, const std::vector<std::string>& colorIds,
+                     const std::function<void()>& extra) {
   if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) &&
       ImGui::IsMouseHoveringRect(hp, ImVec2(hp.x + w, hp.y + headerHeight())) && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
     for (std::size_t i = 0; i < nameEdit_.size(); ++i) {
@@ -2490,6 +2544,7 @@ void App::headerMenu(const char* popupId, ImVec2 hp, float w, const std::string&
     if (ImGui::Button("No color"))
       for (const auto& id : colorIds) (void)session().set(id, std::string{});
   }
+  if (extra) extra();
   ImGui::EndPopup();
 }
 
