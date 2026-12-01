@@ -788,6 +788,45 @@ bool iconSegment(const char* id, Icon icon, bool on, ImU32 onColor, Seg pos) {
   return clicked;
 }
 
+float jackSegmentWidth() { return std::round(ImGui::GetFrameHeight() * 1.7f); }
+
+bool jackSegment(const char* id, bool plugLeft, bool on, ImU32 onColor, Seg pos) {
+  const ImVec2 size(jackSegmentWidth(), ImGui::GetFrameHeight());
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  const bool clicked = ImGui::InvisibleButton(id, size);
+  ImDrawFlags corners = ImDrawFlags_RoundCornersAll;
+  if (pos == Seg::First) corners = ImDrawFlags_RoundCornersLeft;
+  else if (pos == Seg::Last) corners = ImDrawFlags_RoundCornersRight;
+  else if (pos == Seg::Middle) corners = ImDrawFlags_RoundCornersNone;
+  auto* dl = ImGui::GetWindowDrawList();
+  // Always dark: on = the cable in full colour, off = dimmed.
+  (void)onColor;
+  const ImU32 bg = ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_ButtonHovered : ImGuiCol_FrameBg);
+  dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), bg, ImGui::GetStyle().FrameRounding + 1.0f, corners);
+  auto dim = [on](ImU32 c) { return on ? c : (c & 0x00FFFFFF) | (0x55u << 24); };
+  const ImU32 body = dim(theme::kBrandElectric);
+  const ImU32 wire = dim(theme::kBrandSpark);
+  // In units of 1/20 of the height; the plug points out, its cable sags to the inner edge.
+  const float u = size.y / 20.0f, cy = p.y + size.y * 0.5f - 1.5f * u;
+  const float dir = plugLeft ? 1.0f : -1.0f;  // from the tip towards the cable
+  const float tipX = plugLeft ? p.x + 3.0f * u : p.x + size.x - 3.0f * u;
+  auto x = [&](float units) { return tipX + dir * units * u; };
+  auto box = [&](float a, float b, float half, float r, ImU32 c) {
+    dl->AddRectFilled(ImVec2(std::min(x(a), x(b)), cy - half * u), ImVec2(std::max(x(a), x(b)), cy + half * u), c, r * u);
+  };
+  const ImVec2 tip[5] = {ImVec2(x(0), cy), ImVec2(x(1.4f), cy - 1.4f * u), ImVec2(x(2.8f), cy - 1.4f * u),
+                         ImVec2(x(2.8f), cy + 1.4f * u), ImVec2(x(1.4f), cy + 1.4f * u)};
+  dl->AddConvexPolyFilled(tip, 5, wire);
+  box(3.4f, 4.4f, 1.4f, 0.2f, body);   // ring
+  box(5.0f, 10.0f, 1.4f, 0.3f, body);  // sleeve
+  box(10.0f, 12.0f, 2.1f, 0.3f, body); // collar
+  box(12.0f, 19.0f, 3.3f, 1.2f, body); // handle
+  const ImVec2 a(x(19.0f), cy);
+  const ImVec2 e(plugLeft ? p.x + size.x + 0.5f : p.x - 0.5f, cy + 4.0f * u);
+  dl->AddBezierCubic(a, ImVec2(a.x + (e.x - a.x) * 0.45f, cy), ImVec2(e.x - (e.x - a.x) * 0.35f, e.y), e, wire, 1.5f * u);
+  return clicked;
+}
+
 bool iconToggle(const char* id, Icon icon, bool on, ImVec2 size, ImU32 onColor) {
   const bool clicked = toggle(id, on, size, onColor);
   const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();

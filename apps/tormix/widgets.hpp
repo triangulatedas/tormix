@@ -83,6 +83,11 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 color, ImU3
 // A segment (see below) showing an icon; dark icon on the colour when on.
 bool iconSegment(const char* id, Icon icon, bool on, ImU32 onColor, Seg pos);
 float iconSegmentWidth();
+// A segment showing a jack plug and its cable, the cable leaving towards the inner edge (a
+// plug pointing left leaves right): two side by side read as one patch cable, sagging
+// between them. Aux sends | Aux masters. Dark either way: on in full colour, off dimmed.
+bool jackSegment(const char* id, bool plugLeft, bool on, ImU32 onColor, Seg pos);
+float jackSegmentWidth();
 // A toggle (see above) showing an icon.
 bool iconToggle(const char* id, Icon icon, bool on, ImVec2 size, ImU32 onColor);
 

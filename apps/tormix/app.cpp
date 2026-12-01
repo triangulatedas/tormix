@@ -1325,14 +1325,14 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
 
   // SHOW: optional strip sections.
   if (hasMixes) {
-    beginGroup("", segmentsWidth({"Aux sends", "Aux masters"}));
+    beginGroup("", ui::jackSegmentWidth() * 2.0f + 1.0f);
     const std::array items{std::tuple{"Aux sends##show", &layout.showSends, "Aux sends: a knob per aux mix on every channel strip"},
                            std::tuple{"Aux masters##show", &layout.showReturns,
                                       "Aux masters: a strip per aux mix beside Main L/R, its output level"}};
     for (std::size_t i = 0; i < items.size(); ++i) {
       auto [label, flag, tip] = items[i];
       if (i) ImGui::SameLine(0, 1);
-      if (ui::segment(label, *flag, kNeutralOn, segPos(i, items.size()))) {
+      if (ui::jackSegment(label, i == 0, *flag, kNeutralOn, segPos(i, items.size()))) {
         *flag = !*flag;
         markLayoutDirty();
       }
