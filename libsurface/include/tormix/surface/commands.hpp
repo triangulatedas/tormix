@@ -42,6 +42,9 @@ enum class Command {
   TransportHome,    // back to the start
   TransportRewind,  // wind back
   TransportForward, // wind forward
+  TransportPunch,   // punch in / out (one footswitch)
+  TransportPunchIn,
+  TransportPunchOut,
 };
 
 struct CommandInfo {
@@ -89,6 +92,9 @@ inline constexpr std::array kCommands{
     CommandInfo{Command::TransportHome, "transport.home", "Recorder: back to the start", "Home"},
     CommandInfo{Command::TransportRewind, "transport.rewind", "Recorder: wind back", "Comma"},  // Cubase: numpad -
     CommandInfo{Command::TransportForward, "transport.forward", "Recorder: wind forward", "Period"},
+    CommandInfo{Command::TransportPunch, "transport.punch", "Recorder: punch in / out (a footswitch)", ""},
+    CommandInfo{Command::TransportPunchIn, "transport.punchin", "Recorder: punch in", ""},
+    CommandInfo{Command::TransportPunchOut, "transport.punchout", "Recorder: punch out", ""},
 };
 
 }  // namespace tormix::surface

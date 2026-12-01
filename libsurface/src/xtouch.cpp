@@ -46,6 +46,9 @@ std::string_view xtouchButtonUse(int n) {
     case Stop: return "stop; stopped: back to the start (with Shift: panic)";
     case Play: return "play; again: pause";
     case Record: return "record (with Shift: ARMED)";
+    case Drop: return "punch in / out";
+    case PunchIn: return "punch in";
+    case PunchOut: return "punch out";
     default: return "";
   }
 }
@@ -243,6 +246,9 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
           out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, shift_ ? Command::TransportArmed : Command::TransportRecord});
           break;
         case note::Save: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::PerformanceSave}); break;
+        case note::Drop: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportPunch}); break;
+        case note::PunchIn: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportPunchIn}); break;
+        case note::PunchOut: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportPunchOut}); break;
         case note::Rewind:
           if (!shift_) out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportRewind});
           else if (last_.currentPerformance > 0) recall(SurfaceAction::Kind::RecallPerformance, last_.currentPerformance - 1);
@@ -269,6 +275,11 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
       }
       break;
     case K::Jog: {
+      if (last_.transport.jogMovesTape && !model_.jogSounds) {  // the recorder: move the playhead
+        out.push_back({SurfaceAction::Kind::Scrub, pg, {}, shift_ ? 1.0f : 0.0f});
+        out.back().delta = e->delta;
+        break;
+      }
       if (model_.jogSounds) {
         out.push_back({SurfaceAction::Kind::SoundBrowse, pg, {}});
         out.back().delta = e->delta;
@@ -447,7 +458,9 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     std::vector<midi::Message> seg = mackie::assignmentDisplay(greeting ? "" : num, !greeting && browse_.has_value());
     // The tape's position, like a tape machine's counter: minutes.seconds.tenths.
     const auto& tr = s.transport;
-    if (!greeting && !browse_ && tr.showTime) {
+    if (!greeting && !browse_ && tr.preRoll > 0) {
+      name = std::format("{:>10}", std::format("-{:.1f}", tr.preRoll));  // to the punch-in: -2.4, where the counter ends
+    } else if (!greeting && !browse_ && tr.showTime) {
       const auto tenths = static_cast<long long>(std::max(0.0, tr.position) * 10.0);
       name = std::format("{:>6}.{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10);
     }

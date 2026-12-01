@@ -1,0 +1,58 @@
+#pragma once
+// The recorder's tape machine: the Tape (tape.hpp) on a thread of its own, fed by the
+// engine's track tap and playing through the engine. The thread wakes every millisecond, so
+// playback timing doesn't depend on the screen's frame rate.
+//
+// Lock order: the engine calls the tap with its lock held and the tap takes the deck's; the
+// deck never calls the engine while holding its own lock.
+
+#include <atomic>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+#include "tormix/midi/engine.hpp"
+#include "tormix/midi/tape.hpp"
+
+namespace tormix::midi {
+
+class Deck {
+ public:
+  explicit Deck(Engine& engine);
+  ~Deck();
+  Deck(const Deck&) = delete;
+  Deck& operator=(const Deck&) = delete;
+
+  // Seconds on the clock the tape runs by.
+  static double now();
+  // Runs `f(tape, now, out)` with the tape locked, then plays what it put in `out` (note-offs
+  // when stopping, and so on). Returns what `f` returns.
+  template <class F>
+  auto edit(F&& f) {
+    std::vector<TapeOut> out;
+    if constexpr (std::is_void_v<decltype(f(tape_, 0.0, out))>) {
+      {
+        std::lock_guard lock(mutex_);
+        f(tape_, now(), out);
+      }
+      send(out);
+    } else {
+      std::unique_lock lock(mutex_);
+      auto r = f(tape_, now(), out);
+      lock.unlock();
+      send(out);
+      return r;
+    }
+  }
+
+ private:
+  void run();
+  void send(const std::vector<TapeOut>& out);
+  Engine& engine_;
+  std::mutex mutex_;
+  Tape tape_;
+  std::atomic<bool> stop_{false};
+  std::thread thread_;
+};
+
+}  // namespace tormix::midi

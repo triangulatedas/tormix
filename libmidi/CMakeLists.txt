@@ -58,6 +58,9 @@ add_library(tormix_midi STATIC
   src/backups.cpp
   src/controllers.cpp
   src/screen.cpp
+  src/tape.cpp
+  src/reel.cpp
+  src/deck.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/controller_table.cpp"
   ${TORMIX_CONTROLLER_SOURCES}
   src/profiles.cpp

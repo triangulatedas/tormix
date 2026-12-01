@@ -1,6 +1,6 @@
 # The recorder: plan (draft 2)
 
-Status: **steps 1-2 done** (2026-12-01): the view as a prototype, liked by the user; the transport on the controllers (PLAY pauses when pressed again: the user's wish), and the Record mark on MIDI tracks, mixer channels (header menu, red fader-cap line) and the X-Touch's strip REC. Next: step 3.
+Status: **steps 1-3 done, 3b next** (takes and editing). Earlier: **steps 1-2 done** (2026-12-01): the view as a prototype, liked by the user; the transport on the controllers (PLAY pauses when pressed again: the user's wish), and the Record mark on MIDI tracks, mixer channels (header menu, red fader-cap line) and the X-Touch's strip REC. Next: step 3.
 
 ## The wish (the user's, 2026-12-01)
 
@@ -135,6 +135,46 @@ the recorder view is shown or while recording.
 - Audio playback goes into the same output pair as the instruments (USB 3/4 on the
   Quantum), mixed with them by Tormix.
 - A disk-writer thread; the audio thread only fills buffers.
+
+## Takes and editing (step 3b, decided 2026-12-01)
+
+Recording no longer overwrites: **every recording is a take**, a box on its track's lane.
+- The newest take is on top: where takes overlap, the top one plays. Older takes stay
+  underneath, never deleted by recording; a "takes" button in the track header shows each
+  take on a row of its own. What plays is worked out from the takes (a track's events are
+  derived, for playback and for Cubase).
+- **ARMED puts the caught seconds back in time**, before the playhead, where they were
+  played. If that reaches before 0:00, the whole reel moves later to make room, so
+  everything keeps its time. The caught part is the start of the take, drawn hatched, and
+  can be deleted on its own ("Delete the pre-recording").
+- **Editing takes, with the mouse or keys:** an edit toolbar in the recorder with Select
+  (pointer), Cut (razor: click a take to cut it there), Delete, Undo, Redo.
+  - Select: click a take to select it (the newest is lit after recording); drag it to move it
+    in time; drag an edge to trim it (nothing is lost: trimming only hides).
+  - **C** cuts the selected take at the playhead (all takes under the playhead when none is
+    selected); notes held across the cut become two notes.
+  - Backspace/Delete deletes the selected take; what's underneath plays and shows again.
+  - **Undo/redo with many levels** (Cmd+Z, Cmd+Shift+Z): every take and every edit, while the
+    reel is open.
+- No separate "versions": takes and undo are the versions (pushback, agreed).
+- Not now: editing notes inside a take, quantising, moving takes between tracks, comping.
+- On disk: a MIDI file per take, plus one per track with what plays (for Cubase).
+
+## Pre-roll and punch (decided 2026-12-01)
+
+A count-in in whole seconds was tried and dropped: it is a beat of its own (60 BPM) and
+fights the music's. Instead:
+- **Pre-roll** (toolbar: off, 1-8 s; saved in Reels/recorder.json): Record with the tape
+  stopped starts the tape that long before the playhead and punches in at the playhead.
+  No 3-2-1: a red "punch in" mark on the ruler, and the counter (also the X-Touch's display
+  and the MPC's screen) shows the time to it, running smoothly (-2.4). Notes played before
+  it are the take's hatched start; before 0:00 the reel moves only when a note lands there.
+  No pre-roll when punching in while the tape plays, or when ARMED caught something.
+- **Punch in / out**: commands "punch in / out" (one footswitch), "punch in", "punch out",
+  learnable on any controller. MIDI has no standard punch controller; defaults are the
+  units' own buttons: the X-Touch's DROP (toggle), the KeyLab's Punch In and Punch Out (in
+  its Cubase mode: notes 57 and 87). Learning the sustain pedal (CC 64) warns.
+- Later, optional: a real count-in with tempo and a click (a note on a chosen MIDI track).
 
 ## Steps
 

@@ -168,6 +168,25 @@ void Engine::onMessage(const PortRef& from, const Message& m) {
   scratch_.clear();
   router_.route(rig_, from, m, scratch_);
   sendLocked(scratch_);
+  if (trackTap_)
+    for (const auto& r : scratch_)
+      if (!r.track.empty()) trackTap_(r.track, r.msg);
+}
+
+void Engine::setTrackTap(TrackTap tap) {
+  std::lock_guard lock(mutex_);
+  trackTap_ = std::move(tap);
+}
+
+void Engine::playOnTrack(const std::string& track, Message m) {
+  std::lock_guard lock(mutex_);
+  if (paused_) return;
+  const auto it = std::ranges::find(rig_.tracks, track, &Track::id);
+  if (it == rig_.tracks.end() || it->out.none()) return;
+  if (it->outChannel > 0) m.setChannel(it->outChannel);
+  scratch_.clear();
+  scratch_.push_back({it->out, std::move(m), it->id});
+  sendLocked(scratch_);
 }
 
 void Engine::setInstrumentSend(InstrumentSend send) {

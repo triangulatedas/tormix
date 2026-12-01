@@ -64,7 +64,8 @@ inline constexpr std::array kSurfaceModels{
     SurfaceModel{.id = "xtouch", .name = "Behringer X-Touch", .colors = true, .sevenSegment = true, .defaultPort = "X-Touch INT"},
     SurfaceModel{.id = "mackie", .name = "Mackie Control (any compatible unit)", .sevenSegment = true},
     // The KeyLab in its Cubase DAW mode (checked live 2026-12-01): no motors, a touch note
-    // (fader 1's) around every fader step, Save on F1, Punch In/Out, Metro, Undo on F4, Drop,
+    // (fader 1's) around every fader step, Save on F1, Punch In on F4 and Punch Out on Drop
+    // (the recorder's punch), Metro, Undo,
     // F2, F3, the jog wheel's push on Marker, and the < > below the display on Left/Right.
     SurfaceModel{.id = "keylab-mk2",
                  .name = "Arturia KeyLab mkII (DAW port)",
@@ -78,7 +79,7 @@ inline constexpr std::array kSurfaceModels{
                  .jogSounds = true,
                  .auxEncoder = true,
                  .defaultPort = "KeyLab mkII 88 DAW",
-                 .remap = {{{54, 80}, {84, 83}, {55, -1}, {56, -1}, {57, -1}, {87, -1}}}},
+                 .remap = {{{54, 80}, {84, 83}, {55, -1}, {56, -1}, {57, mackie::note::PunchIn}, {87, mackie::note::PunchOut}}}},
 };
 // The model saved as `id`; nullptr for "" or unknown.
 const SurfaceModel* surfaceModel(std::string_view id);
@@ -129,6 +130,8 @@ struct SurfaceSnapshot {
   struct Transport {
     bool playing = false, recording = false, armed = false, showTime = false;
     double position = 0;  // seconds
+    double preRoll = 0;   // seconds to the punch-in, in a pre-roll (shown instead of the position)
+    bool jogMovesTape = false;  // the recorder is shown: the jog wheel moves the playhead
     bool operator==(const Transport&) const = default;
   } transport;
 };
@@ -148,6 +151,7 @@ struct SurfaceAction {
     RecallPerformance,  // performance `delta` (0-based): F1-F8, << >>, jog + ENTER
     RecallScene,        // the mixer's scene `delta` (0-based): Shift + F1-F8
     SoundBrowse,        // the selected track's sound: `delta` steps on (loaded at SoundLoad)
+    Scrub,              // the recorder's playhead: `delta` jog clicks; `value` 1 = fine (Shift)
     SoundLoad,
     AuxLevel,           // the aux mix's level: `delta` steps (+ = up)
   } kind;

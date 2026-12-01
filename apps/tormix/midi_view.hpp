@@ -8,11 +8,13 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
 
 #include "tormix/midi/controllers.hpp"
+#include "tormix/midi/deck.hpp"
 #include "tormix/midi/engine.hpp"
 #include "add_device.hpp"
 #include "controller_screen.hpp"
@@ -71,6 +73,9 @@ class MidiView {
     std::uint32_t color = 0;
   };
   [[nodiscard]] std::vector<TrackSummary> trackSummaries() const;
+  // The recorder's tape machine, and the settings folder (where the rig and reels are).
+  midi::Deck& deck() { return *deck_; }
+  [[nodiscard]] std::filesystem::path settingsDir() const { return rigFile_.empty() ? std::filesystem::path{} : rigFile_.parent_path(); }
   // Performances, for the X-Touch and keyboard shortcuts.
   [[nodiscard]] std::vector<std::string> performanceNames() const;
   [[nodiscard]] int currentPerformance() const { return rig_.currentPerformance; }
@@ -166,6 +171,7 @@ class MidiView {
   void save();
 
   midi::Engine engine_;
+  std::unique_ptr<midi::Deck> deck_ = std::make_unique<midi::Deck>(engine_);  // the recorder's tape; after the engine
   midi::Rig rig_;  // the UI's copy; the engine has its own
   // Software instruments (VST3); after the engine, so they go first (detached in ~MidiView).
   SoftSynths soft_;

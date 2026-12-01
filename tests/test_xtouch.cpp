@@ -509,3 +509,59 @@ TEST_CASE("xtouch: the transport, REC on the strips, and the tape counter") {
   CHECK(contains(out, Message::cc(1, 66, mackie::segmentChar('2', true))));
   CHECK(contains(out, Message::cc(1, 65, mackie::segmentChar('3'))));
 }
+
+TEST_CASE("xtouch: punch in/out on DROP; the KeyLab's own Punch In and Punch Out") {
+  XTouch x;
+  x.setTime(0.0);
+  x.update(inputs(8));
+  auto drop = x.handle(Message::noteOn(1, note::Drop, 127));
+  REQUIRE(drop.size() == 1);
+  CHECK(drop[0].command == Command::TransportPunch);
+
+  XTouch k;
+  k.setModel(*surfaceModel("keylab-mk2"));
+  k.setTime(0.0);
+  k.update(inputs(8));
+  auto in = k.handle(Message::noteOn(1, 57, 127));  // Punch In (F4's note in Cubase mode)
+  REQUIRE(in.size() == 1);
+  CHECK(in[0].command == Command::TransportPunchIn);
+  auto out = k.handle(Message::noteOn(1, 87, 127));  // Punch Out (Drop's note)
+  REQUIRE(out.size() == 1);
+  CHECK(out[0].command == Command::TransportPunchOut);
+}
+
+TEST_CASE("xtouch: the time display counts to the punch-in during a pre-roll") {
+  XTouch x;
+  x.setTime(0.0);
+  auto s = inputs(8);
+  s.transport.showTime = true;
+  s.transport.position = 40.0;
+  s.transport.preRoll = 2.4;
+  const auto out = x.update(s);
+  CHECK(contains(out, Message::cc(1, 67, mackie::segmentChar('-'))));  // ends where the tape counter ends
+  CHECK(contains(out, Message::cc(1, 66, mackie::segmentChar('2', true))));
+  CHECK(contains(out, Message::cc(1, 65, mackie::segmentChar('4'))));
+}
+
+TEST_CASE("xtouch: in the recorder the jog wheel moves the playhead; Shift: fine") {
+  XTouch x;
+  x.setTime(0.0);
+  auto s = inputs(8);
+  s.transport.jogMovesTape = true;
+  x.update(s);
+  auto a = x.handle(Message::cc(1, 60, 1));  // one click clockwise
+  REQUIRE(a.size() == 1);
+  CHECK(a[0].kind == SurfaceAction::Kind::Scrub);
+  CHECK(a[0].delta == 1);
+  CHECK(a[0].value == 0.0f);
+  x.handle(Message::noteOn(1, note::Shift, 127));
+  a = x.handle(Message::cc(1, 60, 65));  // one click back, with Shift
+  REQUIRE(a.size() == 1);
+  CHECK(a[0].delta == -1);
+  CHECK(a[0].value == 1.0f);
+  // Outside the recorder the jog browses performances, as before.
+  x.handle(Message::noteOff(1, note::Shift));
+  s.transport.jogMovesTape = false;
+  x.update(s);
+  CHECK(x.handle(Message::cc(1, 60, 1)).empty());
+}

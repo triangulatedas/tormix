@@ -544,6 +544,45 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col, ImU32 acc
       break;
     }
     case Icon::Record: dl->AddCircleFilled(c, s * 0.24f, col, 20); break;
+    case Icon::Pointer: {
+      // A mouse arrow, pointing up and left.
+      const ImVec2 tip(c.x - s * 0.22f, c.y - s * 0.36f);
+      const ImVec2 pts[] = {tip, {tip.x, tip.y + s * 0.62f}, {tip.x + s * 0.15f, tip.y + s * 0.47f},
+                            {tip.x + s * 0.27f, tip.y + s * 0.70f}, {tip.x + s * 0.36f, tip.y + s * 0.65f},
+                            {tip.x + s * 0.24f, tip.y + s * 0.43f}, {tip.x + s * 0.45f, tip.y + s * 0.43f}};
+      dl->AddConcavePolyFilled(pts, 7, col);
+      break;
+    }
+    case Icon::Razor: {
+      // A razor blade: a rounded rectangle with the slot in the middle (accent), and an edge line.
+      const ImVec2 a(c.x - s * 0.34f, c.y - s * 0.20f), b(c.x + s * 0.34f, c.y + s * 0.20f);
+      dl->AddRect(a, b, col, s * 0.06f, 0, th * 0.9f);
+      dl->AddRectFilled(ImVec2(c.x - s * 0.18f, c.y - s * 0.04f), ImVec2(c.x + s * 0.18f, c.y + s * 0.04f), accent, s * 0.04f);
+      break;
+    }
+    case Icon::Trash: {
+      const float w = s * 0.24f;
+      dl->AddLine(ImVec2(c.x - w - s * 0.06f, c.y - s * 0.24f), ImVec2(c.x + w + s * 0.06f, c.y - s * 0.24f), col, th);
+      dl->AddRectFilled(ImVec2(c.x - s * 0.08f, c.y - s * 0.34f), ImVec2(c.x + s * 0.08f, c.y - s * 0.24f), col, 1.0f);
+      const ImVec2 bin[] = {{c.x - w, c.y - s * 0.16f}, {c.x + w, c.y - s * 0.16f}, {c.x + w * 0.8f, c.y + s * 0.36f}, {c.x - w * 0.8f, c.y + s * 0.36f}};
+      dl->AddPolyline(bin, 4, col, ImDrawFlags_Closed, th * 0.9f);
+      for (const float x : {-0.08f, 0.08f}) dl->AddLine(ImVec2(c.x + s * x, c.y - s * 0.06f), ImVec2(c.x + s * x, c.y + s * 0.26f), col, th * 0.7f);
+      break;
+    }
+    case Icon::Undo:
+    case Icon::Redo: {
+      // A curved arrow, turning back (undo: to the left).
+      const float d = icon == Icon::Redo ? -1.0f : 1.0f;
+      const float r = s * 0.24f;
+      const ImVec2 cc(c.x + d * s * 0.04f, c.y + s * 0.04f);
+      if (d > 0) dl->PathArcTo(cc, r, kPi * 1.0f, kPi * 2.4f, 18);
+      else dl->PathArcTo(cc, r, kPi * 0.6f, kPi * 2.0f, 18);
+      dl->PathStroke(col, ImDrawFlags_None, th);
+      const ImVec2 head(cc.x - d * r, cc.y);
+      dl->AddTriangleFilled(ImVec2(head.x - s * 0.13f, head.y - s * 0.02f), ImVec2(head.x + s * 0.13f, head.y - s * 0.02f),
+                            ImVec2(head.x, head.y + s * 0.16f), accent);
+      break;
+    }
     case Icon::Prev:
     case Icon::Next: {
       const float d = icon == Icon::Next ? 1.0f : -1.0f, h = s * 0.26f;

@@ -236,6 +236,7 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
   midi_->recordMarked = [this](const std::string& id) { return recorder_.recordMarked(id); };
   midi_->toggleRecordMark = [this](const std::string& id) { recorder_.toggleRecordMark(id); };
   recorder_.audioChoices = [this] { return audioChoices(); };
+  if (const auto dir = midi_->settingsDir(); !dir.empty()) recorder_.setDeck(&midi_->deck(), dir / "Reels");
   midi_->openSettings = [this](MidiView::SettingsPage p) {
     openPrefs(p == MidiView::SettingsPage::Midi ? Prefs::Midi : Prefs::Audio);
   };
@@ -249,7 +250,10 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
   syncDevices();
 }
 
-App::~App() { saveLayout(); }  // midi_ saves its rig in its destructor
+App::~App() {
+  saveLayout();
+  recorder_.saveNow();  // midi_ saves its rig in its destructor
+}
 
 // ---- Devices -----------------------------------------------------------------------------
 
@@ -687,6 +691,12 @@ void App::toggleSelectedInput(const DeviceModel& m, const surface::DeviceLayout&
 NowPlaying App::recorderScreen() {
   // The MPC's screen in the recorder view: what the tape does, where it is, ARMED.
   NowPlaying n;
+  if (const double left = recorder_.preRollLeft(); left > 0) {  // the pre-roll: time to the punch-in
+    n.performance = "Pre-roll";
+    n.track = std::format("-{:.1f}", left);
+    n.sound = "to the punch-in";
+    return n;
+  }
   n.performance = recorder_.recording() ? "Recording" : recorder_.playing() ? "Playing" : "Recorder";
   const auto tenths = static_cast<long long>(std::max(0.0, recorder_.position()) * 10.0);
   n.track = std::format("{:02}:{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10);
@@ -772,7 +782,8 @@ surface::SurfaceSnapshot App::surfaceSnapshot() {
         }
   }
   snap.transport = {recorder_.playing(), recorder_.recording(), recorder_.armed(),
-                    recorderView() || recorder_.playing(), recorder_.position()};
+                    recorderView() || recorder_.playing(), recorder_.position(),
+                    recorder_.preRollLeft(), recorderView()};
   if (snap.page == surface::SurfacePage::MidiTracks) {
     snap.strips = midi_->surfaceStrips(xtouch_.encoderMode());
     for (auto& st : snap.strips) st.record = recorder_.recordMarked(st.id);
@@ -867,6 +878,10 @@ void App::applySurface(const surface::SurfaceAction& a) {
     // A strip's REC: mark its track to record. Mixer channels as audio tracks come later.
     if (a.page == surface::SurfacePage::MidiTracks) recorder_.toggleRecordMark(a.strip);
     else if (model && layout) toggleChannelRecord(*model, *layout, std::stoi(a.strip));
+    return;
+  }
+  if (a.kind == K::Scrub) {  // the jog wheel in the recorder: half a second a click, Shift: fine
+    recorder_.wind(static_cast<double>(a.delta) * (a.value > 0.5f ? 0.05 : 0.5));
     return;
   }
   if (a.kind == K::SoundBrowse) {
@@ -1879,6 +1894,9 @@ void App::drawShortcutsTable() {
         }
         if (learning) {
           if (auto got = midi_->takeLearned()) {
+            if (got->kind == midi::MidiTrigger::Kind::Control && got->number == 64)
+              status_ = "Learned the sustain pedal (CC 64): it runs the command now and no longer sustains. "
+                        "A second footswitch is better";
             midi_->setTrigger(id, std::move(*got));
             learningCommand_.clear();
           } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
@@ -1923,6 +1941,9 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
     case surface::Command::TransportHome: recorder_.home(); break;
     case surface::Command::TransportRewind: recorder_.wind(-5); break;
     case surface::Command::TransportForward: recorder_.wind(5); break;
+    case surface::Command::TransportPunch: recorder_.punch(); break;
+    case surface::Command::TransportPunchIn: recorder_.punchIn(); break;
+    case surface::Command::TransportPunchOut: recorder_.punchOut(); break;
     case surface::Command::PerformancePrev: midi_->stepPerformance(-1); break;
     case surface::Command::PerformanceNext: midi_->stepPerformance(1); break;
     case surface::Command::PerformanceSave: midi_->savePerformance(); break;
@@ -2734,6 +2755,7 @@ void App::drawStatusBar() {
   const auto& log = session().log();
   std::string text = status_;
   if (midiView()) text = midi_->status();
+  if (recorderView() && !recorder_.status().empty()) text = recorder_.status();
   else if (text.empty() && !log.empty()) text = log.back().text;
   ImGui::TextDisabled("%s", text.c_str());
   auto hint = std::string("Shift = fine  |  wheel adjusts");

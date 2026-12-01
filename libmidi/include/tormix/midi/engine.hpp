@@ -63,6 +63,15 @@ class Engine {
   // An instrument (re)loaded: sends its tracks' setup (program, volume, pan) to it.
   void instrumentReady(const std::string& instrument);
 
+  // The recorder: every message a track sends while routing (after its splits, transpose,
+  // velocity), with the track's id. Called on the MIDI thread with the engine's lock held:
+  // quick, and must not call back into the engine.
+  using TrackTap = std::function<void(const std::string& track, const Message& m)>;
+  void setTrackTap(TrackTap tap);
+  // Plays a message on a track: to its output as it is now, on its output channel (when it
+  // sets one). Not tapped, so playback isn't recorded again. Nothing while paused.
+  void playOnTrack(const std::string& track, Message m);
+
   // Sends one message straight to an output (e.g. a sysex request). False if it isn't open.
   bool sendTo(const PortRef& output, const Message& m);
   // Sysex that arrived on any input since the last call (oldest first, at most 256 kept).
@@ -126,6 +135,7 @@ class Engine {
   Router router_;
   std::map<PortRef, std::unique_ptr<Output>> outputs_;
   InstrumentSend instrumentSend_;
+  TrackTap trackTap_;
   std::vector<Routed> scratch_;
   std::map<std::string, std::uint32_t, std::less<>> trackCounts_;
   std::vector<Received> sysex_;

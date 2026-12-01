@@ -28,6 +28,8 @@ inline constexpr int Marker = 84, Nudge = 85, Cycle = 86, Drop = 87, Replace = 8
 inline constexpr int Rewind = 91, Forward = 92, Stop = 93, Play = 94, Record = 95;
 inline constexpr int Up = 96, Down = 97, Left = 98, Right = 99, Zoom = 100, Scrub = 101;
 inline constexpr int FaderTouch = 104, MasterTouch = 112;  // touch n = 104 + n; master = 112
+// Meanings of buttons that have no Mackie note of their own (a model's remap gives them one).
+inline constexpr int PunchIn = 200, PunchOut = 201;
 }  // namespace note
 
 inline constexpr int kStrips = 8;

@@ -1,0 +1,545 @@
+#include "tormix/midi/tape.hpp"
+
+#include <algorithm>
+#include <map>
+#include <set>
+
+namespace tormix::midi {
+
+namespace {
+bool isPedal(const Message& m) { return m.type() == Type::ControlChange && m.controller() == 64; }
+
+void sortEvents(std::vector<TapeEvent>& e) {
+  std::ranges::stable_sort(e, {}, &TapeEvent::time);
+}
+}  // namespace
+
+void tidyEvents(std::vector<TapeEvent>& events) {
+  sortEvents(events);
+  std::set<std::pair<int, int>> open;  // channel, note
+  std::set<int> pedal;                 // channels with the pedal down
+  std::vector<TapeEvent> out;
+  out.reserve(events.size());
+  for (auto& e : events) {
+    const auto& m = e.msg;
+    if (m.isNoteOn()) {
+      open.insert({m.channel(), m.note()});
+    } else if (m.isNoteOff()) {
+      if (!open.erase({m.channel(), m.note()})) continue;  // ends nothing
+    } else if (isPedal(m)) {
+      const bool down = m.value() >= 64;
+      if (down) pedal.insert(m.channel());
+      else if (!pedal.erase(m.channel())) continue;
+    }
+    out.push_back(std::move(e));
+  }
+  events = std::move(out);
+}
+
+void flatten(TapeTrack& t) {
+  if (t.takes.empty()) return;  // events as loaded or set
+  std::vector<TapeEvent> out;
+  for (std::size_t k = 0; k < t.takes.size(); ++k) {
+    const auto& take = t.takes[k];
+    // Where this take shows: its span, minus what later takes cover.
+    std::vector<std::pair<double, double>> visible{{take.begin, take.end}};
+    for (std::size_t j = k + 1; j < t.takes.size(); ++j) {
+      const double a = t.takes[j].begin, b = t.takes[j].end;
+      std::vector<std::pair<double, double>> next;
+      for (const auto& [x, y] : visible) {
+        if (b <= x || a >= y) {
+          next.emplace_back(x, y);
+          continue;
+        }
+        if (a > x) next.emplace_back(x, a);
+        if (b < y) next.emplace_back(b, y);
+      }
+      visible = std::move(next);
+    }
+    for (const auto& [a, b] : visible) {
+      if (b <= a) continue;
+      std::set<std::pair<int, int>> open;
+      std::set<int> pedal;
+      for (const auto& e : take.events) {
+        if (e.time < a) continue;
+        if (e.time >= b) break;
+        const auto& m = e.msg;
+        if (m.isNoteOn()) open.insert({m.channel(), m.note()});
+        else if (m.isNoteOff()) open.erase({m.channel(), m.note()});
+        else if (isPedal(m)) {
+          if (m.value() >= 64) pedal.insert(m.channel());
+          else pedal.erase(m.channel());
+        }
+        out.push_back(e);
+      }
+      // Let go of what still sounds where this stretch ends.
+      for (const auto& [ch, note] : open) out.push_back({b, Message::noteOff(ch, note)});
+      for (int ch : pedal) out.push_back({b, Message::cc(ch, 64, 0)});
+    }
+  }
+  tidyEvents(out);
+  t.events = std::move(out);
+}
+
+// ---------- tracks ----------
+
+const TapeTrack* Tape::track(const std::string& id) const {
+  const auto it = std::ranges::find(tracks_, id, &TapeTrack::id);
+  return it == tracks_.end() ? nullptr : &*it;
+}
+
+TapeTrack* Tape::track(const std::string& id) {
+  const auto it = std::ranges::find(tracks_, id, &TapeTrack::id);
+  return it == tracks_.end() ? nullptr : &*it;
+}
+
+TapeTrack& Tape::ensure(const std::string& id) {
+  if (auto* t = track(id)) return *t;
+  tracks_.push_back(TapeTrack{.id = id});
+  ++version_;
+  return tracks_.back();
+}
+
+void Tape::remove(const std::string& id) {
+  std::erase_if(tracks_, [&](const TapeTrack& t) { return t.id == id; });
+  ++version_;
+}
+
+void Tape::setTracks(std::vector<TapeTrack> tracks) {
+  tracks_ = std::move(tracks);
+  nextTake_ = 1;
+  for (auto& t : tracks_) {
+    sortEvents(t.events);
+    for (auto& k : t.takes) {
+      sortEvents(k.events);
+      nextTake_ = std::max(nextTake_, k.id + 1);
+    }
+  }
+  for (auto& t : tracks_) {
+    // A recording from before takes (events only): one take, so it can be edited.
+    if (t.takes.empty() && !t.events.empty())
+      t.takes.push_back({nextTake_++, t.events.front().time, t.events.back().time + 1e-3, t.events.front().time, t.events});
+    flatten(t);
+  }
+  undo_.clear();
+  redo_.clear();
+  lastTake_ = {};
+  ++version_;
+}
+
+// ---------- transport ----------
+
+double Tape::position(double now) const { return playing_ ? startPos_ + (now - startWall_) : startPos_; }
+
+double Tape::length() const {
+  double end = 0;
+  for (const auto& t : tracks_)
+    if (!t.events.empty()) end = std::max(end, t.events.back().time);
+  return end;
+}
+
+void Tape::play(double now) {
+  if (playing_) return;
+  startWall_ = now;
+  played_ = startPos_;
+  fromHere_ = true;
+  playing_ = true;
+}
+
+void Tape::pause(double now, std::vector<TapeOut>& out) {
+  if (recording_) finishTake(now);
+  if (playing_) startPos_ = position(now);
+  playing_ = false;
+  releaseAll(out);
+}
+
+void Tape::locate(double pos, double now, std::vector<TapeOut>& out) {
+  if (recording_) finishTake(now);
+  startPos_ = std::max(0.0, pos);
+  startWall_ = now;
+  played_ = startPos_;
+  fromHere_ = true;
+  releaseAll(out);
+}
+
+void Tape::setArmed(bool on, double now) {
+  (void)now;
+  armed_ = on;
+  if (!on) buffer_.clear();
+}
+
+bool Tape::recordable(const Message& m) {
+  switch (m.type()) {
+    case Type::NoteOn:
+    case Type::NoteOff:
+    case Type::PolyAftertouch:
+    case Type::ChannelAftertouch:
+    case Type::PitchBend: return true;
+    case Type::ControlChange: return m.controller() != 0 && m.controller() != 32;  // not bank select
+    default: return false;  // program changes, sysex, clock: the sound and timing are the rig's
+  }
+}
+
+std::vector<TapeEvent>* Tape::takeFor(const std::string& track) {
+  for (auto& [id, events] : take_)
+    if (id == track) return &events;
+  return nullptr;
+}
+
+void Tape::record(double now, std::vector<TapeOut>& out) {
+  if (recording_) {  // again: punch out, keep playing
+    finishTake(now);
+    return;
+  }
+  (void)out;
+  double pos = position(now);
+  recTracks_.clear();
+  take_.clear();
+  for (const auto& t : tracks_)
+    if (t.record && !t.audio) recTracks_.push_back(t.id);
+
+  // ARMED: what was played in the last seconds, from the first note after the last silence.
+  double from = now;  // wall time the take starts at
+  if (armed_) {
+    struct Ev {
+      double wall;
+      std::string track;
+      const Message* msg;
+    };
+    std::vector<Ev> all;
+    for (const auto& [id, buf] : buffer_)
+      for (const auto& b : buf)
+        if (b.wall >= now - armedSeconds_) all.push_back({b.wall, id, &b.msg});
+    std::ranges::stable_sort(all, {}, &Ev::wall);
+    std::map<std::tuple<std::string, int, int>, int> held;
+    int sounding = 0;
+    double quietSince = now - armedSeconds_;
+    std::optional<double> start;
+    for (const auto& e : all) {
+      const auto& m = *e.msg;
+      if (m.isNoteOn()) {
+        if (sounding == 0 && (!start || e.wall - quietSince >= kSilence)) start = e.wall;
+        ++held[{e.track, m.channel(), m.note()}];
+        ++sounding;
+      } else if (m.isNoteOff()) {
+        auto it = held.find({e.track, m.channel(), m.note()});
+        if (it != held.end() && it->second > 0) {
+          --it->second;
+          if (--sounding == 0) quietSince = e.wall;
+        }
+      }
+    }
+    if (start) {
+      from = *start;
+      // Every track that played in the take records, with the marked ones.
+      for (const auto& [id, buf] : buffer_)
+        if (std::ranges::any_of(buf, [&](const Buffered& b) { return b.wall >= from && b.msg.isNoteOn(); }) &&
+            !std::ranges::contains(recTracks_, id))
+          recTracks_.push_back(id);
+    }
+  }
+  if (recTracks_.empty()) return;  // nothing marked and nothing caught
+
+  // Where the take goes: back in time, where it was played, ending where the tape is. When
+  // that reaches before 0:00, the whole reel moves later to make room.
+  beforeTake_ = tracks_;
+  const double caught = now - from;
+  takeStart_ = pos - caught;
+  if (takeStart_ < 0) {
+    const double by = -takeStart_;
+    for (auto& t : tracks_) {
+      for (auto& k : t.takes) {
+        k.begin += by;
+        k.end += by;
+        k.pre += by;
+        for (auto& e : k.events) e.time += by;
+      }
+      for (auto& e : t.events) e.time += by;
+    }
+    pos += by;
+    takeStart_ = 0;
+  }
+  takePre_ = pos;  // the caught seconds end here
+  countEnd_ = 0;
+  // Pre-roll: only from a stopped tape with nothing caught. The tape starts the pre-roll
+  // before the playhead (it may be before 0:00: the reel moves only if notes land there).
+  if (preRoll_ > 0 && !playing_ && caught <= 0) {
+    countEnd_ = now + preRoll_;
+    takeStart_ = pos - preRoll_;
+    pos -= preRoll_;
+  }
+  for (const auto& id : recTracks_) {
+    std::vector<TapeEvent> events;
+    for (const auto& [bid, buf] : buffer_)
+      if (bid == id)
+        for (const auto& b : buf)
+          if (b.wall >= from) events.push_back({takeStart_ + (b.wall - from), b.msg});
+    take_.emplace_back(id, std::move(events));
+  }
+  // The tape runs on from there, recording (when it moved on to make room, playback skips).
+  if (!playing_ || pos != position(now)) {
+    played_ = pos;
+    fromHere_ = !playing_;
+  }
+  startPos_ = pos;
+  startWall_ = now;
+  playing_ = recording_ = true;
+}
+
+void Tape::finishTake(double now) {
+  if (!recording_) return;
+  recording_ = false;
+  auto before = beforeTake_ ? std::move(*beforeTake_) : tracks_;
+  beforeTake_.reset();
+  bool any = false;
+  // Notes played in a pre-roll that started before 0:00: the whole reel moves later.
+  double earliest = 0;
+  for (const auto& [id, events] : take_)
+    for (const auto& e : events) earliest = std::min(earliest, e.time);
+  if (earliest < 0) {
+    const double by = -earliest;
+    for (auto& t : tracks_) {
+      for (auto& k : t.takes) {
+        k.begin += by;
+        k.end += by;
+        k.pre += by;
+        for (auto& e : k.events) e.time += by;
+      }
+      for (auto& e : t.events) e.time += by;
+    }
+    for (auto& [id, events] : take_)
+      for (auto& e : events) e.time += by;
+    takeStart_ += by;
+    takePre_ += by;
+    startPos_ += by;
+  }
+  const double takeEnd = position(now);
+  for (auto& [id, events] : take_) {
+    if (events.empty()) continue;
+    auto& t = ensure(id);
+    t.hidden = false;  // a hidden track that got a recording shows again
+    // A track with events but no takes yet (set directly): they become its first take.
+    if (t.takes.empty() && !t.events.empty())
+      t.takes.push_back({nextTake_++, 0.0, t.events.back().time + 1e-3, 0.0, t.events});
+    sortEvents(events);
+    // The take starts where it was recorded; a pre-roll's part only from its first note.
+    double begin = std::max(0.0, takeStart_);
+    if (takePre_ > begin && countEnd_ > 0) begin = std::min(takePre_, events.front().time);
+    TapeTake take{nextTake_++, begin, std::max(takeEnd, begin + 1e-3), std::clamp(takePre_, begin, takeEnd), std::move(events)};
+    lastTake_ = {id, take.id};
+    t.takes.push_back(std::move(take));
+    flatten(t);
+    any = true;
+  }
+  take_.clear();
+  recTracks_.clear();
+  if (any) saveUndo(std::move(before));
+  else if (before != tracks_) saveUndo(std::move(before));  // the reel moved, nothing recorded
+  ++version_;
+}
+
+void Tape::saveUndo(std::vector<TapeTrack> before) {
+  undo_.push_back(std::move(before));
+  if (undo_.size() > 100) undo_.erase(undo_.begin());
+  redo_.clear();
+}
+
+bool Tape::undo(double now, std::vector<TapeOut>& out) {
+  if (recording_) finishTake(now);
+  if (undo_.empty()) return false;
+  releaseAll(out);
+  redo_.push_back(std::move(tracks_));
+  tracks_ = std::move(undo_.back());
+  undo_.pop_back();
+  ++version_;
+  return true;
+}
+
+bool Tape::redo(double now, std::vector<TapeOut>& out) {
+  if (recording_) finishTake(now);
+  if (redo_.empty()) return false;
+  releaseAll(out);
+  undo_.push_back(std::move(tracks_));
+  tracks_ = std::move(redo_.back());
+  redo_.pop_back();
+  ++version_;
+  return true;
+}
+
+// ---------- editing takes ----------
+
+TapeTake* Tape::findTake(const std::string& track, int take, TapeTrack** owner) {
+  auto* t = this->track(track);
+  if (!t) return nullptr;
+  const auto it = std::ranges::find(t->takes, take, &TapeTake::id);
+  if (it == t->takes.end()) return nullptr;
+  if (owner) *owner = t;
+  return &*it;
+}
+
+bool Tape::moveTake(const std::string& track, int take, double by) {
+  TapeTrack* t = nullptr;
+  auto* k = findTake(track, take, &t);
+  if (!k || by == 0) return false;
+  by = std::max(by, -k->begin);  // not before 0:00
+  auto before = tracks_;
+  k->begin += by;
+  k->end += by;
+  k->pre += by;
+  for (auto& e : k->events) e.time += by;
+  flatten(*t);
+  saveUndo(std::move(before));
+  ++version_;
+  return true;
+}
+
+bool Tape::trimTake(const std::string& track, int take, double begin, double end) {
+  TapeTrack* t = nullptr;
+  auto* k = findTake(track, take, &t);
+  if (!k) return false;
+  begin = std::max(0.0, begin);
+  if (end - begin < 0.01 || (begin == k->begin && end == k->end)) return false;
+  auto before = tracks_;
+  k->begin = begin;
+  k->end = end;
+  k->pre = std::clamp(k->pre, begin, end);
+  flatten(*t);
+  saveUndo(std::move(before));
+  ++version_;
+  return true;
+}
+
+bool Tape::deleteTake(const std::string& track, int take) {
+  TapeTrack* t = nullptr;
+  if (!findTake(track, take, &t)) return false;
+  auto before = tracks_;
+  std::erase_if(t->takes, [&](const TapeTake& k) { return k.id == take; });
+  flatten(*t);
+  if (t->takes.empty()) t->events.clear();
+  saveUndo(std::move(before));
+  ++version_;
+  return true;
+}
+
+bool Tape::deletePre(const std::string& track, int take) {
+  const auto* k = findTake(track, take);
+  if (!k || k->pre <= k->begin) return false;
+  return trimTake(track, take, k->pre, k->end);
+}
+
+namespace {
+// Two takes from one at `at`: the left ends there, the right starts there with the notes
+// that were held across it played again.
+std::pair<TapeTake, TapeTake> split(const TapeTake& k, double at, int rightId) {
+  TapeTake left = k, right = k;
+  left.end = at;
+  left.pre = std::min(k.pre, at);
+  right.id = rightId;
+  right.begin = at;
+  right.pre = std::max(k.pre, at);
+  std::map<std::pair<int, int>, int> held;  // channel, note -> velocity
+  for (const auto& e : k.events) {
+    if (e.time >= at) break;
+    if (e.msg.isNoteOn()) held[{e.msg.channel(), e.msg.note()}] = e.msg.velocity();
+    else if (e.msg.isNoteOff()) held.erase({e.msg.channel(), e.msg.note()});
+  }
+  for (const auto& [key, vel] : held) right.events.push_back({at, Message::noteOn(key.first, key.second, vel)});
+  std::ranges::stable_sort(right.events, {}, &TapeEvent::time);
+  return {std::move(left), std::move(right)};
+}
+}  // namespace
+
+bool Tape::cutTake(const std::string& track, int take, double at) {
+  TapeTrack* t = nullptr;
+  const auto* k = findTake(track, take, &t);
+  if (!k || at <= k->begin + 0.01 || at >= k->end - 0.01) return false;
+  auto before = tracks_;
+  auto [left, right] = split(*k, at, nextTake_++);
+  const auto it = std::ranges::find(t->takes, take, &TapeTake::id);
+  *it = std::move(left);
+  t->takes.insert(it + 1, std::move(right));
+  flatten(*t);
+  saveUndo(std::move(before));
+  ++version_;
+  return true;
+}
+
+bool Tape::cutAll(double at) {
+  auto before = tracks_;
+  bool any = false;
+  for (auto& t : tracks_) {
+    for (std::size_t i = 0; i < t.takes.size(); ++i) {
+      const auto& k = t.takes[i];
+      if (at <= k.begin + 0.01 || at >= k.end - 0.01) continue;
+      auto [left, right] = split(k, at, nextTake_++);
+      t.takes[i] = std::move(left);
+      t.takes.insert(t.takes.begin() + static_cast<std::ptrdiff_t>(i) + 1, std::move(right));
+      ++i;
+      any = true;
+    }
+    flatten(t);
+  }
+  if (!any) return false;
+  saveUndo(std::move(before));
+  ++version_;
+  return true;
+}
+
+// ---------- data ----------
+
+void Tape::input(const std::string& id, const Message& m, double now) {
+  if (!recordable(m)) return;
+  if (armed_) {
+    auto it = std::ranges::find(buffer_, id, &std::pair<std::string, std::deque<Buffered>>::first);
+    if (it == buffer_.end()) {
+      buffer_.emplace_back(id, std::deque<Buffered>{});
+      it = std::prev(buffer_.end());
+    }
+    auto& buf = it->second;
+    buf.push_back({now, m});
+    // Keep a little more than the ARMED seconds: a silence is looked for before them.
+    while (!buf.empty() && buf.front().wall < now - armedSeconds_ - kSilence) buf.pop_front();
+  }
+  if (recording_)
+    if (auto* events = takeFor(id)) events->push_back({position(now), m});
+}
+
+void Tape::advance(double now, std::vector<TapeOut>& out) {
+  if (!playing_) return;
+  const double pos = position(now);
+  for (const auto& t : tracks_) {
+    if (t.mute || t.audio) continue;
+    if (recording_ && std::ranges::contains(recTracks_, t.id)) continue;  // being replaced
+    // Events in (played_, pos]; right after starting, also those exactly at played_.
+    auto it = fromHere_ ? std::ranges::lower_bound(t.events, played_, {}, &TapeEvent::time)
+                        : std::ranges::upper_bound(t.events, played_, {}, &TapeEvent::time);
+    for (; it != t.events.end() && it->time <= pos; ++it) {
+      const auto& m = it->msg;
+      if (m.isNoteOn()) sounding_.push_back({t.id, m.channel(), m.note()});
+      else if (m.isNoteOff())
+        std::erase_if(sounding_, [&](const Sounding& s) { return s.track == t.id && s.channel == m.channel() && s.note == m.note(); });
+      else if (isPedal(m)) {
+        std::erase(pedals_, std::pair{t.id, m.channel()});
+        if (m.value() >= 64) pedals_.emplace_back(t.id, m.channel());
+      }
+      out.push_back({t.id, m});
+    }
+  }
+  played_ = pos;
+  fromHere_ = false;
+  // The end of the tape: stop there (unless recording, which makes the tape longer).
+  if (!recording_ && pos > length() + 0.5 && length() > 0) {
+    startPos_ = pos;
+    playing_ = false;
+    releaseAll(out);
+  }
+}
+
+void Tape::releaseAll(std::vector<TapeOut>& out) {
+  for (const auto& s : sounding_) out.push_back({s.track, Message::noteOff(s.channel, s.note)});
+  for (const auto& [track, ch] : pedals_) out.push_back({track, Message::cc(ch, 64, 0)});
+  sounding_.clear();
+  pedals_.clear();
+}
+
+}  // namespace tormix::midi

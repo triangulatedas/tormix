@@ -1,0 +1,278 @@
+#include "tormix/midi/reel.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <fstream>
+#include <map>
+#include <set>
+
+#include <nlohmann/json.hpp>
+
+namespace tormix::midi {
+
+namespace fs = std::filesystem;
+using json = nlohmann::json;
+
+namespace {
+
+void put32(std::vector<std::uint8_t>& v, std::uint32_t n) {
+  for (int s = 24; s >= 0; s -= 8) v.push_back(static_cast<std::uint8_t>(n >> s));
+}
+
+void putVar(std::vector<std::uint8_t>& v, std::uint32_t n) {
+  std::uint8_t buf[5];
+  int i = 0;
+  buf[i++] = n & 0x7F;
+  while ((n >>= 7) != 0) buf[i++] = static_cast<std::uint8_t>((n & 0x7F) | 0x80);
+  while (i > 0) v.push_back(buf[--i]);
+}
+
+std::string safeFileName(std::string s) {
+  for (auto& c : s)
+    if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') c = '-';
+  while (!s.empty() && (s.back() == ' ' || s.back() == '.')) s.pop_back();
+  return s.empty() ? std::string("Track") : s;
+}
+
+}  // namespace
+
+std::vector<std::uint8_t> writeSmf(const std::vector<TapeEvent>& events, const std::string& trackName) {
+  std::vector<std::uint8_t> trk;
+  // Tempo 120 BPM, and the track's name.
+  trk.insert(trk.end(), {0x00, 0xFF, 0x51, 0x03, static_cast<std::uint8_t>(kSmfTempo >> 16),
+                         static_cast<std::uint8_t>(kSmfTempo >> 8), static_cast<std::uint8_t>(kSmfTempo)});
+  if (!trackName.empty()) {
+    trk.insert(trk.end(), {0x00, 0xFF, 0x03});
+    putVar(trk, static_cast<std::uint32_t>(trackName.size()));
+    trk.insert(trk.end(), trackName.begin(), trackName.end());
+  }
+  std::uint32_t last = 0;
+  for (const auto& e : events) {
+    if (e.msg.bytes.empty() || !e.msg.isChannel()) continue;
+    const auto tick = static_cast<std::uint32_t>(std::lround(std::max(0.0, e.time) * 1000.0));  // 1 tick = 1 ms
+    putVar(trk, tick - std::min(tick, last));
+    last = std::max(last, tick);
+    trk.insert(trk.end(), e.msg.bytes.begin(), e.msg.bytes.end());
+  }
+  trk.insert(trk.end(), {0x00, 0xFF, 0x2F, 0x00});
+  std::vector<std::uint8_t> out{'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1};
+  out.push_back(static_cast<std::uint8_t>(kSmfTicksPerBeat >> 8));
+  out.push_back(static_cast<std::uint8_t>(kSmfTicksPerBeat & 0xFF));
+  out.insert(out.end(), {'M', 'T', 'r', 'k'});
+  put32(out, static_cast<std::uint32_t>(trk.size()));
+  out.insert(out.end(), trk.begin(), trk.end());
+  return out;
+}
+
+std::expected<std::vector<TapeEvent>, std::string> readSmf(std::span<const std::uint8_t> b) {
+  auto u32 = [&](std::size_t at) {
+    return (std::uint32_t{b[at]} << 24) | (std::uint32_t{b[at + 1]} << 16) | (std::uint32_t{b[at + 2]} << 8) | b[at + 3];
+  };
+  if (b.size() < 14 || std::string(b.begin(), b.begin() + 4) != "MThd") return std::unexpected("not a MIDI file");
+  const std::size_t hlen = u32(4);
+  const int tracks = (b[10] << 8) | b[11];
+  const int division = (b[12] << 8) | b[13];
+  if (division & 0x8000) return std::unexpected("SMPTE time in a MIDI file is not supported");
+  if (division == 0) return std::unexpected("a MIDI file with no ticks per beat");
+  // Every track's events by tick; tempo changes from any track (format 1 keeps them in the first).
+  struct Raw {
+    std::uint64_t tick;
+    std::size_t order;
+    Message msg;
+  };
+  std::vector<Raw> raw;
+  std::map<std::uint64_t, std::uint32_t> tempo{{0, 500000}};
+  std::size_t at = 8 + hlen, order = 0;
+  for (int t = 0; t < tracks && at + 8 <= b.size(); ++t) {
+    if (std::string(b.begin() + static_cast<std::ptrdiff_t>(at), b.begin() + static_cast<std::ptrdiff_t>(at) + 4) != "MTrk") {
+      at += 8 + u32(at + 4);  // an unknown chunk: skip it
+      --t;
+      continue;
+    }
+    const std::size_t end = std::min(b.size(), at + 8 + u32(at + 4));
+    std::size_t p = at + 8;
+    std::uint64_t tick = 0;
+    std::uint8_t running = 0;
+    auto var = [&]() {
+      std::uint32_t v = 0;
+      for (int i = 0; i < 4 && p < end; ++i) {
+        const std::uint8_t c = b[p++];
+        v = (v << 7) | (c & 0x7F);
+        if (!(c & 0x80)) break;
+      }
+      return v;
+    };
+    while (p < end) {
+      tick += var();
+      if (p >= end) break;
+      std::uint8_t status = b[p];
+      if (status == 0xFF) {  // meta
+        const std::uint8_t type = b[p + 1];
+        p += 2;
+        const auto len = var();
+        if (type == 0x51 && len == 3 && p + 3 <= end) tempo[tick] = (std::uint32_t{b[p]} << 16) | (std::uint32_t{b[p + 1]} << 8) | b[p + 2];
+        p += len;
+        if (type == 0x2F) break;
+        continue;
+      }
+      if (status == 0xF0 || status == 0xF7) {  // sysex: skipped
+        ++p;
+        p += var();
+        continue;
+      }
+      if (status & 0x80) {
+        running = status;
+        ++p;
+      } else {
+        status = running;  // running status
+      }
+      if (!(status & 0x80)) return std::unexpected("a broken MIDI file");
+      const int kind = status & 0xF0;
+      const int n = kind == 0xC0 || kind == 0xD0 ? 1 : 2;
+      if (p + static_cast<std::size_t>(n) > end) break;
+      Message m;
+      m.bytes.push_back(status);
+      for (int i = 0; i < n; ++i) m.bytes.push_back(b[p++]);
+      raw.push_back({tick, order++, std::move(m)});
+    }
+    at = end;
+  }
+  std::ranges::stable_sort(raw, [](const Raw& x, const Raw& y) { return x.tick < y.tick; });
+  // Ticks to seconds through the tempo map.
+  std::vector<TapeEvent> out;
+  out.reserve(raw.size());
+  for (const auto& r : raw) {
+    double sec = 0;
+    std::uint64_t from = 0;
+    std::uint32_t us = 500000;
+    for (const auto& [t, v] : tempo) {
+      if (t >= r.tick) break;
+      sec += static_cast<double>(t - from) * us / 1e6 / division;
+      from = t;
+      us = v;
+    }
+    sec += static_cast<double>(r.tick - from) * us / 1e6 / division;
+    out.push_back({sec, r.msg});
+  }
+  return out;
+}
+
+std::expected<void, std::string> saveReel(const fs::path& dir, const std::vector<TapeTrack>& tracks,
+                                          const std::function<std::string(const std::string&)>& nameOf) {
+  std::error_code ec;
+  fs::create_directories(dir, ec);
+  if (ec) return std::unexpected(std::format("{}: {}", dir.string(), ec.message()));
+  json list = json::array();
+  std::set<std::string> used;
+  std::set<std::string> written;
+  for (const auto& t : tracks) {
+    json j{{"id", t.id}, {"record", t.record}, {"mute", t.mute}, {"hidden", t.hidden}};
+    if (t.audio) {
+      j["audio"] = true;
+      j["name"] = t.name;
+      j["source"] = t.source;
+    } else if (!t.events.empty() || !t.takes.empty()) {
+      const std::string name = nameOf ? nameOf(t.id) : t.id;
+      const std::string base = safeFileName(name);
+      auto write = [&](const std::string& stem, const std::vector<TapeEvent>& events) -> std::expected<std::string, std::string> {
+        std::string file = stem + ".mid";
+        for (int i = 2; used.contains(file); ++i) file = std::format("{} {}.mid", stem, i);
+        used.insert(file);
+        const auto bytes = writeSmf(events, name);
+        std::ofstream f(dir / file, std::ios::binary | std::ios::trunc);
+        f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        if (!f) return std::unexpected(std::format("cannot write {}", (dir / file).string()));
+        written.insert(file);
+        return file;
+      };
+      // What plays, for Cubase; then each take on its own.
+      auto file = write(base, t.events);
+      if (!file) return std::unexpected(file.error());
+      j["file"] = *file;
+      json takes = json::array();
+      for (const auto& k : t.takes) {
+        auto kf = write(std::format("{} take {}", base, k.id), k.events);
+        if (!kf) return std::unexpected(kf.error());
+        takes.push_back({{"id", k.id}, {"begin", k.begin}, {"end", k.end}, {"pre", k.pre}, {"file", *kf}});
+      }
+      if (!takes.empty()) j["takes"] = std::move(takes);
+    }
+    list.push_back(std::move(j));
+  }
+  // MIDI files of tracks that no longer hold anything (or were renamed) go.
+  for (const auto& e : fs::directory_iterator(dir, ec))
+    if (e.path().extension() == ".mid" && !written.contains(e.path().filename().string())) fs::remove(e.path(), ec);
+  const json root{{"version", 1}, {"tracks", std::move(list)}};
+  const auto tmp = dir / "reel.json.tmp";
+  {
+    std::ofstream f(tmp, std::ios::trunc);
+    f << root.dump(1) << '\n';
+    if (!f) return std::unexpected(std::format("cannot write {}", tmp.string()));
+  }
+  fs::rename(tmp, dir / "reel.json", ec);
+  if (ec) return std::unexpected(std::format("{}: {}", (dir / "reel.json").string(), ec.message()));
+  return {};
+}
+
+std::expected<Reel, std::string> loadReel(const fs::path& dir) {
+  std::ifstream f(dir / "reel.json");
+  if (!f) return std::unexpected(std::format("{}: no reel.json", dir.string()));
+  const auto root = json::parse(f, nullptr, false);
+  if (root.is_discarded() || !root.is_object()) return std::unexpected(std::format("{}: reel.json is broken", dir.string()));
+  Reel reel{dir.filename().string(), {}};
+  for (const auto& j : root.value("tracks", json::array())) {
+    if (!j.is_object()) continue;
+    TapeTrack t;
+    t.id = j.value("id", "");
+    if (t.id.empty()) continue;
+    t.audio = j.value("audio", false);
+    t.name = j.value("name", "");
+    t.source = j.value("source", "");
+    t.record = j.value("record", false);
+    t.mute = j.value("mute", false);
+    t.hidden = j.value("hidden", false);
+    auto read = [&](const std::string& file) -> std::expected<std::vector<TapeEvent>, std::string> {
+      std::ifstream mf(dir / file, std::ios::binary);
+      if (!mf) return std::unexpected(std::format("{}: missing", file));
+      const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(mf)), std::istreambuf_iterator<char>());
+      auto events = readSmf(bytes);
+      if (!events) return std::unexpected(std::format("{}: {}", file, events.error()));
+      return events;
+    };
+    for (const auto& k : j.value("takes", json::array())) {
+      if (!k.is_object()) continue;
+      TapeTake take{k.value("id", 0), k.value("begin", 0.0), k.value("end", 0.0), k.value("pre", 0.0), {}};
+      if (const auto file = k.value("file", ""); !file.empty()) {
+        auto events = read(file);
+        if (!events) return std::unexpected(events.error());
+        take.events = std::move(*events);
+      }
+      t.takes.push_back(std::move(take));
+    }
+    // What plays: from the takes (when the file has them), else as saved.
+    if (t.takes.empty())
+      if (const auto file = j.value("file", ""); !file.empty()) {
+        auto events = read(file);
+        if (!events) return std::unexpected(events.error());
+        t.events = std::move(*events);
+      }
+    flatten(t);
+    reel.tracks.push_back(std::move(t));
+  }
+  return reel;
+}
+
+std::vector<fs::path> listReels(const fs::path& folder) {
+  std::vector<std::pair<fs::file_time_type, fs::path>> found;
+  std::error_code ec;
+  for (const auto& e : fs::directory_iterator(folder, ec))
+    if (e.is_directory() && fs::exists(e.path() / "reel.json"))
+      found.emplace_back(fs::last_write_time(e.path() / "reel.json", ec), e.path());
+  std::ranges::sort(found, std::greater{}, &decltype(found)::value_type::first);
+  std::vector<fs::path> out;
+  for (auto& [t, p] : found) out.push_back(std::move(p));
+  return out;
+}
+
+}  // namespace tormix::midi

@@ -1,9 +1,15 @@
 #include "recorder_view.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
+#include <cstdlib>
 #include <functional>
+#include <fstream>
+#include <map>
+
+#include <nlohmann/json.hpp>
 
 #include "theme.hpp"
 #include "widgets.hpp"
@@ -16,6 +22,7 @@ constexpr float kRulerHeight = 24.0f;
 constexpr float kLaneHeight = 54.0f;
 constexpr float kSplitter = 6.0f;
 constexpr float kVelocityHeight = 46.0f;
+constexpr float kTakeRow = 26.0f;
 
 ImU32 withAlpha(ImU32 c, float a) {
   const auto alpha = static_cast<ImU32>(std::clamp(a, 0.0f, 1.0f) * static_cast<float>((c >> IM_COL32_A_SHIFT) & 0xFF));
@@ -39,182 +46,647 @@ bool blackKey(int pitch) {
   return k == 1 || k == 3 || k == 6 || k == 8 || k == 10;
 }
 
-// A small, repeatable random sequence per track, so the made-up reel looks the same each frame.
-struct Rng {
-  std::uint32_t s;
-  explicit Rng(std::uint32_t seed) : s(seed ? seed : 1) {}
-  float next() {
-    s ^= s << 13;
-    s ^= s >> 17;
-    s ^= s << 5;
-    return static_cast<float>(s & 0xFFFFFF) / static_cast<float>(0x1000000);
-  }
-};
-
 }  // namespace
 
-// ---------- the made-up reel ----------
+// ---------- the tape, as the view shows it ----------
 
-void RecorderView::makeDemoNotes(Track& t, std::size_t index) {
-  Rng r(static_cast<std::uint32_t>(std::hash<std::string>{}(t.id)));
-  t.notes.clear();
-  // Played, not on a grid: phrases with gaps, timing that drifts a little.
-  const int style = static_cast<int>(index % 3);
-  double time = 2.0 + r.next() * 3.0;
-  while (time < 170.0) {
-    const double phrase = 12.0 + r.next() * 20.0;
-    const double end = std::min(170.0, time + phrase);
-    while (time < end) {
-      if (style == 0) {  // piano: a chord in the left hand, a few notes on top
-        const int root = 48 + static_cast<int>(r.next() * 7.0f);
-        const double len = 0.9 + r.next() * 1.2;
-        for (const int iv : {0, 4, 7})
-          t.notes.push_back({time + r.next() * 0.02, len, root + iv, 60 + static_cast<int>(r.next() * 40.0f)});
-        for (int i = 0; i < 3; ++i)
-          t.notes.push_back({time + i * len / 3.0 + r.next() * 0.05, len / 3.2, 67 + static_cast<int>(r.next() * 12.0f),
-                             70 + static_cast<int>(r.next() * 50.0f)});
-        time += len + r.next() * 0.2;
-      } else if (style == 1) {  // pad: long held chords
-        const int root = 55 + static_cast<int>(r.next() * 5.0f);
-        const double len = 3.5 + r.next() * 3.0;
-        for (const int iv : {0, 3, 7, 10}) t.notes.push_back({time, len, root + iv, 50 + static_cast<int>(r.next() * 30.0f)});
-        time += len + 0.1;
-      } else {  // bass: single notes, low
-        const double len = 0.25 + r.next() * 0.5;
-        t.notes.push_back({time, len, 33 + static_cast<int>(r.next() * 12.0f), 80 + static_cast<int>(r.next() * 40.0f)});
-        time += len + r.next() * 0.3;
-      }
-    }
-    time += 4.0 + r.next() * 10.0;  // a pause between phrases
-  }
-  t.lowPitch = 127;
-  t.highPitch = 0;
-  for (const auto& n : t.notes) {
-    t.lowPitch = std::min(t.lowPitch, n.pitch);
-    t.highPitch = std::max(t.highPitch, n.pitch);
-  }
-  if (t.notes.empty()) t.lowPitch = 48, t.highPitch = 72;
+void RecorderView::setDeck(midi::Deck* deck, std::filesystem::path reelsFolder) {
+  deck_ = deck;
+  reelsDir_ = std::move(reelsFolder);
 }
 
 void RecorderView::setMidiTracks(const std::vector<MidiTrackRef>& refs) {
-  // The MIDI view decides the MIDI tracks: follow it, keeping what each lane holds.
-  std::vector<Track> next;
-  std::size_t i = 0;
-  for (const auto& ref : refs) {
-    auto it = std::ranges::find_if(tracks_, [&](const Track& t) { return t.kind == Track::Kind::Midi && t.id == ref.id; });
-    Track t;
-    if (it != tracks_.end()) t = std::move(*it);
-    else {
-      t.id = ref.id;
-      t.record = i == 0;
-      makeDemoNotes(t, i);
+  refs_ = refs;
+  if (!deck_) return;
+  // Every MIDI track of the rig is on the tape (the MIDI view decides which exist).
+  deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
+    for (const auto& r : refs_)
+      if (!tape.track(r.id)) tape.ensure(r.id);
+  });
+}
+
+void RecorderView::rebuildLanes() {
+  // The lanes: the rig's MIDI tracks in its order, then the audio tracks; hidden ones out.
+  std::vector<Track> lanes;
+  hiddenCount_ = 0;
+  auto fromTape = [&](const midi::TapeTrack& tt, Track& t) {
+    t.record = tt.record;
+    t.mute = tt.mute;
+    t.hidden = tt.hidden;
+    // Notes from the tape's messages: each Note On to its Note Off.
+    t.notes.clear();
+    std::map<std::pair<int, int>, std::pair<double, int>> open;
+    // While recording, the tape up to where the take starts, then the take so far.
+    std::vector<midi::TapeEvent> merged;
+    const std::vector<midi::TapeEvent>* events = &tt.events;
+    for (const auto& [id, ev] : take_)
+      if (id == tt.id) {
+        for (const auto& e : tt.events)
+          if (e.time < takeStart_) merged.push_back(e);
+        merged.insert(merged.end(), ev.begin(), ev.end());
+        events = &merged;
+      }
+    for (const auto& e : *events) {
+      const auto& m = e.msg;
+      if (m.isNoteOn()) open[{m.channel(), m.note()}] = {e.time, m.velocity()};
+      else if (m.isNoteOff())
+        if (auto it = open.find({m.channel(), m.note()}); it != open.end()) {
+          t.notes.push_back({it->second.first, e.time - it->second.first, m.note(), it->second.second});
+          open.erase(it);
+        }
     }
-    t.name = ref.name;
-    t.source = ref.output.empty() ? std::string("MIDI") : ref.output;
-    t.color = ref.color;
-    next.push_back(std::move(t));
-    ++i;
+    // Still held (while recording): up to where the tape is.
+    for (const auto& [key, v] : open) t.notes.push_back({v.first, std::max(0.05, playhead_ - v.first), key.second, v.second});
+    // Each take with its own notes (for its row when the takes are shown).
+    t.takes.clear();
+    for (const auto& k : tt.takes) {
+      Track::Box box{k.id, k.begin, k.end, k.pre, {}};
+      std::map<std::pair<int, int>, std::pair<double, int>> on;
+      for (const auto& e : k.events) {
+        if (e.msg.isNoteOn()) on[{e.msg.channel(), e.msg.note()}] = {e.time, e.msg.velocity()};
+        else if (e.msg.isNoteOff())
+          if (auto it = on.find({e.msg.channel(), e.msg.note()}); it != on.end()) {
+            box.notes.push_back({it->second.first, e.time - it->second.first, e.msg.note(), it->second.second});
+            on.erase(it);
+          }
+      }
+      t.takes.push_back(std::move(box));
+    }
+    t.lowPitch = 127;
+    t.highPitch = 0;
+    for (const auto& n : t.notes) {
+      t.lowPitch = std::min(t.lowPitch, n.pitch);
+      t.highPitch = std::max(t.highPitch, n.pitch);
+    }
+    if (t.notes.empty()) t.lowPitch = 48, t.highPitch = 72;
+    else if (t.highPitch - t.lowPitch < 11) {  // at least an octave
+      t.lowPitch = std::max(0, (t.lowPitch + t.highPitch) / 2 - 6);
+      t.highPitch = t.lowPitch + 11;
+    }
+  };
+  for (const auto& r : refs_) {
+    const auto it = std::ranges::find(tape_, r.id, &midi::TapeTrack::id);
+    if (it == tape_.end()) continue;
+    if (it->hidden) {
+      ++hiddenCount_;
+      continue;
+    }
+    Track t;
+    t.id = r.id;
+    t.name = r.name;
+    t.source = r.output.empty() ? std::string("MIDI") : r.output;
+    t.color = r.color;
+    fromTape(*it, t);
+    lanes.push_back(std::move(t));
   }
-  for (auto& t : tracks_)
-    if (t.kind == Track::Kind::Audio) next.push_back(std::move(t));
-  tracks_ = std::move(next);
-  if (!selectedTrack() && !tracks_.empty()) selected_ = tracks_.front().id;
+  for (const auto& tt : tape_) {
+    if (!tt.audio) continue;
+    Track t;
+    t.kind = Track::Kind::Audio;
+    t.id = tt.id;
+    t.name = tt.name;
+    t.source = tt.source;
+    fromTape(tt, t);
+    lanes.push_back(std::move(t));
+  }
+  tracks_ = std::move(lanes);
 }
 
 RecorderView::Track* RecorderView::selectedTrack() {
+  if (!std::ranges::contains(tracks_, selected_, &Track::id) && !tracks_.empty()) selected_ = tracks_.front().id;
   auto it = std::ranges::find(tracks_, selected_, &Track::id);
   return it == tracks_.end() ? nullptr : &*it;
+}
+
+std::string RecorderView::nameOf(const std::string& id) const {
+  if (const auto it = std::ranges::find(refs_, id, &MidiTrackRef::id); it != refs_.end()) return it->name;
+  if (const auto it = std::ranges::find(tape_, id, &midi::TapeTrack::id); it != tape_.end() && !it->name.empty()) return it->name;
+  return id;
+}
+
+// ---------- reels ----------
+
+void RecorderView::loadLatestReel() {
+  if (!deck_ || reelsDir_.empty()) return;
+  const auto reels = midi::listReels(reelsDir_);
+  if (reels.empty()) {
+    reelName_ = "Reel 1";
+    return;
+  }
+  openReel(reels.front());
+}
+
+void RecorderView::openReel(const std::filesystem::path& dir) {
+  if (!deck_) return;
+  saveNow();
+  auto reel = midi::loadReel(dir);
+  if (!reel) {
+    status_ = reel.error();
+    return;
+  }
+  reelName_ = reel->name;
+  deck_->edit([&](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) {
+    tape.pause(now, out);
+    tape.locate(0, now, out);
+    tape.setTracks(std::move(reel->tracks));
+    for (const auto& r : refs_)
+      if (!tape.track(r.id)) tape.ensure(r.id);
+    savedVersion_ = tape.version();
+  });
+  scroll_ = 0;
+}
+
+void RecorderView::newReel() {
+  if (!deck_) return;
+  saveNow();
+  std::string name;
+  for (int i = 1;; ++i) {
+    name = std::format("Reel {}", i);
+    if (!std::filesystem::exists(reelsDir_ / name)) break;
+  }
+  reelName_ = name;
+  deck_->edit([&](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) {
+    tape.pause(now, out);
+    tape.locate(0, now, out);
+    // A new reel keeps which tracks are on it and marked, without what they hold.
+    auto tracks = tape.tracks();
+    for (auto& t : tracks) t.events.clear();
+    tape.setTracks(std::move(tracks));
+  });
+  scroll_ = 0;
+}
+
+void RecorderView::saveNow() {
+  if (!deck_ || reelsDir_.empty() || reelName_.empty()) return;
+  std::vector<midi::TapeTrack> tracks;
+  std::uint64_t version = 0;
+  deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
+    version = tape.version();
+    if (version != savedVersion_) tracks = tape.tracks();
+  });
+  if (version == savedVersion_) return;
+  // Nothing recorded on a reel that has never been saved: no folder yet.
+  const bool anything = std::ranges::any_of(tracks, [](const midi::TapeTrack& t) { return !t.events.empty() || t.audio; });
+  if (!anything && !std::filesystem::exists(reelsDir_ / reelName_)) {
+    savedVersion_ = version;
+    return;
+  }
+  if (auto r = midi::saveReel(reelsDir_ / reelName_, tracks, [&](const std::string& id) { return nameOf(id); }); !r)
+    status_ = r.error();
+  savedVersion_ = version;
+}
+
+void RecorderView::loadSettings() {
+  // The recorder's own settings, next to the reels: pre-roll and ARMED's seconds.
+  std::ifstream f(reelsDir_ / "recorder.json");
+  const auto j = nlohmann::json::parse(f, nullptr, false);
+  if (j.is_object()) {
+    preRoll_ = std::clamp(j.value("preRoll", j.value("countIn", 0.0)), 0.0, 16.0);
+    armedSeconds_ = std::clamp(j.value("armedSeconds", 15.0), 5.0, 600.0);
+  }
+  deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
+    tape.setPreRoll(preRoll_);
+    tape.setArmedSeconds(armedSeconds_);
+  });
+}
+
+void RecorderView::saveSettings() {
+  deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
+    tape.setPreRoll(preRoll_);
+    tape.setArmedSeconds(armedSeconds_);
+  });
+  std::error_code ec;
+  std::filesystem::create_directories(reelsDir_, ec);
+  std::ofstream f(reelsDir_ / "recorder.json", std::ios::trunc);
+  f << nlohmann::json{{"preRoll", preRoll_}, {"armedSeconds", armedSeconds_}}.dump(1) << '\n';
+}
+
+// ---------- tracks ----------
+
+bool RecorderView::recordMarked(const std::string& id) const {
+  const auto it = std::ranges::find(tape_, id, &midi::TapeTrack::id);
+  return it != tape_.end() && it->record;
+}
+
+void RecorderView::toggleRecordMark(const std::string& id) {
+  editTrack(id, [](midi::TapeTrack& t) { t.record = !t.record; });
+}
+
+void RecorderView::editTrack(const std::string& id, const std::function<void(midi::TapeTrack&)>& f) {
+  if (!deck_) return;
+  deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
+    if (auto* t = tape.track(id)) {
+      f(*t);
+      tape.touch();
+    }
+  });
+  sync();  // show it this frame
+}
+
+bool RecorderView::onTape(const std::string& id) const { return std::ranges::contains(tape_, id, &midi::TapeTrack::id); }
+
+double RecorderView::recordedSeconds(const Track& t) {
+  double end = 0;
+  for (const auto& n : t.notes) end = std::max(end, n.start + n.length);
+  return std::max(end, static_cast<double>(t.peaks.size()) / kPeakRate);
+}
+
+bool RecorderView::hasRecording(const std::string& id) const {
+  const auto it = std::ranges::find(tape_, id, &midi::TapeTrack::id);
+  return it != tape_.end() && !it->events.empty();
+}
+
+void RecorderView::addAudio(const std::string& id, const std::string& name, const std::string& source) {
+  if (!deck_) return;
+  deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
+    if (tape.track(id)) return;
+    auto& t = tape.ensure(id);
+    t.audio = true;
+    t.name = name;
+    t.source = source;
+    tape.touch();
+  });
+  sync();
+}
+
+void RecorderView::removeTrack(const std::string& id) {
+  if (!deck_) return;
+  deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
+    if (const auto* t = tape.track(id); t && t->audio) tape.remove(id);
+  });
+  if (selected_ == id) selected_.clear();
+  sync();
+}
+
+void RecorderView::renameAudio(const std::string& id, const std::string& name) {
+  const auto it = std::ranges::find(tape_, id, &midi::TapeTrack::id);
+  if (it == tape_.end() || it->name == name) return;
+  editTrack(id, [&](midi::TapeTrack& t) { t.name = name; });
 }
 
 // ---------- transport ----------
 
 void RecorderView::playStop() {
-  if (playing_) {
-    playing_ = recording_ = false;
-  } else {
-    playing_ = true;
-  }
+  if (!deck_) return;
+  deck_->edit([](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) {
+    if (tape.playing()) tape.pause(now, out);
+    else tape.play(now);
+  });
+  sync();
 }
 
 void RecorderView::stop() {
-  if (playing_) playing_ = recording_ = false;
-  else home();
-}
-
-bool RecorderView::recordMarked(const std::string& id) const {
-  const auto it = std::ranges::find(tracks_, id, &Track::id);
-  return it != tracks_.end() && it->record;
-}
-
-void RecorderView::toggleRecordMark(const std::string& id) {
-  if (auto it = std::ranges::find(tracks_, id, &Track::id); it != tracks_.end()) it->record = !it->record;
-}
-
-bool RecorderView::onTape(const std::string& id) const { return std::ranges::contains(tracks_, id, &Track::id); }
-
-double RecorderView::recordedSeconds(const Track& t) {
-  if (t.kind == Track::Kind::Audio) return static_cast<double>(t.peaks.size()) / kPeakRate;
-  double end = 0;
-  for (const auto& n : t.notes) end = std::max(end, n.start + n.length);
-  return end;
-}
-
-bool RecorderView::hasRecording(const std::string& id) const {
-  const auto it = std::ranges::find(tracks_, id, &Track::id);
-  return it != tracks_.end() && recordedSeconds(*it) > 0;
-}
-
-void RecorderView::addAudio(const std::string& id, const std::string& name, const std::string& source) {
-  if (onTape(id)) return;
-  Track t;
-  t.kind = Track::Kind::Audio;
-  t.id = id;
-  t.name = name;
-  t.source = source;
-  tracks_.push_back(std::move(t));
-}
-
-void RecorderView::removeTrack(const std::string& id) {
-  const auto it = std::ranges::find(tracks_, id, &Track::id);
-  if (it == tracks_.end() || it->kind != Track::Kind::Audio) return;
-  if (selected_ == id) selected_.clear();
-  tracks_.erase(it);
-}
-
-void RecorderView::renameAudio(const std::string& id, const std::string& name) {
-  if (auto it = std::ranges::find(tracks_, id, &Track::id); it != tracks_.end()) it->name = name;
+  if (!deck_) return;
+  deck_->edit([&](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) {
+    if (tape.playing()) tape.pause(now, out);
+    else tape.locate(0, now, out);
+  });
+  if (!playing_) scroll_ = 0;
+  sync();
 }
 
 void RecorderView::record() {
-  if (recording_) {
-    recording_ = false;  // REC again: stop recording, keep playing (punch out)
-    return;
-  }
-  recording_ = playing_ = true;
+  if (!deck_) return;
+  deck_->edit([](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) { tape.record(now, out); });
+  sync();
+  if (!recording_ && !armed_ && std::ranges::none_of(tape_, &midi::TapeTrack::record))
+    status_ = "Nothing to record: mark a track with its red dot first";
 }
 
-void RecorderView::toggleArmed() { armed_ = !armed_; }
+void RecorderView::punch() {
+  if (recording_) punchOut();
+  else punchIn();
+}
+
+void RecorderView::punchIn() {
+  if (!deck_) return;
+  deck_->edit([](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) { tape.punchIn(now, out); });
+  sync();
+  if (!recording_ && !armed_ && std::ranges::none_of(tape_, &midi::TapeTrack::record))
+    status_ = "Nothing to record: mark a track with its red dot first";
+}
+
+void RecorderView::punchOut() {
+  if (!deck_) return;
+  deck_->edit([](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) { tape.punchOut(now, out); });
+  sync();
+}
+
+void RecorderView::toggleArmed() {
+  if (!deck_) return;
+  deck_->edit([](midi::Tape& tape, double now, std::vector<midi::TapeOut>&) { tape.setArmed(!tape.armed(), now); });
+  sync();
+}
 
 void RecorderView::home() {
-  playhead_ = 0;
+  locate(0);
   scroll_ = 0;
 }
 
-void RecorderView::wind(double seconds) { playhead_ = std::clamp(playhead_ + seconds, 0.0, length_); }
+void RecorderView::locate(double t) {
+  if (!deck_) return;
+  deck_->edit([&](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) { tape.locate(t, now, out); });
+  sync();
+}
 
-void RecorderView::update(double dt) {
-  if (!playing_) return;
-  playhead_ += dt;
-  if (recording_) length_ = std::max(length_, playhead_);
-  else if (playhead_ >= length_) {
-    playhead_ = length_;
-    playing_ = false;
+void RecorderView::wind(double seconds) { locate(std::clamp(playhead_ + seconds, 0.0, std::max(length_, playhead_))); }
+
+void RecorderView::undo() {
+  if (!deck_) return;
+  const bool done = deck_->edit([](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) { return tape.undo(now, out); });
+  status_ = done ? "The last take is undone" : "Nothing to undo";
+  sync();
+}
+
+void RecorderView::redo() {
+  if (!deck_) return;
+  const bool done = deck_->edit([](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) { return tape.redo(now, out); });
+  status_ = done ? "Done again" : "Nothing to redo";
+  sync();
+}
+
+void RecorderView::editTape(const std::function<bool(midi::Tape&)>& f) {
+  if (!deck_) return;
+  deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) { (void)f(tape); });
+  sync();
+}
+
+void RecorderView::cutAtPlayhead() {
+  const double at = playhead_;
+  if (!selTrack_.empty() && selTake_) {
+    bool done = false;
+    editTape([&](midi::Tape& t) { return done = t.cutTake(selTrack_, selTake_, at); });
+    if (done) return;
+  }
+  bool any = false;
+  editTape([&](midi::Tape& t) { return any = t.cutAll(at); });
+  if (!any) status_ = "No take under the playhead to cut";
+}
+
+void RecorderView::deleteSelected() {
+  if (selTrack_.empty() || !selTake_) {
+    status_ = "Select a take first: click it";
+    return;
+  }
+  editTape([&](midi::Tape& t) { return t.deleteTake(selTrack_, selTake_); });
+  selTake_ = 0;
+}
+
+float RecorderView::laneHeight(const Track& t) const {
+  return kLaneHeight + (expanded_.contains(t.id) && t.takes.size() > 1 ? kTakeRow * static_cast<float>(t.takes.size()) : 0.0f);
+}
+
+const RecorderView::Track::Box* RecorderView::takeAt(const Track& t, double time, float y, ImVec2 a) const {
+  if (y < a.y + kLaneHeight) {  // the lane itself: the take on top there
+    for (auto it = t.takes.rbegin(); it != t.takes.rend(); ++it)
+      if (time >= it->begin && time < it->end) return &*it;
+    return nullptr;
+  }
+  const auto row = static_cast<std::size_t>((y - a.y - kLaneHeight) / kTakeRow);  // a take's own row
+  if (row < t.takes.size() && time >= t.takes[row].begin && time < t.takes[row].end) return &t.takes[row];
+  return nullptr;
+}
+
+void RecorderView::drawTakes(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b) {
+  const ImU32 col = t.color ? fromRgb(t.color) : t.kind == Track::Kind::Audio ? theme::kKindAnalog : theme::kTrackDefault;
+  dl->PushClipRect(a, b, true);
+  auto box = [&](const Track::Box& k, float y0, float y1, bool top) {
+    double begin = k.begin, end = k.end;
+    if (drag_ && drag_->track == t.id && drag_->take == k.id) {  // where it goes while dragged
+      const double d = drag_->now - drag_->grabbedAt;
+      if (drag_->kind == Drag::Kind::Move) begin = std::max(0.0, begin + d), end = begin + (k.end - k.begin);
+      else if (drag_->kind == Drag::Kind::TrimBegin) begin = std::clamp(begin + d, 0.0, end - 0.05);
+      else end = std::max(begin + 0.05, end + d);
+    }
+    const float xa = timeToX(begin, a.x), xb = timeToX(end, a.x);
+    if (xb < a.x || xa > b.x) return;
+    dl->AddRectFilled(ImVec2(xa, y0 + 1), ImVec2(xb, y1 - 1), withAlpha(col, top ? 0.14f : 0.08f), 3.0f);
+    // The pre-recording (ARMED's caught seconds): hatched.
+    if (k.pre > k.begin + 0.01) {
+      const float xp = timeToX(std::min(k.pre, end), a.x);
+      dl->PushClipRect(ImVec2(std::max(xa, a.x), y0), ImVec2(std::min(xp, b.x), y1), true);
+      for (float x = xa - (y1 - y0); x < xp; x += 7.0f)
+        dl->AddLine(ImVec2(x, y1), ImVec2(x + (y1 - y0), y0), withAlpha(theme::kStateArmed, 0.45f), 1.0f);
+      dl->PopClipRect();
+    }
+    const bool sel = selTrack_ == t.id && selTake_ == k.id;
+    dl->AddRect(ImVec2(xa, y0 + 1), ImVec2(xb, y1 - 1), sel ? theme::kSelectPrimary : withAlpha(col, 0.6f), 3.0f, 0, sel ? 2.0f : 1.0f);
+  };
+  for (const auto& k : t.takes) box(k, a.y, a.y + kLaneHeight, true);
+  // The takes, one on each row (when shown), with their own notes.
+  if (expanded_.contains(t.id) && t.takes.size() > 1) {
+    for (std::size_t i = 0; i < t.takes.size(); ++i) {
+      const auto& k = t.takes[i];
+      const float y0 = a.y + kLaneHeight + kTakeRow * static_cast<float>(i), y1 = y0 + kTakeRow;
+      dl->AddRectFilled(ImVec2(a.x, y0), ImVec2(b.x, y1), theme::kSurfaceWell);
+      box(k, y0, y1, false);
+      const float rowH = (kTakeRow - 6.0f) / static_cast<float>(t.highPitch - t.lowPitch + 1);
+      for (const auto& n : k.notes) {
+        if (n.start + n.length < k.begin || n.start > k.end) continue;
+        const float x0 = timeToX(std::max(n.start, k.begin), a.x), x1 = std::max(x0 + 1.5f, timeToX(std::min(n.start + n.length, k.end), a.x));
+        const float yb = y1 - 3.0f - static_cast<float>(n.pitch - t.lowPitch) * rowH;
+        dl->AddRectFilled(ImVec2(x0, yb - std::max(1.5f, rowH)), ImVec2(x1, yb), withAlpha(col, 0.55f));
+      }
+      dl->AddText(ImVec2(std::max(a.x, timeToX(k.begin, a.x)) + 4.0f, y0 + 2.0f), theme::kTextCaption,
+                  std::format("Take {}", i + 1).c_str());
+    }
+  }
+  dl->PopClipRect();
+}
+
+void RecorderView::handleLane(Track& t, ImVec2 a, ImVec2 b, float x0) {
+  ImGui::SetCursorScreenPos(a);
+  ImGui::InvisibleButton("##lane", ImVec2(std::max(1.0f, b.x - a.x), std::max(1.0f, b.y - a.y)));
+  const auto& io = ImGui::GetIO();
+  const double tm = std::max(0.0, xToTime(io.MousePos.x, x0));
+  const bool hovered = ImGui::IsItemHovered(), active = ImGui::IsItemActive();
+  const Track::Box* box = hovered || active ? takeAt(t, tm, io.MousePos.y, a) : nullptr;
+  auto* dl = ImGui::GetWindowDrawList();
+  auto nearEdge = [&](const Track::Box& k) -> std::optional<Drag::Kind> {
+    if (std::abs(io.MousePos.x - timeToX(k.begin, x0)) < 6.0f) return Drag::Kind::TrimBegin;
+    if (std::abs(io.MousePos.x - timeToX(k.end, x0)) < 6.0f) return Drag::Kind::TrimEnd;
+    return std::nullopt;
+  };
+  if (hovered && !drag_) {
+    if (tool_ == Tool::Razor) {
+      dl->AddLine(ImVec2(io.MousePos.x, a.y), ImVec2(io.MousePos.x, b.y), theme::kStateRecord, 1.5f);
+      if (box) ImGui::SetTooltip("Click to cut the take here");
+    } else if (box) {
+      ImGui::SetMouseCursor(nearEdge(*box) ? ImGuiMouseCursor_ResizeEW : ImGuiMouseCursor_Hand);
+    }
+  }
+  if (ImGui::IsItemActivated()) {
+    selected_ = t.id;
+    scrubbing_ = false;
+    if (tool_ == Tool::Razor) {
+      if (box) editTape([&](midi::Tape& tape) { return tape.cutTake(t.id, box->id, tm); });
+    } else if (box) {
+      selTrack_ = t.id;
+      selTake_ = box->id;
+      drag_ = Drag{nearEdge(*box).value_or(Drag::Kind::Move), t.id, box->id, tm, box->begin, box->end, tm};
+    } else {
+      selTake_ = 0;
+      scrubbing_ = true;
+    }
+  }
+  if (active) {
+    if (drag_ && drag_->track == t.id) {
+      drag_->now = tm;
+      const double d = tm - drag_->grabbedAt;
+      if (std::abs(d) > 0.005) ImGui::SetTooltip("%s%.2f s", d > 0 ? "+" : "", d);
+    } else if (scrubbing_ && std::abs(tm - playhead_) > 1e-3) {
+      locate(tm);
+    }
+  }
+  if (ImGui::IsItemDeactivated() && drag_ && drag_->track == t.id) {
+    const Drag d = *drag_;
+    drag_.reset();
+    const double by = d.now - d.grabbedAt;
+    if (std::abs(by) > 0.005) {
+      editTape([&](midi::Tape& tape) {
+        switch (d.kind) {
+          case Drag::Kind::Move: return tape.moveTake(d.track, d.take, by);
+          case Drag::Kind::TrimBegin: return tape.trimTake(d.track, d.take, std::min(d.begin + by, d.end - 0.05), d.end);
+          default: return tape.trimTake(d.track, d.take, d.begin, std::max(d.end + by, d.begin + 0.05));
+        }
+      });
+    }
+  }
+  // Right-click a take: what can be done with it.
+  if (hovered && box && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+    selTrack_ = t.id;
+    selTake_ = box->id;
+    ImGui::OpenPopup("##takemenu");
+  }
+  if (ImGui::BeginPopup("##takemenu")) {
+    const auto it = std::ranges::find(t.takes, selTake_, &Track::Box::id);
+    if (it == t.takes.end()) ImGui::CloseCurrentPopup();
+    else {
+      if (ImGui::MenuItem("Cut at the playhead", "C", false, playhead_ > it->begin && playhead_ < it->end))
+        editTape([&](midi::Tape& tape) { return tape.cutTake(t.id, it->id, playhead_); });
+      if (ImGui::MenuItem("Delete the pre-recording", nullptr, false, it->pre > it->begin + 0.01))
+        editTape([&](midi::Tape& tape) { return tape.deletePre(t.id, it->id); });
+      if (ImGui::MenuItem("Delete the take", "Backspace")) deleteSelected();
+    }
+    ImGui::EndPopup();
+  }
+  if (hovered) {  // zoom and scroll, as over the ruler
+    if ((io.KeySuper || io.KeyCtrl) && io.MouseWheel != 0.0f) zoomAround(io.MouseWheel > 0 ? 1.15f : 1.0f / 1.15f, io.MousePos.x, x0);
+    else if (io.MouseWheelH != 0.0f || (io.KeyShift && io.MouseWheel != 0.0f))
+      scroll_ = std::max(0.0, scroll_ - (io.MouseWheelH != 0.0f ? io.MouseWheelH : io.MouseWheel) * 40.0 / zoom_);
+  }
+}
+
+void RecorderView::drawEditTools() {
+  const std::array<std::tuple<const char*, ui::Icon, Tool, const char*>, 2> tools{
+      {{"##ptr", ui::Icon::Pointer, Tool::Select, "Select: click a take to select it, drag it to move it,\ndrag its edge to trim it"},
+       {"##razor", ui::Icon::Razor, Tool::Razor, "Cut: click a take to cut it there\n(C cuts at the playhead)"}}};
+  for (std::size_t i = 0; i < tools.size(); ++i) {
+    if (i) ImGui::SameLine(0, 1);
+    const auto& [id, icon, tool, tip] = tools[i];
+    if (ui::iconSegment(id, icon, tool_ == tool, theme::kControlOn, segPos(i, tools.size()))) tool_ = tool;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+  }
+  ImGui::SameLine(0, 6);
+  ImGui::BeginDisabled(!selTake_);
+  if (ui::iconSegment("##del", ui::Icon::Trash, false, theme::kControlOn, ui::Seg::First)) deleteSelected();
+  ImGui::EndDisabled();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Delete the selected take  (Backspace)");
+  ImGui::SameLine(0, 1);
+  ImGui::BeginDisabled(!canUndo_);
+  if (ui::iconSegment("##undo", ui::Icon::Undo, false, theme::kControlOn, ui::Seg::Middle)) undo();
+  ImGui::EndDisabled();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Undo the last take or edit  (Cmd+Z)");
+  ImGui::SameLine(0, 1);
+  ImGui::BeginDisabled(!canRedo_);
+  if (ui::iconSegment("##redo", ui::Icon::Redo, false, theme::kControlOn, ui::Seg::Last)) redo();
+  ImGui::EndDisabled();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Redo  (Cmd+Shift+Z)");
+}
+
+void RecorderView::sync() {
+  if (!deck_) return;
+  deck_->edit([&](midi::Tape& tape, double now, std::vector<midi::TapeOut>&) {
+    playing_ = tape.playing();
+    recording_ = tape.recording();
+    armed_ = tape.armed();
+    armedSeconds_ = tape.armedSeconds();
+    playhead_ = tape.position(now);
+    countdown_ = tape.preRollLeft(now);
+    canUndo_ = tape.canUndo();
+    canRedo_ = tape.canRedo();
+    if (tape.lastTake() != lastSeenTake_) {  // a new take: select it
+      lastSeenTake_ = tape.lastTake();
+      if (!lastSeenTake_.first.empty()) std::tie(selTrack_, selTake_) = lastSeenTake_;
+    }
+    if (tape.recording() || !take_.empty()) {  // the take as it grows (and once more when it ends)
+      take_ = tape.recording() ? tape.take() : decltype(take_){};
+      takeStart_ = tape.takeStart();
+      lanesDirty_ = true;
+    }
+    if (tape.version() != tapeVersion_) {
+      tape_ = tape.tracks();
+      tapeVersion_ = tape.version();
+      length_ = tape.length();
+      lanesDirty_ = true;
+    }
+  });
+  length_ = std::max(length_, playhead_);
+  if (lanesDirty_) {
+    rebuildLanes();
+    lanesDirty_ = false;
+    saveAt_ = std::chrono::steady_clock::now() + std::chrono::seconds(1);  // saved a second after a change
+  }
+}
+
+void RecorderView::update(double) {
+  if (!deck_) return;
+  if (!started_) {
+    started_ = true;
+    loadSettings();
+    loadLatestReel();
+  }
+  sync();
+  rebuildLanes();  // names and colours follow the MIDI view
+  if (saveAt_ != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= saveAt_) {
+    saveAt_ = {};
+    saveNow();
   }
 }
 
 // ---------- drawing ----------
 
+void RecorderView::drawReelMenu() {
+  const float w = 170.0f;
+  if (ui::dropButton("##reel", reelName_.empty() ? std::string("Reel") : reelName_, w, {.icon = ui::Icon::Tape}))
+    ImGui::OpenPopup("##reels");
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("The reel: what's on the tape, saved by itself.\nNew, open, undo the last take");
+  Toolbar::popupBelowItem();
+  if (ImGui::BeginPopup("##reels")) {
+    if (ImGui::MenuItem("New reel")) newReel();
+    if (ImGui::MenuItem("Undo the last take", "Cmd+Z", false, canUndo_)) undo();
+    if (ImGui::MenuItem("Show in Finder", nullptr, false, std::filesystem::exists(reelsDir_ / reelName_))) {
+      saveNow();
+      const auto cmd = std::format("open \"{}\"", (reelsDir_ / reelName_).string());
+      (void)std::system(cmd.c_str());
+    }
+    const auto reels = midi::listReels(reelsDir_);
+    if (!reels.empty()) {
+      ImGui::Separator();
+      ImGui::TextDisabled("Open");
+      for (const auto& r : reels) {
+        const auto name = r.filename().string();
+        if (ImGui::MenuItem(name.c_str(), nullptr, name == reelName_) && name != reelName_) openReel(r);
+      }
+    }
+    ImGui::EndPopup();
+  }
+}
+
 void RecorderView::drawToolbar(Toolbar& tb) {
+  tb.beginGroup("REEL", 170.0f);
+  drawReelMenu();
+  tb.endGroup();
   const float seg = ui::iconSegmentWidth();
   tb.beginGroup("TRANSPORT", seg * 5 + 4);
   struct Btn {
@@ -248,11 +720,38 @@ void RecorderView::drawToolbar(Toolbar& tb) {
   tb.endGroup();
 
   const std::string armedLabel = std::format("ARMED {:.0f} s", armedSeconds_);
-  tb.beginGroup("ARMED", ui::segmentWidth(armedLabel.c_str()));
+  const std::string countLabel = preRoll_ > 0 ? std::format("Pre-roll {:.0f} s", preRoll_) : std::string("Pre-roll off");
+  tb.beginGroup("ARMED", ui::segmentWidth(armedLabel.c_str()) + ui::segmentWidth(countLabel.c_str()) + 6.0f);
+  if (ui::segment(std::format("{}##preroll", countLabel).c_str(), countdown_ > 0, theme::kStateRecord, ui::Seg::Only))
+    ImGui::OpenPopup("##preroll");
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Pre-roll: Record with the tape stopped starts the tape this long before the playhead\n"
+                      "and punches in at the playhead. Notes you play before are kept as the take's start.");
+  Toolbar::popupBelowItem();
+  if (ImGui::BeginPopup("##preroll")) {
+    for (const double v : {0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0})
+      if (ImGui::MenuItem(v > 0 ? std::format("{:.0f} seconds", v).c_str() : "Off", nullptr, preRoll_ == v)) {
+        preRoll_ = v;
+        saveSettings();
+      }
+    ImGui::EndPopup();
+  }
+  ImGui::SameLine(0, 6);
   if (ui::segment(armedLabel.c_str(), armed_, theme::kStateArmed, ui::Seg::Only)) toggleArmed();
+  if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##armedlen");
+  if (ImGui::BeginPopup("##armedlen")) {
+    ImGui::TextDisabled("ARMED keeps the last");
+    for (const double v : {10.0, 15.0, 30.0, 60.0, 120.0})
+      if (ImGui::MenuItem(std::format("{:.0f} seconds", v).c_str(), nullptr, armedSeconds_ == v)) {
+        armedSeconds_ = v;
+        saveSettings();
+      }
+    ImGui::EndPopup();
+  }
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("ARMED: Tormix keeps the last %.0f seconds of every MIDI track.\n"
-                      "Record then starts %.0f seconds back; Record and Stop keeps what you just played.  (Shift+R)",
+                      "Record then starts %.0f seconds back; Record and Stop keeps what you just played.  (Shift+R)\n"
+                      "Right-click: how many seconds",
                       armedSeconds_, armedSeconds_);
   tb.endGroup();
 
@@ -264,7 +763,8 @@ void RecorderView::drawToolbar(Toolbar& tb) {
     const float h = ImGui::GetFrameHeight();
     auto* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(p, ImVec2(p.x + cw, p.y + h), theme::kSurfaceWell, theme::kRadiusFrame);
-    const auto text = clock(playhead_);
+    // In a pre-roll, the time to the punch-in, running smoothly up to it.
+    const auto text = countdown_ > 0 ? std::format("-{:.1f}", countdown_) : clock(std::max(0.0, playhead_));
     ImFont* f = ImGui::GetFont();
     const float size = ImGui::GetFontSize() * 1.25f;
     const ImVec2 ts = f->CalcTextSizeA(size, FLT_MAX, 0, text.c_str());
@@ -282,6 +782,10 @@ void RecorderView::drawToolbar(Toolbar& tb) {
   if (ui::segment(" + ##zi", false, theme::kControlOn, ui::Seg::Last)) zoom_ = std::min(400.0, zoom_ * 1.5);
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Zoom in (Cmd + mouse wheel over the tracks)");
   tb.endGroup();
+
+  tb.beginGroup("EDIT", ui::iconSegmentWidth() * 5 + 10);
+  drawEditTools();
+  tb.endGroup();
 }
 
 void RecorderView::zoomAround(float factor, float mouseX, float x0) {
@@ -294,7 +798,8 @@ void RecorderView::handleTimeArea(const char* id, ImVec2 a, ImVec2 b, float x0, 
   ImGui::SetCursorScreenPos(a);
   ImGui::InvisibleButton(id, ImVec2(std::max(1.0f, b.x - a.x), std::max(1.0f, b.y - a.y)));
   if (ImGui::IsItemActive()) {  // click or drag: the playhead follows the mouse
-    playhead_ = std::clamp(xToTime(ImGui::GetIO().MousePos.x, x0), 0.0, length_);
+    const double t = std::max(0.0, xToTime(ImGui::GetIO().MousePos.x, x0));
+    if (std::abs(t - playhead_) > 1e-3) locate(t);
     if (lane) selected_ = lane->id;
   }
   if (ImGui::IsItemHovered()) {
@@ -414,15 +919,29 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
   const ImU32 col = t.color ? fromRgb(t.color) : t.kind == Track::Kind::Audio ? theme::kKindAnalog : theme::kTrackDefault;
   dl->AddRectFilled(a, ImVec2(a.x + 4.0f, b.y), col);
   const float pad = 10.0f;
+  dl->PushClipRect(a, ImVec2(b.x - (t.takes.size() > 1 ? 100.0f : 60.0f), b.y), true);
   dl->AddText(ImVec2(a.x + pad + 2.0f, a.y + 8.0f), t.mute ? theme::kTextMuted : theme::kText, t.name.c_str());
+  dl->PopClipRect();
   const std::string src = std::format("{}  {}", t.kind == Track::Kind::Midi ? "MIDI" : "Audio", t.source);
-  dl->PushClipRect(a, ImVec2(b.x - 60.0f, b.y), true);
+  dl->PushClipRect(a, ImVec2(b.x - (t.takes.size() > 1 ? 100.0f : 60.0f), b.y), true);
   dl->AddText(ImVec2(a.x + pad + 2.0f, a.y + 28.0f), theme::kTextCaption, src.c_str());
   dl->PopClipRect();
   // Record (red dot) and Mute, at the right. Submitted before the header's own click area,
   // which would otherwise take their clicks.
-  const float bs = 22.0f, y = (a.y + b.y) * 0.5f - bs * 0.5f;
+  const float bs = 22.0f, y = a.y + kLaneHeight * 0.5f - bs * 0.5f;
   const std::string id = t.id;
+  // More than one take: a button that shows each on a row of its own.
+  bool takesClicked = false;
+  if (t.takes.size() > 1) {
+    const bool open = expanded_.contains(id);
+    const std::string label = std::format("{} {}", open ? "-" : "+", t.takes.size());
+    const float w = ImGui::CalcTextSize(label.c_str()).x + 10.0f;
+    ImGui::SetCursorScreenPos(ImVec2(b.x - 2 * bs - 18.0f - w, y + 2.0f));
+    takesClicked = ImGui::SmallButton(std::format("{}##takes", label).c_str());
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip(open ? "Hide the takes underneath" : "%zu takes: show each on a row of its own,\nalso what's underneath the newest",
+                        t.takes.size());
+  }
   ImGui::SetCursorScreenPos(ImVec2(b.x - 2 * bs - 12.0f, y));
   const bool recClicked = ImGui::InvisibleButton("##rec", ImVec2(bs, bs));
   const bool recHover = ImGui::IsItemHovered();
@@ -435,7 +954,7 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
     else dl->AddCircle(c, bs * 0.3f, theme::kTextMuted, 16, 1.5f);
   }
   ImGui::SetCursorScreenPos(ImVec2(b.x - bs - 6.0f, y));
-  if (ImGui::InvisibleButton("##mute", ImVec2(bs, bs))) t.mute = !t.mute;
+  const bool muteClicked = ImGui::InvisibleButton("##mute", ImVec2(bs, bs));
   const bool muteHover = ImGui::IsItemHovered();
   if (muteHover) ImGui::SetTooltip(t.mute ? "Muted when playing back (click: unmute)" : "Mute when playing back");
   {
@@ -453,7 +972,9 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
   if (ImGui::BeginPopupContextItem("##hdrmenu")) {
     ImGui::TextDisabled("%s", t.name.c_str());
     if (t.kind == Track::Kind::Midi) {
-      ImGui::TextDisabled("A MIDI track: it is here while it is in the MIDI view");
+      if (ImGui::MenuItem("Hide in the recorder")) editTrack(id, [](midi::TapeTrack& x) { x.hidden = true; });
+      ImGui::TextDisabled("It still records when marked, and ARMED still listens to it.\n"
+                          "It comes back by itself when it gets a recording.");
     } else if (ImGui::MenuItem("Remove from the recorder")) {
       if (recordedSeconds(t) > 0) removeAsk_ = id;  // it holds a recording: ask first
       else removeTrack(id);
@@ -462,7 +983,11 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
   }
   if (sel) dl->AddRect(a, b, theme::kSelectPrimary, 0.0f, 0, 1.5f);
   // Last: toggling may remove this track (an empty audio track), so `t` is not used after.
+  if (takesClicked) {
+    if (!expanded_.erase(id)) expanded_.insert(id);
+  }
   if (recClicked) toggleRecordMark(id);
+  if (muteClicked) editTrack(id, [](midi::TapeTrack& x) { x.mute = !x.mute; });
 }
 
 void RecorderView::drawAddAudio(ImVec2 a, ImVec2 b) {
@@ -507,6 +1032,12 @@ void RecorderView::drawRemoveAsk() {
 }
 
 void RecorderView::drawBody(float height) {
+  if (!ImGui::GetIO().WantTextInput) {
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Super | ImGuiKey_Z)) undo();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Super | ImGuiMod_Shift | ImGuiKey_Z)) redo();
+    if (ImGui::IsKeyChordPressed(ImGuiKey_C)) cutAtPlayhead();
+    if (ImGui::IsKeyChordPressed(ImGuiKey_Backspace) || ImGui::IsKeyChordPressed(ImGuiKey_Delete)) deleteSelected();
+  }
   const ImVec2 origin = ImGui::GetCursorScreenPos();
   const float width = ImGui::GetContentRegionAvail().x;
   const float x0 = origin.x + kHeaderWidth;  // where time starts
@@ -514,8 +1045,11 @@ void RecorderView::drawBody(float height) {
   auto* dl = ImGui::GetWindowDrawList();
   editorHeight_ = std::clamp(editorHeight_, 140.0f, std::max(140.0f, height - kRulerHeight - kLaneHeight * 2 - kSplitter));
   const float topH = height - editorHeight_ - kSplitter;
-  // Keep the playhead in view while the tape runs.
+  // Keep the playhead in view while the tape runs, and when it is moved (wind, jog) off screen.
   if (playing_ && timeToX(playhead_, x0) > x1 - 40.0f) scroll_ = playhead_ - (x1 - x0) * 0.1 / zoom_;
+  if (!playing_ && playhead_ != shownPlayhead_ && (timeToX(playhead_, x0) < x0 || timeToX(playhead_, x0) > x1 - 40.0f))
+    scroll_ = std::max(0.0, playhead_ - (x1 - x0) * 0.2 / zoom_);
+  shownPlayhead_ = playhead_;
 
   auto playheadLine = [&](ImDrawList* d, float yA, float yB) {
     const float x = timeToX(playhead_, x0);
@@ -530,13 +1064,25 @@ void RecorderView::drawBody(float height) {
 
   // The ruler, over the lanes.
   dl->AddRectFilled(origin, ImVec2(x0, origin.y + kRulerHeight), theme::kSurfacePanel);
-  dl->AddText(ImVec2(origin.x + 10.0f, origin.y + 4.0f), theme::kTextCaption,
-              std::format("{} tracks", tracks_.size()).c_str());
+  if (hiddenCount_ > 0) {
+    ImGui::SetCursorScreenPos(ImVec2(origin.x + 8.0f, origin.y + 1.0f));
+    if (ImGui::SmallButton(std::format("{} hidden", hiddenCount_).c_str()))
+      for (const auto& t : tape_)
+        if (t.hidden) editTrack(t.id, [](midi::TapeTrack& x) { x.hidden = false; });
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("MIDI tracks hidden in the recorder: click to show them again");
+  } else {
+    dl->AddText(ImVec2(origin.x + 10.0f, origin.y + 4.0f), theme::kTextCaption, std::format("{} tracks", tracks_.size()).c_str());
+  }
   drawAddAudio(origin, ImVec2(x0, origin.y + kRulerHeight));
   drawRuler(dl, ImVec2(x0, origin.y), ImVec2(x1, origin.y + kRulerHeight));
   handleTimeArea("##ruler", ImVec2(x0, origin.y), ImVec2(x1, origin.y + kRulerHeight), x0, nullptr);
   armedBand(dl, origin.y, origin.y + kRulerHeight);
   playheadLine(dl, origin.y, origin.y + kRulerHeight);
+  if (countdown_ > 0)  // the pre-roll's punch-in: a red mark on the ruler and down the lanes
+    if (const float x = timeToX(playhead_ + countdown_, x0); x >= x0 && x <= x1) {
+      dl->AddRectFilled(ImVec2(x - 1.5f, origin.y + 2.0f), ImVec2(x + 1.5f, origin.y + height), withAlpha(theme::kStateRecord, 0.7f));
+      dl->AddText(ImVec2(x + 5.0f, origin.y + 3.0f), theme::kStateRecord, "punch in");
+    }
   if (const float x = timeToX(playhead_, x0); x >= x0 && x <= x1)
     dl->AddTriangleFilled(ImVec2(x - 6, origin.y + kRulerHeight - 8), ImVec2(x + 6, origin.y + kRulerHeight - 8),
                           ImVec2(x, origin.y + kRulerHeight), recording_ ? theme::kStateRecord : theme::kText);
@@ -549,18 +1095,21 @@ void RecorderView::drawBody(float height) {
   {
     auto* ldl = ImGui::GetWindowDrawList();
     const ImVec2 lo = ImGui::GetCursorScreenPos();
+    float y = lo.y;
     for (std::size_t i = 0; i < tracks_.size(); ++i) {
       auto& t = tracks_[i];
       ImGui::PushID(t.id.c_str());
-      const float y = lo.y + static_cast<float>(i) * kLaneHeight;
-      const ImVec2 la(x0, y), lb(x1, y + kLaneHeight - 1.0f);
-      ldl->AddRectFilled(la, lb, i % 2 ? theme::kSurfaceWell : theme::kSurfaceSlot);
+      const float h = laneHeight(t);
+      const ImVec2 la(x0, y), lb(x1, y + kLaneHeight - 1.0f), all(x1, y + h - 1.0f);
+      ldl->AddRectFilled(la, all, i % 2 ? theme::kSurfaceWell : theme::kSurfaceSlot);
+      drawTakes(ldl, t, la, all);
       drawLaneContent(ldl, t, la, lb, false);
-      handleTimeArea("##lane", la, lb, x0, &t);
-      drawTrackHeader(t, ImVec2(origin.x, y), ImVec2(x0 - 1.0f, y + kLaneHeight - 1.0f));
+      handleLane(t, la, all, x0);
+      drawTrackHeader(t, ImVec2(origin.x, y), ImVec2(x0 - 1.0f, y + h - 1.0f));
       ImGui::PopID();
+      y += h;
     }
-    const float bottom = lo.y + static_cast<float>(tracks_.size()) * kLaneHeight;
+    const float bottom = y;
     ImGui::SetCursorScreenPos(ImVec2(lo.x, bottom));
     ImGui::Dummy(ImVec2(1, 1));
     const float yA = ImGui::GetWindowPos().y, yB = std::min(bottom, yA + ImGui::GetWindowHeight());
