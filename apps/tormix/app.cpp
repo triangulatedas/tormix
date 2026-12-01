@@ -240,7 +240,8 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
   midi_->openSettings = [this](MidiView::SettingsPage p) {
     openPrefs(p == MidiView::SettingsPage::Midi ? Prefs::Midi : Prefs::Audio);
   };
-  xtouchLink_ = std::make_unique<XTouchLink>(midi);
+  midiAllowed_ = midi;
+  portProbe_ = std::make_unique<XTouchLink>(midi, "");
   if (auto loaded = surface::LayoutStore::load(layoutFile_)) layouts_ = std::move(*loaded);
   else status_ = "layout ignored: " + loaded.error().message;
   if (fixedDevices_) {
@@ -332,14 +333,7 @@ void App::update() {
   dawWatch_.poll();
   if (dawWatch_.running().empty()) dawOverride_.clear();
   const auto& cs = layouts_.controller;
-  const auto* model = surface::surfaceModel(cs.unit);
-  if (model && model->id != xtouch_.model().id) {
-    if (xtouchLink_->connected()) xtouchLink_->send(xtouch_.blank());
-    xtouch_.setModel(*model);
-  }
-  const bool useController = cs.enabled && model && !(cs.releaseForDaw && dawHolds());
-  if (xtouchLink_->inUse() && !useController && xtouchLink_->connected()) xtouchLink_->send(xtouch_.blank());
-  xtouchLink_->configure(useController, cs.port);
+  syncSurfaces();
   if (const bool pause = cs.pauseMidiForDaw && dawHolds(); pause != midiPaused_) {
     midiPaused_ = pause;
     midi_->setPaused(pause);
@@ -763,9 +757,9 @@ std::string App::auxMix(const DeviceModel& m, const surface::DeviceLayout& layou
   return {};
 }
 
-surface::SurfaceSnapshot App::surfaceSnapshot() {
+surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
   surface::SurfaceSnapshot snap;
-  snap.page = xtouch_.page();
+  snap.page = unit.page();
   snap.performances = midi_->performanceNames();
   snap.currentPerformance = midi_->currentPerformance();
   snap.performanceModified = midi_->performanceModified();
@@ -785,7 +779,7 @@ surface::SurfaceSnapshot App::surfaceSnapshot() {
                     recorderView() || recorder_.playing(), recorder_.position(),
                     recorder_.preRollLeft(), recorder_.looping(), recorderView()};
   if (snap.page == surface::SurfacePage::MidiTracks) {
-    snap.strips = midi_->surfaceStrips(xtouch_.encoderMode());
+    snap.strips = midi_->surfaceStrips(unit.encoderMode());
     for (auto& st : snap.strips) st.record = recorder_.recordMarked(st.id);
     return snap;
   }
@@ -816,7 +810,7 @@ surface::SurfaceSnapshot App::surfaceSnapshot() {
     s.solo = on(session(), std::format("mix.main.input.{}.solo", n));
     s.detail = partner ? pairHardwareLabel(ch->hardwareLabel, partner->hardwareLabel) : ch->hardwareLabel;  // "In 5/6"
     // The encoder, in the current mode.
-    switch (xtouch_.encoderMode()) {
+    switch (unit.encoderMode()) {
       case surface::EncoderMode::Pan: {
         const std::string panA = std::format("mix.main.input.{}.pan", n);
         if (partner) {
@@ -1070,25 +1064,69 @@ void App::updateSurface() {
   focus_ = controllerDevice();
   // While a firmware update is sent (it may be the X-Touch's own), send it nothing.
   if (midi_ && midi_->updatingFirmware()) return;
-  if (xtouchLink_->poll()) {
-    xtouch_.setGreeting(std::format("TOR  {}", tormix::version()));
-    xtouch_.reset();
-    status_ = "X-Touch connected";
+  const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  const auto appPage = midiView() || recorderView() ? surface::SurfacePage::MidiTracks : surface::SurfacePage::Inputs;
+  surfaceRanges_.clear();
+  std::vector<std::pair<int, int>> trackRanges;
+  for (auto& sp : surfaces_) {
+    auto& s = *sp;
+    if (s.link->poll()) {
+      s.unit.setGreeting(std::format("TOR  {}", tormix::version()));
+      s.unit.reset();
+      status_ = std::format("{} connected", s.unit.model().name);
+    }
+    s.unit.setTime(now);
+    s.unit.setAppPage(appPage);
+    for (const auto& msg : s.link->take())
+      for (const auto& act : s.unit.handle(msg)) applySurface(act);
+    if (!s.link->connected()) continue;
+    s.link->send(s.unit.update(surfaceSnapshot(s.unit)));
+    if (s.unit.page() == surface::SurfacePage::Inputs) surfaceRanges_.emplace_back(s.unit.bankStart(), s.unit.shownCount());
+    else trackRanges.emplace_back(s.unit.bankStart(), s.unit.shownCount());
   }
-  xtouch_.setTime(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
-  xtouch_.setAppPage(midiView() || recorderView() ? surface::SurfacePage::MidiTracks : surface::SurfacePage::Inputs);
-  for (const auto& msg : xtouchLink_->take())
-    for (const auto& act : xtouch_.handle(msg)) applySurface(act);
-  if (!xtouchLink_->connected()) {
-    surfaceFirst_ = surfaceCount_ = 0;
-    midi_->setSurfaceRange(0, 0);
-    return;
+  midi_->setSurfaceRanges(trackRanges);
+}
+
+bool App::anySurfaceConnected() const {
+  return std::ranges::any_of(surfaces_, [](const auto& s) { return s->link->connected(); });
+}
+
+std::vector<std::string> App::connectedSurfaceUnits() const {
+  std::vector<std::string> out;
+  for (const auto& s : surfaces_)
+    if (s->link->connected()) out.emplace_back(s->unit.model().id);
+  return out;
+}
+
+void App::syncSurfaces() {
+  const auto& cs = layouts_.controller;
+  if (portProbe_) portProbe_->poll();  // the port list in the settings follows units coming and going
+  // One surface per setting (a removed one is blanked and let go).
+  while (surfaces_.size() > cs.surfaces.size()) {
+    auto& s = *surfaces_.back();
+    if (s.link->connected()) s.link->send(s.unit.blank());
+    surfaces_.pop_back();
   }
-  xtouchLink_->send(xtouch_.update(surfaceSnapshot()));
-  const bool inputs = xtouch_.page() == surface::SurfacePage::Inputs;
-  surfaceFirst_ = inputs ? xtouch_.bankStart() : 0;
-  surfaceCount_ = inputs ? xtouch_.shownCount() : 0;
-  midi_->setSurfaceRange(inputs ? 0 : xtouch_.bankStart(), inputs ? 0 : xtouch_.shownCount());
+  while (surfaces_.size() < cs.surfaces.size()) {
+    auto s = std::make_unique<Surface>();
+    s->link = std::make_unique<XTouchLink>(midiAllowed_, cs.surfaces[surfaces_.size()].port);
+    surfaces_.push_back(std::move(s));
+  }
+  for (std::size_t i = 0; i < surfaces_.size(); ++i) {
+    auto& s = *surfaces_[i];
+    const auto& set = cs.surfaces[i];
+    const auto* model = surface::surfaceModel(set.unit);
+    if (model && model->id != s.unit.model().id) {
+      if (s.link->connected()) s.link->send(s.unit.blank());
+      s.unit.setModel(*model);
+    }
+    // The same port twice: only the first one opens it.
+    const bool dup = std::ranges::any_of(cs.surfaces.begin(), cs.surfaces.begin() + static_cast<std::ptrdiff_t>(i),
+                                         [&](const surface::SurfaceSettings& o) { return o.enabled && o.port == set.port; });
+    const bool use = set.enabled && model && !dup && !(cs.releaseForDaw && dawHolds());
+    if (s.link->inUse() && !use && s.link->connected()) s.link->send(s.unit.blank());
+    s.link->configure(use, set.port);
+  }
 }
 
 // ---- Controller and DAW --------------------------------------------------------------
@@ -1102,7 +1140,8 @@ float App::controllerButtonsWidth() const {
   if (const auto p = deviceProblems(); !p.empty())
     w += ImGui::CalcTextSize(p.front().c_str()).x + ImGui::GetStyle().ItemSpacing.x;
   const auto& cs = layouts_.controller;
-  if (dawHolds() && ((cs.enabled && cs.releaseForDaw) || cs.pauseMidiForDaw))
+  const bool anyOn = std::ranges::any_of(cs.surfaces, &surface::SurfaceSettings::enabled);
+  if (dawHolds() && ((anyOn && cs.releaseForDaw) || cs.pauseMidiForDaw))
     w += ImGui::CalcTextSize(std::format("Paused for {}", dawWatch_.running()).c_str()).x +
          ImGui::CalcTextSize("Take over").x + ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetStyle().ItemSpacing.x * 2;
   return w;
@@ -1110,13 +1149,14 @@ float App::controllerButtonsWidth() const {
 
 void App::drawControllerButtons() {
   const auto& cs = layouts_.controller;
-  if (dawHolds() && ((cs.enabled && cs.releaseForDaw) || cs.pauseMidiForDaw)) {
+  const bool anyOn = std::ranges::any_of(cs.surfaces, &surface::SurfaceSettings::enabled);
+  if (dawHolds() && ((anyOn && cs.releaseForDaw) || cs.pauseMidiForDaw)) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "Paused for %s", dawWatch_.running().c_str());
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("%s is running and uses the same devices, so this app has let go of%s%s.\nIt takes over again when %s quits.",
-                        dawWatch_.running().c_str(), cs.enabled && cs.releaseForDaw ? " the controller" : "",
-                        cs.pauseMidiForDaw ? (cs.enabled && cs.releaseForDaw ? " and paused its MIDI routing" : " (paused its MIDI routing)") : "",
+                        dawWatch_.running().c_str(), anyOn && cs.releaseForDaw ? " the controller" : "",
+                        cs.pauseMidiForDaw ? (anyOn && cs.releaseForDaw ? " and paused its MIDI routing" : " (paused its MIDI routing)") : "",
                         dawWatch_.running().c_str());
     ImGui::SameLine();
     if (ImGui::Button("Take over")) dawOverride_ = dawWatch_.running();
@@ -1135,17 +1175,60 @@ void App::drawControllerButtons() {
     }
     ImGui::SameLine();
   }
-  const bool active = xtouchLink_->connected();
+  const bool active = anySurfaceConnected();
   if (ui::iconSegment("##controller", ui::Icon::Controller, false, active ? kControllerOn : kNeutralOn, ui::Seg::Only))
     openPrefs(Prefs::Controller);
   if (ImGui::IsItemHovered()) {
-    const char* state = !cs.enabled || cs.unit.empty() ? "off"
-                        : active                        ? "connected"
-                        : dawHolds() && cs.releaseForDaw ? "paused while a DAW runs"
-                                                         : "not found";
-    ImGui::SetTooltip("Controller: %s", state);
+    std::string text;
+    for (std::size_t i = 0; i < cs.surfaces.size(); ++i) {
+      const auto* m = surface::surfaceModel(cs.surfaces[i].unit);
+      const bool on = i < surfaces_.size() && surfaces_[i]->link->connected();
+      const char* state = !cs.surfaces[i].enabled              ? "off"
+                          : on                                 ? "connected"
+                          : dawHolds() && cs.releaseForDaw     ? "paused while a DAW runs"
+                                                               : "not found";
+      text += std::format("\n{}: {}", m ? m->name : "?", state);
+    }
+    ImGui::SetTooltip("Control surfaces%s", text.empty() ? ": none (click to add one)" : text.c_str());
   }
 }
+
+namespace {
+using Row = std::pair<const char*, const char*>;
+constexpr auto kKeyLab = std::to_array<Row>({
+    {"Faders 1-8, select buttons, Solo, Mute", "the strips"},
+    {"Encoders 1-8", "the strips"},
+    {"< > below the display", "what the encoders do: Pan, Track, Send, Plug-in, EQ"},
+    {"Part 1 / Part 2", "move the faders along"},
+    {"Jog wheel", "the selected track's sound (push: load it); in the recorder the playhead (push: zoom)"},
+    {"Rewind / Forward", "wind back / forward"},
+    {"Stop, Play, Record", "the recorder: stop, play / pause, record"},
+    {"Loop", "loop between the markers"},
+    {"Punch In / Punch Out", "punch in / out"},
+    {"Save", "save the performance"},
+    {"Fader 9", "the level of the mix the faders control"},
+    {"Encoder 9", "the aux mix's level"},
+    {"Display", "what you move; else the performance and track"},
+    {"Metro, Undo", "free"},
+});
+constexpr auto kMap = std::to_array<Row>({
+    {"Faders, Mute, Solo, Select, REC, encoders", "the strips (REC: record on its track)"},
+    {"Bank / Channel", "move the faders along"},
+    {"Pan, Track, Send, Inst, Plug-in, EQ", "what the encoders do"},
+    {"Inputs, MIDI Tracks, Global View", "what the faders show"},
+    {"F1 - F8", "recall performances 1-8 (with Shift: scenes)"},
+    {"Rewind / Forward", "wind back / forward (with Shift: previous / next performance)"},
+    {"Stop, Play, Record", "the recorder (Shift+Stop: panic, Shift+Record: ARMED)"},
+    {"Marker", "the left marker (with Shift: the right one)"},
+    {"Cycle", "loop between the markers"},
+    {"Drop", "punch in / out"},
+    {"Jog wheel, Enter, Cancel", "browse the setlist; in the recorder the playhead (Zoom: zoom)"},
+    {"Flip", "faders: Main L/R or the last aux mix"},
+    {"Save", "save the performance"},
+    {"Name/Value", "what the scribble strips show"},
+    {"Master fader", "the level of the mix the faders control"},
+});
+}  // namespace
 
 void App::drawControllerPrefs() {
   auto& cs = layouts_.controller;
@@ -1158,99 +1241,100 @@ void App::drawControllerPrefs() {
     ImGui::SetNextItemWidth(w);
   };
   caption("CONNECTED CONTROLLERS");
-  midi_->drawSupportedControllers(xtouchLink_->connected() ? cs.unit : "");
+  midi_->drawSupportedControllers(connectedSurfaceUnits());
   ImGui::Dummy(ImVec2(0, 10));
-  caption("THE CONTROLLER FOR THE MIXER");
-  row("Unit");
-  const auto* model = surface::surfaceModel(cs.unit);
-  if (ImGui::BeginCombo("##unit", model ? std::string(model->name).c_str() : "None")) {
-    if (ImGui::Selectable("None", !model)) cs.unit.clear();
-    for (const auto& m : surface::kSurfaceModels)
-      if (ImGui::Selectable(std::string(m.name).c_str(), model && model->id == m.id)) {
-        cs.unit = m.id;
-        if (!m.defaultPort.empty()) cs.port = m.defaultPort;
+  caption("CONTROL SURFACES");
+  ImGui::TextDisabled("Mackie Control units for the mixer, the MIDI tracks and the recorder. Several can work at\n"
+                      "once (an X-Touch and a KeyLab, say): each has its own faders, bank and modes; the\n"
+                      "transport is the same on all of them.");
+  ImGui::Dummy(ImVec2(0, 4));
+  const auto ports = portProbe_ ? portProbe_->portChoices() : std::vector<std::string>{};
+  std::optional<std::size_t> remove;
+  for (std::size_t i = 0; i < cs.surfaces.size(); ++i) {
+    auto& set = cs.surfaces[i];
+    ImGui::PushID(static_cast<int>(i));
+    const auto* model = surface::surfaceModel(set.unit);
+    row("Unit");
+    if (ImGui::BeginCombo("##unit", model ? std::string(model->name).c_str() : "Choose ...")) {
+      for (const auto& m : surface::kSurfaceModels)
+        if (ImGui::Selectable(std::string(m.name).c_str(), model && model->id == m.id)) {
+          set.unit = m.id;
+          if (!m.defaultPort.empty()) set.port = m.defaultPort;
+        }
+      ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered()) {
+      const std::string_view id = model ? model->id : "";
+      ImGui::SetTooltip("%s", id == "xtouch"       ? "In MC mode over USB\n(hold SELECT 1 while switching it on to choose)"
+                              : id == "keylab-mk2" ? "Its DAW port, with the DAW mode set to Cubase\n(works in Cubase and Tormix without switching)"
+                                                   : "Any unit that speaks Mackie Control (MCU): faders, buttons,\nencoders and its display");
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Remove")) remove = i;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Stop using this control surface (it goes dark)");
+    row("Port");
+    if (ImGui::BeginCombo("##port", set.port.c_str())) {
+      for (const auto& name : ports)
+        if (ImGui::Selectable(name.c_str(), name == set.port)) set.port = name;
+      ImGui::EndCombo();
+    }
+    row("Use it");
+    if (ui::segment("On##ctl", set.enabled, kControllerOn, ui::Seg::First)) set.enabled = true;
+    ImGui::SameLine(0, 1);
+    if (ui::segment("Off##ctl", !set.enabled, kNeutralOn, ui::Seg::Last)) set.enabled = false;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("Status");
+    ImGui::SameLine(lw);
+    const bool connected = i < surfaces_.size() && surfaces_[i]->link->connected();
+    const bool dup = std::ranges::any_of(cs.surfaces.begin(), cs.surfaces.begin() + static_cast<std::ptrdiff_t>(i),
+                                         [&](const surface::SurfaceSettings& o) { return o.enabled && o.port == set.port; });
+    const auto warn = ImGui::ColorConvertU32ToFloat4(theme::kStateWarning);
+    if (!set.enabled) ImGui::TextDisabled("off");
+    else if (dup) ImGui::TextColored(warn, "that port is used above already");
+    else if (connected) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateOnText), "connected");
+    else if (dawHolds() && cs.releaseForDaw) ImGui::TextColored(warn, "paused: %s is running", dawWatch_.running().c_str());
+    else ImGui::TextColored(warn, "%s", set.unit == "xtouch"       ? "not found (switched on, in MC mode, USB?)"
+                                        : set.unit == "keylab-mk2" ? "not found (switched on, USB, DAW mode Cubase?)"
+                                                                   : "not found (switched on, USB, Mackie Control mode?)");
+    const bool keylab = model && model->id == "keylab-mk2";
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + lw);
+    if (ImGui::TreeNode("What its buttons do")) {
+      if (ImGui::BeginTable("##map", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
+        const std::span<const Row> rows = keylab ? std::span<const Row>(kKeyLab) : std::span<const Row>(kMap);
+        for (const auto& [button, what] : rows) {
+          ImGui::TableNextRow();
+          ImGui::TableNextColumn();
+          ImGui::TextUnformatted(button);
+          ImGui::TableNextColumn();
+          ImGui::TextDisabled("%s", what);
+        }
+        ImGui::EndTable();
       }
-    ImGui::EndCombo();
+      ImGui::TreePop();
+    }
+    ImGui::Separator();
+    ImGui::PopID();
   }
-  if (ImGui::IsItemHovered()) {
-    const std::string_view id = model ? model->id : "";
-    ImGui::SetTooltip("%s", id == "xtouch"       ? "In MC mode over USB\n(hold SELECT 1 while switching it on to choose)"
-                            : id == "keylab-mk2" ? "Its DAW port, with the DAW mode set to Cubase\n(works in Cubase and Tormix without switching)"
-                                                 : "Any unit that speaks Mackie Control (MCU): faders, buttons,\nencoders and its display");
+  if (remove) cs.surfaces.erase(cs.surfaces.begin() + static_cast<std::ptrdiff_t>(*remove));
+  if (ImGui::Button("+ Add a control surface")) {
+    // The first known unit whose port is there and not used yet; else an X-Touch to set up.
+    surface::SurfaceSettings add{"xtouch", "X-Touch INT", true};
+    for (const auto& m : surface::kSurfaceModels)
+      if (!m.defaultPort.empty() && std::ranges::contains(ports, std::string(m.defaultPort)) &&
+          std::ranges::none_of(cs.surfaces, [&](const auto& o) { return o.port == m.defaultPort; })) {
+        add = {std::string(m.id), std::string(m.defaultPort), true};
+        break;
+      }
+    cs.surfaces.push_back(add);
   }
-  ImGui::BeginDisabled(cs.unit.empty());
-  row("Port");
-  if (ImGui::BeginCombo("##port", cs.port.c_str())) {
-    for (const auto& name : xtouchLink_->portChoices())
-      if (ImGui::Selectable(name.c_str(), name == cs.port)) cs.port = name;
-    ImGui::EndCombo();
-  }
-  row("Use it");
-  if (ui::segment("On##ctl", cs.enabled, kControllerOn, ui::Seg::First)) cs.enabled = true;
-  ImGui::SameLine(0, 1);
-  if (ui::segment("Off##ctl", !cs.enabled, kNeutralOn, ui::Seg::Last)) cs.enabled = false;
-  ImGui::AlignTextToFramePadding();
-  ImGui::TextDisabled("Status");
-  ImGui::SameLine(lw);
-  const bool connected = xtouchLink_->connected();
-  if (cs.unit.empty() || !cs.enabled) ImGui::TextDisabled("off");
-  else if (connected) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateOnText), "connected");
-  else if (dawHolds() && cs.releaseForDaw) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "paused: %s is running", dawWatch_.running().c_str());
-  else ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", cs.unit == "xtouch"       ? "not found (switched on, in MC mode, USB?)"
-                                                                         : cs.unit == "keylab-mk2" ? "not found (switched on, USB, DAW mode Cubase?)"
-                                                                                                   : "not found (switched on, USB, Mackie Control mode?)");
-  ImGui::EndDisabled();
   ImGui::Dummy(ImVec2(0, 8));
-  const bool keylab = model && model->id == "keylab-mk2";
-  if (!keylab) {  // its jog wheel loads sounds: no Sound mode on its encoders
-    caption("ENCODERS");
+  if (std::ranges::any_of(cs.surfaces, [](const auto& s) { return s.unit != "keylab-mk2"; })) {
+    caption("ENCODERS");  // the KeyLab's jog wheel loads sounds: no Sound mode on its encoders
     midi_->drawControllerOptions();
     ImGui::Dummy(ImVec2(0, 8));
   }
   caption("BUTTONS");
-  ImGui::TextDisabled("%s", keylab ? "Free buttons can run commands: Settings > Commands > MIDI."
-                                    : "Free buttons (Marker, Nudge, Cycle, Click ...) can run commands: Settings > Commands > MIDI.");
-  using Row = std::pair<const char*, const char*>;
-  static constexpr std::array<Row, 12> kKeyLab{{
-      {"Faders 1-8, select buttons, Solo, Mute", "the strips"},
-      {"Encoders 1-8", "the strips"},
-      {"< > below the display", "what the encoders do: Pan, Track, Send, Plug-in, EQ"},
-      {"Part 1 / Part 2", "move the faders along"},
-      {"Jog wheel", "the selected track's sound (push: load it)"},
-      {"Rewind / Forward", "previous / next performance"},
-      {"Stop", "panic"},
-      {"Save", "save the performance"},
-      {"Fader 9", "the level of the mix the faders control"},
-      {"Encoder 9", "the aux mix's level"},
-      {"Display", "what you move; else the performance and track"},
-      {"Punch In, Punch Out, Metro, Undo", "free"},
-  }};
-  if (ImGui::BeginTable("##xtouchmap", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
-    static constexpr std::array<Row, 13> kMap{{
-        {"Faders, Mute, Solo, Select, encoders", "the strips"},
-        {"Bank / Channel", "move the faders along"},
-        {"Pan, Track, Send, Inst, Plug-in, EQ", "what the encoders do"},
-        {"Inputs, MIDI Tracks, Global View", "what the faders show"},
-        {"F1 - F8", "recall performances 1-8 (with Shift: scenes)"},
-        {"Rewind / Forward", "previous / next performance"},
-        {"Jog wheel, Enter, Cancel", "browse the setlist"},
-        {"Flip", "faders: Main L/R or the last aux mix"},
-        {"Stop", "panic"},
-        {"Save", "save the performance"},
-        {"Name/Value", "what the scribble strips show"},
-        {"Shift", "with F1 - F8: scenes"},
-        {"Master fader", "the level of the mix the faders control"},
-    }};
-    const std::span<const Row> rows = keylab ? std::span<const Row>(kKeyLab) : std::span<const Row>(kMap);
-    for (const auto& [button, what] : rows) {
-      ImGui::TableNextRow();
-      ImGui::TableNextColumn();
-      ImGui::TextUnformatted(button);
-      ImGui::TableNextColumn();
-      ImGui::TextDisabled("%s", what);
-    }
-    ImGui::EndTable();
-  }
+  ImGui::TextDisabled("Free buttons (Marker, Nudge, Click, Punch In ...) can run commands: Settings > Commands > MIDI.");
   ImGui::Dummy(ImVec2(0, 10));
   caption("OTHER CONTROLLERS");
   midi_->drawControllerProfiles();
@@ -1263,8 +1347,8 @@ void App::drawDawPrefs() {
   caption("WHEN A DAW IS RUNNING");
   ImGui::TextDisabled("Cubase, Nuendo, Logic, Live, Bitwig, Studio One, Reaper, Pro Tools ...");
   ImGui::Dummy(ImVec2(0, 4));
-  ImGui::Checkbox("Let go of the controller", &cs.releaseForDaw);
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("The DAW drives the X-Touch while it runs; Tormix takes it back when the DAW quits");
+  ImGui::Checkbox("Let go of the control surfaces", &cs.releaseForDaw);
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("The DAW drives the X-Touch, KeyLab ... while it runs; Tormix takes them back when the DAW quits");
   ImGui::Checkbox("Pause MIDI routing and the software instruments", &cs.pauseMidiForDaw);
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("So notes don't sound twice (from Tormix and the DAW), and the DAW gets the audio interface\n"
@@ -1609,7 +1693,9 @@ void App::drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float 
   int shown = 0;
   for (const auto* ch : shownStrips(m, layout)) {
     if (shown > 0) ImGui::SameLine();
-    markStrip_ = focus_ == surfaceDevice_ && shown >= surfaceFirst_ && shown < surfaceFirst_ + surfaceCount_;
+    markStrip_ = focus_ == surfaceDevice_ && std::ranges::any_of(surfaceRanges_, [&](const auto& r) {
+                   return shown >= r.first && shown < r.first + r.second;
+                 });
     drawInputStrip(m, layout, *ch, stripH);
     markStrip_ = false;
     ++shown;
@@ -2791,7 +2877,7 @@ void App::drawDeviceSwitcher(Toolbar& tb) {
   auto statusOf = [](const Device& d) {
     return std::string(d.session->connected() ? "connected" : d.wasConnected ? "lost" : "not connected");
   };
-  auto onController = [&](std::size_t i) { return xtouchLink_->connected() && i == surfaceDevice_; };
+  auto onController = [&](std::size_t i) { return anySurfaceConnected() && i == surfaceDevice_; };
   const auto& cur = devices_[focus_];
   if (ui::dropButton("##devdrop", deviceName(cur), w,
                      {ui::Icon::Interface, dotOf(cur), 0, onController(focus_) ? theme::kSurfaceMark : 0}))

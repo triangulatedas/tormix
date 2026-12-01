@@ -227,12 +227,20 @@ TEST_CASE("active routes that the device does not have are dropped") {
 
 TEST_CASE("layout store: controller settings round trip, off by default") {
   tormix::surface::LayoutStore store;
-  CHECK_FALSE(store.controller.enabled);
-  CHECK(store.controller.unit.empty());
-  store.controller = {"xtouch", "X-Touch INT", true, false, true};
+  CHECK(store.controller.surfaces.empty());
+  store.controller = {{{"xtouch", "X-Touch INT", true}, {"keylab-mk2", "KeyLab mkII 88 DAW", false}}, false, true};
   auto back = tormix::surface::LayoutStore::fromJson(store.toJson());
   REQUIRE(back);
   CHECK(back->controller == store.controller);
+}
+
+TEST_CASE("layout store: the one controller from before becomes the first surface") {
+  const std::string j =
+      R"({"controller": {"unit": "keylab-mk2", "port": "KeyLab mkII 88 DAW", "enabled": true, "releaseForDaw": true}})";
+  auto back = tormix::surface::LayoutStore::fromJson(j);
+  REQUIRE(back);
+  REQUIRE(back->controller.surfaces.size() == 1);
+  CHECK(back->controller.surfaces[0] == tormix::surface::SurfaceSettings{"keylab-mk2", "KeyLab mkII 88 DAW", true});
 }
 
 TEST_CASE("layout: devices in use, focus and links round-trip") {

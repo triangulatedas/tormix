@@ -84,12 +84,19 @@ struct DeviceLayout {
 // Built-in preset contents, derived from the device model.
 [[nodiscard]] std::set<int> builtinPreset(std::string_view name, const DeviceModel& model);
 
-// The hardware controller (X-Touch) and how the app shares devices with a DAW.
-struct ControllerSettings {
-  std::string unit;                     // "" = none, else a SurfaceModel id ("xtouch", "mackie", "keylab-mk2")
+// One control surface (an X-Touch, a KeyLab ...): which unit, on which port.
+struct SurfaceSettings {
+  std::string unit;                     // a SurfaceModel id ("xtouch", "mackie", "keylab-mk2")
   std::string port = "X-Touch INT";     // its MIDI port (input and output of this name)
-  bool enabled = false;                 // the user switched it on
-  bool releaseForDaw = true;            // let go of the controller while a DAW is running
+  bool enabled = true;                  // the user switched it on
+  bool operator==(const SurfaceSettings&) const = default;
+};
+
+// The control surfaces (any number at once, each on its own port) and how the app shares
+// devices with a DAW.
+struct ControllerSettings {
+  std::vector<SurfaceSettings> surfaces;
+  bool releaseForDaw = true;            // let go of the surfaces while a DAW is running
   bool pauseMidiForDaw = true;          // pause MIDI routing while a DAW is running
   bool operator==(const ControllerSettings&) const = default;
 };

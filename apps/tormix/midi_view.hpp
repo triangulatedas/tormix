@@ -109,7 +109,7 @@ class MidiView {
   // What Tormix has for a port's controller: "X-Touch driver", "MPC profile"; "" for none.
   [[nodiscard]] std::string controllerTag(const midi::PortRef& port) const;
   // Settings > Controller: the controllers Tormix knows, connected or not.
-  void drawSupportedControllers(std::string_view connectedSurface);  // the surface model id, "" = none
+  void drawSupportedControllers(const std::vector<std::string>& connectedSurfaces);  // surface model ids
   std::array<char, 40> supportedSearch_{};
   // Lights on profiled controllers: a control with a learned command glows dim, lit when its
   // command is on (the app answers for its own commands; MIDI ones here).
@@ -132,10 +132,8 @@ class MidiView {
   // shows (marked on the strips; count 0 = none).
   [[nodiscard]] std::vector<surface::SurfaceStrip> surfaceStrips(surface::EncoderMode mode) const;
   void applySurface(const surface::SurfaceAction& a);
-  void setSurfaceRange(int first, int count) {
-    surfaceFirst_ = first;
-    surfaceCount_ = count;
-  }
+  // Which tracks the surfaces show: (first, count) per surface on the MIDI tracks page.
+  void setSurfaceRanges(std::vector<std::pair<int, int>> ranges) { surfaceRanges_ = std::move(ranges); }
 
  private:
   void drawInspector(float height);  // the left panel: the selected track's settings
@@ -235,7 +233,7 @@ class MidiView {
   void updateScreens();
   void screensOff();
   void useSuggested(const midi::ControllerProfile& p, const midi::PortRef& in);
-  int surfaceFirst_ = 0, surfaceCount_ = 0;
+  std::vector<std::pair<int, int>> surfaceRanges_;
   // INST encoder: the sounds a track steps through (patches whose expansion is loaded, or
   // Studio Sets), where it is, and a sound turned to but not loaded yet (when loading
   // waits for a push).

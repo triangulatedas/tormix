@@ -177,9 +177,9 @@ std::string LayoutStore::toJson() const {
   root["view"] = view;
   root["showFps"] = showFps;
   root["keepRunning"] = keepRunning;
-  root["controller"] = {{"unit", controller.unit},
-                        {"port", controller.port},
-                        {"enabled", controller.enabled},
+  nlohmann::json surfaces = nlohmann::json::array();
+  for (const auto& s : controller.surfaces) surfaces.push_back({{"unit", s.unit}, {"port", s.port}, {"enabled", s.enabled}});
+  root["controller"] = {{"surfaces", std::move(surfaces)},
                         {"releaseForDaw", controller.releaseForDaw},
                         {"pauseMidiForDaw", controller.pauseMidiForDaw}};
   root["inUse"] = devices;
@@ -233,9 +233,13 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
     store.keepRunning = root.value("keepRunning", true);
     if (auto c = root.find("controller"); c != root.end() && c->is_object()) {
       const ControllerSettings d;
-      store.controller.unit = c->value("unit", d.unit);
-      store.controller.port = c->value("port", d.port);
-      store.controller.enabled = c->value("enabled", d.enabled);
+      if (auto list = c->find("surfaces"); list != c->end() && list->is_array()) {
+        for (const auto& s : *list)
+          if (s.is_object() && !s.value("unit", std::string{}).empty())
+            store.controller.surfaces.push_back({s.value("unit", std::string{}), s.value("port", SurfaceSettings{}.port), s.value("enabled", true)});
+      } else if (const auto unit = c->value("unit", std::string{}); !unit.empty()) {  // before: one controller
+        store.controller.surfaces.push_back({unit, c->value("port", SurfaceSettings{}.port), c->value("enabled", false)});
+      }
       store.controller.releaseForDaw = c->value("releaseForDaw", d.releaseForDaw);
       store.controller.pauseMidiForDaw = c->value("pauseMidiForDaw", d.pauseMidiForDaw);
     }

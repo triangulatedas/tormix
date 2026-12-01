@@ -114,7 +114,7 @@ class App {
   // X-Touch: messages from it, its feedback, and the strips it shows.
   void updateSurface();
   void applySurface(const surface::SurfaceAction& a);
-  [[nodiscard]] surface::SurfaceSnapshot surfaceSnapshot();
+  [[nodiscard]] surface::SurfaceSnapshot surfaceSnapshot(const surface::XTouch& unit);
   // The aux mix for Flip and an aux encoder: the one on the faders, the last shown, or the first ticked.
   [[nodiscard]] static std::string auxMix(const DeviceModel& m, const surface::DeviceLayout& layout);
   void markOnSurface();
@@ -256,9 +256,19 @@ class App {
     double peakAt = 0.0;  // ImGui time of the last peak
   };
   std::map<std::string, MeterState, std::less<>> meters_;
-  std::unique_ptr<XTouchLink> xtouchLink_;
-  surface::XTouch xtouch_;
-  int surfaceFirst_ = 0, surfaceCount_ = 0;  // mixer strips on the X-Touch
+  // The control surfaces, one per entry in the controller settings, each with its own ports,
+  // bank, page and modes. They share the transport and what they control.
+  struct Surface {
+    std::unique_ptr<XTouchLink> link;
+    surface::XTouch unit;
+  };
+  std::vector<std::unique_ptr<Surface>> surfaces_;
+  bool midiAllowed_ = true;
+  std::unique_ptr<XTouchLink> portProbe_;  // never opened: lists the ports a surface can use
+  std::vector<std::pair<int, int>> surfaceRanges_;  // mixer strips on the surfaces: first, count
+  [[nodiscard]] bool anySurfaceConnected() const;
+  [[nodiscard]] std::vector<std::string> connectedSurfaceUnits() const;
+  void syncSurfaces();  // one surface per setting; ports and models follow the settings
   bool markStrip_ = false;                   // the strip being drawn is on the X-Touch
   std::string sendAux_;                      // SEND encoder mode: the aux mix it sends to
   // Controller and DAW: who has the devices.

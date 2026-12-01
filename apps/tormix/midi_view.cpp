@@ -1028,7 +1028,7 @@ std::string MidiView::controllerTag(const midi::PortRef& port) const {
   return {};
 }
 
-void MidiView::drawSupportedControllers(std::string_view connectedSurface) {
+void MidiView::drawSupportedControllers(const std::vector<std::string>& connectedSurfaces) {
   // One row each: connected light, name, what Tormix has for it.
   struct Known {
     std::string name, kind, what;
@@ -1038,7 +1038,7 @@ void MidiView::drawSupportedControllers(std::string_view connectedSurface) {
   std::vector<Known> known;
   for (const auto& m : surface::kSurfaceModels)
     known.push_back({std::string(m.name), "Built-in driver", "Mackie Control: faders, encoders, buttons, lights",
-                     !connectedSurface.empty() && m.id == connectedSurface, true});
+                     std::ranges::contains(connectedSurfaces, std::string(m.id)), true});
   for (const auto& p : controllers_) {
     const bool on = std::ranges::any_of(engine_.inputs(), [&](const midi::PortInfo& i) { return std::ranges::contains(p.ports, i.ref.name); });
     known.push_back({std::format("{} {}", p.maker, p.name), p.builtIn ? "Built-in profile" : "Your profile",
@@ -2507,7 +2507,9 @@ void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, f
       ImGui::SetTooltip("Not playing: click to play this track, Cmd-click to add it to a layer");
   }
   // On the X-Touch: a bar across the top of the strip.
-  if (static_cast<int>(index) >= surfaceFirst_ && static_cast<int>(index) < surfaceFirst_ + surfaceCount_) {
+  if (std::ranges::any_of(surfaceRanges_, [&](const auto& r) {
+        return static_cast<int>(index) >= r.first && static_cast<int>(index) < r.first + r.second;
+      })) {
     const ImVec2 wp = ImGui::GetWindowPos();
     auto* wdl = ImGui::GetWindowDrawList();
     wdl->PushClipRect(wp, ImVec2(wp.x + ImGui::GetWindowWidth(), wp.y + 4), false);
