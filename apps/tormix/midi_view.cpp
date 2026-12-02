@@ -284,6 +284,23 @@ void MidiView::update() {
   }
   if (started_) {
     // The recorder's audio first: whether the stream is wanted for it, and where it plays.
+    deck_->setClockOutputs(rig_.clockOutputs);
+    // Controllers with a profile: their buttons and endless encoders don't play. Pads, knobs,
+    // faders and touch strips do (the MPC's strip sends its CC 33 + 34; its touch note doesn't).
+    using CK = midi::ControllerControl::Kind;
+    std::vector<midi::MidiTrigger> controls;
+    for (const auto& in : engine_.inputs())
+      for (const auto& p : controllers_) {
+        if (!std::ranges::contains(p.ports, in.ref.name)) continue;
+        for (const auto& c : p.controls)
+          if (c.kind == CK::Button || c.kind == CK::Encoder) controls.push_back({{}, in.ref, c.message, c.channel, c.number, {}});
+      }
+    engine_.setControls(std::move(controls));
+    std::vector<midi::PadBankInput> padBanks;
+    for (const auto& in : engine_.inputs())
+      if (const auto* prof = midi::controllerFor(controllers_, in.ref.name))
+        if (auto pb = midi::padBankInput(*prof, in.ref)) padBanks.push_back(std::move(*pb));
+    engine_.setPadBanks(std::move(padBanks));
     recAudio_.update(*deck_, reelFolder_, {soft_.streamDevice(), soft_.streamInputs(), instrumentsPair(), loopbacks_});
     soft_.setRecorder(&recAudio_.tape(), recAudio_.wanted());
     soft_.update(rig_, engine_, audioTarget_, paused_);
@@ -782,6 +799,34 @@ void MidiView::drawPerformanceSwitch() {
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "Every program change from %s switches", label.c_str());
 }
 
+void MidiView::drawClockOut() {
+  // The recorder's tempo as MIDI clock: which outputs get it (a drum machine, a sequencer).
+  auto& outs = rig_.clockOutputs;
+  ImGui::Dummy(ImVec2(0, 8));
+  caption("MIDI CLOCK OUT");
+  std::string label;
+  for (const auto& p : outs) label += (label.empty() ? "" : ", ") + rig_.displayName(midi::Direction::Out, p);
+  if (label.empty()) label = "Off";
+  ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+  if (ImGui::BeginCombo("##clockout", label.c_str(), ImGuiComboFlags_HeightLarge)) {
+    for (const auto& p : engine_.outputs()) {
+      const auto it = std::find(outs.begin(), outs.end(), p.ref);
+      if (ImGui::Selectable(rig_.displayName(midi::Direction::Out, p.ref).c_str(), it != outs.end(),
+                            ImGuiSelectableFlags_NoAutoClosePopups)) {
+        if (it != outs.end()) outs.erase(it);
+        else outs.push_back(p.ref);
+        changed();
+      }
+    }
+    if (engine_.outputs().empty()) ImGui::TextDisabled("No MIDI outputs connected");
+    ImGui::EndCombo();
+  }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("The recorder's tempo as MIDI clock to these outputs, so a drum machine or sequencer follows the tape.\n"
+                      "Start at bar 1, Continue elsewhere (with Song Position), Stop. Sent whenever the tape runs,\n"
+                      "click on or off.");
+}
+
 // ---- X-Touch -----------------------------------------------------------------------
 
 namespace {
@@ -922,7 +967,7 @@ const midi::MidiTrigger* MidiView::trigger(std::string_view command) const {
 void MidiView::setTrigger(const std::string& command, std::optional<midi::MidiTrigger> t) {
   std::erase_if(rig_.triggers, [&](const midi::MidiTrigger& x) {
     // One trigger per command, one command per message.
-    return x.command == command || (t && x.port == t->port && x.kind == t->kind && x.channel == t->channel && x.number == t->number);
+    return x.command == command || (t && x.port == t->port && x.kind == t->kind && x.channel == t->channel && x.number == t->number && x.with == t->with);
   });
   if (t) {
     t->command = command;
@@ -1118,6 +1163,7 @@ std::optional<midi::PortRef> outputFor(const std::vector<midi::PortInfo>& outs, 
 void MidiView::updateLights() {
   std::set<std::string> wanted;
   for (const auto& t : rig_.triggers) {
+    if (t.with) continue;  // the button's light shows its plain command
     const auto* c = midi::controlFor(controllers_, t);
     const auto* p = midi::controllerFor(controllers_, t.port.name);
     if (!c || !p || c->light.empty()) continue;
@@ -1131,6 +1177,26 @@ void MidiView::updateLights() {
     if (l.level == level && l.out == *out) continue;
     // Pads in the logo's colours: blue, orange when on.
     if (auto m = midi::lightMessage(*p, *c, level, on ? 0xFFB547u : 0x4FC3FFu); m && engine_.sendTo(*out, *m)) l = {*out, t, level};
+  }
+  // Pad bank buttons: the chosen bank's lit (A and E share a button), the others dim.
+  for (const auto& p : engine_.inputs()) {
+    const auto* prof = midi::controllerFor(controllers_, p.ref.name);
+    if (!prof || !prof->padBanks) continue;
+    const auto out = outputFor(engine_.outputs(), p.ref);
+    if (!out) continue;
+    const auto& names = prof->padBanks->buttons;
+    const int bank = engine_.padBank(p.ref.name);
+    for (std::size_t i = 0; i < names.size(); ++i) {
+      const auto c = std::ranges::find(prof->controls, names[i], &midi::ControllerControl::name);
+      if (c == prof->controls.end() || c->light.empty()) continue;
+      const auto key = std::format("{}/bank/{}", p.ref.name, i);
+      wanted.insert(key);
+      const auto level = static_cast<std::size_t>(bank) % names.size() == i ? midi::Light::On : midi::Light::Dim;
+      auto& l = lit_[key];
+      if (l.level == level && l.out == *out) continue;
+      if (auto m = midi::lightMessage(*prof, *c, level, 0); m && engine_.sendTo(*out, *m))
+        l = {*out, {{}, p.ref, c->message, c->channel, c->number, {}}, level};
+    }
   }
   // Lights for commands no longer learned: off.
   for (auto it = lit_.begin(); it != lit_.end();) {
@@ -1201,10 +1267,15 @@ void MidiView::screensOff() {
 
 void MidiView::useSuggested(const midi::ControllerProfile& p, const midi::PortRef& in) {
   int added = 0;
-  for (const auto& [control, command] : p.suggest) {
+  for (const auto& [control, command, with] : p.suggest) {
     const auto c = std::ranges::find(p.controls, control, &midi::ControllerControl::name);
     if (c == p.controls.end()) continue;
-    const midi::MidiTrigger want{command, in, c->message, c->channel, c->number};
+    midi::MidiTrigger want{command, in, c->message, c->channel, c->number, {}};
+    if (!with.empty()) {
+      const auto h = std::ranges::find(p.controls, with, &midi::ControllerControl::name);
+      if (h == p.controls.end()) continue;
+      want.with = midi::MidiTrigger::Held{h->message, h->channel, h->number};
+    }
     // A command on another device (a pedal) stays the user's; on this controller it takes the
     // suggested control, which also frees that control from what it did before.
     if (const auto* t = trigger(command); t && (t->port.name != in.name || *t == want)) continue;
@@ -1237,11 +1308,11 @@ void MidiView::drawControllerProfiles() {
       if (ImGui::SmallButton("Use its suggested commands")) useSuggested(*prof, ref);
       if (ImGui::IsItemHovered()) {
         std::string tip = "Learns these; a command already on another device (a pedal) keeps it:";
-        for (const auto& [control, command] : prof->suggest) {
+        for (const auto& [control, command, with] : prof->suggest) {
           std::string label = command;
           for (const auto& info : surface::kCommands)
             if (info.id == command) label = std::string(info.label);
-          tip += std::format("\n  {}: {}", control, label);
+          tip += std::format("\n  {}{}: {}", with.empty() ? "" : with + " + ", control, label);
         }
         ImGui::SetTooltip("%s", tip.c_str());
       }
@@ -2315,7 +2386,7 @@ void MidiView::drawMidiSettings() {
   }
 
   drawPerformanceSwitch();
-
+  drawClockOut();
 
   // Labels to and from Cubase (Studio > MIDI Port Setup).
   ImGui::Dummy(ImVec2(0, 8));

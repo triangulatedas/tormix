@@ -166,6 +166,131 @@ void Tape::setTracks(std::vector<TapeTrack> tracks) {
 
 // ---------- transport ----------
 
+// ---- the tempo map ----
+
+namespace {
+
+long floorDiv(long a, long b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+
+}  // namespace
+
+std::vector<TapeTempo::Section> TapeTempo::sections() const {
+  std::vector<Section> out;
+  Section s{{1, std::clamp(bpm, 20.0, 300.0), std::max(1, beats), unit > 0 ? unit : 4}, 0.0, 0, 0.0};
+  out.push_back(s);
+  for (const auto& c : changes) {
+    if (c.bar <= s.mark.bar) continue;
+    const long span = c.bar - s.mark.bar;
+    const long n = span * s.mark.beats;
+    Section next{c, s.start + static_cast<double>(n) * s.mark.beatSeconds(), s.firstBeat + n,
+                 s.firstQuarter + static_cast<double>(n) * 4.0 / s.mark.unit};
+    next.mark.bpm = std::clamp(next.mark.bpm, 20.0, 300.0);
+    next.mark.beats = std::max(1, next.mark.beats);
+    if (next.mark.unit <= 0) next.mark.unit = 4;
+    out.push_back(next);
+    s = next;
+  }
+  return out;
+}
+
+namespace {
+
+// The section holding `v`, by one of its starts (time, beat, quarter, bar); before the first:
+// the first (it reaches back before 0:00).
+template <class Key>
+const TapeTempo::Section& sectionBy(const std::vector<TapeTempo::Section>& secs, Key key, double v) {
+  std::size_t i = 0;
+  while (i + 1 < secs.size() && key(secs[i + 1]) <= v + 1e-9) ++i;
+  return secs[i];
+}
+
+}  // namespace
+
+TempoMark TapeTempo::at(double t) const {
+  const auto secs = sections();
+  return sectionBy(secs, [](const Section& s) { return s.start; }, t).mark;
+}
+
+TempoMark TapeTempo::atBar(int bar) const {
+  const auto secs = sections();
+  return sectionBy(secs, [](const Section& s) { return static_cast<double>(s.mark.bar); }, bar).mark;
+}
+
+double TapeTempo::beatAt(double t) const {
+  const auto secs = sections();
+  const auto& s = sectionBy(secs, [](const Section& x) { return x.start; }, t);
+  return static_cast<double>(s.firstBeat) + (t - s.start) / s.mark.beatSeconds();
+}
+
+double TapeTempo::timeOfBeat(double beat) const {
+  const auto secs = sections();
+  const auto& s = sectionBy(secs, [](const Section& x) { return static_cast<double>(x.firstBeat); }, beat);
+  return s.start + (beat - static_cast<double>(s.firstBeat)) * s.mark.beatSeconds();
+}
+
+double TapeTempo::quarterAt(double t) const {
+  const auto secs = sections();
+  const auto& s = sectionBy(secs, [](const Section& x) { return x.start; }, t);
+  return s.firstQuarter + (t - s.start) * s.mark.bpm / 60.0;
+}
+
+double TapeTempo::timeOfQuarter(double q) const {
+  const auto secs = sections();
+  const auto& s = sectionBy(secs, [](const Section& x) { return x.firstQuarter; }, q);
+  return s.start + (q - s.firstQuarter) * 60.0 / s.mark.bpm;
+}
+
+std::pair<int, int> TapeTempo::barBeatOf(long beat) const {
+  const auto secs = sections();
+  const auto& s = sectionBy(secs, [](const Section& x) { return static_cast<double>(x.firstBeat); }, static_cast<double>(beat));
+  const long rel = beat - s.firstBeat;
+  const long bar = floorDiv(rel, s.mark.beats);
+  return {s.mark.bar + static_cast<int>(bar), static_cast<int>(rel - bar * s.mark.beats) + 1};
+}
+
+std::pair<int, int> TapeTempo::barBeat(double t) const { return barBeatOf(static_cast<long>(std::floor(beatAt(t) + 1e-9))); }
+
+double TapeTempo::timeOfBar(int bar) const {
+  const auto secs = sections();
+  const auto& s = sectionBy(secs, [](const Section& x) { return static_cast<double>(x.mark.bar); }, bar);
+  return s.start + static_cast<double>(bar - s.mark.bar) * s.mark.beats * s.mark.beatSeconds();
+}
+
+void TapeTempo::set(const TempoMark& m) {
+  if (m.bar <= 1) {
+    bpm = m.bpm, beats = m.beats, unit = m.unit;
+    return;
+  }
+  std::erase_if(changes, [&](const TempoMark& c) { return c.bar == m.bar; });
+  changes.push_back(m);
+  std::ranges::sort(changes, {}, &TempoMark::bar);
+}
+
+void TapeTempo::remove(int bar) { std::erase_if(changes, [&](const TempoMark& c) { return c.bar == bar; }); }
+
+TapeTempo Tape::tidy(TapeTempo t) {
+  auto fix = [](TempoMark& m) {
+    m.bpm = std::round(std::clamp(m.bpm, 20.0, 300.0) * 100.0) / 100.0;
+    m.beats = std::clamp(m.beats, 1, 16);
+    m.unit = m.unit == 2 || m.unit == 8 || m.unit == 16 ? m.unit : 4;
+  };
+  TempoMark first{1, t.bpm, t.beats, t.unit};
+  fix(first);
+  t.bpm = first.bpm, t.beats = first.beats, t.unit = first.unit;
+  std::ranges::sort(t.changes, {}, &TempoMark::bar);
+  std::vector<TempoMark> kept;
+  for (auto m : t.changes) {
+    fix(m);
+    if (m.bar < 2 || m.bar > 9999 || (!kept.empty() && kept.back().bar == m.bar)) continue;
+    kept.push_back(m);
+  }
+  t.changes = std::move(kept);
+  t.clickSound1 = std::max(0, t.clickSound1), t.clickSound2 = std::max(0, t.clickSound2);
+  t.clickNote1 = std::clamp(t.clickNote1, 0, 127), t.clickNote2 = std::clamp(t.clickNote2, 0, 127);
+  t.clickVelocity = std::clamp(t.clickVelocity, 1, 127);
+  return t;
+}
+
 double Tape::position(double now) const { return playing_ ? startPos_ + (now - startWall_) : startPos_; }
 
 double Tape::length() const {

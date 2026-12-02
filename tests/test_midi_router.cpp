@@ -530,9 +530,11 @@ TEST_CASE("performance switch: program changes from the pedal switch, not the mo
   CHECK_FALSE(f.rig.isPerformanceSwitch(pedal, Message::programChange(16, 4)));
 
   f.rig.performanceSwitch.enabled = true;
+  f.rig.clockOutputs = {PortRef{"MPC Studio", 0}};
   auto back = rigFromJson(rigToJson(f.rig));
   REQUIRE(back);
   CHECK(back->performanceSwitch == f.rig.performanceSwitch);
+  CHECK(back->clockOutputs == f.rig.clockOutputs);
 }
 
 TEST_CASE("router: a track with no input plays nothing; one with no output sends nothing") {

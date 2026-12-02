@@ -1,4 +1,5 @@
 #include <doctest/doctest.h>
+#include <fstream>
 
 #include <algorithm>
 
@@ -388,6 +389,7 @@ TEST_CASE("tape: tidy drops note-offs that end nothing") {
 #include <filesystem>
 
 #include "tormix/midi/reel.hpp"
+#include "tormix/midi/dawproject.hpp"
 
 TEST_CASE("reel: a MIDI file at a millisecond a tick, and back") {
   const std::vector<TapeEvent> events{{0.0, Message::noteOn(1, 60, 100)}, {0.5, Message::cc(1, 64, 127)},
@@ -632,4 +634,259 @@ TEST_CASE("reel: audio takes are saved with their files") {
   CHECK(reel->tracks[0].volumeDb == doctest::Approx(-6.5));
   CHECK(reel->tracks[0].pan == doctest::Approx(0.25));
   std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("dawproject: MIDI and audio tracks, lined up, in a zip Cubase reads") {
+  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-dawproject";
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  { std::ofstream(dir / "Vocal-1.wav", std::ios::binary) << std::string(1000, 'x'); }
+  std::vector<TapeTrack> tracks(2);
+  tracks[0].id = "piano";
+  tracks[0].events = {{1.0, {{0x90, 60, 127}}}, {1.5, {{0xB0, 64, 127}}}, {2.0, {{0x80, 60, 64}}}, {2.5, {{0xE0, 0x00, 0x40}}}};
+  tracks[1] = {.id = "in:q:1", .audio = true, .name = "Vocal & Co", .mute = true, .volumeDb = -6.0, .pan = 0.5};
+  TapeTake take{.id = 1, .begin = 3.0, .end = 5.0, .pre = 3.0};
+  take.file = "Vocal-1.wav";
+  take.fileStart = 2.5;
+  tracks[1].takes.push_back(take);
+  tracks.push_back({.id = "empty"});  // nothing on it: left out
+  DawExport e{.title = "My reel", .application = "Tormix", .version = "0.3.0", .tracks = tracks, .masterDb = 0};
+  e.nameOf = [](const std::string& id) { return id == "piano" ? std::string("Piano") : id; };
+  e.colorOf = [](const std::string& id) { return id == "piano" ? 0xFF8800u : 0u; };
+  e.folder = dir;
+  e.audioFile = [](const std::string&) { return DawAudioFile{1, 48000, 3.0}; };
+  const auto p = dawProjectXml(e);
+  REQUIRE(p);
+  const auto& x = p->xml;
+  if (const char* out = std::getenv("TORMIX_DAWPROJECT_XML")) std::ofstream(out) << x;
+  CHECK(x.find("name=\"Piano\" color=\"#ff8800\"") != std::string::npos);
+  CHECK(x.find("name=\"Vocal &amp; Co\"") != std::string::npos);
+  CHECK(x.find("empty") == std::string::npos);
+  // The note: at 1.0 s = beat 2, the clip starts there; a second long = 2 beats.
+  CHECK(x.find("<Clip time=\"2.000000\"") != std::string::npos);
+  CHECK(x.find("<Note time=\"0.000000\" duration=\"2.000000\" channel=\"0\" key=\"60\" vel=\"1.000000\"") != std::string::npos);
+  CHECK(x.find("controller=\"64\"") != std::string::npos);
+  CHECK(x.find("<RealPoint time=\"1.000000\" value=\"1.000000\" interpolation=\"hold\"/>") != std::string::npos);
+  CHECK(x.find("expression=\"pitchBend\"") != std::string::npos);
+  // The audio: at 3 s = beat 6, 2 s long, from half a second into its file; -6 dB, muted.
+  CHECK(x.find("<Clip time=\"6.000000\" duration=\"4.000000\" playStart=\"1.000000\"") != std::string::npos);
+  CHECK(x.find("<File path=\"audio/Vocal-1.wav\"/>") != std::string::npos);
+  CHECK(x.find("<Warp time=\"6.000000\" contentTime=\"3.000000\"/>") != std::string::npos);
+  CHECK(x.find("value=\"0.501187\"") != std::string::npos);  // -6 dB linear
+  CHECK(x.find("<Mute value=\"true\"") != std::string::npos);
+  CHECK(x.find("role=\"master\"") != std::string::npos);
+  CHECK(p->audioFiles == std::vector<std::string>{"Vocal-1.wav"});
+
+  const auto file = dir / "My reel.dawproject";
+  REQUIRE(writeDawProject(file, e));
+  std::ifstream f(file, std::ios::binary);
+  const std::string zip((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  CHECK(zip.substr(0, 4) == std::string("PK\x03\x04", 4));
+  CHECK(zip.find("project.xml") != std::string::npos);
+  CHECK(zip.find("audio/Vocal-1.wav") != std::string::npos);
+  CHECK(zip.find(std::string(1000, 'x')) != std::string::npos);
+  if (!std::getenv("TORMIX_DAWPROJECT_XML")) std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("tempo: a guide for bars, beats and exports") {
+  TapeTempo t{.bpm = 90, .beats = 3, .unit = 4};
+  CHECK(t.beatSeconds(0) == doctest::Approx(60.0 / 90));
+  CHECK(t.barBeat(0.0) == std::pair{1, 1});
+  CHECK(t.barBeat(t.beatSeconds(0) * 4 + 0.01) == std::pair{2, 2});  // beat 5 = bar 2, beat 2
+  CHECK(t.barBeat(-0.01).first == 0);                                  // a pre-roll before 0:00
+  TapeTempo eighth{.bpm = 120, .beats = 6, .unit = 8};
+  CHECK(eighth.beatSeconds(0) == doctest::Approx(0.25));  // an eighth at 120 quarter notes a minute
+
+  // The MIDI file: tempo and time signature, ticks from the tempo (500 a beat).
+  const auto bytes = writeSmf(std::vector<SmfTrack>{{"P", {{1.0, {{0x90, 60, 100}}}, {2.0, {{0x80, 60, 0}}}}}}, t);
+  const std::string s(bytes.begin(), bytes.end());
+  CHECK(s.find(std::string("\xFF\x51\x03\x0A\x2C\x2B", 6)) != std::string::npos);  // 666667 us = 90 BPM
+  CHECK(s.find(std::string("\xFF\x58\x04\x03\x02", 5)) != std::string::npos);      // 3/4
+  const auto back = readSmf(bytes);
+  REQUIRE(back);
+  CHECK((*back)[0].time == doctest::Approx(1.0).epsilon(0.001));  // still at its second
+  CHECK((*back)[1].time == doctest::Approx(2.0).epsilon(0.001));
+
+  // Saved with the reel.
+  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-reel-tempo";
+  std::filesystem::remove_all(dir);
+  std::vector<TapeTrack> tracks{{.id = "p", .events = {{0.5, {{0x90, 60, 100}}}, {0.6, {{0x80, 60, 0}}}}}};
+  const TapeTempo saved{.bpm = 97.5, .beats = 7, .unit = 8, .changes = {{5, 140, 4, 4}}, .bars = true, .click = true, .clickTrack = "drums",
+                        .clickNote1 = 37, .clickDb = -12, .clickVelocity = 90};
+  REQUIRE(saveReel(dir, tracks, {}, {}, 0, saved));
+  const auto reel = loadReel(dir);
+  REQUIRE(reel);
+  CHECK(reel->tempo == saved);
+  std::filesystem::remove_all(dir);
+
+  // DAWproject: its tempo, and beats from it.
+  DawExport e{.title = "t", .application = "Tormix", .version = "0", .tracks = tracks, .tempo = t};
+  const auto p = dawProjectXml(e);
+  REQUIRE(p);
+  CHECK(p->xml.find("unit=\"bpm\" value=\"90.000000\"") != std::string::npos);
+  CHECK(p->xml.find("<TimeSignature denominator=\"4\" numerator=\"3\"") != std::string::npos);
+  CHECK(p->xml.find("<Clip time=\"0.750000\"") != std::string::npos);  // 0.5 s at 1.5 beats a second
+}
+
+#include "tormix/midi/midi_clock.hpp"
+
+namespace {
+
+// Runs the clock from `from` to `to` in 1 ms steps; what it sent, as status bytes (F2 with
+// its position packed in: 0xF20000 | lsb << 8 | msb).
+std::vector<std::uint32_t> runClock(MidiClock& c, const TapeTempo& tempo, double from, double to, bool playing = true) {
+  std::vector<std::uint32_t> got;
+  std::vector<Message> out;
+  for (double t = from; t <= to + 1e-9; t += 0.001) {
+    out.clear();
+    c.update(playing, t, tempo, out);
+    for (const auto& m : out)
+      got.push_back(m.status() == 0xF2 ? 0xF20000u | (m.data1() << 8) | m.data2() : m.status());
+  }
+  return got;
+}
+
+long count(const std::vector<std::uint32_t>& v, std::uint32_t s) { return std::count(v.begin(), v.end(), s); }
+
+}  // namespace
+
+TEST_CASE("midi clock: Start at bar 1, 24 a quarter note, Stop") {
+  MidiClock c;
+  TapeTempo tempo;  // 120 BPM 4/4: a clock every 1/48 s
+  auto got = runClock(c, tempo, 0.0, 1.0);
+  REQUIRE(got.size() >= 2);
+  CHECK(got[0] == 0xFA);
+  CHECK(got[1] == 0xF8);
+  CHECK(count(got, 0xF8) == 49);  // 0 .. 1 s
+  CHECK(count(got, 0xFB) == 0);
+  std::vector<Message> out;
+  c.update(false, 1.0, tempo, out);
+  REQUIRE(out.size() == 1);
+  CHECK(out[0].status() == 0xFC);
+  out.clear();
+  c.update(false, 1.0, tempo, out);
+  CHECK(out.empty());  // Stop once
+}
+
+TEST_CASE("midi clock: started later, Song Position then Continue on the next 16th") {
+  MidiClock c;
+  TapeTempo tempo;
+  auto got = runClock(c, tempo, 1.06, 1.2);
+  REQUIRE(!got.empty());
+  CHECK(got[0] == 0xF20900);  // 16th 9 (1.125 s)
+  const auto cont = std::find(got.begin(), got.end(), 0xFBu);
+  REQUIRE(cont != got.end());
+  CHECK(std::count(got.begin(), cont, 0xF8u) == 3);  // clocks 51..53, then Continue before 54
+  CHECK(*(cont + 1) == 0xF8);
+  CHECK(count(got, 0xFA) == 0);
+}
+
+TEST_CASE("midi clock: a jump stops, moves and continues; a count-in before bar 1") {
+  MidiClock c;
+  TapeTempo tempo;
+  runClock(c, tempo, 4.0, 4.5);
+  std::vector<Message> out;
+  c.update(true, 2.0, tempo, out);  // a loop going round to 2:00
+  REQUIRE(out.size() >= 2);
+  CHECK(out[0].status() == 0xFC);
+  CHECK(out[1].status() == 0xF2);
+  CHECK(out[1].data1() == 16);  // 2 s = 16 sixteenths
+  CHECK(out.back().status() == 0xF8);
+  CHECK(std::any_of(out.begin(), out.end(), [](const Message& m) { return m.status() == 0xFB; }));
+
+  // A pre-roll from before 0:00: clocks first (devices lock), Start at 0:00.
+  MidiClock d;
+  auto got = runClock(d, tempo, -2.0, 0.5);
+  const auto start = std::find(got.begin(), got.end(), 0xFAu);
+  REQUIRE(start != got.end());
+  CHECK(std::count(got.begin(), start, 0xF8u) == 96);  // a bar of 4/4 at 120: 2 s
+  CHECK(count(got, 0xF2) == 0);
+
+  // On the tempo map: from bar 3, 60 BPM (a quarter a second): 24 clocks a second there.
+  TapeTempo map;
+  map.set({3, 60, 4, 4});
+  MidiClock e;
+  auto slow = runClock(e, map, 4.0, 5.0);  // bar 3 starts at 4 s
+  CHECK(count(slow, 0xF8) == 25);           // 4.0 .. 5.0 s, both ends
+  REQUIRE(!slow.empty());
+  CHECK(slow[0] == 0xF22000);  // Song Position 32 (16ths): bars 1-2 = 8 quarters
+}
+
+TEST_CASE("tempo map: markers at bars, sections, bars and beats across them") {
+  TapeTempo t;  // 120 4/4: bars of 2 s
+  t.set({5, 60, 3, 4});  // from bar 5: 60 BPM 3/4 (bars of 3 s)
+  t.set({7, 120, 6, 8}); // from bar 7: 6/8 at 120 (eighths of 0.25 s, bars of 1.5 s)
+  const auto secs = t.sections();
+  REQUIRE(secs.size() == 3);
+  CHECK(secs[1].start == doctest::Approx(8.0));
+  CHECK(secs[1].firstBeat == 16);
+  CHECK(secs[2].start == doctest::Approx(14.0));
+  CHECK(secs[2].firstBeat == 22);
+  CHECK(secs[2].firstQuarter == doctest::Approx(22.0));
+  CHECK(t.timeOfBar(5) == doctest::Approx(8.0));
+  CHECK(t.timeOfBar(8) == doctest::Approx(15.5));
+  CHECK(t.barBeat(8.0) == std::pair{5, 1});
+  CHECK(t.barBeat(10.5) == std::pair{5, 3});
+  CHECK(t.barBeat(14.3) == std::pair{7, 2});
+  CHECK(t.at(9.0).bpm == 60.0);
+  CHECK(t.atBar(6).beats == 3);
+  CHECK(t.quarterAt(9.0) == doctest::Approx(17.0));
+  CHECK(t.timeOfQuarter(17.0) == doctest::Approx(9.0));
+  CHECK(t.timeOfBeat(t.beatAt(12.34)) == doctest::Approx(12.34));
+  // A marker stays at its bar when an earlier tempo changes; it moves in time.
+  t.bpm = 60;
+  CHECK(t.timeOfBar(5) == doctest::Approx(16.0));
+  CHECK(t.barBeat(16.0) == std::pair{5, 1});
+  // tidy: in order, one a bar, none on bar 1.
+  TapeTempo messy;
+  messy.changes = {{9, 100, 4, 4}, {1, 90, 4, 4}, {3, 300, 4, 4}, {9, 110, 4, 4}, {4, 500, 0, 5}};
+  const auto clean = Tape::tidy(messy);
+  REQUIRE(clean.changes.size() == 3);
+  CHECK(clean.changes[0].bar == 3);
+  CHECK(clean.changes[1].bar == 4);
+  CHECK(clean.changes[1].bpm == 300.0);
+  CHECK(clean.changes[1].beats == 1);
+  CHECK(clean.changes[1].unit == 4);
+  CHECK(clean.changes[2].bar == 9);
+
+  // The MIDI file: a tempo and signature event at each section; notes keep their seconds.
+  const auto bytes = writeSmf(std::vector<SmfTrack>{{"P", {{9.0, {{0x90, 60, 100}}}, {14.5, {{0x80, 60, 0}}}}}}, t);
+  const auto back = readSmf(bytes);
+  REQUIRE(back);
+  CHECK((*back)[0].time == doctest::Approx(9.0).epsilon(0.001));
+  CHECK((*back)[1].time == doctest::Approx(14.5).epsilon(0.001));
+
+  // DAWproject: tempo and signature automation, a point a section.
+  std::vector<TapeTrack> tracks{{.id = "p", .events = {{0.5, {{0x90, 60, 100}}}, {0.6, {{0x80, 60, 0}}}}}};
+  DawExport e{.title = "t", .application = "Tormix", .version = "0", .tracks = tracks, .tempo = t};
+  const auto p = dawProjectXml(e);
+  REQUIRE(p);
+  CHECK(p->xml.find("<TempoAutomation") != std::string::npos);
+  if (const char* keep = std::getenv("TORMIX_DAWPROJECT_TEMPO_XML")) std::ofstream(keep) << p->xml;  // for xmllint
+  CHECK(p->xml.find("<TimeSignaturePoint time=\"16.000000\" numerator=\"3\" denominator=\"4\"/>") != std::string::npos);
+}
+
+TEST_CASE("midi click: notes on the beats, its own note on beat 1, ended") {
+  TapeTempo t;
+  t.click = true;
+  t.clickTrack = "drums";
+  MidiClick c;
+  std::vector<TapeOut> out;
+  for (double x = 0.0; x <= 1.0 + 1e-9; x += 0.001) c.update(true, x, x, t, out);
+  std::vector<int> ons;
+  int offs = 0;
+  for (const auto& o : out) {
+    CHECK(o.track == "drums");
+    if (o.msg.isNoteOn()) ons.push_back(o.msg.note());
+    else if (o.msg.isNoteOff()) ++offs;
+  }
+  REQUIRE(ons.size() == 3);  // 0, 0.5, 1.0 s
+  CHECK(ons[0] == 76);
+  CHECK(ons[1] == 77);
+  CHECK(offs >= 2);
+  out.clear();
+  c.update(false, 1.01, 1.01, t, out);  // stopping lets go of what sounds
+  CHECK(std::ranges::all_of(out, [](const TapeOut& o) { return o.msg.isNoteOff(); }));
+  CHECK(std::string(gmDrumName(76)) == "Hi Wood Block");
+  CHECK(std::string(gmDrumName(20)).empty());
 }

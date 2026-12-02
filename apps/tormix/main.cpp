@@ -69,6 +69,7 @@ struct Options {
   bool version = false;           // --version: print it and quit
   bool about = false;             // --about: start with About Tormix open
   bool exportWindow = false;      // --export: start with the recorder's export window open
+  std::string projectPage;        // --project [reel|tempo|click]: start with project settings open
   std::string settings;  // --settings [page]: open Settings (screenshots)
   bool sysex = false;             // --sysex: start with the SysEx utility open
   bool instruments = false;       // --instruments: start with the Instruments page open
@@ -161,6 +162,7 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
     else if (a == "--version") o.version = true;
     else if (a == "--about") o.about = true;
     else if (a == "--export") o.exportWindow = true;
+    else if (a == "--project") o.projectPage = hasValue && std::string_view(argv[i + 1]).front() != '-' ? argv[++i] : "tempo";
     else if (a == "--settings") o.settings = hasValue && std::string_view(argv[i + 1]).front() != '-' ? argv[++i] : "general";
     else if (a == "--sysex") o.sysex = true;
     else if (a == "--instruments") o.instruments = true;
@@ -420,6 +422,7 @@ int main(int argc, char** argv) {
     if (!opts->view.empty()) app.setView(opts->view);
     if (opts->about) app.openAbout();
     if (opts->exportWindow) app.openExport();
+    if (!opts->projectPage.empty()) app.openProject(opts->projectPage);
     if (!opts->settings.empty()) {
       using P = tormix::desktop::App::Prefs;
       const std::string& p = opts->settings;

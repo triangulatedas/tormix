@@ -176,6 +176,15 @@ struct MidiTrigger {
   enum class Kind : std::uint8_t { Note, Control, Program } kind = Kind::Note;
   int channel = 1;  // 1..16
   int number = 0;   // note, controller or program number
+  // Held with another button on the same port ("Shift + Stop"): the trigger fires only while
+  // that button is held, and before one without it. The held button's messages never play.
+  struct Held {
+    Kind kind = Kind::Note;
+    int channel = 1;
+    int number = 0;
+    bool operator==(const Held&) const = default;
+  };
+  std::optional<Held> with;
   bool operator==(const MidiTrigger&) const = default;
 };
 // The message as a trigger when it can be one: a note pressed (Note On), a controller going
@@ -186,6 +195,8 @@ std::optional<MidiTrigger> triggerFrom(const PortRef& port, const Message& m);
 // below 64), or nothing.
 enum class TriggerHit : std::uint8_t { None, Press, Release };
 TriggerHit hit(const MidiTrigger& t, const PortRef& from, const Message& m);
+// The same for the button a trigger is held with (None when it has none).
+TriggerHit heldHit(const MidiTrigger& t, const PortRef& from, const Message& m);
 // "MIDISPORT 1 A · ch 1 · CC 64"; without a port name (""): "CC 64 · ch 1".
 std::string triggerText(const MidiTrigger& t, std::string_view portName);
 
@@ -200,6 +211,9 @@ struct Rig {
   std::vector<Performance> performances;  // in setlist order
   int currentPerformance = -1;            // index of the last recalled or saved one; -1 = none
   PerformanceSwitch performanceSwitch;
+  // MIDI clock out: the recorder's tempo goes to these outputs while the tape runs
+  // (midi_clock.hpp). Saved.
+  std::vector<PortRef> clockOutputs;
   // Imported instrument profiles (sound import). Not saved in rig.json (they are files of
   // their own, Instruments/); the built-ins are always there.
   std::vector<InstrumentProfile> profiles;

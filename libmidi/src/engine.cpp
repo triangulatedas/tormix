@@ -134,30 +134,56 @@ bool Engine::poll(std::vector<std::string>& log) {
   return changed;
 }
 
-void Engine::onMessage(const PortRef& from, const Message& m) {
+void Engine::onMessage(const PortRef& from, const Message& received) {
   received_.fetch_add(1, std::memory_order_relaxed);
   std::lock_guard lock(mutex_);
-  if (m.type() == Type::SysEx) {
+  if (received.type() == Type::SysEx) {
     if (sysex_.size() >= 256) sysex_.erase(sysex_.begin());
-    sysex_.push_back({from, m});
+    sysex_.push_back({from, received});
   }
   // MIDI learn, and learned triggers: their messages run commands instead of playing.
   if (learning_)
-    if (auto t = triggerFrom(from, m)) {
+    if (auto t = triggerFrom(from, received)) {
       learned_ = std::move(t);
       learning_ = false;
       return;
     }
+  // Pad banks: a bank button chooses the bank; a pad plays that bank's note.
+  Message banked;
+  const auto padResult = padBanks_.process(from, received, banked);
+  if (padResult == PadBanker::Result::Swallow) return;
+  const Message& m = padResult == PadBanker::Result::Play ? banked : received;
+  // A button triggers are held with ("Shift"): held or let go, never played.
+  const auto heldKey = [](const MidiTrigger& t) {
+    return std::format("{}#{}/{}/{}/{}", t.port.name, t.port.index, static_cast<int>(t.with->kind), t.with->channel, t.with->number);
+  };
+  for (const auto& t : rig_.triggers) {
+    const auto h = heldHit(t, from, m);
+    if (h == TriggerHit::None) continue;
+    if (h == TriggerHit::Press) held_.insert(heldKey(t));
+    else held_.erase(heldKey(t));
+    return;
+  }
+  // The trigger the message presses: one held with its button first ("Shift + Stop"), then the
+  // plain one ("Stop"). A release lets go of every command on that button.
+  const MidiTrigger* pressed = nullptr;
+  bool matched = false;
   for (const auto& t : rig_.triggers) {
     const auto h = hit(t, from, m);
     if (h == TriggerHit::None) continue;
-    if (h == TriggerHit::Press) {
-      if (t.kind == MidiTrigger::Kind::Program || triggersDown_.insert(t.command).second) commandRequests_.push_back(t.command);
-    } else {
+    matched = true;
+    if (h == TriggerHit::Release) {
       triggersDown_.erase(t.command);
+      continue;
     }
-    return;
+    if (t.with && !held_.contains(heldKey(t))) continue;
+    if (!pressed || (t.with && !pressed->with)) pressed = &t;
   }
+  if (pressed && (pressed->kind == MidiTrigger::Kind::Program || triggersDown_.insert(pressed->command).second))
+    commandRequests_.push_back(pressed->command);
+  if (matched) return;
+  for (const auto& c : controls_)
+    if (hit(c, from, m) != TriggerHit::None) return;  // a controller's button, not a pad
   if (paused_) return;  // a DAW has the devices: no routing, no switching, no learning
   if (rig_.isPerformanceSwitch(from, m)) {
     performanceRequests_.push_back(m.data1());
@@ -303,6 +329,21 @@ void Engine::playFromScreen(const Message& m) {
   Message timed = m;
   timed.time = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
   onMessage(PortRef{std::string(kScreenKeyboard), 0, 0}, timed);
+}
+
+void Engine::setControls(std::vector<MidiTrigger> controls) {
+  std::lock_guard lock(mutex_);
+  if (controls != controls_) controls_ = std::move(controls);
+}
+
+void Engine::setPadBanks(std::vector<PadBankInput> inputs) {
+  std::lock_guard lock(mutex_);
+  padBanks_.set(std::move(inputs));
+}
+
+int Engine::padBank(const std::string& port) const {
+  std::lock_guard lock(mutex_);
+  return padBanks_.bank(port);
 }
 
 void Engine::setLearning(bool on) {

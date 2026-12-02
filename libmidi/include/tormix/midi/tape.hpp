@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <algorithm>
+#include <cmath>
 #include <deque>
 #include <optional>
 #include <string>
@@ -94,6 +95,65 @@ struct TapeMarkers {
   bool operator==(const TapeMarkers&) const = default;
 };
 
+// A tempo and time signature, from the start of a bar on (a tempo marker; bar 1's is the
+// reel's starting tempo).
+struct TempoMark {
+  int bar = 1;
+  double bpm = 120;
+  int beats = 4, unit = 4;  // the time signature: 3/4, 6/8 ...
+  [[nodiscard]] double beatSeconds() const { return 60.0 / std::clamp(bpm, 20.0, 300.0) * 4.0 / unit; }
+  bool operator==(const TempoMark&) const = default;
+};
+
+// The reel's tempo map (docs/PROJECT_PLAN.md): a guide only. Recordings stay in seconds; the
+// map places the grid (bars on the ruler, the click, MIDI clock, exports). Bar 1 is at 0:00;
+// markers sit at the start of a bar and stay at their bar when an earlier tempo changes.
+struct TapeTempo {
+  double bpm = 120;
+  int beats = 4, unit = 4;           // from bar 1
+  std::vector<TempoMark> changes;    // later bars (2 and up), in order, one a bar
+  // How the reel is worked with: in seconds (free playing; false) or in bars and beats (the
+  // counter, jog wheel, winding, the bar row and snapping follow the grid). The click and
+  // MIDI clock run either way.
+  bool bars = false;
+  bool click = false;                // the metronome is on
+  // What plays the click: Tormix's own sounds (clickTrack empty), or MIDI notes to a rig
+  // track's module (a drum part). Beat 1 has a sound of its own.
+  std::string clickTrack;
+  int clickSound1 = 0, clickSound2 = 1;  // built-in sounds (audio::clickSoundNames)
+  int clickNote1 = 76, clickNote2 = 77;  // MIDI notes (GM: Hi / Low Wood Block)
+  double clickDb = -6;                   // the built-in click's level
+  int clickVelocity = 100;               // the MIDI click's (beat 1; the others a quarter softer)
+
+  // A stretch of the map with one tempo: where it starts (tape time, bar, beats and quarter
+  // notes counted from 0:00).
+  struct Section {
+    TempoMark mark;
+    double start = 0;
+    long firstBeat = 0;
+    double firstQuarter = 0;
+  };
+  [[nodiscard]] std::vector<Section> sections() const;
+  [[nodiscard]] TempoMark at(double t) const;  // in force at tape time t
+  [[nodiscard]] TempoMark atBar(int bar) const;
+  // Beats from 0:00 (each section's own beat), and back.
+  [[nodiscard]] double beatAt(double t) const;
+  [[nodiscard]] double timeOfBeat(double beat) const;
+  // Quarter notes from 0:00 (MIDI clock, exports), and back.
+  [[nodiscard]] double quarterAt(double t) const;
+  [[nodiscard]] double timeOfQuarter(double q) const;
+  // Bar and beat, from 1 ("3.2" is bar 3, beat 2): at tape time t; of beat number b.
+  [[nodiscard]] std::pair<int, int> barBeat(double t) const;
+  [[nodiscard]] std::pair<int, int> barBeatOf(long beat) const;
+  [[nodiscard]] double timeOfBar(int bar) const;  // where a bar starts (bar < 1: before 0:00)
+  [[nodiscard]] double beatSeconds(double t) const { return at(t).beatSeconds(); }
+  [[nodiscard]] double barSeconds(double t) const { const auto m = at(t); return m.beatSeconds() * m.beats; }
+  // Markers: set the tempo/time signature from a bar on (bar 1: the start), remove one.
+  void set(const TempoMark& m);
+  void remove(int bar);
+  bool operator==(const TapeTempo&) const = default;
+};
+
 // What the tape plays: a message for a track.
 struct TapeOut {
   std::string track;
@@ -153,6 +213,16 @@ class Tape {
     ++version_;
   }
   [[nodiscard]] bool looping() const { return markers_.loop && markers_.range(); }
+  [[nodiscard]] const TapeTempo& tempo() const { return tempo_; }
+  // Values in range, markers in order, one a bar, none on bar 1, none repeating the one before.
+  static TapeTempo tidy(TapeTempo t);
+  // Listening to the click with the tape stopped (the tempo window's speaker). Not saved.
+  [[nodiscard]] bool clickPreview() const { return clickPreview_; }
+  void setClickPreview(bool on) { clickPreview_ = on; }
+  void setTempo(const TapeTempo& t) {
+    tempo_ = tidy(t);
+    ++version_;
+  }
   [[nodiscard]] double position(double now) const;
   [[nodiscard]] double length() const;  // the end of the last event
   void play(double now);
@@ -198,6 +268,8 @@ class Tape {
   std::vector<TapeTrack> tracks_;
   std::uint64_t version_ = 0;
   TapeMarkers markers_;
+  TapeTempo tempo_;
+  bool clickPreview_ = false;
   double masterDb_ = 0;
   bool playing_ = false, recording_ = false, armed_ = false;
   double armedSeconds_ = 15;

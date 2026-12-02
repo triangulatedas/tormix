@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <numeric>
 
 #include <nlohmann/json.hpp>
 
@@ -775,16 +776,26 @@ TEST_CASE("MIDI learn: what can be a trigger, and what presses and releases it")
   CHECK(hit(*t, pedal, Message::cc(1, 65, 127)) == TriggerHit::None);
   CHECK(triggerText(*t, "Pedal") == "Pedal · ch 1 · CC 64");
 
-  MidiTrigger n{"midi.panic", pedal, MidiTrigger::Kind::Note, 10, 36};
+  MidiTrigger n{"midi.panic", pedal, MidiTrigger::Kind::Note, 10, 36, {}};
   CHECK(hit(n, pedal, Message::noteOn(10, 36, 1)) == TriggerHit::Press);
   CHECK(hit(n, pedal, Message::noteOff(10, 36, 0)) == TriggerHit::Release);
   CHECK(triggerText(n, "Pads") == "Pads · ch 10 · note C2");  // middle C = C4, as on the keyboard
   CHECK(triggerText(n, "") == "C2 · ch 10");                   // short, for a table cell
   CHECK(triggerText(*t, "") == "CC 64 · ch 1");
 
+  // Held with another button (the MPC's Shift + Stop): only the held button's message counts.
+  MidiTrigger panic{"midi.panic", pedal, MidiTrigger::Kind::Note, 1, 81, {}};
+  panic.with = MidiTrigger::Held{MidiTrigger::Kind::Note, 1, 49};
+  CHECK(hit(panic, pedal, Message::noteOn(1, 81, 100)) == TriggerHit::Press);
+  CHECK(heldHit(panic, pedal, Message::noteOn(1, 49, 100)) == TriggerHit::Press);
+  CHECK(heldHit(panic, pedal, Message::noteOff(1, 49, 0)) == TriggerHit::Release);
+  CHECK(heldHit(panic, pedal, Message::noteOn(1, 81, 100)) == TriggerHit::None);
+  CHECK(heldHit(n, pedal, Message::noteOn(10, 36, 1)) == TriggerHit::None);  // none held with
+  CHECK(triggerText(panic, "MPC") == "MPC · ch 1 · note C#3 held + note A5");
+
   // In the rig file.
   Rig rig;
-  rig.triggers = {*t, n};
+  rig.triggers = {*t, n, panic};
   const auto back = rigFromJson(rigToJson(rig));
   REQUIRE(back);
   CHECK(back->triggers == rig.triggers);
@@ -799,13 +810,13 @@ TEST_CASE("controllers: the built-in MPC Studio Mk2 names its controls") {
   REQUIRE(mpc);
   CHECK(mpc->shortName == "MPC");
   CHECK(mpc->verified);  // checked on a unit, 2026-12-01
-  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 1, 13}) == "MPC: Track Select");
-  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 1, 82}) == "MPC: Play");
-  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 10, 37}) == "MPC: Pad 1");  // pads on channel 10
-  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 10, 82}) == "MPC: Pad 4");  // not Play: another channel
-  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 1, 83}) == "MPC: Play Start");
-  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 2, 13}).empty());  // another channel
-  CHECK(controlText(all, {"", {"MPC Studio MPC Private", 0, 1}, MidiTrigger::Kind::Note, 1, 13}).empty());
+  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 1, 13, {}}) == "MPC: Track Select");
+  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 1, 82, {}}) == "MPC: Play");
+  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 10, 37, {}}) == "MPC: Pad 1");  // pads on channel 10
+  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 10, 82, {}}) == "MPC: Pad 4");  // not Play: another channel
+  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 1, 83, {}}) == "MPC: Play Start");
+  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 2, 13, {}}).empty());  // another channel
+  CHECK(controlText(all, {"", {"MPC Studio MPC Private", 0, 1}, MidiTrigger::Kind::Note, 1, 13, {}}).empty());
 
   // The user's own names win over the built-in ones; the rest still come from it.
   ControllerProfile mine;
@@ -816,8 +827,8 @@ TEST_CASE("controllers: the built-in MPC Studio Mk2 names its controls") {
   mine.verified = true;
   mine.controls = {{"Next song", "Mine", ControllerControl::Kind::Button, MidiTrigger::Kind::Note, 1, 13, "", 0}};
   all.push_back(mine);
-  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 1, 13}) == "MPC: Next song");
-  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 1, 82}) == "MPC: Play");
+  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 1, 13, {}}) == "MPC: Next song");
+  CHECK(controlText(all, {"", pub, MidiTrigger::Kind::Note, 1, 82, {}}) == "MPC: Play");
 
   const auto back = controllerFromJson(controllerToJson(mine));
   REQUIRE(back);
@@ -829,17 +840,69 @@ TEST_CASE("controllers: light messages and suggestions from the profile") {
   const auto* mpc = controllerFor(all, "MPC Studio MPC Public");
   REQUIRE(mpc);
   const PortRef pub{"MPC Studio MPC Public", 0, 1};
-  const auto* play = controlFor(all, {"", pub, MidiTrigger::Kind::Note, 1, 82});
+  const auto* play = controlFor(all, {"", pub, MidiTrigger::Kind::Note, 1, 82, {}});
   REQUIRE(play);
   CHECK(lightMessage(*mpc, *play, Light::On, 0) == Message::cc(1, 82, 2));
   CHECK(lightMessage(*mpc, *play, Light::Dim, 0) == Message::cc(1, 82, 1));
   CHECK(lightMessage(*mpc, *play, Light::Off, 0) == Message::cc(1, 82, 0));
-  const auto* pad4 = controlFor(all, {"", pub, MidiTrigger::Kind::Note, 10, 82});
+  const auto* pad4 = controlFor(all, {"", pub, MidiTrigger::Kind::Note, 10, 82, {}});
   REQUIRE(pad4);
   // Full red on pad 4 (index 3): 0..255 to 0..127.
   CHECK(lightMessage(*mpc, *pad4, Light::On, 0xFF0000) == Message{0xF0, 0x47, 0x47, 0x4A, 0x65, 0x00, 0x04, 0x03, 0x7F, 0x00, 0x00, 0xF7});
   CHECK(lightMessage(*mpc, *pad4, Light::Off, 0xFF0000) == Message{0xF0, 0x47, 0x47, 0x4A, 0x65, 0x00, 0x04, 0x03, 0x00, 0x00, 0x00, 0xF7});
-  CHECK(std::ranges::contains(mpc->suggest, std::pair<std::string, std::string>{">>", "transport.forward"}));
-  CHECK(std::ranges::contains(mpc->suggest, std::pair<std::string, std::string>{">", "performance.next"}));
-  CHECK(std::ranges::contains(mpc->suggest, std::pair<std::string, std::string>{"Overdub", "transport.armed"}));
+  CHECK(std::ranges::contains(mpc->suggest, ControllerProfile::Suggestion{">>", "transport.forward", ""}));
+  CHECK(std::ranges::contains(mpc->suggest, ControllerProfile::Suggestion{">", "performance.next", ""}));
+  CHECK(std::ranges::contains(mpc->suggest, ControllerProfile::Suggestion{"Overdub", "transport.armed", ""}));
+  CHECK(std::ranges::contains(mpc->suggest, ControllerProfile::Suggestion{"Stop", "transport.stop", ""}));
+  CHECK(std::ranges::contains(mpc->suggest, ControllerProfile::Suggestion{"Stop", "midi.panic", "Shift"}));
+}
+
+TEST_CASE("controllers: the MPC's pad banks change what notes the pads play") {
+  auto all = builtinControllers();
+  const PortRef pub{"MPC Studio MPC Public", 0, 1}, keys{"KeyLab mkII 88 MIDI", 0, 7};
+  const auto* mpc = controllerFor(all, pub.name);
+  REQUIRE(mpc);
+  REQUIRE(mpc->padBanks);
+  CHECK(mpc->padBanks->notes.size() == 8);
+  // Every note 0-127 is on exactly one pad of one bank.
+  std::vector<int> notes;
+  for (const auto& b : mpc->padBanks->notes) notes.insert(notes.end(), b.begin(), b.end());
+  std::ranges::sort(notes);
+  std::vector<int> every(128);
+  std::iota(every.begin(), every.end(), 0);
+  CHECK(notes == every);
+
+  auto in = padBankInput(*mpc, pub);
+  REQUIRE(in);
+  PadBanker banker;
+  banker.set({*in});
+  Message out;
+  // Bank A: the pads' own notes (pad 1 = 37, pad 4 = 82), so nothing changes.
+  CHECK(banker.process(pub, Message::noteOn(10, 37, 100), out) == PadBanker::Result::Play);
+  CHECK(out.note() == 37);
+  CHECK(banker.process(pub, Message::noteOff(10, 37, 0), out) == PadBanker::Result::Play);
+  // Pad Bank B/F (note 36 on channel 1): pad 1 plays 54.
+  CHECK(banker.process(pub, Message::noteOn(1, 36, 127), out) == PadBanker::Result::Swallow);
+  CHECK(banker.process(pub, Message::noteOff(1, 36, 0), out) == PadBanker::Result::Swallow);
+  CHECK(banker.bank(pub.name) == 1);
+  CHECK(banker.process(pub, Message::noteOn(10, 37, 90), out) == PadBanker::Result::Play);
+  CHECK(out.note() == 54);
+  CHECK(out.velocity() == 90);
+  CHECK(out.channel() == 10);
+  // Held while the bank changes: its note off is still 54.
+  banker.process(pub, Message::noteOn(1, 37, 127), out);  // Pad Bank C/G
+  CHECK(banker.bank(pub.name) == 2);
+  CHECK(banker.process(pub, Message::noteOff(10, 37, 0), out) == PadBanker::Result::Play);
+  CHECK(out.note() == 54);
+  // Shift + Pad Bank D/H: bank H; Shift itself is left for other things (Shift + Stop).
+  CHECK(banker.process(pub, Message::noteOn(1, 49, 127), out) == PadBanker::Result::Pass);
+  banker.process(pub, Message::noteOn(1, 38, 127), out);
+  banker.process(pub, Message::noteOff(1, 49, 0), out);
+  CHECK(banker.bank(pub.name) == 7);
+  banker.process(pub, Message::noteOn(10, 37, 100), out);
+  CHECK(out.note() == 19);
+  // Not pads: buttons, another channel, another port.
+  CHECK(banker.process(pub, Message::noteOn(1, 82, 127), out) == PadBanker::Result::Pass);  // Play
+  CHECK(banker.process(keys, Message::noteOn(10, 37, 100), out) == PadBanker::Result::Pass);
+  CHECK(banker.process(pub, Message::cc(1, 33, 64), out) == PadBanker::Result::Pass);  // the strip
 }

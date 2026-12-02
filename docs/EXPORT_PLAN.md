@@ -54,7 +54,8 @@ one stereo file, optionally to a loudness target.
 1. ~~The formats~~ done 2026-12-02: WAV 16/24/float, FLAC 16/24, MP3 320/192, OGG q8/q5, for
    mixdown and stems (reel menu > Audio mix / Audio stems > format); the status line warns
    when an integer format clips.
-2. DAWproject export, checked by opening it in the user's Cubase 14.
+2. DAWproject export (built 2026-12-02: the export window's "Cubase" tile; project.xml validates
+   against the official Project.xsd), checked by opening it in the user's Cubase 14: not yet.
 3. Master: VST3 offline, then hardware in real time, then the loudness target.
 
 ## Decided (2026-12-02)

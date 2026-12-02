@@ -78,8 +78,12 @@ audio::AudioTape::Source RecorderAudio::resolve(const Track& t, const Stream& st
 void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFolder, const Stream& stream) {
   // The tape's audio tracks (copied when they change: they hold no events).
   std::vector<std::string> recording;
+  midi::TapeTempo tempo;
+  bool preview = false;
   deck.edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
     recording = tape.recordingAudio();
+    tempo = tape.tempo();
+    preview = tape.clickPreview();
     if (tape.version() == version_) return;
     version_ = tape.version();
     masterDb_ = tape.masterDb();
@@ -87,7 +91,20 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
     for (const auto& tt : tape.tracks())
       if (tt.audio) tracks_.push_back({tt.id, tt.name, tt.source, tt.mute, tt.volumeDb, tt.pan, midi::audioPieces(tt)});
   });
-  wanted_ = !tracks_.empty();
+  // The built-in click wants the stream too (it sounds in Tormix's own pair); a MIDI click
+  // plays on its track's module (the deck sends it).
+  const bool builtIn = tempo.clickTrack.empty();
+  wanted_ = !tracks_.empty() || (builtIn && (tempo.click || preview));
+  std::vector<audio::AudioTape::ClickSection> sections;
+  for (const auto& sec : tempo.sections())
+    sections.push_back({sec.start, sec.mark.beatSeconds(), sec.firstBeat, sec.mark.beats});
+  tape_.setClick({.on = builtIn && tempo.click,
+                  .sections = std::move(sections),
+                  .gain = static_cast<float>(tempo.clickDb <= -60.0 ? 0.0 : std::pow(10.0, tempo.clickDb / 20.0)),
+                  .pair = stream.instrumentsPair,
+                  .sound1 = tempo.clickSound1,
+                  .sound2 = tempo.clickSound2,
+                  .preview = builtIn && preview});
   if (reelFolder != folder_) {
     // The same reel renamed (its old folder gone, the new one there): its files are the same,
     // already loaded. Otherwise another reel, with its own files.

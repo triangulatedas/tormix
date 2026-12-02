@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <cmath>
 #include <format>
 #include <cstdlib>
@@ -13,6 +14,9 @@
 #include <nlohmann/json.hpp>
 
 #include "tormix/audio/audio_tape.hpp"
+#include "tormix/midi/dawproject.hpp"
+#include "tormix/midi/midi_clock.hpp"
+#include "tormix/version.hpp"
 
 #ifdef __APPLE__
 #include "mac_app.hpp"
@@ -26,7 +30,7 @@ namespace tormix::desktop {
 namespace {
 
 constexpr float kHeaderWidth = 200.0f;
-constexpr float kRulerHeight = 24.0f;
+constexpr float kRulerBars = 16.0f;  // and below the time, in bars: bars and beats
 constexpr float kLaneHeight = 54.0f;
 constexpr float kSplitter = 6.0f;
 constexpr float kVelocityHeight = 46.0f;
@@ -57,6 +61,17 @@ std::string clock(double t, bool tenths = true) {
   return tenths ? std::format("{:02}:{:04.1f}", m, s) : std::format("{}:{:02}", m, static_cast<int>(s));
 }
 
+// A tempo marker's chip on the ruler: its text ("96 3/4") and width.
+std::string chipText(const tormix::midi::TempoMark& m) { return std::format("{:g} {}/{}", m.bpm, m.beats, m.unit); }
+float chipWidth(const tormix::midi::TempoMark& m) { return ImGui::CalcTextSize(chipText(m).c_str()).x * 0.85f + 10.0f; }
+
+// "120 BPM 4/4", "120 BPM 4/4, 3 tempo markers".
+std::string tempoText(const tormix::midi::TapeTempo& t) {
+  auto s = std::format("{:g} BPM {}/{}", t.bpm, t.beats, t.unit);
+  if (!t.changes.empty()) s += std::format(", {} tempo marker{}", t.changes.size(), t.changes.size() == 1 ? "" : "s");
+  return s;
+}
+
 std::string noteName(int pitch) {
   static constexpr const char* kNames[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
   return std::format("{}{}", kNames[pitch % 12], pitch / 12 - 1);  // C4 = 60, as Cubase and Roland
@@ -69,6 +84,10 @@ float waveHeight(float level) {
   if (level <= 0.0f) return 0.0f;
   return std::clamp((20.0f * std::log10(level) - kFloorDb) / -kFloorDb, 0.0f, 1.0f);
 }
+
+// The same scale for a sample (-1..1), keeping its side of the middle line: the wave zoomed
+// in stays as tall as the peaks zoomed out.
+float waveY(float v) { return v < 0 ? -waveHeight(-v) : waveHeight(v); }
 
 bool blackKey(int pitch) {
   const int k = pitch % 12;
@@ -136,8 +155,9 @@ bool RecorderView::drawWave(ImDrawList* dl, const std::string& file, double file
   if (zoom_ < kWaveZoom || !audio.samples) return false;
   const auto s = audio.samples(file);
   if (!s.data || s.frames == 0) return false;
-  // Linear, as the signal goes: each pixel column from its lowest to its highest sample (all
-  // channels); closer than a sample a pixel, a line through the samples.
+  // The samples themselves on the peaks' dB scale (so zooming in doesn't change the height):
+  // each pixel column from its lowest to its highest sample (all channels); closer than a
+  // sample a pixel, a line through the samples.
   const float mid = (y0 + y1) * 0.5f, half = (y1 - y0) * 0.5f;
   const float xa = std::max(clipA, timeToX(x + shift, x0)), xb = std::min(clipB, timeToX(y + shift, x0));
   const auto ch = static_cast<std::size_t>(std::max(1, s.channels));
@@ -160,7 +180,7 @@ bool RecorderView::drawWave(ImDrawList* dl, const std::string& file, double file
       const auto i = static_cast<std::size_t>(f);
       const float frac = static_cast<float>(f - static_cast<double>(i));
       const float v = std::clamp(value(i) + (value(i + 1) - value(i)) * frac, -1.0f, 1.0f);
-      const ImVec2 p(px, mid - v * half);
+      const ImVec2 p(px, mid - waveY(v) * half);
       if (have) dl->AddLine(last, p, c, 1.5f);
       last = p;
       have = true;
@@ -181,7 +201,7 @@ bool RecorderView::drawWave(ImDrawList* dl, const std::string& file, double file
       }
     if (hi < lo) continue;
     lo = std::clamp(lo, -1.0f, 1.0f), hi = std::clamp(hi, -1.0f, 1.0f);
-    dl->AddLine(ImVec2(px, mid - hi * half), ImVec2(px, mid - lo * half + 1.0f), c);
+    dl->AddLine(ImVec2(px, mid - waveY(hi) * half), ImVec2(px, mid - waveY(lo) * half + 1.0f), c);
   }
   return true;
 }
@@ -340,6 +360,7 @@ void RecorderView::openReel(const std::filesystem::path& dir) {
     tape.locate(0, now, out);
     tape.setTracks(std::move(reel->tracks));
     tape.setMarkers(reel->markers);
+    tape.setTempo(reel->tempo);
     tape.setMasterDb(reel->masterDb);
     for (const auto& r : refs_)
       if (!tape.track(r.id)) tape.ensure(r.id);
@@ -369,6 +390,7 @@ void RecorderView::newReel() {
     tape.setTracks(std::move(tracks));
     tape.setMarkers({});
     tape.setMasterDb(0);
+    tape.setTempo({});
   });
   scroll_ = 0;
 }
@@ -449,7 +471,10 @@ std::filesystem::path RecorderView::exportTarget() const {
   // What the user chose for this kind, else in the last folder, numbered past what is there.
   if (!exportChosen_.empty()) return exportChosen_;
   const auto dir = const_cast<RecorderView*>(this)->exportFolder();
-  const std::string ext = exportKind_ == ExportKind::Midi ? ".mid" : exportKind_ == ExportKind::Mix ? "." + audio::extension(encoding_.format) : "";
+  const std::string ext = exportKind_ == ExportKind::Midi      ? ".mid"
+                          : exportKind_ == ExportKind::Mix     ? "." + audio::extension(encoding_.format)
+                          : exportKind_ == ExportKind::Project ? ".dawproject"
+                                                               : "";
   const std::string base = reelName_ + (exportKind_ == ExportKind::Mix ? " mix" : exportKind_ == ExportKind::Stems ? " stems" : "");
   std::error_code ec;
   auto p = dir / (base + ext);
@@ -464,9 +489,9 @@ void RecorderView::drawExportWindow() {
     exportChosen_.clear();
     ImGui::OpenPopup("###exportwin");
   }
-  ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_Appearing);
+  ImGui::SetNextWindowSizeConstraints(ImVec2(520, 0), ImVec2(520, FLT_MAX));  // as tall as what it holds
   const auto title = std::format("Export \"{}\"  ·  {}###exportwin", reelName_, clock(length_));
-  if (!ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_NoSavedSettings)) return;
+  if (!ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) return;
   const bool busy = exporting_.valid();
 
   // What there is to export.
@@ -480,7 +505,7 @@ void RecorderView::drawExportWindow() {
   }
   ImGui::Spacing();
 
-  // What: three tiles.
+  // What: four tiles.
   const float tile = 92.0f;
   struct Kind {
     ExportKind kind;
@@ -492,6 +517,10 @@ void RecorderView::drawExportWindow() {
       {ExportKind::Midi, ui::Icon::Midi, "MIDI file", "Every MIDI track in one MIDI file, for Cubase or any other program"},
       {ExportKind::Mix, ui::Icon::Fader, "Mix", "The audio tracks mixed to one stereo file, as you hear them"},
       {ExportKind::Stems, ui::Icon::AllTracks, "Stems", "A folder with one file per audio track, all lined up from 0:00"},
+      {ExportKind::Project, ui::Icon::Tape, "Cubase",
+       "The whole reel as a project (DAWproject): MIDI and audio tracks lined up,\n"
+       "with names, colours, volume, pan and mute.\n"
+       "Cubase 14: File > Import > DAWproject. Also Studio One and Bitwig."},
   };
   ImGui::BeginDisabled(busy);
   for (std::size_t i = 0; i < std::size(kinds); ++i) {
@@ -524,6 +553,14 @@ void RecorderView::drawExportWindow() {
                                     midiTracks > 0 ? " The MIDI tracks are not in it yet: export them as a MIDI file." : "")
                       : "No audio track holds a recording that plays.";
       break;
+    case ExportKind::Project:
+      possible = midiTracks + audioTracks > 0 || std::ranges::any_of(tape_, [](const midi::TapeTrack& t) { return !t.audio && !t.events.empty(); });
+      what = possible ? std::format("A project with every track that holds something ({} MIDI, {} audio), lined up as on the tape, "
+                                    "at {:g} BPM {}/{}. In Cubase 14: File > Import > DAWproject.",
+                                    std::ranges::count_if(tape_, [](const midi::TapeTrack& t) { return !t.audio && !t.events.empty(); }),
+                                    audioTracks, tempo_.bpm, tempo_.beats, tempo_.unit)
+                      : "Nothing on this reel yet.";
+      break;
     case ExportKind::Stems:
       possible = audioTracks > 0;
       what = possible ? std::format("{} file{} in a folder, one per audio track, as recorded (no fader or pan).", audioTracks,
@@ -540,7 +577,7 @@ void RecorderView::drawExportWindow() {
   const float labelW = 80.0f;
   ImGui::BeginDisabled(busy);
   // Format (audio).
-  if (exportKind_ != ExportKind::Midi) {
+  if (exportKind_ == ExportKind::Mix || exportKind_ == ExportKind::Stems) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Format");
     ImGui::SameLine(labelW);
@@ -565,7 +602,10 @@ void RecorderView::drawExportWindow() {
   ImGui::TextUnformatted("Save to");
   ImGui::SameLine(labelW);
   if (ui::iconSegment("##where", ui::Icon::File, false, theme::kControlOn, ui::Seg::Only)) {
-    const std::string ext = exportKind_ == ExportKind::Midi ? "mid" : exportKind_ == ExportKind::Mix ? audio::extension(encoding_.format) : "";
+    const std::string ext = exportKind_ == ExportKind::Midi      ? "mid"
+                            : exportKind_ == ExportKind::Mix     ? audio::extension(encoding_.format)
+                            : exportKind_ == ExportKind::Project ? "dawproject"
+                                                                 : "";
     if (auto p = chooseExport(exportKind_ == ExportKind::Stems ? "A folder for the stems" : "Export to", target.filename().string(), ext);
         !p.empty())
       exportChosen_ = p;
@@ -594,6 +634,7 @@ void RecorderView::drawExportWindow() {
     std::error_code ec;
     std::filesystem::create_directories(target.parent_path(), ec);
     if (exportKind_ == ExportKind::Midi) exportMidi(target);
+    else if (exportKind_ == ExportKind::Project) exportProject(target);
     else exportAudio(exportKind_ == ExportKind::Stems, encoding_, target);
     exportChosen_.clear();  // the next one gets a new name
   }
@@ -613,14 +654,15 @@ void RecorderView::exportMidi(const std::filesystem::path& file) {
     status_ = "Nothing to export: no MIDI track plays anything";
     return;
   }
-  const auto bytes = midi::writeSmf(tracks);
+  const auto bytes = midi::writeSmf(tracks, tempo_);
   std::ofstream f(file, std::ios::binary | std::ios::trunc);
   f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
   if (!f) {
     exportResult_ = status_ = std::format("Cannot write {}", file.string());
     return;
   }
-  status_ = std::format("Exported {} MIDI track{} to {}", tracks.size(), tracks.size() == 1 ? "" : "s", file.filename().string());
+  status_ = std::format("Exported {} MIDI track{} ({}) to {}", tracks.size(), tracks.size() == 1 ? "" : "s", tempoText(tempo_),
+                        file.filename().string());
   exportResult_ = status_;
   reveal(file);
 }
@@ -722,6 +764,547 @@ void RecorderView::exportAudio(bool stems, const audio::Encoding& encoding, cons
   });
 }
 
+void RecorderView::exportProject(const std::filesystem::path& file) {
+  if (!deck_ || reelName_.empty() || exporting_.valid()) return;
+  saveNow();
+  midi::DawExport e{.title = reelName_, .application = "Tormix", .version = std::string(tormix::version())};
+  deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
+    e.tracks = tape.tracks();
+    e.masterDb = tape.masterDb();
+    e.tempo = tape.tempo();
+  });
+  // Names and colours now (the view's), the files' formats on the export's thread.
+  std::map<std::string, std::pair<std::string, std::uint32_t>> names;
+  for (const auto& t : e.tracks) {
+    const auto it = std::ranges::find(refs_, t.id, &MidiTrackRef::id);
+    names[t.id] = {nameOf(t.id), it != refs_.end() ? it->color : 0u};
+  }
+  e.nameOf = [names](const std::string& id) { return names.at(id).first; };
+  e.colorOf = [names](const std::string& id) { return names.at(id).second; };
+  e.folder = reelFolder();
+  e.audioFile = [folder = e.folder](const std::string& f) -> std::optional<midi::DawAudioFile> {
+    const auto s = audio::loadWav(folder / f);
+    if (!s) return std::nullopt;
+    return midi::DawAudioFile{s->channels, s->rate, static_cast<double>(s->frames()) / s->rate};
+  };
+  status_ = "Exporting the project...";
+  exporting_ = std::async(std::launch::async, [e = std::move(e), file]() -> std::string {
+    if (auto r = midi::writeDawProject(file, e); !r) return std::format("Export: {}", r.error());
+    reveal(file);
+    return std::format("Exported the project ({}) to {}. In Cubase 14: File > Import > DAWproject", tempoText(e.tempo),
+                       file.filename().string());
+  });
+}
+
+// ---------- tempo ----------
+
+void RecorderView::setTempo(const midi::TapeTempo& t) {
+  if (!deck_) return;
+  deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
+    tape.setTempo(t);
+    tempo_ = tape.tempo();
+  });
+  if (preRollBars_ > 0) {  // a count-in in bars follows the tempo
+    preRoll_ = preRollBars_ * tempo_.barSeconds(std::max(0.0, playhead_));
+    saveSettings();
+  }
+}
+
+void RecorderView::toggleClick() {
+  auto t = tempo_;
+  t.click = !t.click;
+  setTempo(t);
+  const auto m = t.at(std::max(0.0, playhead_));
+  status_ = t.click ? std::format("Click on: {:g} BPM, {}/{}", m.bpm, m.beats, m.unit) : "Click off";
+}
+
+void RecorderView::tapTempo(int bar) {
+  // The average of the last taps (up to 8); a pause over 2 seconds starts again.
+  const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  if (!taps_.empty() && now - taps_.back() > 2.0) taps_.clear();
+  taps_.push_back(now);
+  if (taps_.size() > 8) taps_.erase(taps_.begin());
+  if (taps_.size() < 2) {
+    status_ = "Tap tempo: tap again in time";
+    return;
+  }
+  // The marker in force at the playhead (or at `bar`) gets the tempo.
+  auto t = tempo_;
+  auto m = bar > 0 ? t.atBar(bar) : t.at(std::max(0.0, playhead_));
+  const double bpm = 60.0 * static_cast<double>(taps_.size() - 1) / (taps_.back() - taps_.front()) * m.unit / 4.0;
+  m.bpm = std::round(std::clamp(bpm, 20.0, 300.0) * 10.0) / 10.0;
+  t.set(m);
+  setTempo(t);
+  status_ = m.bar > 1 ? std::format("Tap tempo: {:g} BPM from bar {}", m.bpm, m.bar) : std::format("Tap tempo: {:g} BPM", m.bpm);
+}
+
+void RecorderView::drawTempo(Toolbar& tb) {
+  const auto here = tempo_.at(std::max(0.0, playhead_));  // the tempo where the playhead is
+  const std::string value = std::format("{:g} {}/{}", here.bpm, here.beats, here.unit);
+  (void)tb;
+  const float valueW = tempoValueWidth();
+  if (ui::iconSegment("##click", ui::Icon::Metronome, tempo_.click, theme::kStateOn, ui::Seg::First)) toggleClick();
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip(tempo_.click ? "The click is on: you hear the beat while the tape runs  (K)\nClick: off"
+                                   : "The click: hear the beat while the tape runs  (K)\nIt never changes what you record");
+  ImGui::SameLine(0, 1);
+  // The value; its frame lights on every beat while the tape runs (the first beat in the accent).
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  const bool open = ImGui::InvisibleButton("##tempo", ImVec2(valueW, ImGui::GetFrameHeight()));
+  auto* dl = ImGui::GetWindowDrawList();
+  ImU32 bg = ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
+  if (playing_ || countdown_ > 0) {
+    const double beat = tempo_.beatAt(playhead_);
+    const double frac = beat - std::floor(beat);
+    if (frac < 0.18) {
+      const bool one = tempo_.barBeat(playhead_).second == 1;
+      bg = withAlpha(one ? theme::kBrandSpark : theme::kBrandElectric, static_cast<float>(0.9 - frac * 3.0));
+    }
+  }
+  dl->AddRectFilled(p, ImVec2(p.x + valueW, p.y + ImGui::GetFrameHeight()), bg, ImGui::GetStyle().FrameRounding + 1.0f,
+                    ImDrawFlags_RoundCornersRight);
+  const ImVec2 ts = ImGui::CalcTextSize(value.c_str());
+  dl->AddText(ImVec2(p.x + (valueW - ts.x) * 0.5f, p.y + (ImGui::GetFrameHeight() - ts.y) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text),
+              value.c_str());
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip("%s", std::format("The tempo and time signature here{}: a guide for the click, the bars on the ruler,\n"
+                                        "MIDI clock and exports. Recordings never move.\n"
+                                        "Click: project settings   Scroll: this tempo (Shift: by 0.1)   T: tap tempo",
+                                        here.bar > 1 ? std::format(" (from bar {})", here.bar) : std::string())
+                                .c_str());
+    if (const float w = ImGui::GetIO().MouseWheel; w != 0.0f) {
+      auto t = tempo_;
+      auto m = here;
+      m.bpm = std::clamp(std::round((m.bpm + w * (ImGui::GetIO().KeyShift ? 0.1 : 1.0)) * 10.0) / 10.0, 20.0, 300.0);
+      t.set(m);
+      setTempo(t);
+    }
+  }
+  if (open) {
+    projectPage_ = ProjectPage::Tempo;
+    showProject_ = !showProject_;
+  }
+}
+
+// A tempo as a number to drag (up/right: faster), scroll or, double-clicked, type. Shift:
+// finer. `big`: the project window's large number with "BPM" under it.
+bool RecorderView::bpmField(const char* id, double& bpm, ImVec2 size, bool big) {
+  const auto& io = ImGui::GetIO();
+  const ImGuiID iid = ImGui::GetID(id);
+  const double before = bpm;
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  auto* dl = ImGui::GetWindowDrawList();
+  if (editBpm_ == iid) {
+    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + (size.y - ImGui::GetFrameHeight()) * 0.5f));
+    ImGui::SetNextItemWidth(size.x);
+    if (editBpmFocus_) ImGui::SetKeyboardFocusHere(), editBpmFocus_ = false;
+    double v = bpm;
+    if (ImGui::InputDouble(std::format("{}type", id).c_str(), &v, 0, 0, "%.1f", ImGuiInputTextFlags_EnterReturnsTrue)) {
+      bpm = std::round(std::clamp(v, 20.0, 300.0) * 10.0) / 10.0;
+      editBpm_ = 0;
+    }
+    if (ImGui::IsItemDeactivated() || ImGui::IsKeyPressed(ImGuiKey_Escape)) editBpm_ = 0;
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(size);
+    return bpm != before;
+  }
+  ImGui::InvisibleButton(id, size);
+  const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
+  if (ImGui::IsItemActivated()) dragBpm_ = bpm;
+  if (ImGui::IsItemActive() && (io.MouseDelta.y != 0.0f || io.MouseDelta.x != 0.0f)) {
+    dragBpm_ = std::clamp(dragBpm_ + (io.MouseDelta.x - io.MouseDelta.y) * (io.KeyShift ? 0.02 : 0.2), 20.0, 300.0);
+    bpm = std::round(dragBpm_ * 10.0) / 10.0;
+  }
+  if (ImGui::IsItemHovered()) {
+    if (io.MouseWheel != 0.0f) bpm = std::clamp(std::round((bpm + io.MouseWheel * (io.KeyShift ? 0.1 : 1.0)) * 10.0) / 10.0, 20.0, 300.0);
+    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) editBpm_ = iid, editBpmFocus_ = true;
+    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+    ImGui::SetTooltip("Tempo: drag or scroll to change (Shift: finer); double-click to type");
+  }
+  dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), ImGui::GetColorU32(hot ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg),
+                    big ? 6.0f : ImGui::GetStyle().FrameRounding);
+  const std::string num = std::format("{:.1f}", bpm);
+  if (big) {
+    const float fs = ImGui::GetFontSize() * 2.3f;
+    const ImVec2 ns = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, 0, num.c_str());
+    dl->AddText(ImGui::GetFont(), fs, ImVec2(p.x + (size.x - ns.x) * 0.5f, p.y + 4.0f), ImGui::GetColorU32(ImGuiCol_Text), num.c_str());
+    const ImVec2 us = ImGui::CalcTextSize("BPM");
+    dl->AddText(ImVec2(p.x + (size.x - us.x) * 0.5f, p.y + size.y - us.y - 4.0f), theme::kTextCaption, "BPM");
+  } else {
+    const std::string txt = num + " BPM";
+    const ImVec2 ts = ImGui::CalcTextSize(txt.c_str());
+    dl->AddText(ImVec2(p.x + (size.x - ts.x) * 0.5f, p.y + (size.y - ts.y) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), txt.c_str());
+  }
+  return bpm != before;
+}
+
+// The time signature: two dropdowns, beats in a bar / the note that is a beat.
+bool RecorderView::signatureDrops(const char* id, int& beats, int& unit) {
+  bool changed = false;
+  const std::string bid = std::format("{}b", id), uid = std::format("{}u", id);
+  if (ui::dropButton(bid.c_str(), std::to_string(beats), 64.0f)) ImGui::OpenPopup(std::format("{}list", bid).c_str());
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Beats in a bar");
+  if (ImGui::BeginPopup(std::format("{}list", bid).c_str())) {
+    for (int n = 1; n <= 16; ++n)
+      if (ui::dropItem(std::format("##b{}", n).c_str(), std::to_string(n), n == 1 ? "beat a bar" : "beats a bar", n == beats)) {
+        changed = beats != n;
+        beats = n;
+        ImGui::CloseCurrentPopup();
+      }
+    ImGui::EndPopup();
+  }
+  ImGui::SameLine(0, 0);
+  {
+    const ImVec2 sp = ImGui::GetCursorScreenPos();
+    const ImVec2 ss = ImGui::CalcTextSize("/");
+    ImGui::GetWindowDrawList()->AddText(ImVec2(sp.x + 6.0f, sp.y + (ImGui::GetFrameHeight() - ss.y) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), "/");
+    ImGui::Dummy(ImVec2(ss.x + 12.0f, ImGui::GetFrameHeight()));
+  }
+  ImGui::SameLine(0, 0);
+  static constexpr std::pair<int, const char*> kUnits[] = {{2, "half notes"}, {4, "quarter notes"}, {8, "eighth notes"}, {16, "sixteenth notes"}};
+  if (ui::dropButton(uid.c_str(), std::to_string(unit), 64.0f)) ImGui::OpenPopup(std::format("{}list", uid).c_str());
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("The note that is one beat");
+  if (ImGui::BeginPopup(std::format("{}list", uid).c_str())) {
+    for (const auto& [u, name] : kUnits)
+      if (ui::dropItem(std::format("##u{}", u).c_str(), std::to_string(u), name, u == unit)) {
+        changed = unit != u;
+        unit = u;
+        ImGui::CloseCurrentPopup();
+      }
+    ImGui::EndPopup();
+  }
+  return changed;
+}
+
+// Project settings (docs/PROJECT_PLAN.md): the reel's own settings, in a window with pages.
+void RecorderView::drawProjectWindow() {
+  if (!showProject_) {
+    if (listen_) setListen(false);
+    return;
+  }
+  const auto* vp = ImGui::GetMainViewport();
+  ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_Appearing,
+                          ImVec2(0.5f, 0.5f));
+  ImGui::SetNextWindowSize(ImVec2(720, 500), ImGuiCond_Appearing);
+  const auto title = std::format("Project settings  ·  {}###projectwin", reelName_.empty() ? std::string("Reel") : reelName_);
+  if (!ImGui::Begin(title.c_str(), &showProject_, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
+    ImGui::End();
+    return;
+  }
+  if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape) && editBpm_ == 0 &&
+      !ImGui::IsAnyItemActive())
+    showProject_ = false;
+  struct Page {
+    ProjectPage page;
+    ui::Icon icon;
+    const char* title;
+  };
+  static constexpr Page kPages[] = {{ProjectPage::Reel, ui::Icon::Tape, "Reel"},
+                                    {ProjectPage::Tempo, ui::Icon::Bars, "Tempo"},
+                                    {ProjectPage::Click, ui::Icon::Metronome, "Click"}};
+  ImGui::BeginChild("##projpages", ImVec2(170, 0));
+  {
+    auto* dl = ImGui::GetWindowDrawList();
+    for (const auto& pg : kPages) {
+      const ImVec2 a = ImGui::GetCursorScreenPos();
+      const float h = ImGui::GetFrameHeight() + 8.0f, w = ImGui::GetContentRegionAvail().x;
+      const bool cur = projectPage_ == pg.page;
+      if (ImGui::InvisibleButton(pg.title, ImVec2(w, h))) projectPage_ = pg.page;
+      const bool hot = ImGui::IsItemHovered();
+      if (cur || hot) dl->AddRectFilled(a, ImVec2(a.x + w, a.y + h), cur ? theme::kControlHover : theme::kSurfaceCardHover, theme::kRadiusFrame);
+      if (cur) dl->AddRectFilled(ImVec2(a.x, a.y + 5), ImVec2(a.x + 3, a.y + h - 5), theme::kBrandElectric, 1.5f);
+      const float is = ImGui::GetFrameHeight() * 0.85f;
+      ui::drawIcon(dl, pg.icon, ImVec2(a.x + 12 + is * 0.5f, a.y + h * 0.5f), is, theme::kBrandElectric, theme::kBrandSpark);
+      dl->AddText(ImVec2(a.x + 20 + is, a.y + (h - ImGui::GetTextLineHeight()) * 0.5f), cur ? theme::kText : ImGui::GetColorU32(ImGuiCol_Text),
+                  pg.title);
+    }
+  }
+  ImGui::EndChild();
+  ImGui::SameLine();
+  ImGui::BeginChild("##projpage", ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
+  switch (projectPage_) {
+    case ProjectPage::Reel: drawProjectReel(); break;
+    case ProjectPage::Tempo: drawProjectTempo(); break;
+    case ProjectPage::Click: drawProjectClick(); break;
+  }
+  ImGui::EndChild();
+  ImGui::End();
+}
+
+void RecorderView::drawProjectReel() {
+  const float labelW = 110.0f;
+  caption("REEL");
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted("Name");
+  ImGui::SameLine(labelW);
+  if (ImGui::IsWindowAppearing() || projectName_.empty() || (!ImGui::IsItemActive() && projectNameFor_ != reelName_)) {
+    projectName_ = reelName_;
+    projectNameFor_ = reelName_;
+  }
+  std::array<char, 64> buf{};
+  std::copy_n(projectName_.begin(), std::min(projectName_.size(), buf.size() - 1), buf.begin());
+  ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+  ImGui::BeginDisabled(recording_);
+  if (ImGui::InputText("##projname", buf.data(), buf.size())) projectName_ = buf.data();
+  if (ImGui::IsItemDeactivatedAfterEdit() && projectName_ != reelName_) {
+    renameError_ = renameReel(projectName_);
+    if (!renameError_.empty()) projectName_ = reelName_;
+    projectNameFor_ = reelName_;
+  }
+  ImGui::EndDisabled();
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("The reel's name (its folder too). Type and press Enter");
+  if (!renameError_.empty()) {
+    ImGui::Dummy(ImVec2(labelW - ImGui::GetStyle().ItemSpacing.x, 0));
+    ImGui::SameLine();
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", renameError_.c_str());
+  }
+  int midiTracks = 0, audioTracks = 0;
+  for (const auto& tt : tape_) {
+    if (!tt.audio && !tt.events.empty()) ++midiTracks;
+    if (tt.audio) ++audioTracks;
+  }
+  auto row = [&](const char* label, const std::string& value) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    ImGui::SameLine(labelW);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kTextCaption), "%s", value.c_str());
+  };
+  row("Length", clock(length_));
+  const auto [bars, beat] = tempo_.barBeat(length_);
+  row("Bars", std::format("{}", beat > 1 ? bars : bars - 1 > 0 ? bars - 1 : 1));
+  row("Tracks", std::format("{} MIDI with recordings, {} audio", midiTracks, audioTracks));
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted("Folder");
+  ImGui::SameLine(labelW);
+  const auto folder = reelsDir_ / reelName_;
+  ImGui::BeginDisabled(!std::filesystem::exists(folder));
+  if (ui::iconSegment("##projreveal", ui::Icon::File, false, theme::kControlOn, ui::Seg::Only)) {
+    saveNow();
+    reveal(folder);
+  }
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Show the reel's folder in Finder");
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kTextCaption), "%s", tilde(folder).c_str());
+}
+
+void RecorderView::drawProjectTempo() {
+  auto t = tempo_;
+  auto* dl = ImGui::GetWindowDrawList();
+  const float labelW = 110.0f;
+  caption("AT THE START");
+  // The starting tempo: a big number, the tap pad beside it, the beats of a bar below.
+  const float numW = 170.0f, numH = 58.0f, pad = 62.0f;
+  const ImVec2 row = ImGui::GetCursorScreenPos();
+  if (bpmField("##startbpm", t.bpm, ImVec2(numW, numH), true)) {}
+  ImGui::SameLine(0, 14);
+  const ImVec2 pc(ImGui::GetCursorScreenPos().x + pad * 0.5f, row.y + numH * 0.5f);
+  ImGui::SetCursorScreenPos(ImVec2(pc.x - pad * 0.5f, pc.y - pad * 0.5f));
+  if (ImGui::InvisibleButton("##tap", ImVec2(pad, pad))) {
+    tapTempo(1);
+    t.bpm = tempo_.bpm;
+  }
+  {
+    const bool hot = ImGui::IsItemHovered();
+    const double since = taps_.empty() ? 1.0
+                                       : std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() - taps_.back();
+    const float flash = since < 0.15 ? static_cast<float>(1.0 - since / 0.15) : 0.0f;
+    dl->AddCircleFilled(pc, pad * 0.48f, ImGui::GetColorU32(hot ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), 40);
+    if (flash > 0) dl->AddCircleFilled(pc, pad * 0.48f, withAlpha(theme::kBrandSpark, flash * 0.8f), 40);
+    dl->AddCircle(pc, pad * 0.48f, hot ? theme::kBrandSpark : theme::kBorderDivider, 40, 1.5f);
+    const ImVec2 ts = ImGui::CalcTextSize("TAP");
+    dl->AddText(ImVec2(pc.x - ts.x * 0.5f, pc.y - ts.y * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), "TAP");
+    if (hot) ImGui::SetTooltip("Tap in time to set the starting tempo\n(T in the recorder: the tempo where the playhead is)");
+  }
+  // Right of the pad: the time signature, and the beats of a bar lit in time.
+  ImGui::SameLine(0, 18);
+  const ImVec2 sigPos(ImGui::GetCursorScreenPos().x, row.y);
+  ImGui::SetCursorScreenPos(ImVec2(sigPos.x, row.y));
+  ImGui::Dummy(ImVec2(0, 0));
+  ImGui::SetCursorScreenPos(ImVec2(sigPos.x, row.y));
+  signatureDrops("##startsig", t.beats, t.unit);
+  {
+    double beat = -1;
+    if (playing_ || countdown_ > 0) beat = tempo_.beatAt(playhead_);
+    else if (listen_) beat = tempo_.beatAt(std::chrono::duration<double>(std::chrono::steady_clock::now() - listenStart_).count());
+    const auto mark = beat >= 0 ? tempo_.at(tempo_.timeOfBeat(std::floor(beat))) : midi::TempoMark{1, t.bpm, t.beats, t.unit};
+    const int n = std::clamp(mark.beats, 1, 16);
+    const int now = beat >= 0 ? tempo_.barBeatOf(static_cast<long>(std::floor(beat))).second - 1 : -1;
+    const double frac = beat - std::floor(beat);
+    const float r = 4.5f, gap = 14.0f;
+    const ImVec2 d0(sigPos.x + 4.0f + r, row.y + numH - r - 4.0f);
+    for (int i = 0; i < n; ++i) {
+      const ImVec2 c(d0.x + static_cast<float>(i) * gap, d0.y);
+      const ImU32 on = i == 0 ? theme::kBrandSpark : theme::kBrandElectric;
+      if (i == now) dl->AddCircleFilled(c, r + 1.0f, withAlpha(on, static_cast<float>(1.0 - frac * 0.7)), 16);
+      else dl->AddCircle(c, r, i == 0 ? withAlpha(theme::kBrandSpark, 0.7f) : theme::kBorderDivider, 16, 1.5f);
+    }
+  }
+  ImGui::SetCursorScreenPos(ImVec2(row.x, row.y + numH + 10.0f));
+  ImGui::Dummy(ImVec2(0, 0));
+
+  // The markers: a row each (bar, tempo, time signature, remove); + adds one.
+  ImGui::Spacing();
+  caption("TEMPO MARKERS");
+  ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ui::iconSegmentWidth());
+  if (ui::iconSegment("##addmark", ui::Icon::Plus, false, theme::kControlOn, ui::Seg::Only)) {
+    const auto [bar, beat] = tempo_.barBeat(std::max(0.0, playhead_));
+    const int at = std::max(2, beat == 1 && std::abs(tempo_.timeOfBar(bar) - playhead_) < 1e-3 ? bar : bar + 1);
+    auto m = t.atBar(at);
+    m.bar = at;
+    t.set(m);
+  }
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("A tempo marker at the next bar from the playhead\n(or double-click the bar row on the ruler)");
+  if (t.changes.empty()) {
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kTextCaption),
+                       "None: one tempo for the whole reel. A marker changes the tempo or time signature from a bar on. "
+                       "Add one with + (at the next bar from the playhead) or by double-clicking the bar row on the ruler.");
+    ImGui::PopTextWrapPos();
+  }
+  int removeBar = 0;
+  for (std::size_t i = 0; i < t.changes.size(); ++i) {
+    auto& m = t.changes[i];
+    ImGui::PushID(static_cast<int>(i));
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Bar");
+    ImGui::SameLine(40.0f);
+    int bar = m.bar;
+    ImGui::SetNextItemWidth(64.0f);
+    if (ImGui::DragInt("##bar", &bar, 0.1f, 2, 9999)) {
+      const int prev = i > 0 ? t.changes[i - 1].bar : 1, next = i + 1 < t.changes.size() ? t.changes[i + 1].bar : 10000;
+      m.bar = std::clamp(bar, prev + 1, next - 1);
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Bar %d, at %s.  Drag to move it (or drag it on the ruler)", m.bar, clock(tempo_.timeOfBar(m.bar)).c_str());
+    ImGui::SameLine(labelW + 10.0f);
+    bpmField("##mbpm", m.bpm, ImVec2(120.0f, ImGui::GetFrameHeight()), false);
+    ImGui::SameLine(0, 12);
+    signatureDrops("##msig", m.beats, m.unit);
+    ImGui::SameLine(0, 12);
+    if (ui::iconSegment("##del", ui::Icon::Trash, false, theme::kControlOn, ui::Seg::Only)) removeBar = m.bar;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Remove this marker");
+    ImGui::PopID();
+  }
+  if (removeBar) t.remove(removeBar);
+
+  ImGui::Spacing();
+  caption("TIME");
+  if (ui::iconSegment("##showbars", ui::Icon::Bars, t.bars, theme::kControlOn, ui::Seg::Only)) t.bars = !t.bars;
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Work in bars and beats, or free in seconds (also: click the counter)");
+  ImGui::SameLine();
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kTextCaption), "%s",
+                     t.bars ? "Bars: the counter, jog wheel and winding go by bars and beats; the bar row and tempo markers show"
+                            : "Free: in seconds, no bar row. The click and MIDI clock still follow the tempo");
+  if (t != tempo_) setTempo(t);
+}
+
+void RecorderView::drawProjectClick() {
+  auto t = tempo_;
+  const float labelW = 110.0f;
+  caption("CLICK");
+  const bool builtIn = t.clickTrack.empty();
+  const MidiTrackRef* clickRef = nullptr;
+  for (const auto& r : refs_)
+    if (r.id == t.clickTrack) clickRef = &r;
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted("Click");
+  ImGui::SameLine(labelW);
+  if (ui::iconSegment("##clickon", ui::Icon::Metronome, t.click, theme::kStateOn, ui::Seg::First)) t.click = !t.click;
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip(t.click ? "The click is on while the tape runs  (K)" : "The click is off  (K)");
+  ImGui::SameLine(0, 1);
+  if (ui::iconSegment("##listen", ui::Icon::Speaker, listen_, theme::kStateOn, ui::Seg::Last)) setListen(!listen_);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip(playing_ ? "Listen: with the tape running you hear the click when it is on"
+                      : listen_ ? "Listening: the click plays the tempo map from bar 1. Click to stop"
+                                : "Listen to the click (the tape stays stopped)");
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted("Plays on");
+  ImGui::SameLine(labelW);
+  const float wide = ImGui::GetContentRegionAvail().x;
+  const std::string where = builtIn ? std::string("Tormix") : clickRef ? clickRef->name : std::string("(a track that is gone)");
+  if (ui::dropButton("##clicksrcb", where, wide, {.icon = builtIn ? std::optional(ui::Icon::Metronome) : std::optional(ui::Icon::Midi)}))
+    ImGui::OpenPopup("##clicksrc");
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("What makes the click: Tormix's own sounds (on its output, never recorded),\n"
+                      "or notes sent to a track's module (a drum part)");
+  if (ImGui::BeginPopup("##clicksrc")) {
+    if (ui::dropItem("##src0", "Tormix", "built-in sounds", builtIn)) t.clickTrack.clear(), ImGui::CloseCurrentPopup();
+    for (const auto& r : refs_) {
+      const ImU32 swatch = r.color ? (0xFF000000u | ((r.color & 0xFF) << 16) | (r.color & 0xFF00) | ((r.color >> 16) & 0xFF)) : 0;
+      if (ui::dropItem(std::format("##src{}", r.id).c_str(), r.name, r.output, r.id == t.clickTrack, 0, swatch)) {
+        t.clickTrack = r.id;
+        ImGui::CloseCurrentPopup();
+      }
+    }
+    ImGui::EndPopup();
+  }
+  const auto names = audio::clickSoundNames();
+  auto soundLabel = [&](int i) -> std::string {
+    if (builtIn) return i >= 0 && i < static_cast<int>(names.size()) ? names[static_cast<std::size_t>(i)] : names[0];
+    const std::string gm = midi::gmDrumName(i);
+    return gm.empty() ? std::format("Note {}", noteName(i)) : gm;
+  };
+  auto soundPicker = [&](const char* label, const char* id, int& sound, int& note, const char* tip) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    ImGui::SameLine(labelW);
+    int& v = builtIn ? sound : note;
+    const std::string list = std::format("{}list", id);
+    if (ui::dropButton(id, soundLabel(v), wide)) ImGui::OpenPopup(list.c_str());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(FLT_MAX, 360));
+    if (ImGui::BeginPopup(list.c_str())) {
+      if (builtIn) {
+        for (int i = 0; i < static_cast<int>(names.size()); ++i)
+          if (ui::dropItem(std::format("##s{}", i).c_str(), names[static_cast<std::size_t>(i)], "", i == v)) v = i, ImGui::CloseCurrentPopup();
+      } else {
+        for (int n = 24; n <= 96; ++n) {
+          if (ui::dropItem(std::format("##n{}", n).c_str(), soundLabel(n), std::format("{}  {}", noteName(n), n), n == v))
+            v = n, ImGui::CloseCurrentPopup();
+          if (n == v && ImGui::IsWindowAppearing()) ImGui::SetScrollHereY(0.5f);
+        }
+      }
+      ImGui::EndPopup();
+    }
+  };
+  soundPicker("Beat 1", "##snd1", t.clickSound1, t.clickNote1, "The sound on the first beat of a bar");
+  soundPicker("Other beats", "##snd2", t.clickSound2, t.clickNote2, "The sound on the other beats");
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted("Level");
+  ImGui::SameLine(labelW);
+  ImGui::SetNextItemWidth(wide);
+  if (builtIn) {
+    float db = static_cast<float>(t.clickDb);
+    if (ImGui::SliderFloat("##clicklevel", &db, -40.0f, 0.0f, "%.0f dB")) t.clickDb = std::round(db);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("How loud the click is on Tormix's output");
+  } else {
+    if (ImGui::SliderInt("##clickvel", &t.clickVelocity, 1, 127, "velocity %d")) t.clickVelocity = std::clamp(t.clickVelocity, 1, 127);
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("How hard the notes are played (beat 1; the others a quarter softer).\nThe module's own volume sets the rest");
+  }
+  if (!builtIn && clickRef && clickRef->output.empty())
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s has no output: the click won't sound", clickRef->name.c_str());
+  ImGui::Spacing();
+  ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kTextCaption),
+                     "The click plays while the tape runs and in the pre-roll; it is never recorded.");
+  if (t != tempo_) setTempo(t);
+}
+
+void RecorderView::setListen(bool on) {
+  listen_ = on;
+  listenStart_ = std::chrono::steady_clock::now();
+  if (deck_) deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) { tape.setClickPreview(on); });
+}
+
+float RecorderView::tempoValueWidth() const {
+  const auto here = tempo_.at(std::max(0.0, playhead_));
+  const std::string value = std::format("{:g} {}/{}", here.bpm, here.beats, here.unit);
+  return std::round(std::max(ImGui::CalcTextSize(value.c_str()).x, ImGui::CalcTextSize("000.0 4/4").x) + ImGui::GetStyle().FramePadding.x * 2);
+}
+
 std::string RecorderView::renameReel(const std::string& wanted) {
   std::string name = wanted;
   while (!name.empty() && (name.front() == ' ')) name.erase(name.begin());
@@ -749,11 +1332,12 @@ void RecorderView::saveNow() {
   if (!deck_ || reelsDir_.empty() || reelName_.empty()) return;
   std::vector<midi::TapeTrack> tracks;
   midi::TapeMarkers markers;
+  midi::TapeTempo tempo;
   double master = 0;
   std::uint64_t version = 0;
   deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
     version = tape.version();
-    if (version != savedVersion_) tracks = tape.tracks(), markers = tape.markers(), master = tape.masterDb();
+    if (version != savedVersion_) tracks = tape.tracks(), markers = tape.markers(), master = tape.masterDb(), tempo = tape.tempo();
   });
   if (version == savedVersion_) return;
   // Nothing recorded on a reel that has never been saved: no folder yet.
@@ -762,7 +1346,8 @@ void RecorderView::saveNow() {
     savedVersion_ = version;
     return;
   }
-  if (auto r = midi::saveReel(reelsDir_ / reelName_, tracks, [&](const std::string& id) { return nameOf(id); }, markers, master); !r)
+  if (auto r = midi::saveReel(reelsDir_ / reelName_, tracks, [&](const std::string& id) { return nameOf(id); }, markers, master, tempo);
+      !r)
     status_ = r.error();
   savedVersion_ = version;
 }
@@ -773,12 +1358,13 @@ void RecorderView::loadSettings() {
   const auto j = nlohmann::json::parse(f, nullptr, false);
   if (j.is_object()) {
     preRoll_ = std::clamp(j.value("preRoll", j.value("countIn", 0.0)), 0.0, 16.0);
+    preRollBars_ = std::clamp(j.value("preRollBars", 0), 0, 2);
     armedSeconds_ = std::clamp(j.value("armedSeconds", 15.0), 5.0, 600.0);
     lower_ = j.value("lower", std::string()) == "mixer" ? Lower::Mixer : Lower::Sound;
     exportDir_ = j.value("exportDir", std::string());
     if (const auto e = j.find("export"); e != j.end() && e->is_object()) {
-      const int f = e->value("format", 0);
-      if (f >= 0 && f <= static_cast<int>(audio::Format::Ogg)) encoding_.format = static_cast<audio::Format>(f);
+      const int fmt = e->value("format", 0);
+      if (fmt >= 0 && fmt <= static_cast<int>(audio::Format::Ogg)) encoding_.format = static_cast<audio::Format>(fmt);
       encoding_.mp3Kbps = e->value("mp3Kbps", 320);
       encoding_.oggQuality = e->value("oggQuality", 8.0f);
     }
@@ -798,6 +1384,7 @@ void RecorderView::saveSettings() {
   std::filesystem::create_directories(reelsDir_, ec);
   std::ofstream f(reelsDir_ / "recorder.json", std::ios::trunc);
   f << nlohmann::json{{"preRoll", preRoll_},
+                      {"preRollBars", preRollBars_},
                       {"armedSeconds", armedSeconds_},
                       {"lower", lower_ == Lower::Mixer ? "mixer" : "sound"},
                       {"exportDir", exportDir_.string()},
@@ -968,6 +1555,32 @@ void RecorderView::locate(double t) {
 }
 
 void RecorderView::wind(double seconds) { locate(std::clamp(playhead_ + seconds, 0.0, std::max(length_, playhead_))); }
+
+void RecorderView::windStep(int dir) {
+  if (!tempo_.bars) return wind(5.0 * dir);
+  // In bars: to the next bar, or back to this bar's start (from its start: the one before).
+  const double at = std::max(0.0, playhead_);
+  const int bar = tempo_.barBeat(at).first;
+  const int to = dir > 0 ? bar + 1 : (at - tempo_.timeOfBar(bar) > 0.05 ? bar : bar - 1);
+  locate(std::max(0.0, tempo_.timeOfBar(std::max(1, to))));
+}
+
+void RecorderView::jog(int clicks, bool fine) {
+  if (!tempo_.bars) return wind(clicks * (fine ? 0.05 : 0.5));
+  // In bars: from grid point to grid point, a beat a click (Shift: a 16th).
+  const auto mark = tempo_.at(std::max(0.0, playhead_));
+  const double step = fine ? 1.0 / std::max(1, 16 / mark.unit) : 1.0;
+  const double q = tempo_.beatAt(std::max(0.0, playhead_)) / step;
+  const double to = (clicks > 0 ? std::floor(q + 1e-6) + clicks : std::ceil(q - 1e-6) + clicks) * step;
+  locate(std::max(0.0, tempo_.timeOfBeat(to)));
+}
+
+void RecorderView::toggleBars() {
+  auto t = tempo_;
+  t.bars = !t.bars;
+  setTempo(t);
+  status_ = t.bars ? "Bars: the counter, jog wheel and winding go by bars and beats" : "Free: the counter, jog wheel and winding go by seconds";
+}
 
 void RecorderView::setLeft(std::optional<double> at) {
   if (!deck_) return;
@@ -1195,6 +1808,16 @@ double RecorderView::snapDrag(const Drag& d, double mouse) {
       targets.push_back(k.begin);
       targets.push_back(k.end);
     }
+  if (tempo_.bars)  // the grid: the beats near each edge (bars when beats are closer than 12 px)
+    for (const double e : edges) {
+      if (tempo_.beatSeconds(e) * zoom_ >= 12.0) {
+        targets.push_back(tempo_.timeOfBeat(std::round(tempo_.beatAt(e))));
+      } else {
+        const auto [bar, beat] = tempo_.barBeat(e);
+        const double a = tempo_.timeOfBar(bar), b = tempo_.timeOfBar(bar + 1);
+        targets.push_back(e - a < b - e ? a : b);
+      }
+    }
   const double reach = 8.0 / zoom_;  // 8 pixels
   double best = reach, shift = 0;
   for (const double e : edges)
@@ -1323,6 +1946,7 @@ void RecorderView::sync() {
     countdown_ = tape.preRollLeft(now);
     canUndo_ = tape.canUndo();
     markers_ = tape.markers();
+    tempo_ = tape.tempo();
     canRedo_ = tape.canRedo();
     if (tape.lastTake() != lastSeenTake_) {  // a new take: select it
       lastSeenTake_ = tape.lastTake();
@@ -1365,6 +1989,10 @@ void RecorderView::update(double) {
     loadLatestReel();
   }
   sync();
+  if (preRollBars_ > 0 && std::abs(preRoll_ - preRollBars_ * tempo_.barSeconds(std::max(0.0, playhead_))) > 1e-6) {  // a reel with another tempo
+    preRoll_ = preRollBars_ * tempo_.barSeconds(std::max(0.0, playhead_));
+    saveSettings();
+  }
   if (exporting_.valid() && exporting_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) exportResult_ = status_ = exporting_.get();
   for (const auto& tt : tape_)
     if (tt.audio && audio.level) meters_[tt.id] = audio.level(tt.id);
@@ -1379,14 +2007,14 @@ void RecorderView::update(double) {
 // ---------- drawing ----------
 
 void RecorderView::drawReelMenu() {
-  const float w = 170.0f;
+  const float w = 128.0f;
   if (ui::dropButton("##reel", reelName_.empty() ? std::string("Reel") : reelName_, w, {.icon = ui::Icon::Tape}))
     ImGui::OpenPopup("##reels");
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("The reel: what's on the tape, saved by itself.\nNew, rename, export, open, undo the last take");
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("The reel: what's on the tape, saved by itself.\nNew, open, export, undo the last take; its name and tempo in project settings");
   Toolbar::popupBelowItem();
   if (ImGui::BeginPopup("##reels")) {
     if (ImGui::MenuItem("New reel")) newReel();
-    if (ImGui::MenuItem("Rename...", nullptr, false, !recording_)) showRename_ = true;
     if (ImGui::MenuItem("Undo the last take", "Cmd+Z", false, canUndo_)) undo();
     if (ImGui::MenuItem("Show in Finder", nullptr, false, std::filesystem::exists(reelsDir_ / reelName_))) {
       saveNow();
@@ -1394,6 +2022,7 @@ void RecorderView::drawReelMenu() {
       (void)std::system(cmd.c_str());
     }
     if (ImGui::MenuItem("Export...", "Cmd+E", false, !recording_)) showExport_ = true;
+    if (ImGui::MenuItem("Project settings...", "name, tempo, click")) openProject("reel");
     const auto reels = midi::listReels(reelsDir_);
     if (!reels.empty()) {
       ImGui::Separator();
@@ -1405,28 +2034,10 @@ void RecorderView::drawReelMenu() {
     }
     ImGui::EndPopup();
   }
-  if (showRename_) {
-    showRename_ = false;
-    renameBuf_.fill('\0');
-    std::copy_n(reelName_.begin(), std::min(reelName_.size(), renameBuf_.size() - 1), renameBuf_.begin());
-    renameError_.clear();
-    ImGui::OpenPopup("##renamereel");
-  }
-  if (ImGui::BeginPopup("##renamereel")) {
-    ImGui::TextDisabled("New name for the reel (its folder too).  Enter: rename, Esc: keep");
-    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-    ImGui::SetNextItemWidth(260);
-    if (ImGui::InputText("##name", renameBuf_.data(), renameBuf_.size(), ImGuiInputTextFlags_EnterReturnsTrue)) {
-      renameError_ = renameReel(renameBuf_.data());
-      if (renameError_.empty()) ImGui::CloseCurrentPopup();
-    }
-    if (!renameError_.empty()) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", renameError_.c_str());
-    ImGui::EndPopup();
-  }
 }
 
 void RecorderView::drawToolbar(Toolbar& tb) {
-  tb.beginGroup("REEL", 170.0f + ui::iconSegmentWidth() + 4.0f);
+  tb.beginGroup("REEL", 128.0f + ui::iconSegmentWidth() + 4.0f);
   drawReelMenu();
   ImGui::SameLine(0, 4);
   ImGui::BeginDisabled(recording_);
@@ -1434,7 +2045,6 @@ void RecorderView::drawToolbar(Toolbar& tb) {
   ImGui::EndDisabled();
   if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
     ImGui::SetTooltip("Export  (Cmd+E)\nThe MIDI tracks as a MIDI file, or the audio as a mix or stems:\nWAV, FLAC, MP3 or OGG");
-  drawExportWindow();
   tb.endGroup();
   const float seg = ui::iconSegmentWidth();
   tb.beginGroup("TRANSPORT", seg * 6 + 5);
@@ -1446,8 +2056,8 @@ void RecorderView::drawToolbar(Toolbar& tb) {
     const char* tip;
   };
   const Btn buttons[] = {
-      {"##rew", ui::Icon::Rewind, false, theme::kControlOn, "Wind back 5 s  (,)"},
-      {"##fwd", ui::Icon::Forward, false, theme::kControlOn, "Wind forward 5 s  (.)"},
+      {"##rew", ui::Icon::Rewind, false, theme::kControlOn, tempo_.bars ? "Back a bar  (,)" : "Wind back 5 s  (,)"},
+      {"##fwd", ui::Icon::Forward, false, theme::kControlOn, tempo_.bars ? "Forward a bar  (.)" : "Wind forward 5 s  (.)"},
       {"##stop", ui::Icon::Stop, false, theme::kControlOn, "Stop  (Space)\nWhen stopped: back to the start  (Home)"},
       {"##play", ui::Icon::Play, playing_ && !recording_, theme::kStateOn, "Play; again: pause  (Space)"},
       {"##rec", ui::Icon::Record, recording_, theme::kStateRecord, "Record on the tracks marked with the red dot  (R)"},
@@ -1461,8 +2071,8 @@ void RecorderView::drawToolbar(Toolbar& tb) {
     const auto& b = buttons[i];
     if (ui::iconSegment(b.id, b.icon, b.on, b.onColor, segPos(i, std::size(buttons)))) {
       switch (i) {
-        case 0: wind(-5); break;
-        case 1: wind(5); break;
+        case 0: windStep(-1); break;
+        case 1: windStep(1); break;
         case 2: stop(); break;
         case 3: playStop(); break;
         case 4: record(); break;
@@ -1473,15 +2083,22 @@ void RecorderView::drawToolbar(Toolbar& tb) {
   }
   tb.endGroup();
 
-  // Icons, with their seconds beside them (pre-roll: none when off).
+  // How recording starts: the click and tempo, the pre-roll, ARMED (icons, their values beside).
   const std::string armedValue = std::format("{:.0f}", armedSeconds_);
-  const std::string countValue = preRoll_ > 0 ? std::format("{:.0f}", preRoll_) : std::string();
-  tb.beginGroup("ARMED", ui::iconSegmentWidth(armedValue.c_str()) +
+  const std::string countValue = preRollBars_ > 0 ? std::format("{} bar{}", preRollBars_, preRollBars_ == 1 ? "" : "s")
+                                 : preRoll_ > 0  ? std::format("{:.0f}", preRoll_)
+                                                 : std::string();
+  tb.beginGroup("TEMPO", ui::iconSegmentWidth() + 1.0f + tempoValueWidth() + 6.0f + ui::iconSegmentWidth(armedValue.c_str()) +
                              (countValue.empty() ? ui::iconSegmentWidth() : ui::iconSegmentWidth(countValue.c_str())) + 6.0f);
+  drawTempo(tb);
+  ImGui::SameLine(0, 6);
   if (ui::iconSegment("##preroll", ui::Icon::PreRoll, countValue.c_str(), countdown_ > 0, theme::kStateRecord, ui::Seg::Only))
     ImGui::OpenPopup("##preroll");
   if (ImGui::IsItemHovered())
-    ImGui::SetTooltip(preRoll_ > 0 ? "Pre-roll: %.0f seconds.  Click to change.\n\n"
+    ImGui::SetTooltip(preRollBars_ > 0 ? "Pre-roll: a count-in of %.1f seconds (bars at the tempo; the click counts it).\n\n"
+                                         "Record with the tape stopped starts the tape this long before the playhead\n"
+                                         "and punches in at the playhead. Notes you play before are kept as the take's start."
+                      : preRoll_ > 0 ? "Pre-roll: %.0f seconds.  Click to change.\n\n"
                                      "Record with the tape stopped starts the tape this long before the playhead\n"
                                      "and punches in at the playhead. Notes you play before are kept as the take's start."
                                    : "Pre-roll: off.  Click to set it.\n\n"
@@ -1490,8 +2107,17 @@ void RecorderView::drawToolbar(Toolbar& tb) {
                       preRoll_);
   Toolbar::popupBelowItem();
   if (ImGui::BeginPopup("##preroll")) {
+    for (const int bars : {1, 2})  // a count-in, in time with the click
+      if (ImGui::MenuItem(std::format("{} bar{} ({:.1f} s at {:g} BPM)", bars, bars == 1 ? "" : "s", bars * tempo_.barSeconds(std::max(0.0, playhead_)), tempo_.at(std::max(0.0, playhead_)).bpm).c_str(),
+                          nullptr, preRollBars_ == bars)) {
+        preRollBars_ = bars;
+        preRoll_ = bars * tempo_.barSeconds(std::max(0.0, playhead_));
+        saveSettings();
+      }
+    ImGui::Separator();
     for (const double v : {0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0})
-      if (ImGui::MenuItem(v > 0 ? std::format("{:.0f} seconds", v).c_str() : "Off", nullptr, preRoll_ == v)) {
+      if (ImGui::MenuItem(v > 0 ? std::format("{:.0f} seconds", v).c_str() : "Off", nullptr, preRollBars_ == 0 && preRoll_ == v)) {
+        preRollBars_ = 0;
         preRoll_ = v;
         saveSettings();
       }
@@ -1516,27 +2142,40 @@ void RecorderView::drawToolbar(Toolbar& tb) {
                       armed_ ? "on" : "off", armedSeconds_, armedSeconds_);
   tb.endGroup();
 
-  // The counter, like a tape machine's: minutes, seconds, tenths.
-  const float cw = ImGui::CalcTextSize("00:00.0").x * 1.6f + 16.0f;
-  tb.beginGroup("TIME", cw);
+  // The counter, like a tape machine's: minutes, seconds, tenths; in bars: bar.beat.16th.
+  // Clicking it switches the reel between free (seconds) and bars.
+  const float cw = ImGui::CalcTextSize("00:00.0").x * 1.4f + 12.0f;
+  const float zw = ui::segmentWidth(" - ") * 2 + 1;
+  tb.beginGroup("TIME", cw + 6.0f + zw);
   {
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const float h = ImGui::GetFrameHeight();
     auto* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(p, ImVec2(p.x + cw, p.y + h), theme::kSurfaceWell, theme::kRadiusFrame);
     // In a pre-roll, the time to the punch-in, running smoothly up to it.
-    const auto text = countdown_ > 0 ? std::format("-{:.1f}", countdown_) : clock(std::max(0.0, playhead_));
+    std::string text;
+    if (countdown_ > 0) {
+      text = std::format("-{:.1f}", countdown_);
+    } else if (tempo_.bars) {
+      const double at = std::max(0.0, playhead_);
+      const auto [bar, beat] = tempo_.barBeat(at);
+      const int subs = std::max(1, 16 / tempo_.at(at).unit);
+      const double b = tempo_.beatAt(at);
+      text = std::format("{}.{}.{}", bar, beat, static_cast<int>(std::max(0.0, b - std::floor(b + 1e-9)) * subs) + 1);
+    } else {
+      text = clock(std::max(0.0, playhead_));
+    }
     ImFont* f = ImGui::GetFont();
     const float size = ImGui::GetFontSize() * 1.25f;
     const ImVec2 ts = f->CalcTextSizeA(size, FLT_MAX, 0, text.c_str());
     dl->AddText(f, size, ImVec2(p.x + (cw - ts.x) * 0.5f, p.y + (h - ts.y) * 0.5f),
                 recording_ ? theme::kStateRecord : playing_ ? theme::kStateOnText : theme::kText, text.c_str());
-    ImGui::Dummy(ImVec2(cw, h));
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Where the tape is: minutes, seconds, tenths");
+    if (ImGui::InvisibleButton("##counter", ImVec2(cw, h))) toggleBars();
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("%s", tempo_.bars ? std::format("Where the tape is: bar, beat, 16th ({})\nClick: free, in seconds", clock(std::max(0.0, playhead_))).c_str()
+                                          : "Where the tape is: minutes, seconds, tenths\nClick: bars and beats (the tempo's grid)");
   }
-  tb.endGroup();
-
-  tb.beginGroup("ZOOM", ui::segmentWidth(" - ") * 2 + 1);
+  ImGui::SameLine(0, 6);
   if (ui::segment(" - ##zo", false, theme::kControlOn, ui::Seg::First)) zoomBy(1.0 / 1.5);
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Zoom out (mouse wheel over the tracks; on the X-Touch: ZOOM, then the jog wheel)");
   ImGui::SameLine(0, 1);
@@ -1673,8 +2312,148 @@ void RecorderView::drawMarkers(ImDrawList* dl, ImVec2 a, ImVec2 b, float lanesBo
   if (markers_.right > 0) flag("##markR", markers_.right, false, MarkerDrag::Right);
 }
 
+// Where the bar lines are in view: every `step` bars (at least ~44 px apart), and beat ticks
+// when beats are at least 8 px apart.
+void RecorderView::forEachBar(double from, double to, const std::function<void(double t, int bar, bool labelled)>& f,
+                              const std::function<void(double t)>& beat) const {
+  // Every `step` bars (at least ~44 px apart, by the shortest bar in view), and beat ticks when
+  // beats are at least 8 px apart; section by section along the tempo map.
+  const auto secs = tempo_.sections();
+  double shortest = 1e9;
+  for (std::size_t i = 0; i < secs.size(); ++i) {
+    const double end = i + 1 < secs.size() ? secs[i + 1].start : 1e18;
+    if (end >= from && secs[i].start <= to) shortest = std::min(shortest, secs[i].mark.beatSeconds() * secs[i].mark.beats);
+  }
+  int step = 1;
+  while (shortest * zoom_ * step < 44.0 && step < 1024) step *= 2;
+  int bar = tempo_.barBeat(from).first - 1;
+  for (;; ++bar) {
+    const double t = tempo_.timeOfBar(bar);
+    if (t > to) break;
+    const auto m = tempo_.atBar(bar);
+    if (t + m.beatSeconds() * m.beats < from) continue;
+    f(t, bar, (((bar - 1) % step) + step) % step == 0);
+    if (beat && m.beatSeconds() * zoom_ >= 8.0)
+      for (int k = 1; k < m.beats; ++k) beat(t + k * m.beatSeconds());
+  }
+}
+
+// Tempo markers on the bar row: a chip at each marker's bar ("96 3/4"; bar 1's is the start).
+// Drag a chip along the bars, click it to change or remove it; double-click the row to add one.
+void RecorderView::drawTempoMarks(ImDrawList* dl, ImVec2 a, ImVec2 b) {
+  const auto& io = ImGui::GetIO();
+  auto t = tempo_;
+  bool anyHot = false;
+  dl->PushClipRect(a, b, true);
+  for (const auto& sec : t.sections()) {
+    const float x = timeToX(sec.start, a.x);
+    const std::string text = chipText(sec.mark);
+    const float fs = ImGui::GetFontSize() * 0.85f, w = chipWidth(sec.mark);
+    if (x + w < a.x || x > b.x) continue;
+    ImGui::SetCursorScreenPos(ImVec2(x, a.y));
+    ImGui::InvisibleButton(std::format("##tm{}", sec.mark.bar).c_str(), ImVec2(w, b.y - a.y));
+    const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
+    anyHot = anyHot || ImGui::IsItemHovered();
+    if (ImGui::IsItemActivated()) markDrag_ = sec.mark.bar, markMoved_ = false;
+    if (ImGui::IsItemActive() && markDrag_ == sec.mark.bar && sec.mark.bar > 1 && io.MouseDelta.x != 0.0f) {
+      // To the nearest bar under the mouse, between the markers either side.
+      const double at = xToTime(io.MousePos.x, a.x);
+      const auto [bar, beat] = t.barBeat(at);
+      const int target = at - t.timeOfBar(bar) < t.timeOfBar(bar + 1) - at ? bar : bar + 1;
+      int prev = 1, next = 10000;
+      for (const auto& c : t.changes) {
+        if (c.bar < sec.mark.bar) prev = c.bar;
+        if (c.bar > sec.mark.bar && next == 10000) next = c.bar;
+      }
+      const int to = std::clamp(target, prev + 1, next - 1);
+      if (to != sec.mark.bar) {
+        for (auto& c : t.changes)
+          if (c.bar == sec.mark.bar) c.bar = to;
+        markDrag_ = to;
+        markMoved_ = true;
+      }
+    }
+    if (ImGui::IsItemDeactivated()) {
+      if (!markMoved_) {
+        markEdit_ = markDrag_;
+        ImGui::OpenPopup("##markpop");
+      }
+      markDrag_ = 0;
+    }
+    if (ImGui::IsItemHovered() && !ImGui::IsItemActive())
+      ImGui::SetTooltip(sec.mark.bar == 1 ? "The starting tempo and time signature.  Click to change"
+                                          : "Tempo marker at bar %d.  Drag along the bars to move it; click to change or remove", sec.mark.bar);
+    if (hot && sec.mark.bar > 1) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+    const ImU32 bg = sec.mark.bar == 1 ? withAlpha(theme::kBrandElectric, hot ? 0.9f : 0.55f) : withAlpha(theme::kBrandSpark, hot ? 1.0f : 0.75f);
+    dl->AddRectFilled(ImVec2(x, a.y + 1.0f), ImVec2(x + w, b.y - 1.0f), bg, 3.0f, ImDrawFlags_RoundCornersRight);
+    dl->AddText(ImGui::GetFont(), fs, ImVec2(x + 5.0f, a.y + (b.y - a.y - fs) * 0.5f), theme::kTextOnLit, text.c_str());
+  }
+  dl->PopClipRect();
+  // Double-click on the row, off the chips: a marker at the nearest bar.
+  if (!anyHot && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(a, b) && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+    const double at = xToTime(io.MousePos.x, a.x);
+    const auto [bar, beat] = t.barBeat(std::max(0.0, at));
+    const int target = at - t.timeOfBar(bar) < t.timeOfBar(bar + 1) - at ? bar : bar + 1;
+    if (target >= 2 && std::ranges::none_of(t.changes, [&](const midi::TempoMark& c) { return c.bar == target; })) {
+      auto m = t.atBar(target);
+      m.bar = target;
+      t.set(m);
+      markEdit_ = target;
+      ImGui::OpenPopup("##markpop");
+    }
+  }
+  if (ImGui::BeginPopup("##markpop")) {
+    auto m = t.atBar(markEdit_);
+    m.bar = markEdit_;
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kTextCaption), "%s",
+                       markEdit_ <= 1 ? std::string("At the start").c_str()
+                                      : std::format("From bar {}  ·  {}", markEdit_, clock(t.timeOfBar(markEdit_))).c_str());
+    bool changed = bpmField("##mpbpm", m.bpm, ImVec2(120.0f, ImGui::GetFrameHeight()), false);
+    ImGui::SameLine(0, 10);
+    changed = signatureDrops("##mpsig", m.beats, m.unit) || changed;
+    if (changed) t.set(m);
+    if (markEdit_ > 1) {
+      ImGui::SameLine(0, 10);
+      if (ui::iconSegment("##mpdel", ui::Icon::Trash, false, theme::kControlOn, ui::Seg::Only)) {
+        t.remove(markEdit_);
+        ImGui::CloseCurrentPopup();
+      }
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Remove this marker");
+    }
+    ImGui::EndPopup();
+  }
+  if (t != tempo_) setTempo(t);
+}
+
 void RecorderView::drawRuler(ImDrawList* dl, ImVec2 a, ImVec2 b) {
   dl->AddRectFilled(a, b, theme::kSurfacePanel);
+  if (tempo_.bars) {  // the bars below the time, next to the tracks: a line and its number, beat ticks between
+    const float y0 = b.y - kRulerBars, y1 = b.y;
+    // Bar numbers under a tempo marker's chip are left out (the chip is at a bar line).
+    std::vector<std::pair<float, float>> chips;
+    for (const auto& sec : tempo_.sections()) {
+      const float x = timeToX(sec.start, a.x);
+      chips.emplace_back(x - 2.0f, x + chipWidth(sec.mark) + 2.0f);
+    }
+    dl->PushClipRect(ImVec2(a.x, y0), ImVec2(b.x, y1), true);
+    forEachBar(
+        scroll_, scroll_ + (b.x - a.x) / zoom_,
+        [&](double t, int bar, bool labelled) {
+          const float x = timeToX(t, a.x);
+          dl->AddLine(ImVec2(x, y0 + (labelled ? 1.0f : 8.0f)), ImVec2(x, y1), labelled ? theme::kBrandElectric : theme::kBorderDivider);
+          const float lw = ImGui::CalcTextSize(std::to_string(bar).c_str()).x * 0.85f + 3.0f;
+          const bool covered = std::ranges::any_of(chips, [&](const auto& c) { return x + lw > c.first && x < c.second; });
+          if (labelled && !covered) dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.85f, ImVec2(x + 3.0f, y0 + 1.0f), theme::kBrandElectric,
+                                    std::to_string(bar).c_str());
+        },
+        [&](double t) {
+          const float x = timeToX(t, a.x);
+          dl->AddLine(ImVec2(x, y1 - 4.0f), ImVec2(x, y1), theme::kBorderDivider);
+        });
+    dl->PopClipRect();
+    dl->AddLine(ImVec2(a.x, y0), ImVec2(b.x, y0), theme::kBorderDivider);
+    b.y = y0;  // the time above
+  }
   // A label every `step` seconds, at least ~70 px apart; minor ticks between.
   static constexpr double kSteps[] = {0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600};
   double step = kSteps[std::size(kSteps) - 1];
@@ -1954,6 +2733,9 @@ void RecorderView::drawRemoveAsk() {
 }
 
 void RecorderView::drawBody(float height) {
+  // The windows first (not inside the toolbar: a window ending there throws off its layout).
+  drawExportWindow();
+  drawProjectWindow();
   if (!ImGui::GetIO().WantTextInput) {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Super | ImGuiKey_Z)) undo();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Super | ImGuiKey_E) && !recording_) showExport_ = true;
@@ -1966,7 +2748,7 @@ void RecorderView::drawBody(float height) {
   const ImVec2 outer = ImGui::GetCursorScreenPos();
   const float outerW = ImGui::GetContentRegionAvail().x;
   auto* dl = ImGui::GetWindowDrawList();
-  editorHeight_ = std::clamp(editorHeight_, 140.0f, std::max(140.0f, height - kRulerHeight - kLaneHeight * 2 - kSplitter));
+  editorHeight_ = std::clamp(editorHeight_, 140.0f, std::max(140.0f, height - rulerHeight() - kLaneHeight * 2 - kSplitter));
   const float topFrameH = height - editorHeight_ - kSplitter;
   const ImVec2 topA = outer, topB(outer.x + outerW, outer.y + topFrameH);
   const ImVec2 lowA(outer.x, outer.y + topFrameH + kSplitter), lowB(outer.x + outerW, outer.y + height);
@@ -2000,7 +2782,7 @@ void RecorderView::drawBody(float height) {
   };
 
   // The ruler, over the lanes.
-  dl->AddRectFilled(origin, ImVec2(x0, origin.y + kRulerHeight), theme::kSurfacePanel);
+  dl->AddRectFilled(origin, ImVec2(x0, origin.y + rulerHeight()), theme::kSurfacePanel);
   if (hiddenCount_ > 0) {
     ImGui::SetCursorScreenPos(ImVec2(origin.x + 8.0f, origin.y + 1.0f));
     if (ImGui::SmallButton(std::format("{} hidden", hiddenCount_).c_str()))
@@ -2010,10 +2792,13 @@ void RecorderView::drawBody(float height) {
   } else {
     dl->AddText(ImVec2(origin.x + 10.0f, origin.y + 4.0f), theme::kTextCaption, std::format("{} tracks", tracks_.size()).c_str());
   }
-  drawAddAudio(origin, ImVec2(x0, origin.y + kRulerHeight));
-  drawRuler(dl, ImVec2(x0, origin.y), ImVec2(x1, origin.y + kRulerHeight));
-  drawMarkers(dl, ImVec2(x0, origin.y), ImVec2(x1, origin.y + kRulerHeight), origin.y + topH - kTimeBar);
-  handleTimeArea("##ruler", ImVec2(x0, origin.y), ImVec2(x1, origin.y + kRulerHeight), x0, nullptr);
+  drawAddAudio(origin, ImVec2(x0, origin.y + rulerHeight()));
+  drawRuler(dl, ImVec2(x0, origin.y), ImVec2(x1, origin.y + rulerHeight()));
+  // The L/R flags on the time row; the tempo markers on the bar row below it, next to the tracks.
+  const float timeBottom = origin.y + rulerHeight() - (tempo_.bars ? kRulerBars : 0.0f);
+  drawMarkers(dl, ImVec2(x0, origin.y), ImVec2(x1, timeBottom), origin.y + topH - kTimeBar);
+  if (tempo_.bars) drawTempoMarks(dl, ImVec2(x0, timeBottom), ImVec2(x1, origin.y + rulerHeight()));
+  handleTimeArea("##ruler", ImVec2(x0, origin.y), ImVec2(x1, origin.y + rulerHeight()), x0, nullptr);
   if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
     rulerMenuAt_ = std::max(0.0, xToTime(ImGui::GetIO().MousePos.x, x0));
     ImGui::OpenPopup("##rulermenu");
@@ -2025,21 +2810,21 @@ void RecorderView::drawBody(float height) {
     if (ImGui::MenuItem("Loop between the markers", "L", markers_.loop)) toggleLoop();
     ImGui::EndPopup();
   }
-  armedBand(dl, origin.y, origin.y + kRulerHeight);
-  playheadLine(dl, origin.y, origin.y + kRulerHeight);
+  armedBand(dl, origin.y, origin.y + rulerHeight());
+  playheadLine(dl, origin.y, origin.y + rulerHeight());
   if (countdown_ > 0)  // the pre-roll's punch-in: a red mark on the ruler and down the lanes
     if (const float x = timeToX(playhead_ + countdown_, x0); x >= x0 && x <= x1) {
       dl->AddRectFilled(ImVec2(x - 1.5f, origin.y + 2.0f), ImVec2(x + 1.5f, origin.y + topH), withAlpha(theme::kStateRecord, 0.7f));
       dl->AddText(ImVec2(x + 5.0f, origin.y + 3.0f), theme::kStateRecord, "punch in");
     }
   if (const float x = timeToX(playhead_, x0); x >= x0 && x <= x1)
-    dl->AddTriangleFilled(ImVec2(x - 6, origin.y + kRulerHeight - 8), ImVec2(x + 6, origin.y + kRulerHeight - 8),
-                          ImVec2(x, origin.y + kRulerHeight), recording_ ? theme::kStateRecord : theme::kText);
+    dl->AddTriangleFilled(ImVec2(x - 6, origin.y + rulerHeight() - 8), ImVec2(x + 6, origin.y + rulerHeight() - 8),
+                          ImVec2(x, origin.y + rulerHeight()), recording_ ? theme::kStateRecord : theme::kText);
 
   // The lanes: a header, then what's on the tape.
-  ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + kRulerHeight));
+  ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + rulerHeight()));
   const auto& io = ImGui::GetIO();
-  ImGui::BeginChild("##lanes", ImVec2(width, topH - kRulerHeight - kTimeBar), ImGuiChildFlags_None,
+  ImGui::BeginChild("##lanes", ImVec2(width, topH - rulerHeight() - kTimeBar), ImGuiChildFlags_None,
                     (io.KeySuper || io.KeyCtrl) ? 0 : ImGuiWindowFlags_NoScrollWithMouse);
   {
     auto* ldl = ImGui::GetWindowDrawList();
@@ -2071,6 +2856,15 @@ void RecorderView::drawBody(float height) {
     if (snapLine_ && drag_)  // a dragged edge snapped here
       if (const float sx = timeToX(*snapLine_, x0); sx >= x0 && sx <= x1)
         ldl->AddLine(ImVec2(sx, yA), ImVec2(sx, yB), theme::kSelectPrimary, 1.0f);
+    if (tempo_.bars)  // the bars down the lanes, faintly (beats fainter still)
+      forEachBar(
+          scroll_, scroll_ + (x1 - x0) / zoom_,
+          [&](double t, int, bool) {
+            if (const float x = timeToX(t, x0); x >= x0 && x <= x1) ldl->AddLine(ImVec2(x, yA), ImVec2(x, yB), withAlpha(theme::kBrandElectric, 0.16f));
+          },
+          [&](double t) {
+            if (const float x = timeToX(t, x0); x >= x0 && x <= x1) ldl->AddLine(ImVec2(x, yA), ImVec2(x, yB), withAlpha(theme::kBorderDivider, 0.35f));
+          });
     if (markers_.range()) {  // the loop's range down the lanes: its edges, and a tint when looping
       const float la = timeToX(markers_.left, x0), lb = timeToX(markers_.right, x0);
       const ImU32 edge = withAlpha(markers_.loop ? theme::kSurfaceMark : theme::kTextCaption, markers_.loop ? 0.55f : 0.3f);

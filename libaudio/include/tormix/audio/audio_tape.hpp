@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <thread>
 #include <utility>
@@ -43,6 +44,12 @@ std::vector<float> peaks(const Sound& sound, double perSecond);
 // a mono take is placed by pan (constant power, 1 in the middle: as recorded), a stereo one
 // balanced (the other side turned down).
 std::pair<float, float> trackGains(double volumeDb, double pan, int channels, double masterDb = 0);
+
+// The built-in click's sounds, by number: their names, and a sample `t` seconds into one
+// (about -1..1, silent after kClickLength).
+std::span<const char* const> clickSoundNames();
+constexpr double kClickLength = 0.15;
+float clickSample(int sound, double t);
 
 class AudioTape {
  public:
@@ -86,6 +93,26 @@ class AudioTape {
   // and of the whole tape.
   float takePlayLevel(const std::string& meter);
   float takeMasterLevel() { return masterPeak_.exchange(0, std::memory_order_relaxed); }
+  // The click (docs/TEMPO_PLAN.md): a short tick on every beat while the tape runs, the first
+  // beat of a bar higher, into output pair `pair`, mixed after the inputs are recorded (so it
+  // is never on a take). `beatSeconds` and `offset` (the tape time of bar 1) place the beats.
+  // The tempo map as the click needs it: from `start` (tape time), a beat every `beatSeconds`,
+  // `beats` a bar, the first numbered `firstBeat` (counted from 0:00; bars start there).
+  struct ClickSection {
+    double start = 0, beatSeconds = 0.5;
+    long firstBeat = 0;
+    int beats = 4;
+    bool operator==(const ClickSection&) const = default;
+  };
+  struct Click {
+    bool on = false;
+    std::vector<ClickSection> sections{ClickSection{}};
+    float gain = 0.5f;
+    int pair = 2;
+    int sound1 = 0, sound2 = 1;  // beat 1, the other beats (clickSoundNames)
+    bool preview = false;        // tick with the tape stopped (listening to the sounds)
+  };
+  void setClick(const Click& c);
   // The stream's rate and latency (seconds, input + output), from the open stream.
   void setStream(unsigned rate, double latency);
   // An input meter per source (0..1, the peak since the last call).
@@ -127,6 +154,25 @@ class AudioTape {
     std::unique_ptr<std::atomic<float>[]> meters;
   };
   std::atomic<float> masterPeak_{0};
+  // The click: set by the main thread, read by the audio thread.
+  std::atomic<bool> clickOn_{false};
+  struct ClickMap {
+    std::vector<ClickSection> sections;
+  };
+  std::atomic<ClickMap*> clickMap_{nullptr};
+  std::vector<ClickSection> clickPublished_;  // the main thread's: what clickMap_ holds
+  std::atomic<int> clickPair_{2};
+  std::atomic<float> clickGain_{0.5f};
+  std::atomic<int> clickSound1_{0}, clickSound2_{1};
+  std::atomic<bool> clickPreview_{false};
+  double previewPos_ = 0;  // the audio thread's: time on the listening click's own clock
+  // The audio thread's: the beat last heard, and the tick sounding now.
+  long lastBeat_ = 0;
+  bool clickRunning_ = false;
+  double tickT_ = -1;  // seconds into the tick; < 0: none
+  int tickSound_ = 0;
+  float tickAmp_ = 1;
+  void mixClick(double at, float* out, int channels, int frames, double rate);
   // The audio thread's: each playback meter's (track's) gains as they ramp to a new fader or
   // pan (no zipper noise), and the tape's own mix of a block (for its true master level).
   static constexpr int kRamped = 64;
@@ -150,6 +196,7 @@ class AudioTape {
   std::vector<Retired<Sources>> retiredSources_;
   std::vector<Retired<Recording>> retiredRecordings_;
   std::vector<Retired<Playback>> retiredPlayback_;
+  std::vector<Retired<ClickMap>> retiredClickMaps_;
   std::atomic<std::uint64_t> blocks_{0};
 
   // The clock, as the tape set it (a sequence number tells the audio thread it changed).

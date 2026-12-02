@@ -166,15 +166,34 @@ TEST_CASE("xtouch: pages, follow the app, commands") {
   XTouch x;
   x.setAppPage(SurfacePage::Inputs);
   CHECK(x.followsApp());
-  x.handle(Message::noteOn(1, note::MidiTracks, 127));
+  // The view buttons switch the app's view; the faders follow the app.
+  const auto shows = [&](int button) {
+    const auto a = x.handle(Message::noteOn(1, button, 127));
+    return a.size() == 1 && a[0].kind == SurfaceAction::Kind::Command ? a[0].command : Command::ToggleView;
+  };
+  CHECK(shows(note::MidiTracks) == Command::ShowMidi);
+  CHECK(shows(note::Inputs) == Command::ShowMixer);
+  CHECK(shows(note::Aux) == Command::ShowAux);
+  CHECK(shows(note::AudioTracks) == Command::ShowRecorder);
+  CHECK(x.followsApp());
+  x.setAppPage(SurfacePage::MidiTracks);
   CHECK(x.page() == SurfacePage::MidiTracks);
-  CHECK_FALSE(x.followsApp());
   // A snapshot of another page shows nothing (no wrong strips while the app catches up).
   x.update(inputs(8));
   CHECK(x.shownCount() == 0);
   CHECK(x.handle(Message::pitchBend(1, 0)).empty());
-  x.handle(Message::noteOn(1, note::GlobalView, 127));
+  x.setAppPage(SurfacePage::Inputs);
   CHECK(x.page() == SurfacePage::Inputs);
+  // Their lights: the app's view.
+  auto s = inputs(8);
+  s.view = SurfaceSnapshot::View::Aux;
+  auto lit = x.update(s);
+  CHECK(contains(lit, mackie::led(note::Aux, true)));
+  CHECK(contains(lit, mackie::led(note::Inputs, false)));
+  s.view = SurfaceSnapshot::View::Recorder;
+  lit = x.update(s);
+  CHECK(contains(lit, mackie::led(note::AudioTracks, true)));
+  CHECK(contains(lit, mackie::led(note::Aux, false)));
 
   auto flip = x.handle(Message::noteOn(1, note::Flip, 127));
   REQUIRE(flip.size() == 1);
@@ -367,12 +386,18 @@ TEST_CASE("surface models: the KeyLab mkII in Cubase mode") {
   auto save = k.handle(note(54));                           // Save, sent as F1
   REQUIRE(save.size() == 1);
   CHECK(save[0].kind == SurfaceAction::Kind::Command);
-  CHECK(k.handle(note(55)).empty());  // Metro: free, not "recall performance 2"
-  // Lights: performance 2 is current, but 55 is Metro; unsaved changes light Save (54).
+  auto metro = k.handle(note(55));  // Metro: the click, not "recall performance 2"
+  REQUIRE(metro.size() == 1);
+  CHECK(metro[0].command == Command::TransportClick);
+  // Lights: performance 2 is current, but 55 is Metro (lit only with the click on); unsaved
+  // changes light Save (54).
   CHECK(std::ranges::none_of(out, [](const midi::Message& m) { return m.bytes[0] == 0x90 && m.bytes[1] == 55 && m.bytes[2] != 0; }));
   s.performanceModified = true;
   out = k.update(s);
   CHECK(std::ranges::any_of(out, [](const midi::Message& m) { return m.bytes[0] == 0x90 && m.bytes[1] == 54 && m.bytes[2] != 0; }));
+  s.transport.click = true;
+  out = k.update(s);
+  CHECK(std::ranges::any_of(out, [](const midi::Message& m) { return m.bytes[0] == 0x90 && m.bytes[1] == 55 && m.bytes[2] != 0; }));
   auto next = k.handle(note(mackie::note::ChannelRight));
   REQUIRE(next.size() == 1);
   CHECK(next[0].command == Command::TrackNext);
@@ -624,4 +649,30 @@ TEST_CASE("xtouch: MARKER sets the left marker, Shift+MARKER the right; CYCLE lo
   CHECK(a[0].command == Command::TransportLoop);
   s.transport.loop = true;
   CHECK(contains(x.update(s), mackie::led(note::Cycle, true)));
+  // CLICK: the metronome on/off, lit while on.
+  a = x.handle(Message::noteOn(1, note::Click, 127));
+  REQUIRE(a.size() == 1);
+  CHECK(a[0].command == Command::TransportClick);
+  s.transport.click = true;
+  CHECK(contains(x.update(s), mackie::led(note::Click, true)));
+  // SMPTE/BEATS: free or bars; the lights by the display say which; in bars the counter is
+  // bars.beats.16ths.ticks.
+  a = x.handle(Message::noteOn(1, note::SmpteBeats, 127));
+  REQUIRE(a.size() == 1);
+  CHECK(a[0].command == Command::TransportTimeBase);
+  s.transport.showTime = true;
+  auto shown = x.update(s);
+  CHECK(contains(shown, mackie::led(note::LedSmpte, true)));
+  s.transport.bars = true;
+  s.transport.bar = 12, s.transport.beat = 3, s.transport.sixteenth = 2, s.transport.tick = 60;
+  shown = x.update(s);
+  CHECK(contains(shown, mackie::led(note::LedBeats, true)));
+  CHECK(contains(shown, mackie::led(note::LedSmpte, false)));
+  XTouch fresh;  // everything sent (a unit only gets the digits that change)
+  fresh.setTime(100.0);  // past the greeting
+  const auto all = fresh.update(s);
+  for (const auto& m : mackie::timecodeDisplay(" 12.03.02.060")) CHECK(contains(all, m));
+  a = x.handle(Message::noteOn(1, note::Undo, 127));
+  REQUIRE(a.size() == 1);
+  CHECK(a[0].command == Command::TransportUndo);
 }

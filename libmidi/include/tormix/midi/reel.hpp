@@ -29,7 +29,9 @@ struct SmfTrack {
   std::string name;
   std::vector<TapeEvent> events;
 };
-std::vector<std::uint8_t> writeSmf(const std::vector<SmfTrack>& tracks);
+// `tempo`: the file's tempo and time signature (ticks follow it); bar 1 at the tempo's offset
+// is the file's start only when offset is 0 (otherwise the music keeps its seconds).
+std::vector<std::uint8_t> writeSmf(const std::vector<SmfTrack>& tracks, const TapeTempo& tempo = {});
 // Any format 0 or 1 file: every track's channel messages, in seconds (tempo changes followed).
 std::expected<std::vector<TapeEvent>, std::string> readSmf(std::span<const std::uint8_t> bytes);
 
@@ -38,11 +40,12 @@ struct Reel {
   std::vector<TapeTrack> tracks;
   TapeMarkers markers;
   double masterDb = 0;  // the tape's audio master
+  TapeTempo tempo;
 };
 // `nameOf` gives a MIDI track's name for its file ("Piano.mid"); audio tracks have theirs.
 std::expected<void, std::string> saveReel(const std::filesystem::path& dir, const std::vector<TapeTrack>& tracks,
                                           const std::function<std::string(const std::string& id)>& nameOf,
-                                          const TapeMarkers& markers = {}, double masterDb = 0);
+                                          const TapeMarkers& markers = {}, double masterDb = 0, const TapeTempo& tempo = {});
 std::expected<Reel, std::string> loadReel(const std::filesystem::path& dir);
 // The reels in a folder (subfolders with a reel.json), newest first.
 std::vector<std::filesystem::path> listReels(const std::filesystem::path& folder);

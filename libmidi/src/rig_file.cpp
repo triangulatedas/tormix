@@ -160,6 +160,11 @@ std::string rigToJson(const Rig& rig) {
   root["performanceSwitch"] = {{"enabled", rig.performanceSwitch.enabled},
                                {"from", sourceToJson(rig.performanceSwitch.source)},
                                {"channel", rig.performanceSwitch.channel}};
+  if (!rig.clockOutputs.empty()) {
+    json list = json::array();
+    for (const auto& p : rig.clockOutputs) list.push_back(portToJson(p));
+    root["clockOutputs"] = std::move(list);
+  }
   if (!rig.portNames.empty()) {
     json names = json::array();
     for (const auto& n : rig.portNames)
@@ -178,12 +183,12 @@ std::string rigToJson(const Rig& rig) {
   }
   if (!rig.triggers.empty()) {
     json list = json::array();
-    for (const auto& t : rig.triggers)
-      list.push_back({{"command", t.command},
-                      {"port", portToJson(t.port)},
-                      {"kind", t.kind == MidiTrigger::Kind::Note ? "note" : t.kind == MidiTrigger::Kind::Control ? "cc" : "program"},
-                      {"channel", t.channel},
-                      {"number", t.number}});
+    const auto kindName = [](MidiTrigger::Kind k) { return k == MidiTrigger::Kind::Note ? "note" : k == MidiTrigger::Kind::Control ? "cc" : "program"; };
+    for (const auto& t : rig.triggers) {
+      json e{{"command", t.command}, {"port", portToJson(t.port)}, {"kind", kindName(t.kind)}, {"channel", t.channel}, {"number", t.number}};
+      if (t.with) e["with"] = {{"kind", kindName(t.with->kind)}, {"channel", t.with->channel}, {"number", t.with->number}};
+      list.push_back(std::move(e));
+    }
     root["triggers"] = std::move(list);
   }
   if (!rig.instruments.empty()) {
@@ -247,10 +252,15 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
         MidiTrigger t;
         t.command = e.value("command", "");
         t.port = portFromJson(e.at("port"));
-        const auto kind = e.value("kind", "note");
-        t.kind = kind == "cc" ? MidiTrigger::Kind::Control : kind == "program" ? MidiTrigger::Kind::Program : MidiTrigger::Kind::Note;
+        const auto kindOf = [](const json& o) {
+          const auto kind = o.value("kind", "note");
+          return kind == "cc" ? MidiTrigger::Kind::Control : kind == "program" ? MidiTrigger::Kind::Program : MidiTrigger::Kind::Note;
+        };
+        t.kind = kindOf(e);
         t.channel = clamped(e, "channel", 1, 1, 16);
         t.number = clamped(e, "number", 0, 0, 127);
+        if (auto w = e.find("with"); w != e.end() && w->is_object())
+          t.with = MidiTrigger::Held{kindOf(*w), clamped(*w, "channel", 1, 1, 16), clamped(*w, "number", 0, 0, 127)};
         if (!t.command.empty()) rig.triggers.push_back(std::move(t));
       }
     if (auto is = root.find("instruments"); is != root.end() && is->is_array())
@@ -301,6 +311,9 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
       if (auto f = sw->find("from"); f != sw->end() && f->is_object()) rig.performanceSwitch.source = sourceFromJson(*f);
       rig.performanceSwitch.channel = std::clamp(sw->value("channel", 0), 0, 16);
     }
+    if (auto co = root.find("clockOutputs"); co != root.end() && co->is_array())
+      for (const auto& pj : *co)
+        if (pj.is_object()) rig.clockOutputs.push_back(portFromJson(pj));
     if (auto sel = root.find("selected"); sel != root.end() && sel->is_array())
       for (const auto& id : *sel)
         if (id.is_string() && rig.track(id.get<std::string>())) rig.selected.push_back(id.get<std::string>());

@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "tormix/midi/controllers.hpp"
 #include "tormix/midi/ports.hpp"
 #include "tormix/midi/rig.hpp"
 #include "tormix/midi/router.hpp"
@@ -93,6 +94,13 @@ class Engine {
   // A note played on the on-screen keyboard: routed like any input (see kScreenKeyboard).
   void playFromScreen(const Message& m);
   void setLearning(bool on);
+  // A controller's own controls (buttons, knobs, its touch strip, but not its pads): their
+  // messages never reach the tracks, so an input with pads plays only the pads. Learning and
+  // learned triggers still see them.
+  void setControls(std::vector<MidiTrigger> controls);
+  // Controllers with pad banks (the MPC): their bank buttons choose what notes the pads play.
+  void setPadBanks(std::vector<PadBankInput> inputs);
+  [[nodiscard]] int padBank(const std::string& port) const;  // 0 = A .. 7 = H
   [[nodiscard]] bool learning() const;
   std::optional<MidiTrigger> takeLearned();
   std::vector<std::string> takeCommandRequests();
@@ -145,6 +153,9 @@ class Engine {
   std::optional<MidiTrigger> learned_;
   std::vector<std::string> commandRequests_;
   std::set<std::string> triggersDown_;  // commands whose trigger is held (a press fires once)
+  std::vector<MidiTrigger> controls_;  // see setControls
+  PadBanker padBanks_;
+  std::set<std::string> held_;          // buttons triggers are held with ("Shift"), held now
   bool paused_ = false;
 
   std::atomic<std::uint64_t> received_{0};

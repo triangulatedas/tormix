@@ -225,6 +225,13 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
       return session().getFloat(id).value_or(0.0f) >= 0.5f;
     }
     if (command == "view.toggle") return midiView();
+    // The recorder's state, for transport buttons with lights (MPC Play, Record, Overdub).
+    if (command == "transport.play") return recorder_.playing() && !recorder_.recording();
+    if (command == "transport.record") return recorder_.recording();
+    if (command == "transport.armed") return recorder_.armed();
+    if (command == "transport.loop") return recorder_.looping();
+    if (command == "transport.click") return recorder_.tempo().click;
+    if (command == "transport.timebase") return recorder_.tempo().bars;
     if (!midiView() && (command == "track.mute" || command == "track.solo")) {
       const auto& m = session().model();
       if (!m) return false;
@@ -875,6 +882,8 @@ float App::midiMeter(const std::string& track) {
 surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
   surface::SurfaceSnapshot snap;
   snap.page = unit.page();
+  using V = surface::SurfaceSnapshot::View;
+  snap.view = midiView() ? V::Midi : recorderView() ? V::Recorder : V::Mixer;
   snap.performances = midi_->performanceNames();
   snap.currentPerformance = midi_->currentPerformance();
   snap.performanceModified = midi_->performanceModified();
@@ -883,6 +892,7 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
   auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
   if (model) {
     snap.master = session().getFloat(std::format("mix.{}.level", layout->mix));
+    if (snap.view == V::Mixer && layout->mix != "main") snap.view = V::Aux;
     if (const auto aux = auxMix(*model, *layout); !aux.empty())
       for (const auto& mix : model->mixes)
         if (mix.id == aux) {
@@ -890,9 +900,30 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
           if (const auto* p = session().param(std::format("mix.{}.level", aux))) snap.auxValue = formatValue(*p);
         }
   }
-  snap.transport = {recorder_.playing(), recorder_.recording(), recorder_.armed(),
-                    recorderView() || recorder_.playing(), recorder_.position(),
-                    recorder_.preRollLeft(), recorder_.looping(), recorderView()};
+  // By name: positional, a new field slips everything after it (the jog wheel stopped once).
+  snap.transport = {.playing = recorder_.playing(),
+                    .recording = recorder_.recording(),
+                    .armed = recorder_.armed(),
+                    .showTime = recorderView() || recorder_.playing(),
+                    .position = recorder_.position(),
+                    .preRoll = recorder_.preRollLeft(),
+                    .loop = recorder_.looping(),
+                    .click = recorder_.tempo().click,
+                    .jogMovesTape = recorderView()};
+  if (recorder_.tempo().bars) {  // the counter in bars: bar, beat, 16th, tick (120 a 16th)
+    const auto& tempo = recorder_.tempo();
+    const double pos = recorder_.position();
+    const auto [bar, beat] = tempo.barBeat(pos);
+    const auto mark = tempo.at(pos);
+    const int subs = std::max(1, 16 / mark.unit);  // 16ths a beat
+    const double inBeat = tempo.beatAt(pos) - std::floor(tempo.beatAt(pos) + 1e-9);
+    const double sub = std::max(0.0, inBeat) * subs;
+    snap.transport.bars = true;
+    snap.transport.bar = bar;
+    snap.transport.beat = beat;
+    snap.transport.sixteenth = static_cast<int>(sub) + 1;
+    snap.transport.tick = static_cast<int>((sub - std::floor(sub)) * 120.0);
+  }
   if (snap.page == surface::SurfacePage::MidiTracks && recorderView()) {
     // The master fader: the tape's master.
     const double mdb = recorder_.masterDb();
@@ -1061,8 +1092,8 @@ void App::applySurface(const surface::SurfaceAction& a) {
     else if (model && layout) toggleChannelRecord(*model, *layout, std::stoi(a.strip));
     return;
   }
-  if (a.kind == K::Scrub) {  // the jog wheel in the recorder: half a second a click, Shift: fine
-    recorder_.wind(static_cast<double>(a.delta) * (a.value > 0.5f ? 0.05 : 0.5));
+  if (a.kind == K::Scrub) {  // the jog wheel in the recorder: free, half a second a click; in bars, a beat (Shift: finer)
+    recorder_.jog(a.delta, a.value > 0.5f);
     return;
   }
   if (a.kind == K::Zoom) {  // the jog wheel in zoom mode: around the playhead
@@ -2215,14 +2246,31 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
       layouts_.view = midiView() ? "mixer" : "midi";
       markLayoutDirty();
       break;
+    case surface::Command::ShowMidi:
+    case surface::Command::ShowRecorder:
+      layouts_.view = command == surface::Command::ShowMidi ? "midi" : "recorder";
+      markLayoutDirty();
+      break;
+    case surface::Command::ShowMixer:
+    case surface::Command::ShowAux: {
+      layouts_.view = "mixer";
+      markLayoutDirty();
+      if (!mp || !lp) break;
+      if (command == surface::Command::ShowMixer) {
+        if (lp->mix != "main") showMix(*lp, "main");
+      } else if (const auto target = auxMix(*mp, *lp); !target.empty() && target != lp->mix) {
+        showMix(*lp, target);
+      }
+      break;
+    }
     case surface::Command::MidiPanic: midi_->panic(); break;
     case surface::Command::TransportPlay: recorder_.playStop(); break;
     case surface::Command::TransportRecord: recorder_.record(); break;
     case surface::Command::TransportArmed: recorder_.toggleArmed(); break;
     case surface::Command::TransportStop: recorder_.stop(); break;
     case surface::Command::TransportHome: recorder_.home(); break;
-    case surface::Command::TransportRewind: recorder_.wind(-5); break;
-    case surface::Command::TransportForward: recorder_.wind(5); break;
+    case surface::Command::TransportRewind: recorder_.windStep(-1); break;
+    case surface::Command::TransportForward: recorder_.windStep(1); break;
     case surface::Command::TransportPunch: recorder_.punch(); break;
     case surface::Command::TransportPunchIn: recorder_.punchIn(); break;
     case surface::Command::TransportPunchOut: recorder_.punchOut(); break;
@@ -2231,6 +2279,10 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
     case surface::Command::TransportLoop: recorder_.toggleLoop(); break;
     case surface::Command::TransportGotoLeft: recorder_.gotoLeft(); break;
     case surface::Command::TransportGotoRight: recorder_.gotoRight(); break;
+    case surface::Command::TransportClick: recorder_.toggleClick(); break;
+    case surface::Command::TransportTapTempo: recorder_.tapTempo(); break;
+    case surface::Command::TransportUndo: recorder_.undo(); break;
+    case surface::Command::TransportTimeBase: recorder_.toggleBars(); break;
     case surface::Command::PerformancePrev: midi_->stepPerformance(-1); break;
     case surface::Command::PerformanceNext: midi_->stepPerformance(1); break;
     case surface::Command::PerformanceSave: midi_->savePerformance(); break;

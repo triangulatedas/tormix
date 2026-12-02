@@ -179,6 +179,7 @@ AudioTape::~AudioTape() {
   wake_.notify_all();
   thread_.join();
   delete sources_.exchange(nullptr);
+  delete clickMap_.exchange(nullptr);
   delete playback_.exchange(nullptr);
   delete recording_.exchange(nullptr);
 }
@@ -262,6 +263,7 @@ void AudioTape::idle() {
   sweep(retiredSources_);
   sweep(retiredPlayback_);
   sweep(retiredRecordings_);
+  sweep(retiredClickMaps_);
   // Writers whose files are closed and that no recording points at any more.
   if (retiredRecordings_.empty()) {
     const auto* live = recording_.load(std::memory_order_acquire);
@@ -495,8 +497,123 @@ void AudioTape::process(const float* in, int inChannels, float* out, int channel
     }
   }
 
+  // The click, after the inputs were taken: never recorded. Heard where the tape is (ahead by
+  // the way out, as the tape's audio).
+  if (playing && clickOn_.load(std::memory_order_relaxed)) {
+    mixClick(pos + latency_.load(std::memory_order_relaxed) / 2, out, channels, frames, rate);
+    previewPos_ = 0;
+  } else if (!playing && clickPreview_.load(std::memory_order_relaxed)) {  // listening: its own clock, from beat 1
+    if (previewPos_ == 0) clickRunning_ = false;
+    mixClick(previewPos_, out, channels, frames, rate);
+    previewPos_ += dur;
+  } else {
+    clickRunning_ = false;
+    previewPos_ = 0;
+  }
+
   if (playing) audioPos_ += dur;
   blocks_.fetch_add(1, std::memory_order_release);
+}
+
+void AudioTape::setClick(const Click& c) {
+  if (c.sections != clickPublished_ || !clickMap_.load(std::memory_order_acquire)) {
+    auto map = std::make_unique<ClickMap>();
+    map->sections = c.sections.empty() ? std::vector<ClickSection>{ClickSection{}} : c.sections;
+    for (auto& sec : map->sections) sec.beatSeconds = std::max(0.02, sec.beatSeconds), sec.beats = std::max(1, sec.beats);
+    clickPublished_ = c.sections;
+    publish(clickMap_, std::move(map), retiredClickMaps_);
+  }
+  clickGain_.store(c.gain, std::memory_order_relaxed);
+  clickPair_.store(c.pair, std::memory_order_relaxed);
+  clickSound1_.store(c.sound1, std::memory_order_relaxed);
+  clickSound2_.store(c.sound2, std::memory_order_relaxed);
+  clickPreview_.store(c.preview, std::memory_order_relaxed);
+  clickOn_.store(c.on, std::memory_order_relaxed);
+}
+
+void AudioTape::mixClick(double at, float* out, int channels, int frames, double rate) {
+  const int pair = clickPair_.load(std::memory_order_relaxed);
+  if (!out || pair < 0 || pair + 1 >= channels) return;
+  const auto* map = clickMap_.load(std::memory_order_acquire);
+  if (!map || map->sections.empty()) return;
+  const auto& secs = map->sections;
+  const float gain = clickGain_.load(std::memory_order_relaxed);
+  auto sectionAt = [&](double t) -> const ClickSection& {
+    std::size_t i = 0;
+    while (i + 1 < secs.size() && secs[i + 1].start <= t + 1e-9) ++i;
+    return secs[i];
+  };
+  auto beatAt = [&](double t) {
+    const auto& s = sectionAt(t);
+    return s.firstBeat + static_cast<long>(std::floor((t - s.start) / s.beatSeconds + 1e-9));
+  };
+  // Starting (or after a jump): the beat just before, so a start exactly on a beat ticks.
+  if (!clickRunning_ || std::abs(static_cast<double>(beatAt(at) - lastBeat_)) > 2) {
+    lastBeat_ = beatAt(at - 0.5 / rate);
+    clickRunning_ = true;
+  }
+  for (int f = 0; f < frames; ++f) {
+    const double t = at + f / rate;
+    if (const long b = beatAt(t); b != lastBeat_) {
+      lastBeat_ = b;
+      const auto& s = sectionAt(t);
+      const long rel = b - s.firstBeat;
+      const bool one = ((rel % s.beats) + s.beats) % s.beats == 0;
+      tickT_ = 0;
+      tickSound_ = (one ? clickSound1_ : clickSound2_).load(std::memory_order_relaxed);
+      tickAmp_ = one ? 1.0f : 0.7f;
+    }
+    if (tickT_ < 0) continue;
+    const float v = gain * tickAmp_ * clickSample(tickSound_, tickT_);
+    out[f * channels + pair] += v;
+    out[f * channels + pair + 1] += v;
+    tickT_ += 1.0 / rate;
+    if (tickT_ > kClickLength) tickT_ = -1;
+  }
+}
+
+std::span<const char* const> clickSoundNames() {
+  static constexpr const char* kNames[] = {"High click", "Low click", "Wood block", "Low wood block",
+                                           "Cowbell",    "Rim",       "Hi-hat",     "Beep"};
+  return kNames;
+}
+
+namespace {
+
+// Noise without state (the audio thread may call this anywhere): a hash of the sample number.
+float noiseAt(double t) {
+  auto x = static_cast<std::uint32_t>(static_cast<std::int64_t>(t * 48000.0));
+  x ^= x >> 16;
+  x *= 0x7feb352dU;
+  x ^= x >> 15;
+  x *= 0x846ca68bU;
+  x ^= x >> 16;
+  return static_cast<float>(x) / 2147483648.0f - 1.0f;
+}
+
+}  // namespace
+
+float clickSample(int sound, double t) {
+  if (t < 0 || t > kClickLength) return 0;
+  constexpr double tau = 2.0 * std::numbers::pi;
+  const double attack = std::min(1.0, t / 0.0005);  // no click at the click's start
+  double v = 0;
+  switch (sound) {
+    case 0: v = std::sin(tau * 1600 * t) * std::exp(-t / 0.008); break;
+    case 1: v = std::sin(tau * 1000 * t) * std::exp(-t / 0.008); break;
+    case 2: v = (std::sin(tau * 1250 * t) + 0.45 * std::sin(tau * 1910 * t)) * 0.75 * std::exp(-t / 0.014); break;
+    case 3: v = (std::sin(tau * 820 * t) + 0.45 * std::sin(tau * 1290 * t)) * 0.75 * std::exp(-t / 0.018); break;
+    case 4: {  // two square-ish partials, a bell's ring
+      const double a = std::tanh(4 * std::sin(tau * 540 * t)), b = std::tanh(4 * std::sin(tau * 800 * t));
+      v = (a + b) * 0.3 * (std::exp(-t / 0.012) * 0.6 + std::exp(-t / 0.07) * 0.4);
+      break;
+    }
+    case 5: v = (0.6 * noiseAt(t) * std::exp(-t / 0.003) + 0.7 * std::sin(tau * 1700 * t) * std::exp(-t / 0.009)); break;
+    case 6: v = 0.7 * (noiseAt(t) - noiseAt(t - 1.0 / 48000.0)) * 0.5 * std::exp(-t / 0.02); break;  // bright noise
+    case 7: v = std::sin(tau * 880 * t) * std::clamp((0.06 - t) / 0.004, 0.0, 1.0); break;          // 60 ms
+    default: v = std::sin(tau * 1000 * t) * std::exp(-t / 0.008); break;
+  }
+  return static_cast<float>(v * attack);
 }
 
 std::pair<float, float> trackGains(double volumeDb, double pan, int channels, double masterDb) {

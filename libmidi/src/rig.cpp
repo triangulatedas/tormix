@@ -211,7 +211,7 @@ std::optional<PortRef> resolve(const PortRef& saved, const std::vector<PortInfo>
 
 std::optional<MidiTrigger> triggerFrom(const PortRef& port, const Message& m) {
   if (m.bytes.empty() || !m.isChannel()) return std::nullopt;
-  MidiTrigger t{{}, port, MidiTrigger::Kind::Note, m.channel(), m.data1()};
+  MidiTrigger t{{}, port, MidiTrigger::Kind::Note, m.channel(), m.data1(), {}};
   switch (m.type()) {
     case Type::NoteOn: t.kind = MidiTrigger::Kind::Note; break;
     case Type::ControlChange:
@@ -222,6 +222,12 @@ std::optional<MidiTrigger> triggerFrom(const PortRef& port, const Message& m) {
     default: return std::nullopt;
   }
   return t;
+}
+
+TriggerHit heldHit(const MidiTrigger& t, const PortRef& from, const Message& m) {
+  if (!t.with) return TriggerHit::None;
+  MidiTrigger held{{}, t.port, t.with->kind, t.with->channel, t.with->number, {}};
+  return hit(held, from, m);
 }
 
 TriggerHit hit(const MidiTrigger& t, const PortRef& from, const Message& m) {
@@ -247,7 +253,8 @@ std::string triggerText(const MidiTrigger& t, std::string_view portName) {
     case MidiTrigger::Kind::Control: what = std::format("CC {}", t.number); break;
     case MidiTrigger::Kind::Program: what = std::format("program {}", t.number + 1); break;
   }
-  if (portName.empty()) return std::format("{} · ch {}", t.kind == MidiTrigger::Kind::Note ? what.substr(5) : what, t.channel);
+  if (t.with) what = std::format("{} held + {}", t.with->kind == MidiTrigger::Kind::Note ? std::format("note {}{}", kNames[static_cast<std::size_t>(t.with->number % 12)], t.with->number / 12 - 1) : std::format("CC {}", t.with->number), what);
+  if (portName.empty()) return std::format("{} · ch {}", t.kind == MidiTrigger::Kind::Note && !t.with ? what.substr(5) : what, t.channel);
   return std::format("{} · ch {} · {}", portName, t.channel, what);
 }
 
@@ -297,6 +304,7 @@ bool resolvePorts(Rig& rig, const std::vector<PortInfo>& inputs, const std::vect
   if (rig.performanceSwitch.source.kind == Source::Kind::Port)
     inNames[rig.performanceSwitch.source.port.name].insert(rig.performanceSwitch.source.port);
   for (const auto& t : rig.triggers) inNames[t.port.name].insert(t.port);
+  for (const auto& p : rig.clockOutputs) outNames[p.name].insert(p);
   bool changed = false;
   auto fix = [&](PortRef& ref, const std::vector<PortInfo>& live, const std::map<std::string, std::set<PortRef>>& names) {
     const auto it = names.find(ref.name);
@@ -329,6 +337,7 @@ bool resolvePorts(Rig& rig, const std::vector<PortInfo>& inputs, const std::vect
     }
   if (rig.performanceSwitch.source.kind == Source::Kind::Port) fix(rig.performanceSwitch.source.port, inputs, inNames);
   for (auto& t : rig.triggers) fix(t.port, inputs, inNames);
+  for (auto& p : rig.clockOutputs) fix(p, outputs, outNames);
   return changed;
 }
 

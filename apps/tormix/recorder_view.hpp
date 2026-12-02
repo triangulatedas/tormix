@@ -47,12 +47,25 @@ class RecorderView {
   void toggleArmed();
   void home();
   void wind(double seconds);
+  void windStep(int dir);              // << >>: 5 s, or a bar in bars
+  void jog(int clicks, bool fine);     // the jog wheel: half a second (fine 0.05), or a beat (fine a 16th)
+  void toggleBars();                   // the reel in seconds (free) or in bars and beats
   // Zoom in (factor > 1) or out around the playhead, keeping it where it is on screen.
   void zoomBy(double factor);
   // A line for the status bar.
   void note(std::string text) { status_ = std::move(text); }
   void locate(double seconds);
   void openExport() { showExport_ = true; }  // the export window
+  // Project settings, at a page ("reel", "tempo", "click").
+  void openProject(const std::string& page = "tempo") {
+    projectPage_ = page == "reel" ? ProjectPage::Reel : page == "click" ? ProjectPage::Click : ProjectPage::Tempo;
+    showProject_ = true;
+  }
+  // Tempo and time signature (docs/TEMPO_PLAN.md): a guide; the click on and off; tap tempo.
+  [[nodiscard]] const midi::TapeTempo& tempo() const { return tempo_; }
+  void setTempo(const midi::TapeTempo& t);
+  void toggleClick();
+  void tapTempo(int bar = 0);  // the tempo at the playhead (bar 0), or from `bar`
   void undo();  // the last take or edit
   void redo();
   // Follows the tape (and saves the reel after a change); call once a frame.
@@ -250,10 +263,40 @@ class RecorderView {
   // mix (faders, pan, master) or as stems (a folder, one file per track, as recorded),
   // rendered in the background, faster than real time.
   void exportMidi(const std::filesystem::path& file);
+  void exportProject(const std::filesystem::path& file);  // DAWproject, for Cubase 14
   void exportAudio(bool stems, const audio::Encoding& encoding, const std::filesystem::path& target);
   audio::Encoding encoding_;  // the last format chosen (recorder.json)
   // The export window (the toolbar's export icon, Cmd+E): what, the format, where.
-  enum class ExportKind : std::uint8_t { Midi, Mix, Stems } exportKind_ = ExportKind::Mix;
+  midi::TapeTempo tempo_;              // as of the last sync()
+  std::vector<double> taps_;           // tap tempo: the last taps (steady-clock seconds)
+  void drawTempo(Toolbar& tb);  // into the current toolbar group
+  // Project settings (the toolbar's gear and tempo value): the reel, tempo and markers, click.
+  enum class ProjectPage : std::uint8_t { Reel, Tempo, Click } projectPage_ = ProjectPage::Tempo;
+  bool showProject_ = false;
+  void drawProjectWindow();
+  void drawProjectReel();
+  void drawProjectTempo();
+  void drawProjectClick();
+  std::string projectName_, projectNameFor_;  // the name being typed
+  bool bpmField(const char* id, double& bpm, ImVec2 size, bool big);
+  bool signatureDrops(const char* id, int& beats, int& unit);
+  ImGuiID editBpm_ = 0;       // the tempo being typed
+  bool editBpmFocus_ = false;
+  double dragBpm_ = 120;      // dragging a tempo: unrounded
+  // Tempo markers on the ruler's bar row: chips to drag along the bars, click to edit.
+  void drawTempoMarks(ImDrawList* dl, ImVec2 a, ImVec2 b);
+  int markDrag_ = 0;     // the bar of the marker being dragged
+  int markEdit_ = 0;     // the bar of the marker being edited (its popup)
+  bool markMoved_ = false;
+  bool listen_ = false;                          // listening to the click with the tape stopped
+  std::chrono::steady_clock::time_point listenStart_;
+  void setListen(bool on);
+  [[nodiscard]] float tempoValueWidth() const;
+  int preRollBars_ = 0;   // the pre-roll as a count-in in bars (0: in seconds)  // bars and beats on the ruler and down the lanes (recorder.json)
+  [[nodiscard]] float rulerHeight() const { return tempo_.bars ? 40.0f : 24.0f; }  // time 24 px, bars 16 above
+  void forEachBar(double from, double to, const std::function<void(double t, int bar, bool labelled)>& f,
+                  const std::function<void(double t)>& beat = {}) const;
+  enum class ExportKind : std::uint8_t { Midi, Mix, Stems, Project } exportKind_ = ExportKind::Mix;
   bool showExport_ = false;
   std::filesystem::path exportChosen_;  // where the user chose to save ("" = a name in the last folder)
   std::string exportResult_;            // what the last export did
@@ -267,8 +310,6 @@ class RecorderView {
   // Renames the open reel (its folder too); "" when done, else why not.
   std::string renameReel(const std::string& name);
   void drawReelMenu();
-  bool showRename_ = false;
-  std::array<char, 64> renameBuf_{};
   std::string renameError_;
   void drawEditTools();
   void editTape(const std::function<bool(midi::Tape&)>& f);

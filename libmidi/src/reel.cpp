@@ -4,6 +4,8 @@
 #include <cmath>
 #include <format>
 #include <fstream>
+#include <functional>
+#include <optional>
 #include <map>
 #include <set>
 
@@ -51,12 +53,14 @@ void putName(std::vector<std::uint8_t>& trk, const std::string& name) {
   trk.insert(trk.end(), name.begin(), name.end());
 }
 
-// The channel messages at 1 tick = 1 ms, then the end of the track.
-void putEvents(std::vector<std::uint8_t>& trk, const std::vector<TapeEvent>& events) {
+// The channel messages (`ticksPerSecond`: 1000 at the reel's own 120 BPM), then the end.
+// `ticks`: seconds to ticks (default: the reel's own files, 1 ms a tick).
+void putEvents(std::vector<std::uint8_t>& trk, const std::vector<TapeEvent>& events,
+               const std::function<double(double)>& ticks = [](double t) { return t * 1000.0; }) {
   std::uint32_t last = 0;
   for (const auto& e : events) {
     if (e.msg.bytes.empty() || !e.msg.isChannel()) continue;
-    const auto tick = static_cast<std::uint32_t>(std::lround(std::max(0.0, e.time) * 1000.0));
+    const auto tick = static_cast<std::uint32_t>(std::lround(std::max(0.0, ticks(std::max(0.0, e.time)))));
     putVar(trk, tick - std::min(tick, last));
     last = std::max(last, tick);
     trk.insert(trk.end(), e.msg.bytes.begin(), e.msg.bytes.end());
@@ -88,14 +92,32 @@ std::vector<std::uint8_t> writeSmf(const std::vector<TapeEvent>& events, const s
   return smfFile(0, {trk});
 }
 
-std::vector<std::uint8_t> writeSmf(const std::vector<SmfTrack>& tracks) {
+std::vector<std::uint8_t> writeSmf(const std::vector<SmfTrack>& tracks, const TapeTempo& tempo) {
+  // The tempo track: every section's tempo (microseconds a quarter note) and time signature,
+  // at its bar; ticks are quarter notes on the map.
   std::vector<std::vector<std::uint8_t>> chunks(1);
-  putTempo(chunks[0]);
-  chunks[0].insert(chunks[0].end(), {0x00, 0xFF, 0x2F, 0x00});
+  auto& t0 = chunks[0];
+  std::uint32_t last = 0;
+  std::optional<std::pair<int, int>> sig;
+  for (const auto& sec : tempo.sections()) {
+    const auto tick = static_cast<std::uint32_t>(std::lround(sec.firstQuarter * kSmfTicksPerBeat));
+    putVar(t0, tick - std::min(tick, last));
+    last = std::max(last, tick);
+    const auto us = static_cast<std::uint32_t>(std::lround(60.0 / sec.mark.bpm * 1e6));
+    t0.insert(t0.end(), {0xFF, 0x51, 0x03, static_cast<std::uint8_t>(us >> 16), static_cast<std::uint8_t>(us >> 8), static_cast<std::uint8_t>(us)});
+    if (sig != std::pair{sec.mark.beats, sec.mark.unit}) {
+      int pow2 = 0;
+      for (int u = sec.mark.unit; u > 1; u /= 2) ++pow2;
+      t0.insert(t0.end(), {0x00, 0xFF, 0x58, 0x04, static_cast<std::uint8_t>(sec.mark.beats), static_cast<std::uint8_t>(pow2), 24, 8});
+      sig = std::pair{sec.mark.beats, sec.mark.unit};
+    }
+  }
+  t0.insert(t0.end(), {0x00, 0xFF, 0x2F, 0x00});
+  const auto ticks = [&](double t) { return tempo.quarterAt(t) * kSmfTicksPerBeat; };
   for (const auto& t : tracks) {
     auto& trk = chunks.emplace_back();
     putName(trk, t.name);
-    putEvents(trk, t.events);
+    putEvents(trk, t.events, ticks);
   }
   return smfFile(1, chunks);
 }
@@ -195,7 +217,7 @@ std::expected<std::vector<TapeEvent>, std::string> readSmf(std::span<const std::
 
 std::expected<void, std::string> saveReel(const fs::path& dir, const std::vector<TapeTrack>& tracks,
                                           const std::function<std::string(const std::string&)>& nameOf, const TapeMarkers& markers,
-                                          double masterDb) {
+                                          double masterDb, const TapeTempo& tempo) {
   std::error_code ec;
   fs::create_directories(dir, ec);
   if (ec) return std::unexpected(std::format("{}: {}", dir.string(), ec.message()));
@@ -249,6 +271,14 @@ std::expected<void, std::string> saveReel(const fs::path& dir, const std::vector
     if (e.path().extension() == ".mid" && !written.contains(e.path().filename().string())) fs::remove(e.path(), ec);
   json root{{"version", 1}, {"tracks", std::move(list)}};
   if (masterDb != 0) root["master"] = masterDb;
+  if (tempo != TapeTempo{}) {
+    json changes = json::array();
+    for (const auto& c : tempo.changes) changes.push_back({{"bar", c.bar}, {"bpm", c.bpm}, {"beats", c.beats}, {"unit", c.unit}});
+    root["tempo"] = {{"bpm", tempo.bpm}, {"beats", tempo.beats}, {"unit", tempo.unit}, {"changes", std::move(changes)},
+                     {"bars", tempo.bars}, {"click", tempo.click}, {"clickDb", tempo.clickDb}, {"clickTrack", tempo.clickTrack},
+                     {"clickSounds", {tempo.clickSound1, tempo.clickSound2}}, {"clickNotes", {tempo.clickNote1, tempo.clickNote2}},
+                     {"clickVelocity", tempo.clickVelocity}};
+  }
   if (markers != TapeMarkers{}) root["markers"] = {{"left", markers.left}, {"right", markers.right}, {"loop", markers.loop}};
   const auto tmp = dir / "reel.json.tmp";
   {
@@ -266,10 +296,31 @@ std::expected<Reel, std::string> loadReel(const fs::path& dir) {
   if (!f) return std::unexpected(std::format("{}: no reel.json", dir.string()));
   const auto root = json::parse(f, nullptr, false);
   if (root.is_discarded() || !root.is_object()) return std::unexpected(std::format("{}: reel.json is broken", dir.string()));
-  Reel reel{dir.filename().string(), {}, {}};
+  Reel reel;
+  reel.name = dir.filename().string();
   if (const auto m = root.find("markers"); m != root.end() && m->is_object())
     reel.markers = {m->value("left", 0.0), m->value("right", 0.0), m->value("loop", false)};
   reel.masterDb = root.value("master", 0.0);
+  if (const auto t = root.find("tempo"); t != root.end() && t->is_object()) {
+    reel.tempo.bpm = std::clamp(t->value("bpm", 120.0), 20.0, 300.0);
+    reel.tempo.beats = std::clamp(t->value("beats", 4), 1, 16);
+    reel.tempo.unit = t->value("unit", 4);
+    if (const auto cs = t->find("changes"); cs != t->end() && cs->is_array())
+      for (const auto& c : *cs)
+        if (c.is_object())
+          reel.tempo.changes.push_back({c.value("bar", 2), c.value("bpm", 120.0), c.value("beats", 4), c.value("unit", 4)});
+    reel.tempo.bars = t->value("bars", false);
+    reel.tempo.click = t->value("click", false);
+    reel.tempo.clickDb = t->value("clickDb", -6.0);
+    reel.tempo.clickTrack = t->value("clickTrack", std::string());
+    if (const auto s = t->find("clickSounds"); s != t->end() && s->is_array() && s->size() == 2 && (*s)[0].is_number_integer() &&
+                                               (*s)[1].is_number_integer())
+      reel.tempo.clickSound1 = (*s)[0].get<int>(), reel.tempo.clickSound2 = (*s)[1].get<int>();
+    if (const auto n = t->find("clickNotes"); n != t->end() && n->is_array() && n->size() == 2 && (*n)[0].is_number_integer() &&
+                                              (*n)[1].is_number_integer())
+      reel.tempo.clickNote1 = std::clamp((*n)[0].get<int>(), 0, 127), reel.tempo.clickNote2 = std::clamp((*n)[1].get<int>(), 0, 127);
+    reel.tempo.clickVelocity = std::clamp(t->value("clickVelocity", 100), 1, 127);
+  }
   for (const auto& j : root.value("tracks", json::array())) {
     if (!j.is_object()) continue;
     TapeTrack t;
@@ -313,6 +364,7 @@ std::expected<Reel, std::string> loadReel(const fs::path& dir) {
     flatten(t);
     reel.tracks.push_back(std::move(t));
   }
+  reel.tempo = Tape::tidy(reel.tempo);
   return reel;
 }
 

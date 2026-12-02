@@ -50,6 +50,14 @@ enum class Command {
   TransportLoop,         // loop between the markers on/off
   TransportGotoLeft,     // the playhead to the left marker
   TransportGotoRight,
+  TransportClick,        // the click (metronome) on/off
+  TransportTapTempo,     // tap tempo: the tempo where the playhead is
+  TransportUndo,         // undo the last take or edit
+  TransportTimeBase,     // the reel in seconds (free) or in bars and beats
+  ShowMixer,             // the mixer, its faders on Main L/R
+  ShowAux,               // the mixer, its faders on the aux mix (the last one shown)
+  ShowMidi,              // the MIDI view
+  ShowRecorder,          // the recorder
 };
 
 struct CommandInfo {
@@ -105,6 +113,14 @@ inline constexpr std::array kCommands{
     CommandInfo{Command::TransportLoop, "transport.loop", "Recorder: loop between the markers", "L"},
     CommandInfo{Command::TransportGotoLeft, "transport.goto.left", "Recorder: to the left marker", "Shift+I"},
     CommandInfo{Command::TransportGotoRight, "transport.goto.right", "Recorder: to the right marker", "Shift+O"},
+    CommandInfo{Command::TransportClick, "transport.click", "Recorder: click (metronome) on/off", "K"},
+    CommandInfo{Command::TransportTapTempo, "transport.tap", "Recorder: tap tempo", "T"},
+    CommandInfo{Command::TransportUndo, "transport.undo", "Recorder: undo the last take or edit", ""},  // Cmd+Z in the recorder
+    CommandInfo{Command::TransportTimeBase, "transport.timebase", "Recorder: free (seconds) or bars and beats", ""},
+    CommandInfo{Command::ShowMixer, "view.mixer", "Show the mixer (Main L/R)", ""},
+    CommandInfo{Command::ShowAux, "view.aux", "Show the mixer on the aux mix", ""},
+    CommandInfo{Command::ShowMidi, "view.midi", "Show the MIDI view", ""},
+    CommandInfo{Command::ShowRecorder, "view.recorder", "Show the recorder", ""},
 };
 
 }  // namespace tormix::surface

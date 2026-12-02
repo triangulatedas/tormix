@@ -590,6 +590,47 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col, ImU32 acc
       dl->AddLine(ImVec2(c.x + s * 0.24f, c.y - s * 0.30f), ImVec2(c.x + s * 0.24f, c.y + s * 0.30f), accent, th * 1.1f);
       break;
     }
+    case Icon::Metronome: {
+      // A metronome: a tapering body with a base line, its arm swung right (accent) with a weight.
+      const float top = c.y - s * 0.40f, bot = c.y + s * 0.38f;
+      dl->PathLineTo(ImVec2(c.x - s * 0.10f, top));
+      dl->PathLineTo(ImVec2(c.x + s * 0.10f, top));
+      dl->PathLineTo(ImVec2(c.x + s * 0.30f, bot));
+      dl->PathLineTo(ImVec2(c.x - s * 0.30f, bot));
+      dl->PathStroke(col, ImDrawFlags_Closed, th);
+      dl->AddLine(ImVec2(c.x - s * 0.22f, c.y + s * 0.18f), ImVec2(c.x + s * 0.22f, c.y + s * 0.18f), col, th * 0.8f);
+      const ImVec2 pivot(c.x, c.y + s * 0.18f), tip(c.x + s * 0.34f, c.y - s * 0.44f);
+      dl->AddLine(pivot, tip, accent, th);
+      const ImVec2 w(pivot.x + (tip.x - pivot.x) * 0.62f, pivot.y + (tip.y - pivot.y) * 0.62f);
+      dl->AddRectFilled(ImVec2(w.x - s * 0.07f, w.y - s * 0.05f), ImVec2(w.x + s * 0.07f, w.y + s * 0.05f), accent);
+      break;
+    }
+    case Icon::Speaker: {
+      // A speaker (box and cone) with two sound waves (accent).
+      const float l = c.x - s * 0.34f;
+      dl->AddRectFilled(ImVec2(l, c.y - s * 0.11f), ImVec2(l + s * 0.14f, c.y + s * 0.11f), col);
+      dl->AddTriangleFilled(ImVec2(l + s * 0.12f, c.y - s * 0.11f), ImVec2(l + s * 0.34f, c.y - s * 0.30f),
+                            ImVec2(l + s * 0.34f, c.y + s * 0.30f), col);
+      dl->AddTriangleFilled(ImVec2(l + s * 0.12f, c.y - s * 0.11f), ImVec2(l + s * 0.34f, c.y + s * 0.30f),
+                            ImVec2(l + s * 0.12f, c.y + s * 0.11f), col);
+      const ImVec2 o(c.x - s * 0.02f, c.y);
+      dl->PathArcTo(o, s * 0.17f, -kPi * 0.28f, kPi * 0.28f, 10);
+      dl->PathStroke(accent, ImDrawFlags_None, th * 0.9f);
+      dl->PathArcTo(o, s * 0.32f, -kPi * 0.30f, kPi * 0.30f, 14);
+      dl->PathStroke(accent, ImDrawFlags_None, th * 0.9f);
+      break;
+    }
+    case Icon::Bars: {
+      // A ruler: a long base, tall bar lines (accent) and short beat ticks between.
+      const float l = c.x - s * 0.38f, r = c.x + s * 0.38f, base = c.y + s * 0.22f;
+      dl->AddLine(ImVec2(l, base), ImVec2(r, base), col, th);
+      for (int i = 0; i <= 8; ++i) {
+        const float x = l + (r - l) * static_cast<float>(i) / 8.0f;
+        const bool bar = i % 4 == 0;
+        dl->AddLine(ImVec2(x, base - (bar ? s * 0.50f : s * 0.18f)), ImVec2(x, base), bar ? accent : col, bar ? th : th * 0.8f);
+      }
+      break;
+    }
     case Icon::Armed: {
       // Back in time: a circling arrow (turning back) around a record dot (accent).
       const float r = s * 0.31f;

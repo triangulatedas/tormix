@@ -66,7 +66,7 @@ inline constexpr std::array kSurfaceModels{
     SurfaceModel{.id = "mackie", .name = "Mackie Control (any compatible unit)", .sevenSegment = true},
     // The KeyLab in its Cubase DAW mode (checked live 2026-12-01): no motors, a touch note
     // (fader 1's) around every fader step, Save on F1, Punch In on F4 and Punch Out on Drop
-    // (the recorder's punch), Metro, Undo,
+    // (the recorder's punch), Metro (the click), Undo,
     // F2, F3, the jog wheel's push on Marker, and the < > below the display on Left/Right.
     SurfaceModel{.id = "keylab-mk2",
                  .name = "Arturia KeyLab mkII (DAW port)",
@@ -81,7 +81,7 @@ inline constexpr std::array kSurfaceModels{
                  .auxEncoder = true,
                  .meters = false,
                  .defaultPort = "KeyLab mkII 88 DAW",
-                 .remap = {{{54, 80}, {84, 83}, {55, -1}, {56, -1}, {57, mackie::note::PunchIn}, {87, mackie::note::PunchOut}}}},
+                 .remap = {{{54, 80}, {84, 83}, {55, mackie::note::Click}, {56, -1}, {57, mackie::note::PunchIn}, {87, mackie::note::PunchOut}}}},
 };
 // The model saved as `id`; nullptr for "" or unknown.
 const SurfaceModel* surfaceModel(std::string_view id);
@@ -117,6 +117,8 @@ struct SurfaceStrip {
 
 struct SurfaceSnapshot {
   SurfacePage page = SurfacePage::Inputs;
+  // What the app shows: lights the view buttons (INPUTS, AUX, MIDI TRACKS, AUDIO TRACKS).
+  enum class View : std::uint8_t { Mixer, Aux, Midi, Recorder } view = View::Mixer;
   std::vector<SurfaceStrip> strips;  // all of them; the surface shows 8 from its bank
   std::optional<float> master;       // master fader 0..1
   // The setlist (MIDI performances): names in order, which one is loaded, unsaved changes.
@@ -135,6 +137,9 @@ struct SurfaceSnapshot {
     double position = 0;  // seconds
     double preRoll = 0;   // seconds to the punch-in, in a pre-roll (shown instead of the position)
     bool loop = false;          // the recorder loops between its markers
+    bool click = false;         // the click (metronome) is on
+    bool bars = false;          // the reel works in bars: the counter shows bar.beat.16th.tick
+    int bar = 1, beat = 1, sixteenth = 1, tick = 0;
     bool jogMovesTape = false;  // the recorder is shown: the jog wheel moves the playhead
     bool operator==(const Transport&) const = default;
   } transport;

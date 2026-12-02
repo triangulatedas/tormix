@@ -58,6 +58,8 @@ std::string controllerToJson(const ControllerProfile& p) {
          {"ports", p.ports},   {"source", p.source},    {"verified", p.verified},
          {"controls", std::move(controls)}};
   if (!p.screen.empty()) j["screen"] = p.screen;
+  if (p.padBanks)
+    j["padBanks"] = {{"pads", p.padBanks->pads}, {"buttons", p.padBanks->buttons}, {"shift", p.padBanks->shift}, {"notes", p.padBanks->notes}};
   return j.dump(1);
 }
 
@@ -101,7 +103,20 @@ std::expected<ControllerProfile, std::string> controllerFromJson(std::string_vie
     if (auto rgb = l->find("rgb"); rgb != l->end() && rgb->is_object()) p.rgbSysex = rgb->value("sysex", "");
   }
   for (const auto& s : j.value("suggest", json::array()))
-    if (s.is_object() && s.contains("control") && s.contains("command")) p.suggest.emplace_back(s.value("control", ""), s.value("command", ""));
+    if (s.is_object() && s.contains("control") && s.contains("command")) p.suggest.push_back({s.value("control", ""), s.value("command", ""), s.value("with", "")});
+  if (auto pb = j.find("padBanks"); pb != j.end() && pb->is_object()) {
+    ControllerProfile::PadBanks b;
+    b.pads = pb->value("pads", std::vector<std::string>{});
+    b.buttons = pb->value("buttons", std::vector<std::string>{});
+    b.shift = pb->value("shift", "");
+    for (const auto& row : pb->value("notes", json::array())) {
+      std::vector<int> r;
+      for (const auto& n : row) r.push_back(std::clamp(n.get<int>(), 0, 127));
+      r.resize(b.pads.size(), 0);
+      b.notes.push_back(std::move(r));
+    }
+    if (!b.pads.empty() && !b.notes.empty()) p.padBanks = std::move(b);
+  }
   if (p.id.empty()) return std::unexpected("controller profile without an id");
   return p;
 }
@@ -192,7 +207,81 @@ std::string controlText(const std::vector<ControllerProfile>& profiles, const Mi
   const auto* c = controlFor(profiles, t);
   if (!c) return {};
   const auto* p = controllerFor(profiles, t.port.name);
-  return p ? std::format("{}: {}", p->shortName, c->name) : c->name;
+  std::string name = c->name;
+  if (t.with) {
+    MidiTrigger held{{}, t.port, t.with->kind, t.with->channel, t.with->number, {}};
+    const auto* h = controlFor(profiles, held);
+    name = std::format("{} + {}", h ? h->name : "?", name);
+  }
+  return p ? std::format("{}: {}", p->shortName, name) : name;
+}
+
+std::optional<PadBankInput> padBankInput(const ControllerProfile& p, const PortRef& in) {
+  if (!p.padBanks) return std::nullopt;
+  const auto message = [&](const std::string& name) -> std::optional<MidiTrigger> {
+    const auto c = std::ranges::find(p.controls, name, &ControllerControl::name);
+    if (c == p.controls.end()) return std::nullopt;
+    return MidiTrigger{{}, in, c->message, c->channel, c->number, {}};
+  };
+  PadBankInput r{in, {}, {}, std::nullopt, p.padBanks->notes};
+  for (const auto& n : p.padBanks->pads) {
+    auto t = message(n);
+    if (!t) return std::nullopt;
+    r.pads.push_back(*t);
+  }
+  for (const auto& n : p.padBanks->buttons)
+    if (auto t = message(n)) r.buttons.push_back(*t);
+  if (!p.padBanks->shift.empty()) r.shift = message(p.padBanks->shift);
+  return r;
+}
+
+void PadBanker::set(std::vector<PadBankInput> inputs) {
+  if (inputs != inputs_) inputs_ = std::move(inputs);
+}
+
+int PadBanker::bank(const std::string& port) const {
+  const auto it = bank_.find(port);
+  return it == bank_.end() ? 0 : it->second;
+}
+
+PadBanker::Result PadBanker::process(const PortRef& from, const Message& m, Message& out) {
+  for (const auto& in : inputs_) {
+    if (!(in.port == from)) continue;
+    if (in.shift)
+      if (const auto h = hit(*in.shift, from, m); h != TriggerHit::None) {
+        if (h == TriggerHit::Press) shift_.insert(from.name);
+        else shift_.erase(from.name);
+        return Result::Pass;  // Shift may do more (Shift + Stop)
+      }
+    for (std::size_t i = 0; i < in.buttons.size(); ++i) {
+      const auto h = hit(in.buttons[i], from, m);
+      if (h == TriggerHit::None) continue;
+      if (h == TriggerHit::Press) {
+        const int b = static_cast<int>(i) + (shift_.contains(from.name) ? static_cast<int>(in.buttons.size()) : 0);
+        if (b < static_cast<int>(in.notes.size())) bank_[from.name] = b;
+      }
+      return Result::Swallow;
+    }
+    const auto type = m.type();
+    if (type != Type::NoteOn && type != Type::NoteOff && type != Type::PolyAftertouch) return Result::Pass;
+    for (std::size_t i = 0; i < in.pads.size(); ++i) {
+      const auto& pad = in.pads[i];
+      if (pad.kind != MidiTrigger::Kind::Note || m.channel() != pad.channel || m.note() != pad.number) continue;
+      const auto key = std::make_pair(from.name, static_cast<int>(i));
+      int note = in.notes[static_cast<std::size_t>(bank(from.name))][i];
+      if (type == Type::NoteOn) {
+        playing_[key] = note;
+      } else if (const auto it = playing_.find(key); it != playing_.end()) {
+        note = it->second;  // the note this pad started, whatever the bank is now
+        if (type == Type::NoteOff) playing_.erase(it);
+      }
+      out = m;
+      out.bytes[1] = static_cast<std::uint8_t>(note);
+      return Result::Play;
+    }
+    return Result::Pass;
+  }
+  return Result::Pass;
 }
 
 }  // namespace tormix::midi

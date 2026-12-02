@@ -36,7 +36,8 @@ std::string_view xtouchButtonUse(int n) {
     case AssignTrack: case AssignSend: case AssignPan: case AssignPlugin: case AssignEq: case AssignInst: return "what the encoders do";
     case BankLeft: case BankRight: case ChannelLeft: case ChannelRight: return "moving the faders along";
     case Flip: return "faders: Main L/R or the last aux mix";
-    case GlobalView: case MidiTracks: case Inputs: return "what the faders show";
+    case GlobalView: return "the faders follow the app";
+    case MidiTracks: case Inputs: case Aux: case AudioTracks: return "the app's view (MIDI, mixer, aux mix, recorder)";
     case NameValue: return "what the scribble strips show";
     case Shift: return "Shift";
     case Save: return "saving the performance";
@@ -51,6 +52,9 @@ std::string_view xtouchButtonUse(int n) {
     case PunchOut: return "punch out";
     case Marker: return "the left marker (with Shift: the right one)";
     case Cycle: return "loop between the markers";
+    case Click: return "the click (metronome) on/off";
+    case SmpteBeats: return "the recorder in seconds or in bars";
+    case Undo: return "undo the last take";
     case Zoom: return "the jog wheel: playhead or zoom (in the recorder)";
     default: return "";
   }
@@ -234,13 +238,15 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
             out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, n == note::ChannelLeft ? Command::TrackPrev : Command::TrackNext});
           else moveBank(n == note::ChannelLeft ? -1 : 1);
           break;
+        // The view buttons switch the app's view; the faders follow it.
         case note::Inputs:
-          follow_ = false;
-          page_ = SurfacePage::Inputs;
-          break;
+        case note::Aux:
         case note::MidiTracks:
-          follow_ = false;
-          page_ = SurfacePage::MidiTracks;
+        case note::AudioTracks:
+          follow_ = true;
+          out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f,
+                         n == note::Inputs ? Command::ShowMixer : n == note::Aux ? Command::ShowAux
+                         : n == note::MidiTracks ? Command::ShowMidi : Command::ShowRecorder});
           break;
         case note::GlobalView: follow_ = true; break;
         case note::Flip: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::ToggleMainAux}); break;
@@ -261,6 +267,9 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
           out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, shift_ ? Command::TransportMarkerRight : Command::TransportMarkerLeft});
           break;
         case note::Cycle: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportLoop}); break;
+        case note::Click: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportClick}); break;
+        case note::SmpteBeats: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportTimeBase}); break;
+        case note::Undo: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportUndo}); break;
         case note::PunchIn: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportPunchIn}); break;
         case note::PunchOut: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportPunchOut}); break;
         case note::Rewind:
@@ -441,8 +450,11 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     out.push_back(mackie::scribbleColors(colors));
   }
   // Which page is on the faders.
-  led(note::Inputs, page() == SurfacePage::Inputs);
-  led(note::MidiTracks, page() == SurfacePage::MidiTracks);
+  using V = SurfaceSnapshot::View;
+  led(note::Inputs, follow_ ? s.view == V::Mixer : page() == SurfacePage::Inputs);
+  led(note::Aux, follow_ && s.view == V::Aux);
+  led(note::MidiTracks, follow_ ? s.view == V::Midi : page() == SurfacePage::MidiTracks);
+  led(note::AudioTracks, follow_ && s.view == V::Recorder);
   led(note::GlobalView, follow_);
   // The master section: performances on F1-F8, SAVE lit with unsaved changes, NAME/VALUE.
   if (browse_ && now_ >= browseUntil_) browse_.reset();
@@ -491,6 +503,8 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     const auto& tr = s.transport;
     if (!greeting && !browse_ && tr.preRoll > 0) {
       name = std::format("{:>10}", std::format("-{:.1f}", tr.preRoll));  // to the punch-in: -2.4, where the counter ends
+    } else if (!greeting && !browse_ && tr.showTime && tr.bars) {  // bars 3, beats 2, 16ths 2, ticks 3, as Cubase
+      name = std::format("{:>3}.{:02}.{:02}.{:03}", std::clamp(tr.bar, -99, 999), tr.beat, tr.sixteenth, tr.tick);
     } else if (!greeting && !browse_ && tr.showTime) {
       const auto tenths = static_cast<long long>(std::max(0.0, tr.position) * 10.0);
       name = std::format("{:>6}.{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10);
@@ -509,6 +523,9 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
   led(note::Record, s.transport.recording || (s.transport.armed && std::fmod(now_, 1.0) < 0.5));
   led(note::Zoom, s.transport.jogMovesTape && jogZoom_);
   led(note::Cycle, s.transport.loop);
+  led(note::Click, s.transport.click);
+  led(note::LedSmpte, s.transport.showTime && !s.transport.bars);
+  led(note::LedBeats, s.transport.showTime && s.transport.bars);
   // Which encoder mode.
   led(note::AssignPan, mode_ == EncoderMode::Pan);
   led(note::AssignTrack, mode_ == EncoderMode::Track);

@@ -30,6 +30,8 @@ inline constexpr int Up = 96, Down = 97, Left = 98, Right = 99, Zoom = 100, Scru
 inline constexpr int FaderTouch = 104, MasterTouch = 112;  // touch n = 104 + n; master = 112
 // Meanings of buttons that have no Mackie note of their own (a model's remap gives them one).
 inline constexpr int PunchIn = 200, PunchOut = 201;
+// Lights with no button: the SMPTE and BEATS lights by the time display.
+inline constexpr int LedSmpte = 113, LedBeats = 114;
 }  // namespace note
 
 inline constexpr int kStrips = 8;

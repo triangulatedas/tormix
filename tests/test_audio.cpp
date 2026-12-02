@@ -384,3 +384,33 @@ TEST_CASE("encode: every export format writes a file a player can read") {
   CHECK(encodingFor("a.wav", {.format = Format::Ogg}).format == Format::Wav24);
   if (!std::getenv("TORMIX_KEEP_ENCODED")) std::filesystem::remove_all(dir);
 }
+
+TEST_CASE("audio tape: the click ticks on the beats, higher on the first; never recorded") {
+  constexpr int rate = 8000, frames = 12000, outCh = 4;  // 1.5 s
+  AudioTape tape;
+  tape.setStream(rate, 0.0);
+  tape.setClick({.on = true, .sections = {{.start = 0, .beatSeconds = 0.25, .firstBeat = 0, .beats = 4}}, .gain = 1.0f, .pair = 2});
+  const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+  tape.setClock(true, 0.0, now());
+  std::vector<float> out(outCh * frames);
+  tape.process(nullptr, 0, out.data(), outCh, frames);
+  auto energy = [&](double from, double to) {
+    float e = 0;
+    for (int f = static_cast<int>(from * rate); f < static_cast<int>(to * rate); ++f) e = std::max(e, std::fabs(out[f * outCh + 2]));
+    return e;
+  };
+  CHECK(energy(0.0, 0.03) > 0.3f);    // beat 1, at the start
+  CHECK(energy(0.10, 0.24) < 0.01f);  // silent between beats
+  CHECK(energy(0.25, 0.28) > 0.2f);   // beat 2
+  CHECK(energy(0.25, 0.28) < energy(0.0, 0.03));  // softer than the first
+  CHECK(energy(1.0, 1.03) > 0.3f);    // the next bar's first beat
+  bool elsewhere = false;
+  for (int f = 0; f < frames; ++f) elsewhere |= out[f * outCh + 0] != 0.0f;
+  CHECK_FALSE(elsewhere);  // only into its pair
+  // Off: nothing.
+  tape.setClick({.on = false});
+  std::ranges::fill(out, 0.0f);
+  tape.process(nullptr, 0, out.data(), outCh, frames);
+  CHECK(energy(0.0, 1.0) == 0.0f);
+  tape.idle();
+}

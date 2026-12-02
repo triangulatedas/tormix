@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "tormix/midi/engine.hpp"
+#include "tormix/midi/midi_clock.hpp"
 #include "tormix/midi/tape.hpp"
 
 namespace tormix::midi {
@@ -22,6 +23,9 @@ class Deck {
   ~Deck();
   Deck(const Deck&) = delete;
   Deck& operator=(const Deck&) = delete;
+
+  // MIDI clock out (midi_clock.hpp) to these outputs while the tape runs; none = no clock.
+  void setClockOutputs(std::vector<PortRef> outputs);
 
   // Seconds on the clock the tape runs by.
   static double now();
@@ -51,6 +55,12 @@ class Deck {
   Engine& engine_;
   std::mutex mutex_;
   Tape tape_;
+  std::mutex clockMutex_;  // the outputs; never held while taking mutex_
+  std::vector<PortRef> clockOutputs_;
+  MidiClock clock_;  // the deck thread's
+  MidiClick click_;  // the deck thread's
+  bool previewing_ = false;
+  double previewStart_ = 0;
   std::atomic<bool> stop_{false};
   std::thread thread_;
 };

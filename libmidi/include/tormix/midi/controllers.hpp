@@ -9,6 +9,8 @@
 
 #include <expected>
 #include <filesystem>
+#include <map>
+#include <set>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -46,9 +48,54 @@ struct ControllerProfile {
   std::string rgbSysex;
   // Its screen, if Tormix can draw on it: "mpc" (the MPC Studio Mk2's 160 x 80, see screen.hpp).
   std::string screen;
-  // Commands it suggests for its controls: control name -> command id.
-  std::vector<std::pair<std::string, std::string>> suggest;
+  // Pad banks, if it has them (the MPC's Pad Bank A/E..D/H): its pads, the bank buttons, the
+  // button that reaches the second half of the banks (Shift: E-H), and per bank the note each
+  // pad plays (bank A: what the pads send).
+  struct PadBanks {
+    std::vector<std::string> pads, buttons;
+    std::string shift;
+    std::vector<std::vector<int>> notes;
+    bool operator==(const PadBanks&) const = default;
+  };
+  std::optional<PadBanks> padBanks;
+  // Commands it suggests for its controls: control name -> command id, optionally held with
+  // another control ("Shift").
+  struct Suggestion {
+    std::string control, command, with;
+    bool operator==(const Suggestion&) const = default;
+  };
+  std::vector<Suggestion> suggest;
   bool operator==(const ControllerProfile&) const = default;
+};
+
+// Pad banks at work on one input (see ControllerProfile::PadBanks): the bank buttons choose a
+// bank, the pads then play that bank's notes. A pad held while the bank changes lets go of the
+// note it started. Pure: the engine owns one per controller.
+struct PadBankInput {
+  PortRef port;
+  std::vector<MidiTrigger> pads, buttons;  // as messages
+  std::optional<MidiTrigger> shift;
+  std::vector<std::vector<int>> notes;     // [bank][pad]
+  bool operator==(const PadBankInput&) const = default;
+};
+// From a profile, for an input that profile is for (nullopt without pad banks).
+std::optional<PadBankInput> padBankInput(const ControllerProfile& p, const PortRef& in);
+
+class PadBanker {
+ public:
+  void set(std::vector<PadBankInput> inputs);
+  // What to do with a message: Pass (not ours), Swallow (a bank button), or Play `out` (a pad,
+  // its note set to the bank's).
+  enum class Result : std::uint8_t { Pass, Swallow, Play };
+  Result process(const PortRef& from, const Message& m, Message& out);
+  [[nodiscard]] int bank(const std::string& port) const;  // 0 = A .. 7 = H
+  [[nodiscard]] const std::vector<PadBankInput>& inputs() const { return inputs_; }
+
+ private:
+  std::vector<PadBankInput> inputs_;
+  std::map<std::string, int, std::less<>> bank_;       // by port name
+  std::set<std::string, std::less<>> shift_;           // ports whose Shift is held
+  std::map<std::pair<std::string, int>, int> playing_;  // (port, pad) -> the note it started
 };
 
 // How lit a control is: off, dim (it does something), on (its command is on).

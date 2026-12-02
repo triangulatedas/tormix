@@ -60,7 +60,9 @@ add_library(tormix_midi STATIC
   src/screen.cpp
   src/tape.cpp
   src/reel.cpp
+  src/dawproject.cpp
   src/deck.cpp
+  src/midi_clock.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/controller_table.cpp"
   ${TORMIX_CONTROLLER_SOURCES}
   src/profiles.cpp
