@@ -282,7 +282,14 @@ void Engine::setRig(Rig rig) {
   scratch_.clear();
   router_.rigChanged(rig_, rig, scratch_);
   rig_ = std::move(rig);
-  if (!paused_) sendLocked(scratch_);
+  if (paused_) return;
+  sendLocked(scratch_);
+  // A sound chosen in Tormix (a track's program): the recorder records it, as played.
+  if (trackTap_)
+    for (const auto& r : scratch_)
+      if (!r.track.empty() && (r.msg.type() == Type::ProgramChange ||
+                               (r.msg.type() == Type::ControlChange && (r.msg.controller() == 0 || r.msg.controller() == 32))))
+        trackTap_(r.track, r.msg);
 }
 
 void Engine::setPaused(bool paused) {

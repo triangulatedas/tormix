@@ -327,7 +327,7 @@ TEST_CASE("audio tape: records inputs to a file, shifted by the latency; plays i
   tape.process(nullptr, 0, out.data(), outCh, frames);
   CHECK(out[84 * outCh + 2] == 0.25f);
   CHECK(out[88 * outCh + 2] == doctest::Approx(0.1).epsilon(0.05));  // 2 ms before its end
-  CHECK(out[90 * outCh + 2] == 0.0f);
+  CHECK(std::abs(out[90 * outCh + 2]) < 1e-6f);  // silent (the clock moves a hair between calls)
   tape.idle();
   if (!std::getenv("TORMIX_KEEP_ENCODED")) std::filesystem::remove_all(dir);
 }

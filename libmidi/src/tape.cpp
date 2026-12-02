@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <format>
+#include <optional>
 #include <set>
 
 namespace tormix::midi {
@@ -42,6 +44,53 @@ std::vector<std::pair<double, double>> visibleSpans(const TapeTrack& t, std::siz
   return visible;
 }
 }  // namespace
+
+bool ControlKind::matches(const Message& m) const {
+  switch (type) {
+    case Type::Controller: return m.type() == midi::Type::ControlChange && m.controller() == number;
+    case Type::PitchBend: return m.type() == midi::Type::PitchBend;
+    case Type::Pressure: return m.type() == midi::Type::ChannelAftertouch;
+    case Type::Program:
+      return m.type() == midi::Type::ProgramChange ||
+             (m.type() == midi::Type::ControlChange && (m.controller() == 0 || m.controller() == 32));
+  }
+  return false;
+}
+
+std::vector<ControlKind> controlKinds(const std::vector<TapeEvent>& events) {
+  std::set<ControlKind> found;
+  for (const auto& e : events) {
+    const auto& m = e.msg;
+    switch (m.type()) {
+      case Type::ProgramChange: found.insert({ControlKind::Type::Program, 0}); break;
+      case Type::ControlChange:
+        if (m.controller() != 0 && m.controller() != 32) found.insert({ControlKind::Type::Controller, m.controller()});
+        break;
+      case Type::PitchBend: found.insert({ControlKind::Type::PitchBend, 0}); break;
+      case Type::ChannelAftertouch: found.insert({ControlKind::Type::Pressure, 0}); break;
+      default: break;
+    }
+  }
+  // Programs first, then controllers by number, bend, pressure (the enum's order puts
+  // controllers first: move programs to the front).
+  std::vector<ControlKind> out;
+  for (const auto& k : found)
+    if (k.type == ControlKind::Type::Program) out.push_back(k);
+  for (const auto& k : found)
+    if (k.type != ControlKind::Type::Program) out.push_back(k);
+  return out;
+}
+
+std::string controlName(const ControlKind& k) {
+  switch (k.type) {
+    case ControlKind::Type::PitchBend: return "Pitch bend";
+    case ControlKind::Type::Pressure: return "Aftertouch";
+    case ControlKind::Type::Program: return "Program";
+    case ControlKind::Type::Controller: break;
+  }
+  if (const auto n = controllerName(k.number); !n.empty()) return std::format("{} (CC {})", n, k.number);
+  return std::format("CC {}", k.number);
+}
 
 std::vector<AudioPiece> audioPieces(const TapeTrack& t) {
   std::vector<AudioPiece> out;
@@ -328,6 +377,7 @@ void Tape::setLoop(bool on) {
 
 void Tape::play(double now) {
   if (playing_) return;
+  programs_.clear();  // chasing sends every program again
   startWall_ = now;
   played_ = startPos_;
   fromHere_ = true;
@@ -347,6 +397,7 @@ void Tape::locate(double pos, double now, std::vector<TapeOut>& out) {
   startWall_ = now;
   played_ = startPos_;
   fromHere_ = true;
+  programs_.clear();
   releaseAll(out);
 }
 
@@ -362,9 +413,10 @@ bool Tape::recordable(const Message& m) {
     case Type::NoteOff:
     case Type::PolyAftertouch:
     case Type::ChannelAftertouch:
-    case Type::PitchBend: return true;
-    case Type::ControlChange: return m.controller() != 0 && m.controller() != 32;  // not bank select
-    default: return false;  // program changes, sysex, clock: the sound and timing are the rig's
+    case Type::PitchBend:
+    case Type::ControlChange:
+    case Type::ProgramChange: return true;  // part of the performance (docs/PROJECT_PLAN.md)
+    default: return false;                  // sysex, clock: the timing is the rig's
   }
 }
 
@@ -618,6 +670,24 @@ bool Tape::deleteTake(const std::string& track, int take) {
   return true;
 }
 
+bool Tape::deleteControls(const std::string& track, const ControlKind& kind, double from, double to) {
+  auto* t = this->track(track);
+  if (!t || t->audio || to <= from) return false;
+  auto before = tracks_;
+  bool any = false;
+  auto drop = [&](std::vector<TapeEvent>& events) {
+    any |= std::erase_if(events, [&](const TapeEvent& e) { return e.time >= from && e.time < to && kind.matches(e.msg); }) > 0;
+  };
+  for (auto& k : t->takes) drop(k.events);
+  if (t->takes.empty()) drop(t->events);
+  if (!any) return false;
+  flatten(*t);
+  tidyEvents(t->events);
+  saveUndo(std::move(before));
+  ++version_;
+  return true;
+}
+
 bool Tape::deletePre(const std::string& track, int take) {
   const auto* k = findTake(track, take);
   if (!k || k->pre <= k->begin) return false;
@@ -705,6 +775,7 @@ void Tape::playUpTo(double pos, std::vector<TapeOut>& out) {
   for (const auto& t : tracks_) {
     if (t.mute || t.audio) continue;
     if (recording_ && std::ranges::contains(recTracks_, t.id)) continue;  // being replaced
+    if (fromHere_) chase(t, out);
     // Events in (played_, pos]; right after starting, also those exactly at played_.
     auto it = fromHere_ ? std::ranges::lower_bound(t.events, played_, {}, &TapeEvent::time)
                         : std::ranges::upper_bound(t.events, played_, {}, &TapeEvent::time);
@@ -716,12 +787,91 @@ void Tape::playUpTo(double pos, std::vector<TapeOut>& out) {
       else if (isPedal(m)) {
         std::erase(pedals_, std::pair{t.id, m.channel()});
         if (m.value() >= 64) pedals_.emplace_back(t.id, m.channel());
+      } else if (m.type() == Type::ControlChange && (m.controller() == 0 || m.controller() == 32)) {
+        auto& b = banks_.try_emplace({t.id, m.channel()}, -1, -1).first->second;
+        (m.controller() == 0 ? b.first : b.second) = m.value();
+      } else if (m.type() == Type::ProgramChange) {
+        const auto b = banks_.try_emplace({t.id, m.channel()}, -1, -1).first->second;
+        programs_[{t.id, m.channel()}] = {b.first, b.second, m.program()};
       }
       out.push_back({t.id, m});
     }
   }
   played_ = pos;
   fromHere_ = false;
+}
+
+namespace {
+// A controller's value with nothing played yet, for chasing back to: the wheels and pedals at
+// rest, expression full. Others have no such value and are left as they are.
+std::optional<int> restingValue(int controller) {
+  switch (controller) {
+    case 1: case 2: case 4: return 0;    // mod wheel, breath, foot
+    case 11: return 127;                 // expression
+    case 64: case 65: case 66: case 67: case 68: case 69: return 0;  // pedals
+    default: return std::nullopt;
+  }
+}
+}  // namespace
+
+void Tape::chase(const TapeTrack& t, std::vector<TapeOut>& out) {
+  // Each channel as it stands at played_: its program (with the bank before it), controllers,
+  // bend and pressure. What the track uses later but hasn't yet goes back to rest.
+  struct State {
+    int msb = -1, lsb = -1;
+    std::array<int, 3> program{-1, -1, -1};
+    std::map<int, std::optional<int>> cc;  // every controller used: its value here, if set yet
+    std::optional<std::optional<int>> bend, pressure;
+  };
+  std::map<int, State> chans;
+  for (const auto& e : t.events) {
+    const auto& m = e.msg;
+    const bool before = e.time < played_;
+    auto& s = chans[m.channel()];
+    switch (m.type()) {
+      case Type::ControlChange:
+        if (m.controller() == 0 || m.controller() == 32) {
+          if (before) (m.controller() == 0 ? s.msb : s.lsb) = m.value();
+        } else {
+          auto& v = s.cc[m.controller()];
+          if (before) v = m.value();
+        }
+        break;
+      case Type::ProgramChange:
+        if (before) s.program = {s.msb, s.lsb, m.program()};
+        break;
+      case Type::PitchBend:
+        if (!s.bend) s.bend.emplace();
+        if (before) *s.bend = m.pitchBend();
+        break;
+      case Type::ChannelAftertouch:
+        if (!s.pressure) s.pressure.emplace();
+        if (before) *s.pressure = m.data1();
+        break;
+      default: break;
+    }
+  }
+  for (const auto& [ch, s] : chans) {
+    const auto key = std::make_pair(t.id, ch);
+    if (s.program[2] >= 0 && programs_[key] != s.program) {
+      if (s.program[0] >= 0) out.push_back({t.id, Message::cc(ch, 0, s.program[0])});
+      if (s.program[1] >= 0) out.push_back({t.id, Message::cc(ch, 32, s.program[1])});
+      out.push_back({t.id, Message::programChange(ch, s.program[2])});
+      programs_[key] = s.program;
+    }
+    for (const auto& [cc, value] : s.cc) {
+      const auto v = value ? value : restingValue(cc);
+      if (!v) continue;
+      out.push_back({t.id, Message::cc(ch, cc, *v)});
+      if (cc == 64) {
+        std::erase(pedals_, std::pair{t.id, ch});
+        if (*v >= 64) pedals_.emplace_back(t.id, ch);
+      }
+    }
+    if (s.bend) out.push_back({t.id, Message::pitchBend(ch, s.bend->value_or(0))});
+    if (s.pressure)
+      out.push_back({t.id, Message{static_cast<std::uint8_t>(0xD0 | (ch - 1)), static_cast<std::uint8_t>(s.pressure->value_or(0))}});
+  }
 }
 
 void Tape::tellClock(double now) {

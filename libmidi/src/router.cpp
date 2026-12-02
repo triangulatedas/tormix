@@ -202,11 +202,12 @@ void Router::setup(const Track& t, const InstrumentProfile* profile, std::vector
   }
   const bool program = !scene && t.program >= 0 && (!profile || profile->programChange);
   // Bank select only together with a program change: on its own it does nothing.
+  // The track's own sound carries its id: the recorder records a sound chosen while recording.
   if (program && t.bankMsb >= 0 && (!profile || profile->sendsBankMsb()))
-    out.push_back({t.out, Message::cc(ch, 0, t.bankMsb)});
+    out.push_back({t.out, Message::cc(ch, 0, t.bankMsb), t.id});
   if (program && t.bankLsb >= 0 && (!profile || profile->sendsBankLsb()))
-    out.push_back({t.out, Message::cc(ch, 32, t.bankLsb)});
-  if (program) out.push_back({t.out, Message::programChange(ch, t.program)});
+    out.push_back({t.out, Message::cc(ch, 32, t.bankLsb), t.id});
+  if (program) out.push_back({t.out, Message::programChange(ch, t.program), t.id});
   if (t.volume >= 0 && (!profile || profile->volumeCc)) out.push_back({t.out, Message::cc(ch, 7, t.volume)});
   if (t.pan >= 0 && (!profile || profile->panCc)) out.push_back({t.out, Message::cc(ch, 10, t.pan)});
 }

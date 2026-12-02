@@ -876,6 +876,18 @@ std::string MidiView::sceneName(const midi::InstrumentProfile& p, int index) con
   return std::format("{} {}", p.scenes.name, index + 1);
 }
 
+std::string MidiView::programName(const std::string& track, int bankMsb, int bankLsb, int program) const {
+  const auto it = std::ranges::find(rig_.tracks, track, &midi::Track::id);
+  if (it != rig_.tracks.end())
+    if (const auto* p = rig_.profile(it->profile)) {
+      // The patch with that bank and program; a bank not sent matches any.
+      for (const auto& patch : p->patches)
+        if (patch.program == program && (bankMsb < 0 || patch.bankMsb == bankMsb) && (bankLsb < 0 || patch.bankLsb == bankLsb))
+          return patch.name;
+    }
+  return std::format("Prog {}", program + 1);
+}
+
 std::string MidiView::soundName(const midi::Track& t, int step) const {
   const auto* p = rig_.profile(t.profile);
   if (sceneMode(t, p)) return sceneName(*p, step);

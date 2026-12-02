@@ -260,6 +260,9 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
   recorder_.midiSide.setVolume = [this](const std::string& track, int v) { midi_->setTrackVolume(track, v); };
   recorder_.midiSide.setPan = [this](const std::string& track, int v) { midi_->setTrackPan(track, v); };
   recorder_.midiSide.activity = [this](const std::string& track) { return midi_->trackActivity(track); };
+  recorder_.midiSide.programName = [this](const std::string& track, int msb, int lsb, int program) {
+    return midi_->programName(track, msb, lsb, program);
+  };
   recorder_.audio.problem = [this](const std::string& track) { return midi_->recorderAudio().problem(track); };
   if (const auto dir = midi_->settingsDir(); !dir.empty()) recorder_.setDeck(&midi_->deck(), dir / "Reels");
   midi_->openSettings = [this](MidiView::SettingsPage p) {

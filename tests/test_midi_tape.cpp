@@ -28,13 +28,14 @@ TEST_CASE("tape: record a track, play it back where it points") {
   CHECK(tape.playing());
   tape.input("piano", Message::noteOn(1, 60, 100), 101.0);
   tape.input("pad", Message::noteOn(1, 48, 80), 101.0);
-  tape.input("piano", Message::programChange(1, 5), 101.5);  // the sound is the rig's: not recorded
+  tape.input("piano", Message::programChange(1, 5), 101.5);  // part of the performance: recorded
   tape.input("piano", Message::noteOff(1, 60), 102.0);
   tape.pause(103.0, out);
   CHECK_FALSE(tape.recording());
-  REQUIRE(tape.track("piano")->events.size() == 2);
+  REQUIRE(tape.track("piano")->events.size() == 3);
   CHECK(tape.track("piano")->events[0] == TapeEvent{1.0, Message::noteOn(1, 60, 100)});
-  CHECK(tape.track("piano")->events[1].time == doctest::Approx(2.0));
+  CHECK(tape.track("piano")->events[1].msg == Message::programChange(1, 5));
+  CHECK(tape.track("piano")->events[2].time == doctest::Approx(2.0));
   CHECK(tape.track("pad")->events.empty());
   CHECK(tape.position(200.0) == doctest::Approx(3.0));
 
@@ -889,4 +890,97 @@ TEST_CASE("midi click: notes on the beats, its own note on beat 1, ended") {
   CHECK(std::ranges::all_of(out, [](const TapeOut& o) { return o.msg.isNoteOff(); }));
   CHECK(std::string(gmDrumName(76)) == "Hi Wood Block");
   CHECK(std::string(gmDrumName(20)).empty());
+}
+
+TEST_CASE("tape: control lanes, chasing, range delete") {
+  Tape tape;
+  auto& t = tape.ensure("pad");
+  t.events = {{0.5, Message::cc(1, 0, 87)},        {0.5, Message::cc(1, 32, 64)},  {0.5, Message::programChange(1, 12)},
+              {1.0, Message::noteOn(1, 60, 100)},  {1.2, Message::cc(1, 1, 90)},   {1.5, Message::cc(1, 64, 127)},
+              {2.0, Message::noteOff(1, 60)},      {2.5, Message::pitchBend(1, 4000)}, {3.0, Message::cc(1, 64, 0)},
+              {4.0, Message::programChange(1, 20)}, {5.0, Message::cc(1, 74, 30)}};
+
+  // What it holds: programs first, then controllers by number, then bend.
+  const auto kinds = controlKinds(t.events);
+  using CT = ControlKind::Type;
+  REQUIRE(kinds.size() == 5);
+  CHECK(kinds[0] == ControlKind{CT::Program, 0});
+  CHECK(kinds[1] == ControlKind{CT::Controller, 1});
+  CHECK(kinds[2] == ControlKind{CT::Controller, 64});
+  CHECK(kinds[3] == ControlKind{CT::Controller, 74});
+  CHECK(kinds[4] == ControlKind{CT::PitchBend, 0});
+  CHECK(kinds[2].isSwitch());
+  CHECK(controlName(kinds[1]) == "Modulation (CC 1)");
+  CHECK(controlName(kinds[4]) == "Pitch bend");
+  CHECK(ControlKind{CT::Program, 0}.matches(Message::cc(1, 32, 1)));  // bank select goes with its program
+
+  // Starting at 1.8 s: the program with its bank, the mod wheel, the pedal held, bend at rest.
+  std::vector<TapeOut> out;
+  tape.locate(1.8, 100.0, out);
+  tape.play(100.0);
+  out.clear();
+  tape.advance(100.0, out);
+  const auto has = [&](const Message& m) { return std::ranges::contains(out, TapeOut{"pad", m}); };
+  CHECK(has(Message::cc(1, 0, 87)));
+  CHECK(has(Message::cc(1, 32, 64)));
+  CHECK(has(Message::programChange(1, 12)));
+  CHECK(has(Message::cc(1, 1, 90)));
+  CHECK(has(Message::cc(1, 64, 127)));
+  CHECK(has(Message::pitchBend(1, 0)));
+  CHECK_FALSE(has(Message::cc(1, 74, 30)));  // CC 74 has no resting value: left alone
+  CHECK_FALSE(has(Message::noteOn(1, 60, 100)));  // a note isn't chased
+  // Stopping lets go of the chased pedal.
+  out.clear();
+  tape.pause(100.1, out);
+  CHECK(std::ranges::contains(out, TapeOut{"pad", Message::cc(1, 64, 0)}));
+
+  // From the start: nothing set yet, the wheel and pedal go to rest, no program.
+  tape.locate(0.0, 200.0, out);
+  tape.play(200.0);
+  out.clear();
+  tape.advance(200.0, out);
+  CHECK(has(Message::cc(1, 1, 0)));
+  CHECK(has(Message::cc(1, 64, 0)));
+  CHECK(std::ranges::none_of(out, [](const TapeOut& o) { return o.msg.type() == Type::ProgramChange; }));
+
+  // A loop going round doesn't send the same program again.
+  tape.pause(200.0, out);
+  tape.setLeft(4.5);
+  tape.setRight(6.0);
+  tape.setLoop(true);
+  tape.locate(4.5, 300.0, out);
+  tape.play(300.0);
+  out = playUntil(tape, 300.0, 302.0);  // round once
+  CHECK(std::ranges::count_if(out, [](const TapeOut& o) { return o.msg.type() == Type::ProgramChange; }) == 1);
+  tape.pause(302.0, out);
+
+  // Range delete: the mod wheel between 1 and 2 s goes; the rest stays; undo brings it back.
+  const auto before = tape.track("pad")->events.size();
+  CHECK(tape.deleteControls("pad", {CT::Controller, 1}, 1.0, 2.0));
+  CHECK(tape.track("pad")->events.size() == before - 1);
+  CHECK_FALSE(tape.deleteControls("pad", {CT::Controller, 1}, 1.0, 2.0));  // nothing left there
+  CHECK(tape.deleteControls("pad", {CT::Program, 0}, 0.0, 1.0));  // the program and its bank
+  CHECK(tape.track("pad")->events.size() == before - 4);
+  out.clear();
+  CHECK(tape.undo(400.0, out));
+  CHECK(tape.track("pad")->events.size() == before - 1);
+}
+
+TEST_CASE("reel: a track's control lane is saved") {
+  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-reel-lanes";
+  std::filesystem::remove_all(dir);
+  std::vector<TapeTrack> tracks{{.id = "t1",
+                                 .controlLane = true,
+                                 .controlShow = {ControlKind::Type::Controller, 64},
+                                 .events = {{1.0, Message::noteOn(1, 60, 100)}, {2.0, Message::noteOff(1, 60)}}},
+                                {.id = "t2", .controlShow = {ControlKind::Type::PitchBend, 0}}};
+  REQUIRE(saveReel(dir, tracks, {}));
+  const auto reel = loadReel(dir);
+  REQUIRE(reel);
+  REQUIRE(reel->tracks.size() == 2);
+  CHECK(reel->tracks[0].controlLane);
+  CHECK(reel->tracks[0].controlShow == ControlKind{ControlKind::Type::Controller, 64});
+  CHECK_FALSE(reel->tracks[1].controlLane);
+  CHECK(reel->tracks[1].controlShow == ControlKind{ControlKind::Type::PitchBend, 0});
+  std::filesystem::remove_all(dir);
 }

@@ -82,7 +82,16 @@ now follows seconds"). Each reel is **Free** (seconds) or **Bars** (saved in ree
 
 ## Steps
 
-Steps 1 and 2 done (2026-12-02). Recording settings (pre-roll, ARMED) stay in the toolbar:
+Steps 1, 2 and 3 done (2026-12-02). Control lanes as built: a lane icon in each MIDI
+track's header (a dot when the track holds control data), the lane under the notes and
+takes with a dropdown of what the track holds; controllers as a stepped line, pedals
+(CC 64-69) as blocks, bend around the middle, programs as flags with the sound's name.
+Drag on the lane to select, Delete (or right-click) removes that kind there; undoable.
+Programs and bank select are recorded, also a sound chosen in Tormix while recording.
+Chasing: starting or locating sends each track's program (not again when a loop goes
+round), controllers, pedals, bend and pressure as they stand; the mod wheel, pedals and
+bend go back to rest when nothing was played yet. Open: a program played back doesn't
+change the sound the MIDI view shows for the track. Recording settings (pre-roll, ARMED) stay in the toolbar:
 they belong to the app, not the reel. Project settings opens by clicking the toolbar's tempo
 or from the reel menu.
 

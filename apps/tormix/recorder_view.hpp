@@ -152,6 +152,8 @@ class RecorderView {
     std::function<void(const std::string& track, int volume)> setVolume;
     std::function<void(const std::string& track, int pan)> setPan;
     std::function<std::uint32_t(const std::string& track)> activity;
+    // A program's name on a track's instrument ("Prog 13" when it has no list).
+    std::function<std::string(const std::string& track, int bankMsb, int bankLsb, int program)> programName;
   } midiSide;
   void setMasterDb(double db);
   [[nodiscard]] double masterDb() const { return masterDb_; }
@@ -179,6 +181,12 @@ class RecorderView {
     std::vector<float> peaks;  // audio: the level 0..1 per 1/kPeakRate s
     std::vector<midi::AudioPiece> pieces;  // audio: what plays, for drawing the wave zoomed in
     int lowPitch = 48, highPitch = 72;  // MIDI: the notes' range, for drawing
+    // MIDI: the control lane (shown, what it shows), what the track holds, and its control
+    // data (everything but notes) as it plays.
+    bool controlLane = false;
+    midi::ControlKind controlShow;
+    std::vector<midi::ControlKind> kinds;
+    std::vector<midi::TapeEvent> controls;
   };
   static constexpr double kPeakRate = 100.0;
 
@@ -249,6 +257,18 @@ class RecorderView {
   std::optional<double> snapLine_;  // where a dragged edge snapped (drawn as a guide)
   double snapDrag(const Drag& d, double mouse);
   bool scrubbing_ = false;  // dragging the playhead along a lane
+  // Control lanes: a range selected on one (to delete), and dragging one out.
+  struct ControlRange {
+    std::string track;
+    double from = 0, to = 0;
+  };
+  std::optional<ControlRange> controlSel_;
+  double controlAnchor_ = 0;
+  bool controlDragging_ = false;
+  [[nodiscard]] float controlHeight(const Track& t) const;
+  void drawControlLane(ImDrawList* dl, Track& t, ImVec2 a, ImVec2 b, float x0);
+  void drawControlPicker(Track& t, ImVec2 a, ImVec2 b);
+  void deleteControlRange();
 
   void sync();
   void rebuildLanes();

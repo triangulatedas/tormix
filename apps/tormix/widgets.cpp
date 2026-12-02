@@ -620,6 +620,19 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col, ImU32 acc
       dl->PathStroke(accent, ImDrawFlags_None, th * 0.9f);
       break;
     }
+    case Icon::Lane: {
+      // A controller's line over a lane's floor: steps up and down, a point on it (accent).
+      const float l = c.x - s * 0.40f, r = c.x + s * 0.40f, base = c.y + s * 0.30f;
+      dl->AddLine(ImVec2(l, base), ImVec2(r, base), col, th * 0.8f);
+      const std::array<ImVec2, 8> pts{ImVec2(l, c.y + s * 0.12f), ImVec2(l + s * 0.22f, c.y + s * 0.12f),
+                                      ImVec2(l + s * 0.22f, c.y - s * 0.22f), ImVec2(l + s * 0.48f, c.y - s * 0.22f),
+                                      ImVec2(l + s * 0.48f, c.y - s * 0.02f), ImVec2(l + s * 0.64f, c.y - s * 0.02f),
+                                      ImVec2(l + s * 0.64f, c.y - s * 0.34f), ImVec2(r, c.y - s * 0.34f)};
+      for (const auto& p : pts) dl->PathLineTo(p);
+      dl->PathStroke(col, ImDrawFlags_None, th);
+      dl->AddCircleFilled(pts[3], s * 0.08f, accent, 8);
+      break;
+    }
     case Icon::Bars: {
       // A ruler: a long base, tall bar lines (accent) and short beat ticks between.
       const float l = c.x - s * 0.38f, r = c.x + s * 0.38f, base = c.y + s * 0.22f;

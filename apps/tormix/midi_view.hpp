@@ -260,6 +260,10 @@ class MidiView {
   // Studio Sets), where it is, and a sound turned to but not loaded yet (when loading
   // waits for a push).
   [[nodiscard]] std::vector<int> soundSteps(const midi::Track& t) const;  // patch indexes or scene numbers
+ public:
+  // A program's name on a track's instrument (its sound list), else "Prog 13".
+  [[nodiscard]] std::string programName(const std::string& track, int bankMsb, int bankLsb, int program) const;
+ private:
   [[nodiscard]] int soundPosition(const midi::Track& t, const std::vector<int>& steps) const;
   [[nodiscard]] std::string soundName(const midi::Track& t, int step) const;
   void setSound(midi::Track& t, int step);

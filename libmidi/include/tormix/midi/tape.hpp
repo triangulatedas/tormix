@@ -4,7 +4,9 @@
 // clock) and sends what comes out; no threads, no I/O. Tested.
 //
 // - A track records what its rig track sent (after splits, transpose, velocity), without
-//   program and bank changes. Playback goes to wherever the track points now.
+//   its program and bank changes (Tormix's sound choices too). Playback goes to wherever the
+//   track points now; starting it mid-song first sends each track's program, controllers,
+//   pedals and bend as they stand there (chasing).
 // - Every recording is a take, a box on its track; the newest is on top and plays where
 //   takes overlap; older ones stay underneath. A track's events are what plays, worked out
 //   from its takes (flatten).
@@ -17,7 +19,9 @@
 #include <cstdint>
 #include <algorithm>
 #include <cmath>
+#include <array>
 #include <deque>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -32,6 +36,20 @@ struct TapeEvent {
   Message msg;
   bool operator==(const TapeEvent& o) const { return time == o.time && msg == o.msg; }
 };
+
+// One kind of control data on a track (what a control lane shows): a controller, pitch bend,
+// channel pressure, or program changes (with their bank select).
+struct ControlKind {
+  enum class Type : std::uint8_t { Controller, PitchBend, Pressure, Program } type = Type::Controller;
+  int number = 1;  // the controller (Controller only)
+  [[nodiscard]] bool matches(const Message& m) const;
+  [[nodiscard]] bool isSwitch() const { return type == Type::Controller && number >= 64 && number <= 69; }  // pedals: on/off
+  auto operator<=>(const ControlKind&) const = default;
+};
+// What a track's events hold, in order: program changes, controllers by number, bend, pressure.
+std::vector<ControlKind> controlKinds(const std::vector<TapeEvent>& events);
+// "Mod wheel", "CC 74", "Pitch bend", "Program".
+std::string controlName(const ControlKind& k);
 
 struct TapeTake {
   int id = 0;
@@ -77,6 +95,8 @@ struct TapeTrack {
   bool record = false;          // records when Record is pressed (the red dot)
   bool mute = false;            // silent on playback
   bool hidden = false;          // not shown in the recorder (MIDI tracks; a view choice)
+  bool controlLane = false;     // its control lane shown under its notes (a view choice)
+  ControlKind controlShow;      // what that lane shows
   double volumeDb = 0;          // audio: its playback level (recording is always the raw input)
   double pan = 0;               // audio: -1 left .. 1 right
   std::vector<TapeTake> takes;     // the oldest first: later ones are on top
@@ -249,6 +269,8 @@ class Tape {
   bool deletePre(const std::string& track, int take);  // its pre-recording
   bool cutTake(const std::string& track, int take, double at);
   bool cutAll(double at);  // every take under `at`
+  // A control lane's range delete: that kind's events between from and to, in every take.
+  bool deleteControls(const std::string& track, const ControlKind& kind, double from, double to);
 
   // ---- data ----
   // A message a rig track sent (any time: ARMED keeps it; while recording, it is recorded).
@@ -293,6 +315,11 @@ class Tape {
   // Playback: notes and pedals the tape has started, to release on stop.
   std::vector<Sounding> sounding_;
   std::vector<std::pair<std::string, int>> pedals_;  // track, channel
+  // Programs the tape has sent since it started, per (track, channel): bank MSB, LSB, program.
+  // Chasing skips one already in place (a loop going round doesn't reload the sound).
+  std::map<std::pair<std::string, int>, std::array<int, 3>> programs_;
+  std::map<std::pair<std::string, int>, std::pair<int, int>> banks_;  // bank select seen, before its program
+  void chase(const TapeTrack& t, std::vector<TapeOut>& out);
   std::vector<std::vector<TapeTrack>> undo_, redo_;
   std::optional<std::vector<TapeTrack>> beforeTake_;  // the tape when Record was pressed
   double takePre_ = 0;

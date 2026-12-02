@@ -35,6 +35,7 @@ constexpr float kLaneHeight = 54.0f;
 constexpr float kSplitter = 6.0f;
 constexpr float kVelocityHeight = 46.0f;
 constexpr float kTakeRow = 26.0f;
+constexpr float kControlLane = 64.0f;  // a MIDI track's control lane, under its notes and takes
 constexpr float kTimeBar = 16.0f;
 constexpr float kDockPad = 6.0f;     // between a dock's frame and what's in it
 constexpr float kDockTitle = 26.0f;  // the lower dock's top: its frame runs through its title and tabs  // the scrollbar along the tape, under the tracks
@@ -224,6 +225,7 @@ void RecorderView::rebuildLanes() {
   auto fromTape = [&](const midi::TapeTrack& tt, Track& t) {
     t.record = tt.record;
     t.mute = tt.mute;
+    t.controlLane = tt.controlLane;
     t.hidden = tt.hidden;
     t.volumeDb = tt.volumeDb;
     t.pan = tt.pan;
@@ -249,6 +251,18 @@ void RecorderView::rebuildLanes() {
           open.erase(it);
         }
     }
+    // The control data: everything but notes; what it holds, and what the lane shows (the
+    // first it holds when the chosen kind isn't there).
+    t.controls.clear();
+    for (const auto& e : *events) {
+      const auto ty = e.msg.type();
+      if (ty == midi::Type::ControlChange || ty == midi::Type::ProgramChange || ty == midi::Type::PitchBend ||
+          ty == midi::Type::ChannelAftertouch)
+        t.controls.push_back(e);
+    }
+    t.kinds = midi::controlKinds(t.controls);
+    t.controlShow = tt.controlShow;
+    if (!t.kinds.empty() && !std::ranges::contains(t.kinds, t.controlShow)) t.controlShow = t.kinds.front();
     // Still held (while recording): up to where the tape is.
     for (const auto& [key, v] : open) t.notes.push_back({v.first, std::max(0.05, playhead_ - v.first), key.second, v.second});
     // Each take with its own notes (for its row when the takes are shown).
@@ -1649,6 +1663,10 @@ void RecorderView::cutAtPlayhead() {
 }
 
 void RecorderView::deleteSelected() {
+  if (controlSel_) {  // a range on a control lane
+    deleteControlRange();
+    return;
+  }
   if (selTrack_.empty() || !selTake_) {
     status_ = "Select a take first: click it";
     return;
@@ -1658,7 +1676,12 @@ void RecorderView::deleteSelected() {
 }
 
 float RecorderView::laneHeight(const Track& t) const {
-  return kLaneHeight + (expanded_.contains(t.id) && t.takes.size() > 1 ? kTakeRow * static_cast<float>(t.takes.size()) : 0.0f);
+  return kLaneHeight + (expanded_.contains(t.id) && t.takes.size() > 1 ? kTakeRow * static_cast<float>(t.takes.size()) : 0.0f) +
+         controlHeight(t);
+}
+
+float RecorderView::controlHeight(const Track& t) const {
+  return t.kind == Track::Kind::Midi && t.controlLane ? kControlLane : 0.0f;
 }
 
 const RecorderView::Track::Box* RecorderView::takeAt(const Track& t, double time, float y, ImVec2 a) const {
@@ -2585,11 +2608,12 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
   const ImU32 col = t.color ? fromRgb(t.color) : t.kind == Track::Kind::Audio ? theme::kKindAnalog : theme::kTrackDefault;
   dl->AddRectFilled(a, ImVec2(a.x + 4.0f, b.y), col);
   const float pad = 10.0f;
-  dl->PushClipRect(a, ImVec2(b.x - (t.takes.size() > 1 ? 100.0f : 60.0f), b.y), true);
+  const float buttons = (t.takes.size() > 1 ? 100.0f : 60.0f) + (t.kind == Track::Kind::Midi ? 26.0f : 0.0f);
+  dl->PushClipRect(a, ImVec2(b.x - buttons, a.y + kLaneHeight), true);
   dl->AddText(ImVec2(a.x + pad + 2.0f, a.y + 8.0f), t.mute ? theme::kTextMuted : theme::kText, t.name.c_str());
   dl->PopClipRect();
   const std::string src = std::format("{}  {}", t.kind == Track::Kind::Midi ? "MIDI" : "Audio", t.source);
-  dl->PushClipRect(a, ImVec2(b.x - (t.takes.size() > 1 ? 100.0f : 60.0f), b.y), true);
+  dl->PushClipRect(a, ImVec2(b.x - buttons, a.y + kLaneHeight), true);
   dl->AddText(ImVec2(a.x + pad + 2.0f, a.y + 28.0f), theme::kTextCaption, src.c_str());
   dl->PopClipRect();
   if (t.kind == Track::Kind::Audio) {
@@ -2642,6 +2666,31 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
     }
     dl->AddText(ImVec2(p0.x + 21.0f, y + (bs - ImGui::GetTextLineHeight()) * 0.5f), ink, count.c_str());
   }
+  // MIDI: the control lane's button (a dot when the track holds control data), and the lane's
+  // picker under the notes.
+  bool laneClicked = false;
+  if (t.kind == Track::Kind::Midi) {
+    const float takesW = t.takes.size() > 1 ? 26.0f + ImGui::CalcTextSize(std::to_string(t.takes.size()).c_str()).x + 4.0f : 0.0f;
+    const ImVec2 p0(b.x - 2 * bs - 18.0f - takesW - bs - 4.0f, y), p1(p0.x + bs, y + bs);
+    ImGui::SetCursorScreenPos(p0);
+    laneClicked = ImGui::InvisibleButton("##ctllane", ImVec2(bs, bs));
+    const bool hover = ImGui::IsItemHovered();
+    if (hover) {
+      std::string tip = t.controlLane ? "Control lane shown: click to hide it" : "Show the control lane: controllers, pedals, bend, program changes";
+      if (t.kinds.empty()) tip += "\n(nothing recorded on this track yet)";
+      else {
+        tip += "\nThis track holds:";
+        for (const auto& k : t.kinds) tip += "\n  " + midi::controlName(k);
+      }
+      ImGui::SetTooltip("%s", tip.c_str());
+    }
+    // Dark either way: shown in the logo's colours, hidden dimmed.
+    dl->AddRectFilled(p0, p1, hover ? theme::kControlButtonHover : theme::kControlButton, theme::kRadiusFrame);
+    ui::drawIcon(dl, ui::Icon::Lane, ImVec2((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f), bs * 0.9f,
+                 t.controlLane ? theme::kBrandElectric : theme::kTextMuted, t.controlLane ? theme::kBrandSpark : theme::kTextMuted);
+    if (!t.kinds.empty()) dl->AddCircleFilled(ImVec2(p1.x - 2.0f, p0.y + 2.0f), 3.5f, theme::kBrandSpark, 12);
+    if (t.controlLane) drawControlPicker(t, ImVec2(a.x, b.y - kControlLane), b);
+  }
   ImGui::SetCursorScreenPos(ImVec2(b.x - 2 * bs - 12.0f, y));
   const bool recClicked = ImGui::InvisibleButton("##rec", ImVec2(bs, bs));
   const bool recHover = ImGui::IsItemHovered();
@@ -2689,6 +2738,173 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
   }
   if (recClicked) toggleRecordMark(id);
   if (muteClicked) editTrack(id, [](midi::TapeTrack& x) { x.mute = !x.mute; });
+  if (laneClicked) editTrack(id, [](midi::TapeTrack& x) { x.controlLane = !x.controlLane; });
+}
+
+void RecorderView::drawControlPicker(Track& t, ImVec2 a, ImVec2 b) {
+  // What the lane shows: a dropdown of what the track holds.
+  auto* dl = ImGui::GetWindowDrawList();
+  dl->AddLine(ImVec2(a.x + 6.0f, a.y), ImVec2(b.x, a.y), theme::kBorderDivider);
+  const float w = b.x - a.x - 22.0f;
+  ImGui::SetCursorScreenPos(ImVec2(a.x + 14.0f, a.y + 8.0f));
+  ImGui::SetNextItemWidth(w);
+  const std::string shown = t.kinds.empty() ? std::string("Nothing yet") : midi::controlName(t.controlShow);
+  if (t.kinds.empty()) ImGui::BeginDisabled();
+  if (ImGui::BeginCombo("##ctlshow", shown.c_str(), ImGuiComboFlags_HeightLarge)) {
+    for (const auto& k : t.kinds) {
+      const bool current = k == t.controlShow;
+      if (ImGui::Selectable(midi::controlName(k).c_str(), current)) {
+        editTrack(t.id, [k](midi::TapeTrack& x) { x.controlShow = k; });
+        controlSel_.reset();
+      }
+      if (current) ImGui::SetItemDefaultFocus();
+    }
+    ImGui::EndCombo();
+  }
+  if (t.kinds.empty()) ImGui::EndDisabled();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ImGui::SetTooltip(t.kinds.empty() ? "Controllers, pedals, bend and program changes show here once the track has some"
+                                      : "What the control lane shows: what this track holds");
+  // How to use it, small, under the dropdown.
+  if (b.y - a.y > 44.0f && !t.kinds.empty())
+    dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.8f, ImVec2(a.x + 14.0f, a.y + ImGui::GetFrameHeight() + 12.0f),
+                theme::kTextCaption, "drag: select  Del: delete");
+}
+
+void RecorderView::drawControlLane(ImDrawList* dl, Track& t, ImVec2 a, ImVec2 b, float x0) {
+  dl->AddRectFilled(a, b, theme::kSurfaceWell);
+  dl->AddLine(a, ImVec2(b.x, a.y), theme::kBorderDivider);
+  const ImU32 col = t.color ? fromRgb(t.color) : theme::kTrackDefault;
+  const float alpha = t.mute ? 0.35f : 1.0f;
+  const float top = a.y + 6.0f, bottom = b.y - 5.0f;
+  const auto& k = t.controlShow;
+  using CT = midi::ControlKind::Type;
+  dl->PushClipRect(a, b, true);
+  // The selected range, under the data.
+  if (controlSel_ && controlSel_->track == t.id) {
+    const float sa = std::max(a.x, timeToX(controlSel_->from, x0)), sb = std::min(b.x, timeToX(controlSel_->to, x0));
+    if (sb > sa) {
+      dl->AddRectFilled(ImVec2(sa, a.y + 1.0f), ImVec2(sb, b.y), withAlpha(theme::kSelectPrimary, 0.18f));
+      dl->AddRect(ImVec2(sa, a.y + 1.0f), ImVec2(sb, b.y), withAlpha(theme::kSelectPrimary, 0.6f));
+    }
+  }
+  if (t.kinds.empty()) {
+    dl->AddText(ImVec2(a.x + 12.0f, (a.y + b.y - ImGui::GetFontSize()) * 0.5f), theme::kTextCaption,
+                "No controllers, pedal, bend or program changes on this track yet");
+  } else if (k.type == CT::Program) {
+    // Flags: a line down and the sound's name.
+    int msb = -1, lsb = -1;
+    float lastEnd = -1e9f;
+    for (const auto& e : t.controls) {
+      const auto& m = e.msg;
+      if (m.type() == midi::Type::ControlChange && m.controller() == 0) msb = m.value();
+      else if (m.type() == midi::Type::ControlChange && m.controller() == 32) lsb = m.value();
+      if (m.type() != midi::Type::ProgramChange) continue;
+      const float x = timeToX(e.time, x0);
+      if (x > b.x) break;
+      const std::string name = midiSide.programName ? midiSide.programName(t.id, msb, lsb, m.program())
+                                                    : std::format("Prog {}", m.program() + 1);
+      const ImVec2 ts = ImGui::CalcTextSize(name.c_str());
+      dl->AddLine(ImVec2(x, top), ImVec2(x, bottom), withAlpha(col, alpha), 2.0f);
+      if (x + ts.x + 10.0f < a.x) continue;
+      const float fy = x < lastEnd ? top + ts.y + 6.0f : top;  // a second row when they'd overlap
+      dl->AddRectFilled(ImVec2(x, fy), ImVec2(x + ts.x + 10.0f, fy + ts.y + 4.0f), withAlpha(col, 0.85f * alpha), 3.0f,
+                        ImDrawFlags_RoundCornersRight);
+      dl->AddText(ImVec2(x + 5.0f, fy + 2.0f), theme::kTextOnLit, name.c_str());
+      lastEnd = std::max(lastEnd, x + ts.x + 14.0f);
+    }
+  } else {
+    // A line that steps from value to value (on/off blocks for a pedal); bend around the middle.
+    const bool bend = k.type == CT::PitchBend;
+    auto norm = [&](const midi::Message& m) {
+      if (bend) return (static_cast<float>(m.pitchBend()) + 8192.0f) / 16383.0f;
+      if (k.type == CT::Pressure) return static_cast<float>(m.data1()) / 127.0f;
+      return static_cast<float>(m.value()) / 127.0f;
+    };
+    auto yOf = [&](float v) { return bottom - (bottom - top) * std::clamp(v, 0.0f, 1.0f); };
+    const float mid = yOf(0.5f);
+    if (bend) dl->AddLine(ImVec2(a.x, mid), ImVec2(b.x, mid), theme::kBorderDivider);
+    std::optional<std::pair<float, float>> last;  // x, value
+    auto segment = [&](float xa, float xb, float v) {
+      if (xb < a.x || xa > b.x) return;
+      if (k.isSwitch()) {
+        if (v >= 0.5f) dl->AddRectFilled(ImVec2(xa, top + 6.0f), ImVec2(xb, bottom), withAlpha(col, 0.75f * alpha), 2.0f);
+        return;
+      }
+      const float y = yOf(v), base = bend ? mid : bottom;
+      dl->AddRectFilled(ImVec2(xa, std::min(y, base)), ImVec2(xb, std::max(y, base)), withAlpha(col, 0.22f * alpha));
+      dl->AddLine(ImVec2(xa, y), ImVec2(xb, y), withAlpha(col, alpha), 1.5f);
+    };
+    for (const auto& e : t.controls) {
+      if (!k.matches(e.msg)) continue;
+      const float x = timeToX(e.time, x0), v = norm(e.msg);
+      if (last) {
+        segment(last->first, x, last->second);
+        if (!k.isSwitch() && x >= a.x && x <= b.x) dl->AddLine(ImVec2(x, yOf(last->second)), ImVec2(x, yOf(v)), withAlpha(col, alpha), 1.5f);
+      }
+      last = {x, v};
+      if (x > b.x) break;
+    }
+    if (last) segment(last->first, b.x, last->second);
+    // The value under the mouse.
+    if (ImGui::IsMouseHoveringRect(a, b) && !controlDragging_) {
+      const double tm = xToTime(ImGui::GetIO().MousePos.x, x0);
+      std::optional<midi::Message> at;
+      for (const auto& e : t.controls) {
+        if (e.time > tm) break;
+        if (k.matches(e.msg)) at = e.msg;
+      }
+      if (at) {
+        const std::string v = bend ? std::format("{:+}", at->pitchBend()) : k.isSwitch() ? (at->value() >= 64 ? "down" : "up")
+                            : std::to_string(k.type == CT::Pressure ? at->data1() : at->value());
+        ImGui::SetTooltip("%s: %s", midi::controlName(k).c_str(), v.c_str());
+      }
+    }
+  }
+  dl->PopClipRect();
+
+  // Drag to select a range; a click (no drag) moves the playhead; Delete removes the range.
+  ImGui::SetCursorScreenPos(a);
+  ImGui::InvisibleButton("##ctl", ImVec2(std::max(1.0f, b.x - a.x), std::max(1.0f, b.y - a.y)));
+  const auto& io = ImGui::GetIO();
+  const double tm = std::max(0.0, xToTime(io.MousePos.x, x0));
+  if (ImGui::IsItemActivated()) {
+    selected_ = t.id;
+    controlAnchor_ = tm;
+    controlDragging_ = false;
+  }
+  if (ImGui::IsItemActive() && std::abs(io.MousePos.x - io.MouseClickedPos[0].x) > 3.0f) {
+    controlDragging_ = true;
+    controlSel_ = ControlRange{t.id, std::min(controlAnchor_, tm), std::max(controlAnchor_, tm)};
+  }
+  if (ImGui::IsItemDeactivated()) {
+    if (!controlDragging_) {
+      controlSel_.reset();
+      locate(tm);
+    }
+    controlDragging_ = false;
+  }
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
+    wheelOverTime(x0);
+  }
+  if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && controlSel_ && controlSel_->track == t.id) ImGui::OpenPopup("##ctlmenu");
+  if (ImGui::BeginPopup("##ctlmenu")) {
+    if (controlSel_ && ImGui::MenuItem(std::format("Delete {} here", midi::controlName(t.controlShow)).c_str(), "Del"))
+      deleteControlRange();
+    ImGui::EndPopup();
+  }
+}
+
+void RecorderView::deleteControlRange() {
+  if (!controlSel_) return;
+  const auto it = std::ranges::find(tracks_, controlSel_->track, &Track::id);
+  if (it == tracks_.end() || it->kinds.empty()) return;
+  const auto sel = *controlSel_;
+  const auto kind = it->controlShow;
+  editTape([&](midi::Tape& tape) { return tape.deleteControls(sel.track, kind, sel.from, sel.to); });
+  status_ = std::format("Deleted {} from {} to {}", midi::controlName(kind), clock(sel.from), clock(sel.to));
+  controlSel_.reset();
 }
 
 void RecorderView::drawAddAudio(ImVec2 a, ImVec2 b) {
@@ -2833,12 +3049,13 @@ void RecorderView::drawBody(float height) {
     for (std::size_t i = 0; i < tracks_.size(); ++i) {
       auto& t = tracks_[i];
       ImGui::PushID(t.id.c_str());
-      const float h = laneHeight(t);
-      const ImVec2 la(x0, y), lb(x1, y + kLaneHeight - 1.0f), all(x1, y + h - 1.0f);
+      const float h = laneHeight(t), ch = controlHeight(t);
+      const ImVec2 la(x0, y), lb(x1, y + kLaneHeight - 1.0f), all(x1, y + h - 1.0f - ch);
       ldl->AddRectFilled(la, all, i % 2 ? theme::kSurfaceWell : theme::kSurfaceSlot);
       drawTakes(ldl, t, la, all);
       drawLaneContent(ldl, t, la, lb, false);
       handleLane(t, la, all, x0);
+      if (ch > 0) drawControlLane(ldl, t, ImVec2(x0, y + h - ch), ImVec2(x1, y + h - 2.0f), x0);
       drawTrackHeader(t, ImVec2(origin.x, y), ImVec2(x0 - 1.0f, y + h - 1.0f));
       // A line under each track, header and lane, so the tracks don't run together.
       ldl->AddRectFilled(ImVec2(origin.x, y + h - 2.0f), ImVec2(x1, y + h), theme::kBorderDivider);

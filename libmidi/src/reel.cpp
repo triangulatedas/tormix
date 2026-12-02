@@ -226,6 +226,11 @@ std::expected<void, std::string> saveReel(const fs::path& dir, const std::vector
   std::set<std::string> written;
   for (const auto& t : tracks) {
     json j{{"id", t.id}, {"record", t.record}, {"mute", t.mute}, {"hidden", t.hidden}};
+    if (t.controlLane) j["controlLane"] = true;
+    if (t.controlShow != ControlKind{}) {
+      static constexpr std::array kTypes{"cc", "bend", "pressure", "program"};
+      j["controlShow"] = {{"type", kTypes[static_cast<std::size_t>(t.controlShow.type)]}, {"number", t.controlShow.number}};
+    }
     if (t.audio) {
       j["audio"] = true;
       j["name"] = t.name;
@@ -332,6 +337,13 @@ std::expected<Reel, std::string> loadReel(const fs::path& dir) {
     t.record = j.value("record", false);
     t.mute = j.value("mute", false);
     t.hidden = j.value("hidden", false);
+    t.controlLane = j.value("controlLane", false);
+    if (auto cs = j.find("controlShow"); cs != j.end() && cs->is_object()) {
+      const auto type = cs->value("type", "cc");
+      t.controlShow.type = type == "bend" ? ControlKind::Type::PitchBend : type == "pressure" ? ControlKind::Type::Pressure
+                         : type == "program" ? ControlKind::Type::Program : ControlKind::Type::Controller;
+      t.controlShow.number = std::clamp(cs->value("number", 1), 0, 127);
+    }
     t.volumeDb = j.value("volume", 0.0);
     t.pan = j.value("pan", 0.0);
     auto read = [&](const std::string& file) -> std::expected<std::vector<TapeEvent>, std::string> {

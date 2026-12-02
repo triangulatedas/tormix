@@ -64,6 +64,7 @@ enum class Icon {
   Metronome,                                          // the click: a metronome with its arm
   Speaker,                                            // listen: a speaker with sound waves
   Bars,                                               // bars on the ruler: a ruler with bar lines
+  Lane,                                               // a control lane: a stepped controller line
 };
 // A dropdown button for a toolbar: an icon (the logo's colours), a status dot or a colour mark,
 // the current choice and a chevron. `width` fixed, so the toolbar doesn't jump. `markBar`
