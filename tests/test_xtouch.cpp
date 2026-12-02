@@ -248,25 +248,46 @@ TEST_CASE("xtouch master section: performances, scenes, jog, save, display") {
   auto s = inputs(4);
   s.performances = {"Ballad", "Jazz trio", "Rock"};
   s.currentPerformance = 1;
+  s.view = SurfaceSnapshot::View::Midi;
+  s.fLit[1] = true;  // the app lights F2: the current performance
   auto first = x.update(s);
-  CHECK(contains(first, mackie::led(note::F1 + 1, true)));  // F2 = the current performance
+  CHECK(contains(first, mackie::led(note::F1 + 1, true)));
   CHECK(contains(first, mackie::led(note::Save, false)));
   using A = SurfaceAction::Kind;
 
+  // The MIDI view: F1-F8 are the performances, in setlist order.
   auto f3 = x.handle(Message::noteOn(1, note::F1 + 2, 127));
   REQUIRE(f3.size() == 1);
   CHECK(f3[0].kind == A::RecallPerformance);
   CHECK(f3[0].delta == 2);
   CHECK(x.handle(Message::noteOn(1, note::F1 + 5, 127)).empty());  // no performance 6
 
-  // Shift + F1: the mixer's first scene.
-  x.handle(Message::noteOn(1, note::Shift, 127));
+  // The mixer: the mixer's scenes.
+  s.view = SurfaceSnapshot::View::Mixer;
+  x.update(s);
   auto scene = x.handle(Message::noteOn(1, note::F1, 127));
   REQUIRE(scene.size() == 1);
   CHECK(scene[0].kind == A::RecallScene);
   CHECK(scene[0].delta == 0);
+
+  // The recorder: sound slots; Shift stores, Option recalls the selected track's only.
+  s.view = SurfaceSnapshot::View::Recorder;
+  s.fLit = {};
+  s.fLit[3] = true;
+  CHECK(contains(x.update(s), mackie::led(note::F1 + 3, true)));
+  auto slot = x.handle(Message::noteOn(1, note::F1 + 3, 127));
+  REQUIRE(slot.size() == 1);
+  CHECK(slot[0].kind == A::RecallSlot);
+  CHECK(slot[0].delta == 3);
+  CHECK(slot[0].value == 0.0f);
+  x.handle(Message::noteOn(1, note::Shift, 127));
+  CHECK(x.handle(Message::noteOn(1, note::F1 + 3, 127))[0].kind == A::StoreSlot);
   x.handle(Message::noteOff(1, note::Shift));
-  CHECK(x.handle(Message::noteOn(1, note::F1, 127))[0].kind == A::RecallPerformance);
+  x.handle(Message::noteOn(1, note::Option, 127));
+  CHECK(x.handle(Message::noteOn(1, note::F1 + 3, 127))[0].value == 1.0f);
+  x.handle(Message::noteOff(1, note::Option));
+  s.view = SurfaceSnapshot::View::Midi;
+  x.update(s);
 
   // << and >> wind the tape; with Shift they step through the performances.
   CHECK(x.handle(Message::noteOn(1, note::Rewind, 127))[0].command == Command::TransportRewind);
@@ -416,7 +437,7 @@ TEST_CASE("surface models: the KeyLab's display shows what a hand moved, then th
   auto lcd = [](const std::vector<midi::Message>& out) {
     std::string text;
     for (const auto& m : out)
-      if (m.bytes.size() > 10 && m.bytes[0] == 0xF0 && m.bytes[3] == 0x6B)
+      if (m.bytes.size() > 10 && m.bytes[0] == 0xF0 && m.bytes[3] == 0x6B && m.bytes[8] == 0x60)  // the display, not a colour
         for (std::size_t i = 10; i + 1 < m.bytes.size(); ++i) text += m.bytes[i] >= 0x20 ? static_cast<char>(m.bytes[i]) : '|';
     return text;
   };
@@ -675,4 +696,79 @@ TEST_CASE("xtouch: MARKER sets the left marker, Shift+MARKER the right; CYCLE lo
   a = x.handle(Message::noteOn(1, note::Undo, 127));
   REQUIRE(a.size() == 1);
   CHECK(a[0].command == Command::TransportUndo);
+}
+
+TEST_CASE("keylab: a long press on a select button makes them slots") {
+  XTouch k;
+  k.setModel(*surfaceModel("keylab-mk2"));
+  k.setTime(0.0);
+  auto s = inputs(4);
+  s.view = SurfaceSnapshot::View::Recorder;
+  s.strips[1].selected = true;
+  s.fLit[2] = true;  // slot 3 holds sounds
+  auto out = k.update(s);
+  const auto color = [](int button, std::uint32_t rgb) {
+    return midi::Message{{0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42, 0x02, 0x00, 0x16, static_cast<std::uint8_t>(button),
+                          static_cast<std::uint8_t>(((rgb >> 16) & 0xFF) >> 1), static_cast<std::uint8_t>(((rgb >> 8) & 0xFF) >> 1),
+                          static_cast<std::uint8_t>((rgb & 0xFF) >> 1), 0xF7}};
+  };
+  // Tracks: blue, the selected one white (one colour message per update: the unit lags).
+  for (int i = 0; i < 10; ++i) {
+    k.setTime(0.1 * (i + 1));
+    const auto more = k.update(s);
+    out.insert(out.end(), more.begin(), more.end());
+  }
+  CHECK(contains(out, color(0x23, XTouch::kSelectedColor)));  // the selected track: white
+  CHECK(contains(out, color(0x22, XTouch::kTrackColor)));     // the others blue
+  using A = SurfaceAction::Kind;
+  auto press = [](int n) { return midi::Message{{0x90, static_cast<std::uint8_t>(n), 0x7F}}; };
+  auto release = [](int n) { return midi::Message{{0x90, static_cast<std::uint8_t>(n), 0x00}}; };
+
+  // A short press selects the track, as always.
+  auto sel = k.handle(press(note::Select));
+  REQUIRE(sel.size() == 1);
+  CHECK(sel[0].kind == A::Select);
+  k.handle(release(note::Select));
+  CHECK_FALSE(k.selectsAreSlots());
+
+  // Held a second: slots. Letting go of it does nothing more.
+  k.setTime(2.0);
+  k.handle(press(note::Select + 4));
+  k.setTime(3.1);
+  k.update(s);
+  CHECK(k.selectsAreSlots());
+  CHECK(k.handle(release(note::Select + 4)).empty());
+
+  // Slots: a short press recalls when let go; Save, then one, stores.
+  CHECK(k.handle(press(note::Select + 2)).empty());
+  auto slot = k.handle(release(note::Select + 2));
+  REQUIRE(slot.size() == 1);
+  CHECK(slot[0].kind == A::RecallSlot);
+  CHECK(slot[0].delta == 2);
+  CHECK(k.handle(press(54)).empty());  // Save (54 on the KeyLab): waits for a slot, saves nothing
+  k.handle(press(note::Select + 5));
+  auto store = k.handle(release(note::Select + 5));
+  REQUIRE(store.size() == 1);
+  CHECK(store[0].kind == A::StoreSlot);
+  CHECK(store[0].delta == 5);
+  // Orange now: slot 3 bright.
+  out.clear();
+  for (int i = 0; i < 10; ++i) {
+    k.setTime(4.0 + 0.1 * i);
+    const auto more = k.update(s);
+    out.insert(out.end(), more.begin(), more.end());
+  }
+  CHECK(contains(out, color(0x24, XTouch::kSlotColor)));
+  CHECK(contains(out, color(0x23, XTouch::kEmptySlotColor)));  // (0x22 went with the update that switched)
+  // In the mixer the slots are its scenes, as the X-Touch's F keys.
+  s.view = SurfaceSnapshot::View::Mixer;
+  k.update(s);
+  k.handle(press(note::Select));
+  CHECK(k.handle(release(note::Select))[0].kind == A::RecallScene);
+  // Held again: tracks.
+  k.setTime(10.0);
+  k.handle(press(note::Select + 7));
+  k.setTime(11.5);
+  k.update(s);
+  CHECK_FALSE(k.selectsAreSlots());
 }

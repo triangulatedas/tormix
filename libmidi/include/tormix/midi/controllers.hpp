@@ -58,6 +58,9 @@ struct ControllerProfile {
     bool operator==(const PadBanks&) const = default;
   };
   std::optional<PadBanks> padBanks;
+  // A knob that browses the selected track's sounds (relative: 1-63 up, 65-127 down) and its
+  // push that loads the one turned to, like a keyboard's jog wheel. Control names; "" none.
+  std::string soundTurn, soundPush;
   // Commands it suggests for its controls: control name -> command id, optionally held with
   // another control ("Shift").
   struct Suggestion {

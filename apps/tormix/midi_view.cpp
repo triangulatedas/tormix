@@ -301,6 +301,22 @@ void MidiView::update() {
       if (const auto* prof = midi::controllerFor(controllers_, in.ref.name))
         if (auto pb = midi::padBankInput(*prof, in.ref)) padBanks.push_back(std::move(*pb));
     engine_.setPadBanks(std::move(padBanks));
+    // A controller's sound knob (the MPC's jog wheel): browse the selected track's sounds;
+    // its push loads the one turned to.
+    for (const auto& [from, m] : engine_.takeControls()) {
+      const auto* prof = midi::controllerFor(controllers_, from.name);
+      if (!prof || prof->soundTurn.empty()) continue;
+      const auto named = [&](const std::string& name, midi::MidiTrigger::Kind kind) {
+        const auto c = std::ranges::find(prof->controls, name, &midi::ControllerControl::name);
+        return c != prof->controls.end() && c->message == kind && c->channel == m.channel() && c->number == m.data1();
+      };
+      if (m.type() == midi::Type::ControlChange && named(prof->soundTurn, midi::MidiTrigger::Kind::Control)) {
+        const int v = m.value();
+        if (v != 0 && v != 64) browseSelectedSound(v < 64 ? v : v - 128);
+      } else if (m.isNoteOn() && !prof->soundPush.empty() && named(prof->soundPush, midi::MidiTrigger::Kind::Note)) {
+        loadSelectedSound();
+      }
+    }
     recAudio_.update(*deck_, reelFolder_, {soft_.streamDevice(), soft_.streamInputs(), instrumentsPair(), loopbacks_});
     soft_.setRecorder(&recAudio_.tape(), recAudio_.wanted());
     soft_.update(rig_, engine_, audioTarget_, paused_);
@@ -874,6 +890,53 @@ std::string MidiView::sceneName(const midi::InstrumentProfile& p, int index) con
   if (p.id == midi::kProfileIntegra7 && i < integra_.studioSets.size() && !integra_.studioSets[i].empty())
     return integra_.studioSets[i];  // read from the INTEGRA-7
   return std::format("{} {}", p.scenes.name, index + 1);
+}
+
+bool MidiView::soundSlotStored(int slot) const {
+  return slot >= 0 && slot < static_cast<int>(rig_.soundSlots.size()) && !rig_.soundSlots[static_cast<std::size_t>(slot)].sounds.empty();
+}
+
+std::string MidiView::storeSoundSlot(int slot) {
+  if (slot < 0 || slot >= static_cast<int>(rig_.soundSlots.size())) return {};
+  midi::SoundSlot now;
+  for (const auto& t : rig_.tracks)
+    if (t.program >= 0 || t.scene >= 0) now.sounds.push_back({t.id, t.bankMsb, t.bankLsb, t.program, t.scene});
+  auto& s = rig_.soundSlots[static_cast<std::size_t>(slot)];
+  std::string status;
+  if (!s.sounds.empty() && s == now) {  // stored again unchanged: clear it
+    s = {};
+    status = std::format("F{}: cleared", slot + 1);
+  } else if (now.sounds.empty()) {
+    return std::format("F{}: no track has a sound chosen to store", slot + 1);
+  } else {
+    s = std::move(now);
+    status = std::format("F{}: the sounds of {} track{} stored", slot + 1, s.sounds.size(), s.sounds.size() == 1 ? "" : "s");
+  }
+  changed();
+  commit();
+  return status;
+}
+
+std::string MidiView::recallSoundSlot(int slot, bool selectedOnly) {
+  if (!soundSlotStored(slot)) return std::format("F{}: empty (Shift + F{} stores the sounds)", slot + 1, slot + 1);
+  int n = 0;
+  for (const auto& s : rig_.soundSlots[static_cast<std::size_t>(slot)].sounds) {
+    if (selectedOnly && s.track != selected_) continue;
+    const auto it = std::ranges::find(rig_.tracks, s.track, &midi::Track::id);
+    if (it == rig_.tracks.end()) continue;
+    it->bankMsb = s.bankMsb;
+    it->bankLsb = s.bankLsb;
+    it->program = s.program;
+    if (it->scene != s.scene) integra_.partsDueAt = ImGui::GetTime() + 1.0;  // a Studio Set: read its parts again
+    it->scene = s.scene;
+    instPending_.erase(it->id);
+    ++n;
+  }
+  if (n == 0) return selectedOnly ? std::format("F{}: holds no sound for the selected track", slot + 1) : std::string{};
+  changed();
+  commit();
+  if (selectedOnly) return std::format("F{}: {}'s sound", slot + 1, selectedSound().first);
+  return std::format("F{}: the sounds of {} track{}", slot + 1, n, n == 1 ? "" : "s");
 }
 
 std::string MidiView::programName(const std::string& track, int bankMsb, int bankLsb, int program) const {

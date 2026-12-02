@@ -889,6 +889,12 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
   snap.view = midiView() ? V::Midi : recorderView() ? V::Recorder : V::Mixer;
   snap.performances = midi_->performanceNames();
   snap.currentPerformance = midi_->currentPerformance();
+  for (std::size_t i = 0; i < snap.fLit.size(); ++i) {
+    const int n = static_cast<int>(i);
+    snap.fLit[i] = snap.view == V::Midi ? snap.currentPerformance == n
+                   : snap.view == V::Recorder ? midi_->soundSlotStored(n)
+                                              : n < static_cast<int>(session().scenes().size());
+  }
   snap.performanceModified = midi_->performanceModified();
   std::tie(snap.soundTrack, snap.soundText) = midi_->selectedSound();
   const auto& model = session().model();
@@ -1129,10 +1135,18 @@ void App::applySurface(const surface::SurfaceAction& a) {
     midi_->recallFromSurface(a.delta);
     return;
   }
+  if (a.kind == K::RecallSlot) {
+    status_ = midi_->recallSoundSlot(a.delta, a.value > 0.5f);
+    return;
+  }
+  if (a.kind == K::StoreSlot) {
+    status_ = midi_->storeSoundSlot(a.delta);
+    return;
+  }
   if (a.kind == K::RecallScene) {
     const auto& scenes = session().scenes();
     if (!model || !model->caps.scenes) {
-      status_ = std::format("Shift+F{}: {} has no scenes", a.delta + 1, model ? model->info.name : std::string("no mixer connected"));
+      status_ = std::format("F{}: {} has no scenes", a.delta + 1, model ? model->info.name : std::string("no mixer connected"));
     } else if (scenes.empty()) {
       (void)session().requestScenes();
       status_ = "Reading the mixer's scenes ... press again";

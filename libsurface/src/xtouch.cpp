@@ -31,7 +31,7 @@ std::string_view xtouchButtonUse(int n) {
   if (n >= Mute && n < Mute + 8) return "mute on its strip";
   if (n >= Select && n < Select + 8) return "select on its strip";
   if (n >= EncoderPush && n < EncoderPush + 8) return "its encoder's push";
-  if (n >= F1 && n < F1 + 8) return "recall a performance (with Shift: a scene)";
+  if (n >= F1 && n < F1 + 8) return "mixer: a scene; MIDI: a performance; recorder: a sound slot (Shift stores, Option: one track)";
   switch (n) {
     case AssignTrack: case AssignSend: case AssignPan: case AssignPlugin: case AssignEq: case AssignInst: return "what the encoders do";
     case BankLeft: case BankRight: case ChannelLeft: case ChannelRight: return "moving the faders along";
@@ -81,6 +81,16 @@ std::string fit7(const std::string& s) {
 
 // Arturia's display (KeyLab mkII): two lines of 16 characters. Not in Arturia's manuals;
 // the message Arturia's own Cubase and Bitwig scripts send, checked live 2026-12-01.
+// A KeyLab mkII button's colour (0-127 each), as Arturia's own DAW scripts send it: select
+// buttons 1-8 are 0x22-0x29. Not in Arturia's manuals; the user approved trying it (2026-12-02).
+midi::Message arturiaColor(int button, std::uint32_t rgb) {
+  midi::Message m;
+  m.bytes = {0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42, 0x02, 0x00, 0x16, static_cast<std::uint8_t>(button),
+             static_cast<std::uint8_t>(((rgb >> 16) & 0xFF) >> 1), static_cast<std::uint8_t>(((rgb >> 8) & 0xFF) >> 1),
+             static_cast<std::uint8_t>((rgb & 0xFF) >> 1), 0xF7};
+  return m;
+}
+
 midi::Message arturiaLcd(const std::string& top, const std::string& bottom) {
   std::vector<std::uint8_t> b{0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42, 0x04, 0x00, 0x60, 0x01};
   auto line = [&](const std::string& t) {
@@ -107,6 +117,25 @@ void XTouch::moveBank(int by) {
   auto& b = bank_[pageIndex()];
   const int total = last_.page == page() ? static_cast<int>(last_.strips.size()) : 0;
   b = std::clamp(b + by, 0, std::max(0, total - mackie::kStrips));
+}
+
+void XTouch::fKey(int i, bool store, bool oneTrack, std::vector<SurfaceAction>& out) const {
+  // F1-F8 do what fits the app's view: the mixer's scenes, the MIDI view's performances (in
+  // setlist order), the recorder's sound slots (store: SHIFT; one track: OPTION).
+  const SurfacePage pg = page();
+  auto act = [&](SurfaceAction::Kind k, float value = 0.0f) {
+    out.push_back({k, pg, {}, value});
+    out.back().delta = i;
+  };
+  using V = SurfaceSnapshot::View;
+  switch (last_.view) {
+    case V::Mixer:
+    case V::Aux: act(SurfaceAction::Kind::RecallScene); break;
+    case V::Midi:
+      if (i < static_cast<int>(last_.performances.size())) act(SurfaceAction::Kind::RecallPerformance);
+      break;
+    case V::Recorder: act(store ? SurfaceAction::Kind::StoreSlot : SurfaceAction::Kind::RecallSlot, oneTrack && !store ? 1.0f : 0.0f); break;
+  }
 }
 
 std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
@@ -177,6 +206,28 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
       break;
     case K::Button: {
       if (e->index == note::Shift) shift_ = e->down;
+      if (e->index == note::Option) option_ = e->down;
+      // Select buttons as slots: a long press switches (see update()); in slot mode a short
+      // one acts when let go (a long one only switches).
+      if (model_.selectSlots && e->index >= note::Select && e->index < note::Select + 8) {
+        const auto i = static_cast<std::size_t>(e->index - note::Select);
+        // The KeyLab lights the button pressed and darkens the others by itself: colour them
+        // all again.
+        if (model_.arturiaColors) shown_.selectColor = {};
+        if (e->down) {
+          selectDown_[i] = now_;
+          selectSwitched_[i] = false;
+          if (slots_) break;  // waits for the release
+        } else {
+          const bool wasSlot = slots_ && !selectSwitched_[i] && selectDown_[i] >= 0;
+          selectDown_[i] = -1;
+          if (!wasSlot) break;
+          const bool store = now_ < storeUntil_;
+          storeUntil_ = 0;
+          fKey(static_cast<int>(i), store, false, out);
+          break;
+        }
+      }
       if (!e->down) break;
       const int n = e->index;
       const int perfCount = static_cast<int>(last_.performances.size());
@@ -205,10 +256,11 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
         soundUntil_ = now_ + 1.5;  // show what was loaded
         break;
       }
-      if (n >= note::F1 && n < note::F1 + 8) {
-        const int i = n - note::F1;
-        if (shift_) recall(SurfaceAction::Kind::RecallScene, i);
-        else if (i < perfCount) recall(SurfaceAction::Kind::RecallPerformance, i);
+      if (n >= note::F1 && n < note::F1 + 8) fKey(n - note::F1, shift_, option_, out);
+      // In slot mode, Save asks which slot to store in (the next select button).
+      if (model_.selectSlots && slots_ && n == note::Save) {
+        storeUntil_ = now_ + 4.0;
+        break;
       }
       auto stripButton = [&](int base, SurfaceAction::Kind k) {
         if (n >= base && n < base + mackie::kStrips)
@@ -336,6 +388,9 @@ std::vector<midi::Message> XTouch::blank() {
     out.push_back(mackie::scribbleColors(off));
   }
   if (model_.arturiaLcd) out.push_back(arturiaLcd("", ""));
+  if (model_.arturiaColors)
+    for (std::size_t i = 0; i < shown_.selectColor.size(); ++i)
+      if (shown_.selectColor[i].value_or(0) != 0) out.push_back(arturiaColor(0x22 + static_cast<int>(i), 0));
   for (const auto& [note, on] : shown_.leds)
     if (const auto n = model_.light(note); on && n) out.push_back(mackie::led(*n, false));
   reset();
@@ -344,6 +399,7 @@ std::vector<midi::Message> XTouch::blank() {
 
 void XTouch::reset() {
   greet_ = !greeting_.empty();
+  colorRefreshAt_ = -1;  // set at the next update (the time isn't set yet when a unit connects)
   shown_ = {};
   touched_ = {};
   handUntil_ = {};
@@ -360,6 +416,15 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
   last_ = s;
   if (!samePage) last_.strips.clear();  // the app hasn't switched yet: show nothing rather than the wrong page
   moveBank(0);                          // keep the bank inside the list (tracks may have been deleted)
+  // A select button held long: the select buttons switch between tracks and slots.
+  if (model_.selectSlots)
+    for (std::size_t i = 0; i < selectDown_.size(); ++i)
+      if (selectDown_[i] >= 0 && !selectSwitched_[i] && now_ - selectDown_[i] >= kLongPress) {
+        selectSwitched_[i] = true;
+        slots_ = !slots_;
+        storeUntil_ = 0;
+        slotsUntil_ = now_ + 1.5;
+      }
 
   auto led = [&](int note, bool on) {
     auto it = shown_.leds.find(note);
@@ -406,7 +471,8 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     led(note::Rec + i, st && st->record);
     led(note::Mute + i, st && st->mute);
     led(note::Solo + i, st && st->solo);
-    led(note::Select + i, st && st->selected);
+    // With Arturia's colours, only those: the unit's own on/off would undo them.
+    if (!model_.arturiaColors) led(note::Select + i, slots_ ? s.fLit[static_cast<std::size_t>(i)] : st && st->selected);
     text(i, false, st ? st->name : std::string{});
     // Bottom line: the encoder's value, or the level while the fader moves.
     std::string bottom;
@@ -458,7 +524,33 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
   led(note::GlobalView, follow_);
   // The master section: performances on F1-F8, SAVE lit with unsaved changes, NAME/VALUE.
   if (browse_ && now_ >= browseUntil_) browse_.reset();
-  for (int i = 0; i < 8; ++i) led(note::F1 + i, s.currentPerformance == i);
+  for (int i = 0; i < 8; ++i) led(note::F1 + i, s.fLit[static_cast<std::size_t>(i)]);
+  if (model_.arturiaColors) {
+    // The select buttons' colour says what they are: tracks blue (the selected one white:
+    // full blue looks deep, a dim one pale, so brightness doesn't tell them apart), slots
+    // red-orange (dim when empty). Once more after the greeting: one sent while the display
+    // draws is lost.
+    // One message at a time: the unit lags when flooded.
+    if (colorRefreshAt_ < 0) colorRefreshAt_ = now_ + kGreetingSeconds + 0.5;  // after the greeting: the unit is busy drawing it
+    if (colorRefreshAt_ > 0 && now_ >= colorRefreshAt_) {
+      colorRefreshAt_ = 0;
+      shown_.selectColor = {};
+    }
+    for (std::size_t i = 0; i < 8 && now_ >= colorNextAt_; ++i) {
+      const auto idx = static_cast<std::size_t>(bankStart()) + i;
+      const SurfaceStrip* st = idx < last_.strips.size() ? &last_.strips[idx] : nullptr;
+      const bool lit = slots_ ? s.fLit[i] : st && st->selected;
+      // Pure colours: the KeyLab mixes red, green and blue coarsely (orange or a pale blue
+      // come out near white).
+      const std::uint32_t full = slots_ ? kSlotColor : kSelectedColor;
+      const std::uint32_t dim = slots_ ? kEmptySlotColor : kTrackColor;
+      const std::uint32_t c = lit ? full : (slots_ || st) ? dim : 0u;
+      if (shown_.selectColor[i] == c) continue;
+      shown_.selectColor[i] = c;
+      out.push_back(arturiaColor(0x22 + static_cast<int>(i), c));
+      colorNextAt_ = now_ + 0.03;
+    }
+  }
   led(note::Save, s.performanceModified);
   led(note::NameValue, names_);
   if (std::exchange(greet_, false)) greetUntil_ = now_ + kGreetingSeconds;
@@ -473,6 +565,8 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     const SurfaceStrip* st = focus_ >= 0 && now_ < focusUntil_ && idx < last_.strips.size() ? &last_.strips[idx] : nullptr;
     std::pair<std::string, std::string> lines;
     if (now_ < greetUntil_) lines = {"Tormix", greeting_};
+    else if (now_ < storeUntil_) lines = {"Store in which", "slot? Press 1-8"};
+    else if (now_ < slotsUntil_) lines = {"Select buttons:", slots_ ? "slots (F1-F8)" : "tracks"};
     else if (now_ < auxUntil_) lines = {s.auxName.empty() ? std::string("No aux mix") : s.auxName, s.auxValue};
     else if (now_ < modeUntil_) lines = {"Encoders", std::string(modeName(mode_))};
     else if (now_ < soundUntil_) lines = {s.soundTrack.empty() ? std::string("No track") : s.soundTrack, s.soundText.empty() ? std::string("no sounds") : s.soundText};

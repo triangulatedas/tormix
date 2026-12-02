@@ -39,6 +39,10 @@ struct SurfaceModel {
   bool jogSounds = false;        // the jog wheel browses the selected track's sounds, its push loads one
   bool auxEncoder = false;       // a 9th encoder (CC 24, as the KeyLab sends it): the aux mix's level
   bool meters = true;            // LED level meters on the strips
+  // The select buttons also work as F1-F8 (a long press switches; Save, then one, stores):
+  // a unit without F keys. `arturiaColors`: their colour tells which (Arturia's SysEx).
+  bool selectSlots = false;
+  bool arturiaColors = false;
   std::string_view defaultPort;  // its usual port name ("" = choose)
   // Buttons that send another Mackie note than their label says: {sent, meant}; meant -1 =
   // a free button the surface leaves alone (commands can still be learned onto it).
@@ -80,6 +84,8 @@ inline constexpr std::array kSurfaceModels{
                  .jogSounds = true,
                  .auxEncoder = true,
                  .meters = false,
+                 .selectSlots = true,
+                 .arturiaColors = true,
                  .defaultPort = "KeyLab mkII 88 DAW",
                  .remap = {{{54, 80}, {84, 83}, {55, mackie::note::Click}, {56, -1}, {57, mackie::note::PunchIn}, {87, mackie::note::PunchOut}}}},
 };
@@ -119,6 +125,9 @@ struct SurfaceSnapshot {
   SurfacePage page = SurfacePage::Inputs;
   // What the app shows: lights the view buttons (INPUTS, AUX, MIDI TRACKS, AUDIO TRACKS).
   enum class View : std::uint8_t { Mixer, Aux, Midi, Recorder } view = View::Mixer;
+  // F1-F8 lit, as the app says for its view: a scene there (mixer), the current performance
+  // (MIDI), a sound slot stored (recorder).
+  std::array<bool, 8> fLit{};
   std::vector<SurfaceStrip> strips;  // all of them; the surface shows 8 from its bank
   std::optional<float> master;       // master fader 0..1
   // The setlist (MIDI performances): names in order, which one is loaded, unsaved changes.
@@ -165,6 +174,8 @@ struct SurfaceAction {
     JogZoom,            // the jog wheel switched to zoom (`value` 1) or back to the playhead (0)
     SoundLoad,
     AuxLevel,           // the aux mix's level: `delta` steps (+ = up)
+    RecallSlot,         // the recorder: sound slot `delta` (0-based); `value` 1 = the selected track only (OPTION)
+    StoreSlot,          // the recorder: store the sounds in slot `delta` (SHIFT); the same again clears it
   } kind;
   SurfacePage page = SurfacePage::Inputs;
   std::string strip;
@@ -189,6 +200,7 @@ class XTouch {
   [[nodiscard]] bool followsApp() const { return follow_; }
   [[nodiscard]] EncoderMode encoderMode() const { return mode_; }
   [[nodiscard]] bool showsNames() const { return names_; }  // NAME/VALUE
+  [[nodiscard]] bool selectsAreSlots() const { return slots_; }
   static std::string_view modeName(EncoderMode m);
 
   // A message from the unit. `current` is what the app shows now (the last snapshot is
@@ -221,6 +233,7 @@ class XTouch {
  private:
   [[nodiscard]] std::size_t pageIndex() const { return page() == SurfacePage::Inputs ? 0 : 1; }
   void moveBank(int by);
+  void fKey(int i, bool store, bool oneTrack, std::vector<SurfaceAction>& out) const;
 
   SurfaceModel model_ = kSurfaceModels[0];
   SurfacePage page_ = SurfacePage::Inputs;
@@ -228,6 +241,24 @@ class XTouch {
   bool follow_ = true;
   EncoderMode mode_ = EncoderMode::Pan;
   bool shift_ = false;                // SHIFT held
+  bool option_ = false;               // OPTION held
+  // Select buttons as F1-F8 (SurfaceModel::selectSlots): on or not, when each was pressed (a
+  // long press switches), whether that press switched already, and Save waiting for a slot.
+  bool slots_ = false;
+  std::array<double, 8> selectDown_{-1, -1, -1, -1, -1, -1, -1, -1};
+  std::array<bool, 8> selectSwitched_{};
+  double storeUntil_ = 0;
+  double slotsUntil_ = 0;  // the display says which they are until then
+  double colorNextAt_ = 0;
+  double colorRefreshAt_ = 0;  // all colours sent again then (after connecting)
+  static constexpr double kLongPress = 1.0;
+
+ public:
+  // The KeyLab's select button colours (0xRRGGBB): tracks, the selected track, slots holding
+  // sounds, empty slots. On the unit (checked 2026-12-02): blue, white, yellow, dim red.
+  static constexpr std::uint32_t kTrackColor = 0x0000FF, kSelectedColor = 0xFFFFFF, kSlotColor = 0xFF2000, kEmptySlotColor = 0x300000;
+
+ private:
   bool names_ = false;                // NAME/VALUE: bottom line shows names
   bool jogZoom_ = false;              // in the recorder: the jog wheel zooms (ZOOM, or the jog's push)
   std::optional<int> browse_;         // jog: the performance browsed to (ENTER recalls it)
@@ -264,6 +295,7 @@ class XTouch {
     std::array<std::optional<int>, 12> segments;           // 7-segment display: 2 assignment + 10 timecode
     std::optional<std::array<mackie::Color, mackie::kStrips>> colors;
     std::optional<std::pair<std::string, std::string>> lcd;
+    std::array<std::optional<std::uint32_t>, 8> selectColor;  // Arturia: the colour sent
   } shown_;
 };
 

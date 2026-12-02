@@ -182,8 +182,17 @@ void Engine::onMessage(const PortRef& from, const Message& received) {
   if (pressed && (pressed->kind == MidiTrigger::Kind::Program || triggersDown_.insert(pressed->command).second))
     commandRequests_.push_back(pressed->command);
   if (matched) return;
-  for (const auto& c : controls_)
-    if (hit(c, from, m) != TriggerHit::None) return;  // a controller's button, not a pad
+  for (const auto& c : controls_) {
+    // A controller's button, knob or wheel, not a pad: never played; kept for the app (a jog
+    // wheel turning sends values a trigger would see as press and release).
+    const bool turn = c.kind == MidiTrigger::Kind::Control && m.type() == Type::ControlChange && m.channel() == c.channel &&
+                      m.controller() == c.number && from == c.port;
+    if (turn || hit(c, from, m) != TriggerHit::None) {
+      if (controlMsgs_.size() >= 64) controlMsgs_.erase(controlMsgs_.begin());
+      controlMsgs_.push_back({from, m});
+      return;
+    }
+  }
   if (paused_) return;  // a DAW has the devices: no routing, no switching, no learning
   if (rig_.isPerformanceSwitch(from, m)) {
     performanceRequests_.push_back(m.data1());
@@ -341,6 +350,11 @@ void Engine::playFromScreen(const Message& m) {
 void Engine::setControls(std::vector<MidiTrigger> controls) {
   std::lock_guard lock(mutex_);
   if (controls != controls_) controls_ = std::move(controls);
+}
+
+std::vector<Engine::Received> Engine::takeControls() {
+  std::lock_guard lock(mutex_);
+  return std::exchange(controlMsgs_, {});
 }
 
 void Engine::setPadBanks(std::vector<PadBankInput> inputs) {

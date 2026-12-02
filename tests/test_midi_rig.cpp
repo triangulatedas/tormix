@@ -793,12 +793,15 @@ TEST_CASE("MIDI learn: what can be a trigger, and what presses and releases it")
   CHECK(heldHit(n, pedal, Message::noteOn(10, 36, 1)) == TriggerHit::None);  // none held with
   CHECK(triggerText(panic, "MPC") == "MPC · ch 1 · note C#3 held + note A5");
 
-  // In the rig file.
+  // In the rig file, with the recorder's sound slots.
   Rig rig;
   rig.triggers = {*t, n, panic};
+  rig.soundSlots[2].sounds = {{"piano", 87, 64, 12, -1}, {"pad", -1, -1, -1, 3}};
   const auto back = rigFromJson(rigToJson(rig));
   REQUIRE(back);
   CHECK(back->triggers == rig.triggers);
+  CHECK(back->soundSlots == rig.soundSlots);
+  CHECK(back->soundSlots[0].sounds.empty());
 }
 
 #include "tormix/midi/controllers.hpp"
@@ -863,6 +866,8 @@ TEST_CASE("controllers: the MPC's pad banks change what notes the pads play") {
   const auto* mpc = controllerFor(all, pub.name);
   REQUIRE(mpc);
   REQUIRE(mpc->padBanks);
+  CHECK(mpc->soundTurn == "Jog Wheel");  // its jog wheel browses sounds, its push loads one
+  CHECK(mpc->soundPush == "Jog Wheel push");
   CHECK(mpc->padBanks->notes.size() == 8);
   // Every note 0-127 is on exactly one pad of one bank.
   std::vector<int> notes;

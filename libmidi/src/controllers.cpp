@@ -58,6 +58,7 @@ std::string controllerToJson(const ControllerProfile& p) {
          {"ports", p.ports},   {"source", p.source},    {"verified", p.verified},
          {"controls", std::move(controls)}};
   if (!p.screen.empty()) j["screen"] = p.screen;
+  if (!p.soundTurn.empty()) j["soundKnob"] = {{"turn", p.soundTurn}, {"push", p.soundPush}};
   if (p.padBanks)
     j["padBanks"] = {{"pads", p.padBanks->pads}, {"buttons", p.padBanks->buttons}, {"shift", p.padBanks->shift}, {"notes", p.padBanks->notes}};
   return j.dump(1);
@@ -104,6 +105,10 @@ std::expected<ControllerProfile, std::string> controllerFromJson(std::string_vie
   }
   for (const auto& s : j.value("suggest", json::array()))
     if (s.is_object() && s.contains("control") && s.contains("command")) p.suggest.push_back({s.value("control", ""), s.value("command", ""), s.value("with", "")});
+  if (auto sk = j.find("soundKnob"); sk != j.end() && sk->is_object()) {
+    p.soundTurn = sk->value("turn", "");
+    p.soundPush = sk->value("push", "");
+  }
   if (auto pb = j.find("padBanks"); pb != j.end() && pb->is_object()) {
     ControllerProfile::PadBanks b;
     b.pads = pb->value("pads", std::vector<std::string>{});

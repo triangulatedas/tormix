@@ -261,6 +261,11 @@ class MidiView {
   // waits for a push).
   [[nodiscard]] std::vector<int> soundSteps(const midi::Track& t) const;  // patch indexes or scene numbers
  public:
+  // The recorder's sound slots (F1-F8): every track's sound. Store (the same again clears),
+  // recall (all tracks, or only the selected one); each returns a status line.
+  [[nodiscard]] bool soundSlotStored(int slot) const;
+  std::string storeSoundSlot(int slot);
+  std::string recallSoundSlot(int slot, bool selectedOnly);
   // A program's name on a track's instrument (its sound list), else "Prog 13".
   [[nodiscard]] std::string programName(const std::string& track, int bankMsb, int bankLsb, int program) const;
  private:

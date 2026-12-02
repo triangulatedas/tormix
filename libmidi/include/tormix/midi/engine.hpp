@@ -98,6 +98,9 @@ class Engine {
   // messages never reach the tracks, so an input with pads plays only the pads. Learning and
   // learned triggers still see them.
   void setControls(std::vector<MidiTrigger> controls);
+  // Those controls' messages since the last call (at most 64 kept), for what the app does
+  // with them itself (a controller's sound knob).
+  std::vector<Received> takeControls();
   // Controllers with pad banks (the MPC): their bank buttons choose what notes the pads play.
   void setPadBanks(std::vector<PadBankInput> inputs);
   [[nodiscard]] int padBank(const std::string& port) const;  // 0 = A .. 7 = H
@@ -154,6 +157,7 @@ class Engine {
   std::vector<std::string> commandRequests_;
   std::set<std::string> triggersDown_;  // commands whose trigger is held (a press fires once)
   std::vector<MidiTrigger> controls_;  // see setControls
+  std::vector<Received> controlMsgs_;
   PadBanker padBanks_;
   std::set<std::string> held_;          // buttons triggers are held with ("Shift"), held now
   bool paused_ = false;

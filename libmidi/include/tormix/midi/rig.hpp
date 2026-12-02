@@ -2,6 +2,7 @@
 // The MIDI rig: input groups and DAW-style MIDI tracks. Plain data, edited by the UI
 // and read by the router. Saved as rig.json (step 3).
 
+#include <array>
 #include <compare>
 #include <optional>
 #include <set>
@@ -159,6 +160,18 @@ struct Performance {
   bool operator==(const Performance&) const = default;
 };
 
+// A sound slot (the recorder's F1-F8 on a control surface): every MIDI track's sound as it
+// was stored, to bring back at once while recording. Empty: nothing stored.
+struct SoundSlot {
+  struct Sound {
+    std::string track;
+    int bankMsb = -1, bankLsb = -1, program = -1, scene = -1;
+    bool operator==(const Sound&) const = default;
+  };
+  std::vector<Sound> sounds;
+  bool operator==(const SoundSlot&) const = default;
+};
+
 // Program change N from this source and channel recalls performance N (0-based), e.g. a
 // foot controller. Those program changes are not passed on to the tracks.
 struct PerformanceSwitch {
@@ -222,6 +235,7 @@ struct Rig {
   std::vector<PortChannel> portChannels;
   std::vector<SoftInstrument> instruments;  // software instruments, in the order added
   std::vector<MidiTrigger> triggers;        // MIDI learn: messages that run commands
+  std::array<SoundSlot, 8> soundSlots;      // the recorder's sound slots (F1-F8)
   AudioSettings audio;
 
   [[nodiscard]] const SoftInstrument* instrument(std::string_view id) const;
