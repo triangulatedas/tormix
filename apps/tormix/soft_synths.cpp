@@ -174,6 +174,25 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
   }
 }
 
+std::expected<std::unique_ptr<audio::Instrument>, std::string> SoftSynths::loadOffline(const midi::SoftInstrument& si,
+                                                                                       unsigned rate) {
+  auto inst = audio::Instrument::load(si.file, si.pluginId, rate, 512, true);
+  if (!inst) return std::unexpected(std::format("{}: {}", si.name, inst.error()));
+  // Its sound: the playing one's as it is now, else the one saved, else its preset.
+  std::error_code ec;
+  std::filesystem::path sound;
+  if (rack_.has(si.id)) {
+    const auto tmp = std::filesystem::temp_directory_path(ec) / std::format("tormix-export-{}.vstpreset", si.id);
+    if (rack_.saveState(si.id, tmp)) sound = tmp;
+  }
+  if (sound.empty() && !si.state.empty() && std::filesystem::exists(rigFolder_ / si.state, ec)) sound = rigFolder_ / si.state;
+  if (sound.empty() && !si.preset.empty()) sound = si.preset;
+  if (!sound.empty())
+    if (auto r = (*inst)->loadPreset(sound); !r) return std::unexpected(std::format("{}: {}", si.name, r.error()));
+  if (sound.filename().string().starts_with("tormix-export-")) std::filesystem::remove(sound, ec);
+  return inst;
+}
+
 bool SoftSynths::saveStates(midi::Rig& rig) {
   bool changed = false;
   for (auto& si : rig.instruments) {

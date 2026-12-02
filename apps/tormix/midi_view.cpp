@@ -20,6 +20,7 @@
 #include "tormix/midi/integra.hpp"
 #include "tormix/midi/profiles.hpp"
 #include "tormix/midi/rig_file.hpp"
+#include "tormix/midi/router.hpp"
 #include "widgets.hpp"
 
 namespace tormix::desktop {
@@ -1580,6 +1581,25 @@ std::vector<surface::SurfaceStrip> MidiView::surfaceStrips(surface::EncoderMode 
     out.push_back(std::move(s));
   }
   return out;
+}
+
+MidiView::TrackSound MidiView::trackSound(const std::string& track) const {
+  TrackSound out;
+  const auto* t = rig_.track(track);
+  if (!t || t->out.none()) return out;
+  if (t->out.isPort()) out.device = t->out.port.name;
+  else out.instrument = t->out.instrument;
+  out.channel = t->outChannel;
+  std::vector<midi::Routed> setup;
+  midi::Router::setup(*t, rig_.profile(t->profile), setup);
+  for (auto& r : setup) out.setup.push_back(std::move(r.msg));
+  return out;
+}
+
+std::expected<std::unique_ptr<audio::Instrument>, std::string> MidiView::loadOffline(const std::string& instrument, unsigned rate) {
+  const auto* si = rig_.instrument(instrument);
+  if (!si) return std::unexpected(std::format("no instrument {}", instrument));
+  return soft_.loadOffline(*si, rate);
 }
 
 std::optional<MidiView::TrackMix> MidiView::trackMix(const std::string& id) const {

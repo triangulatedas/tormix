@@ -65,6 +65,11 @@ class SoftSynths {
   [[nodiscard]] int streamInputs() const { return rack_.output().inputChannels(); }
   void detach(midi::Engine& engine);  // before the engine goes
 
+  // A copy of an instrument for an export (docs/EXPORT_PLAN.md, step 3): loaded offline at
+  // `rate`, with the sound the playing one has now. Main thread; free it on the main thread.
+  std::expected<std::unique_ptr<audio::Instrument>, std::string> loadOffline(const midi::SoftInstrument& si, unsigned rate);
+  [[nodiscard]] unsigned streamRate() const { return rack_.output().isOpen() ? rack_.output().rate() : 0; }
+
   [[nodiscard]] bool loaded(const std::string& id) const { return rack_.has(id); }
   [[nodiscard]] std::filesystem::path loadedPreset(const std::string& id) const { return rack_.loadedPreset(id); }
   [[nodiscard]] std::string problem(const std::string& id) const;  // why it isn't playing; "" = fine

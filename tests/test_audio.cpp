@@ -10,6 +10,7 @@
 #include "tormix/audio/tone.hpp"
 #include "tormix/audio/encode.hpp"
 #include "tormix/audio/audio_tape.hpp"
+#include "tormix/audio/offline.hpp"
 
 using namespace tormix::audio;
 
@@ -136,6 +137,7 @@ TEST_CASE("plugins: the picture a plug-in ships, the sharpest one") {
 #include <thread>
 
 #include "tormix/audio/audio_tape.hpp"
+#include "tormix/audio/offline.hpp"
 
 TEST_CASE("audio: WAV files, written as float and read back; 16-bit read") {
   const auto dir = std::filesystem::temp_directory_path() / "tormix-test-wav";
@@ -413,4 +415,49 @@ TEST_CASE("audio tape: the click ticks on the beats, higher on the first; never 
   tape.process(nullptr, 0, out.data(), outCh, frames);
   CHECK(energy(0.0, 1.0) == 0.0f);
   tape.idle();
+}
+
+TEST_CASE("offline: messages play at their own sample; the tail runs until silent") {
+  // A fake synth: a note on starts a level of velocity/127 that decays by half every 100
+  // frames after its note off.
+  struct Synth {
+    float level = 0;
+    bool held = false;
+    int sent = 0;
+  } syn;
+  OfflinePlayer player{[&](const ShortMessage& m) {
+                         ++syn.sent;
+                         if ((m.status & 0xF0) == 0x90 && m.data2 > 0) syn.level = m.data2 / 127.0f, syn.held = true;
+                         else if ((m.status & 0xF0) == 0x80 || (m.status & 0xF0) == 0x90) syn.held = false;
+                       },
+                       [&](float* out, int frames) {
+                         for (int i = 0; i < frames; ++i) {
+                           out[2 * i] += syn.level;
+                           out[2 * i + 1] += syn.level;
+                           if (!syn.held) syn.level *= std::pow(0.5f, 1.0f / 100.0f);
+                         }
+                       }};
+  const std::vector<TimedMessage> events{
+      {0.0101, {0x90, 60, 127}},  // frame 101 at 10 kHz
+      {0.05, {0x80, 60, 0}},      // frame 500
+      {0.1, {0x90, 64, 0}},       // at the very end: still sent (a release)
+      {2.0, {0x90, 62, 100}},     // past the end: left out
+  };
+  const auto s = renderOffline(player, events, 10000, 0.1, 5);
+  CHECK(s.channels == 2);
+  CHECK(syn.sent == 3);
+  CHECK(s.samples[2 * 100] == 0.0f);
+  CHECK(s.samples[2 * 101] == doctest::Approx(1.0f));
+  CHECK(s.samples[2 * 499] == doctest::Approx(1.0f));
+  CHECK(s.samples[2 * 600] == doctest::Approx(0.5f).epsilon(0.02));
+  // Past 0.1 s it goes on until a tenth of a second is below -80 dB: well before 5 s.
+  CHECK(s.frames() > 1000);
+  CHECK(s.frames() < 4000);
+  CHECK(std::fabs(s.samples.back()) < 1e-4f);
+
+  Sound mix;
+  mixInto(mix, s, 0.5f);
+  mixInto(mix, s, 0.5f);
+  CHECK(mix.samples.size() == s.samples.size());
+  CHECK(mix.samples[2 * 101] == doctest::Approx(1.0f));
 }

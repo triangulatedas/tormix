@@ -263,6 +263,12 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
   recorder_.midiSide.programName = [this](const std::string& track, int msb, int lsb, int program) {
     return midi_->programName(track, msb, lsb, program);
   };
+  recorder_.midiSide.sound = [this](const std::string& track) {
+    auto s = midi_->trackSound(track);
+    return RecorderView::MidiSide::Sound{std::move(s.instrument), std::move(s.device), s.channel, std::move(s.setup)};
+  };
+  recorder_.midiSide.loadOffline = [this](const std::string& instrument, unsigned rate) { return midi_->loadOffline(instrument, rate); };
+  recorder_.midiSide.rate = [this] { return midi_->audioRate(); };
   recorder_.audio.problem = [this](const std::string& track) { return midi_->recorderAudio().problem(track); };
   if (const auto dir = midi_->settingsDir(); !dir.empty()) recorder_.setDeck(&midi_->deck(), dir / "Reels");
   midi_->openSettings = [this](MidiView::SettingsPage p) {

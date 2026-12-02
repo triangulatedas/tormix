@@ -22,6 +22,7 @@
 
 #include "tormix/midi/deck.hpp"
 #include "tormix/audio/encode.hpp"
+#include "tormix/audio/instrument.hpp"
 #include "tormix/midi/reel.hpp"
 #include "ui_common.hpp"
 
@@ -154,6 +155,19 @@ class RecorderView {
     std::function<std::uint32_t(const std::string& track)> activity;
     // A program's name on a track's instrument ("Prog 13" when it has no list).
     std::function<std::string(const std::string& track, int bankMsb, int bankLsb, int program)> programName;
+    // For the master export: where a track plays (a software instrument's id, else a MIDI
+    // output's name; both "" = nowhere), on which channel (0 = as recorded), and what sets its
+    // sound up first; a private copy of a software instrument, loaded offline (main thread);
+    // the audio stream's rate (0 = closed).
+    struct Sound {
+      std::string instrument, device;
+      int channel = 0;
+      std::vector<midi::Message> setup;
+    };
+    std::function<Sound(const std::string& track)> sound;
+    std::function<std::expected<std::unique_ptr<audio::Instrument>, std::string>(const std::string& instrument, unsigned rate)>
+        loadOffline;
+    std::function<unsigned()> rate;
   } midiSide;
   void setMasterDb(double db);
   [[nodiscard]] double masterDb() const { return masterDb_; }
@@ -285,6 +299,16 @@ class RecorderView {
   void exportMidi(const std::filesystem::path& file);
   void exportProject(const std::filesystem::path& file);  // DAWproject, for Cubase 14
   void exportAudio(bool stems, const audio::Encoding& encoding, const std::filesystem::path& target);
+  // The master (docs/EXPORT_PLAN.md, step 3): the audio tracks and the MIDI tracks through their
+  // software instruments, rendered offline; tracks on hardware are left out (for now).
+  void exportMaster(const audio::Encoding& encoding, const std::filesystem::path& target);
+  // What the master holds now: MIDI tracks on software instruments, and the names of the
+  // hardware devices the others play.
+  struct MasterParts {
+    int soft = 0, hardware = 0;
+    std::vector<std::string> devices;
+  };
+  [[nodiscard]] MasterParts masterParts() const;
   audio::Encoding encoding_;  // the last format chosen (recorder.json)
   // The export window (the toolbar's export icon, Cmd+E): what, the format, where.
   midi::TapeTempo tempo_;              // as of the last sync()
@@ -316,7 +340,7 @@ class RecorderView {
   [[nodiscard]] float rulerHeight() const { return tempo_.bars ? 40.0f : 24.0f; }  // time 24 px, bars 16 above
   void forEachBar(double from, double to, const std::function<void(double t, int bar, bool labelled)>& f,
                   const std::function<void(double t)>& beat = {}) const;
-  enum class ExportKind : std::uint8_t { Midi, Mix, Stems, Project } exportKind_ = ExportKind::Mix;
+  enum class ExportKind : std::uint8_t { Midi, Mix, Stems, Project, Master } exportKind_ = ExportKind::Mix;
   bool showExport_ = false;
   std::filesystem::path exportChosen_;  // where the user chose to save ("" = a name in the last folder)
   std::string exportResult_;            // what the last export did
@@ -326,6 +350,9 @@ class RecorderView {
   // Where to write: the save panel, starting where the last export went; "" = cancelled.
   std::filesystem::path chooseExport(const std::string& title, const std::string& name, const std::string& extension);
   std::filesystem::path exportDir_;  // the last export's folder (recorder.json)
+  // The master's private instruments: used by the export's thread, freed here (main thread)
+  // once it is done. Before exporting_, so a running export is waited for before they go.
+  std::vector<std::unique_ptr<audio::Instrument>> exportInstruments_;
   std::future<std::string> exporting_;  // the status line when done
   // Renames the open reel (its folder too); "" when done, else why not.
   std::string renameReel(const std::string& name);

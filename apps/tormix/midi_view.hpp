@@ -269,6 +269,20 @@ class MidiView {
   std::string recallSoundSlot(int slot, bool selectedOnly);
   // A program's name on a track's instrument (its sound list), else "Prog 13".
   [[nodiscard]] std::string programName(const std::string& track, int bankMsb, int bankLsb, int program) const;
+  // Where a recorder track plays, for the master export (docs/EXPORT_PLAN.md, step 3): a
+  // software instrument (its id) or a MIDI output (a hardware device), on which channel, and
+  // what sets its sound up first (bank, program, volume, pan).
+  struct TrackSound {
+    std::string instrument;  // a software instrument's id
+    std::string device;      // else the MIDI output's name; both "" = it plays nowhere
+    int channel = 0;         // 1-16: every message on it; 0 = as recorded
+    std::vector<midi::Message> setup;
+  };
+  [[nodiscard]] TrackSound trackSound(const std::string& track) const;
+  // A private copy of a software instrument, loaded offline with its sound as it is now. Main
+  // thread (also to free it).
+  std::expected<std::unique_ptr<audio::Instrument>, std::string> loadOffline(const std::string& instrument, unsigned rate);
+  [[nodiscard]] unsigned audioRate() const { return soft_.streamRate(); }
  private:
   [[nodiscard]] int soundPosition(const midi::Track& t, const std::vector<int>& steps) const;
   [[nodiscard]] std::string soundName(const midi::Track& t, int step) const;

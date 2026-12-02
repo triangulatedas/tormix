@@ -57,6 +57,13 @@ one stereo file, optionally to a loudness target.
 2. DAWproject export (built 2026-12-02: the export window's "Cubase" tile; project.xml validates
    against the official Project.xsd), checked by opening it in the user's Cubase 14: not yet.
 3. Master: VST3 offline, then hardware in real time, then the loudness target.
+   - VST3 offline: built 2026-12-02 (the export window's "Master" tile). Each software
+     instrument is loaded a second time, offline, with the playing one's sound; it gets its
+     tracks' setup (bank, program, volume, pan) and then the tape's messages, each at its own
+     sample, and plays on past the end until it falls silent (at most 10 s). Mixed with the
+     audio tracks as the Mix tile mixes them. Tracks on hardware are left out, and the status
+     line names them. `tormix-cli plugins render NAME FILE.wav` does the same with an arpeggio.
+     Not taken into account: the Quantum's own faders for the instruments' pair.
 
 ## Decided (2026-12-02)
 

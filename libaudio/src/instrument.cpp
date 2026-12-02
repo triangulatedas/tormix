@@ -423,7 +423,7 @@ Instrument::~Instrument() {
 
 std::expected<std::unique_ptr<Instrument>, std::string> Instrument::load(const std::filesystem::path& file,
                                                                          std::string_view classId, double rate,
-                                                                         int maxFrames) {
+                                                                         int maxFrames, bool offline) {
   host();
   std::unique_ptr<Instrument> inst(new Instrument());
   auto& d = *inst->impl_;
@@ -468,7 +468,7 @@ std::expected<std::unique_ptr<Instrument>, std::string> Instrument::load(const s
     out[0] = SpeakerArr::kStereo;
     d.processor->setBusArrangements(in.data(), ins, out.data(), outs);  // may refuse: then as it is
   }
-  ProcessSetup setup{kRealtime, kSample32, maxFrames, rate};
+  ProcessSetup setup{offline ? kOffline : kRealtime, kSample32, maxFrames, rate};
   if (d.processor->setupProcessing(setup) != kResultOk) return std::unexpected(std::format("{} can't run at {} Hz", d.name, rate));
   d.component->activateBus(kAudio, kOutput, 0, true);
   for (int32 i = 1; i < outs; ++i) d.component->activateBus(kAudio, kOutput, i, false);
@@ -499,7 +499,7 @@ std::expected<std::unique_ptr<Instrument>, std::string> Instrument::load(const s
   d.data.processContext = &d.context;
   d.data.inputEvents = &d.events;
   d.data.inputParameterChanges = &d.changes;
-  d.data.processMode = kRealtime;
+  d.data.processMode = offline ? kOffline : kRealtime;
   d.data.symbolicSampleSize = kSample32;
 
   if (d.component->setActive(true) != kResultOk) return std::unexpected(std::format("{} didn't switch on", d.name));

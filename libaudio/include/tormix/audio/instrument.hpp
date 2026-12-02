@@ -25,10 +25,11 @@ namespace tormix::audio {
 class Instrument {
  public:
   // `classId`: the plug-in's class ID (32 hex digits); "" = the file's first instrument.
-  // `rate` and `maxFrames`: the audio output's.
+  // `rate` and `maxFrames`: the audio output's. `offline`: for rendering faster (or slower)
+  // than real time, an export's (the plug-in may then take its time, e.g. load every sample).
   static std::expected<std::unique_ptr<Instrument>, std::string> load(const std::filesystem::path& file,
                                                                       std::string_view classId, double rate,
-                                                                      int maxFrames);
+                                                                      int maxFrames, bool offline = false);
   ~Instrument();
   Instrument(const Instrument&) = delete;
   Instrument& operator=(const Instrument&) = delete;

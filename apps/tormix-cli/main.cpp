@@ -20,6 +20,8 @@
 //   tormix-cli plugins list [--all] [--rescan]  VST3 instruments found on this computer (--all: effects too)
 //   tormix-cli plugins play NAME [--in KEYBOARD] [--device NAME] [--pair 5/6] [--buffer 128] [--seconds N]
 //                                             play a VST3 instrument from a MIDI input
+//   tormix-cli plugins render NAME FILE.wav [--preset TEXT]
+//                                             play a C major arpeggio offline (as an export does) into a file
 //   tormix-cli scarlett probe [--meters]      the Focusrite Scarlett's settings, routing and mixes over USB (read-only)
 //
 // Common options: --backend quantum|scarlett2|mock (default quantum), --host H, --port P
@@ -59,6 +61,8 @@
 #include "tormix/audio/plugins.hpp"
 #include "tormix/audio/rack.hpp"
 #include "tormix/audio/tone.hpp"
+#include "tormix/audio/offline.hpp"
+#include "tormix/audio/audio_tape.hpp"
 #include "tormix/midi/cubase.hpp"
 #include "tormix/midi/engine.hpp"
 #include "tormix/midi/integra.hpp"
@@ -145,6 +149,8 @@ void usage() {
                "       plugins play NAME [--in KEYBOARD] [--device NAME] [--pair 5/6] [--buffer 128] [--seconds N]\n"
                "                                  load a VST3 instrument and play it from a MIDI input (the one\n"
                "                                  whose name contains KEYBOARD) into an output pair; Ctrl-C stops\n"
+               "       plugins render NAME FILE.wav [--preset TEXT]\n"
+               "                                  play a C major arpeggio offline, as an export does, into a file\n"
                "       scarlett probe [--meters]    the Focusrite Scarlett's settings, routing and mixes, read over\n"
                "                                  USB (read-only: sends no command that changes the device);\n"
                "                                  --meters also shows levels for 5 s (or --seconds N)");
@@ -1743,6 +1749,47 @@ int cmdPluginPlay(const Options& o) {
   return 0;
 }
 
+// An offline render (as the master export does it): loads with offline = true, lets the
+// plug-in settle, plays C E G C (half a second each, then the chord) and writes the file.
+int cmdPluginRender(const Options& o) {
+  namespace audio = tormix::audio;
+  if (o.args.size() != 3) return usage(), 2;
+  const auto plugin = findInstrument(o.args[1]);
+  if (!plugin) {
+    std::println(stderr, "no instrument \"{}\"", o.args[1]);
+    return 1;
+  }
+  constexpr unsigned kRate = 48000;
+  auto inst = audio::Instrument::load(plugin->file, plugin->id, kRate, 512, true);
+  if (!inst) {
+    std::println(stderr, "{}", inst.error());
+    return 1;
+  }
+  if (!loadPresetFor(**inst, o.preset)) return 1;
+  for (int i = 0; i < 20; ++i) audio::runLoop(50);  // what it loads in the background
+  std::vector<audio::TimedMessage> ev;
+  const std::uint8_t notes[] = {60, 64, 67, 72};
+  for (int i = 0; i < 4; ++i) {
+    ev.push_back({0.5 * i, {0x90, notes[i], 100}});
+    ev.push_back({0.5 * i + 0.45, {0x80, notes[i], 0}});
+  }
+  for (const auto n : notes) ev.push_back({2.0, {0x90, n, 90}});
+  for (const auto n : notes) ev.push_back({3.5, {0x80, n, 0}});
+  const auto t0 = std::chrono::steady_clock::now();
+  const auto s = audio::renderOffline(**inst, ev, kRate, 3.5, 10);
+  const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  float peak = 0;
+  for (const float v : s.samples) peak = std::max(peak, std::fabs(v));
+  if (!audio::saveWav(o.args[2], s)) {
+    std::println(stderr, "can't write {}", o.args[2]);
+    return 1;
+  }
+  const double secs = static_cast<double>(s.frames()) / kRate;
+  std::println("{}: {:.2f} s rendered in {:.2f} s ({:.0f}x real time), peak {}", (*inst)->name(), secs, took,
+               took > 0 ? secs / took : 0.0, peak > 0 ? std::format("{:.1f} dBFS", 20.0 * std::log10(peak)) : std::string("silent"));
+  return peak > 0 ? 0 : 1;
+}
+
 int cmdPlugins(const Options& o) {
   namespace plugins = tormix::audio::plugins;
   const std::string sub = o.args.empty() ? "list" : o.args[0];
@@ -1759,6 +1806,7 @@ int cmdPlugins(const Options& o) {
   }
   if (sub == "play") return cmdPluginPlay(o);
   if (sub == "test") return cmdPluginTest(o);
+  if (sub == "render") return cmdPluginRender(o);
   if (sub == "params") {
     // Its parameters with their values as text (silent: no audio device).
     if (o.args.size() < 2) return usage(), 2;
