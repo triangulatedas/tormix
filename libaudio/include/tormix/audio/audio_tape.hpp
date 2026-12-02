@@ -11,6 +11,7 @@
 // The audio thread never locks, allocates or touches files. What it reads is published as
 // snapshots that are freed only after it has moved past them.
 
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -112,6 +113,13 @@ class AudioTape {
     std::unique_ptr<std::atomic<float>[]> meters;
   };
   std::atomic<float> masterPeak_{0};
+  // The audio thread's: each playback meter's (track's) gains as they ramp to a new fader or
+  // pan (no zipper noise), and the tape's own mix of a block (for its true master level).
+  static constexpr int kRamped = 64;
+  static constexpr int kMixFrames = 4096;
+  std::array<std::array<float, 2>, kRamped> gain_{};
+  std::array<bool, kRamped> gainSet_{};
+  std::unique_ptr<float[]> mix_ = std::make_unique<float[]>(2 * kMixFrames);
   template <class T>
   struct Retired {
     std::unique_ptr<T> ptr;

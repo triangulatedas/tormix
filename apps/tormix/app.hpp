@@ -204,6 +204,9 @@ class App {
   // The recorder's USB tracks of other apps: each sent to a free loopback of its interface
   // (pre-fader, 0 dB), which is recorded like an input. Sends no longer needed are turned off.
   void connectLoopbacks();
+  // A MIDI track's meter on a controller: lit for a moment whenever it plays something.
+  float midiMeter(const std::string& track);
+  std::map<std::string, std::pair<std::uint32_t, double>> midiSeen_;  // activity count, when it last changed
   std::set<std::pair<std::string, std::string>> loopbackSends_;  // {device id, send param} turned on by Tormix
   void focusDevice(std::size_t i);
   void drawDeviceSwitcher(Toolbar& tb);

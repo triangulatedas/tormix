@@ -442,31 +442,55 @@ void AudioTape::process(const float* in, int inChannels, float* out, int channel
   }
 
   // The tape's audio, ahead by the way out (half the latency) so it's heard where the tape is.
+  // Mixed on its own first (for its master level), then into the pair.
   if (const auto* pb = playback_.load(std::memory_order_acquire); pb && playing && pb->pair >= 0 && pb->pair + 1 < channels) {
     const double at = pos + latency_.load(std::memory_order_relaxed) / 2;
-    float master = 0;
-    for (const auto& clip : pb->clips) {
-      if (!clip.sound || clip.to <= at || clip.from >= at + dur) continue;
-      const auto& snd = *clip.sound;
-      const double srate = snd.rate;
-      const auto sframes = static_cast<std::int64_t>(snd.frames());
-      float peak = 0;
-      for (int f = 0; f < frames; ++f) {
-        const double t = at + f / rate;
-        if (t < clip.from || t >= clip.to) continue;
-        const auto i = static_cast<std::int64_t>((t - clip.fileStart) * srate);
-        if (i < 0 || i >= sframes) continue;
-        const float* s = &snd.samples[static_cast<std::size_t>(i * snd.channels)];
-        const float l = s[0] * clip.left, r = (snd.channels > 1 ? s[1] : s[0]) * clip.right;
-        out[f * channels + pb->pair] += l;
-        out[f * channels + pb->pair + 1] += r;
-        peak = std::max({peak, std::fabs(l), std::fabs(r)});
+    const float ramp = 1.0f - std::exp(-1.0f / (0.01f * static_cast<float>(rate)));  // about 10 ms
+    for (int start = 0; start < frames; start += kMixFrames) {
+      const int n = std::min(kMixFrames, frames - start);
+      float* mix = mix_.get();
+      std::fill(mix, mix + 2 * n, 0.0f);
+      for (const auto& clip : pb->clips) {
+        const double from = at + start / rate;
+        if (!clip.sound || clip.to <= from || clip.from >= from + n / rate) continue;
+        const auto& snd = *clip.sound;
+        const double srate = snd.rate;
+        const auto sframes = static_cast<std::int64_t>(snd.frames());
+        const bool ramped = clip.meter >= 0 && clip.meter < kRamped;
+        float gl = clip.left, gr = clip.right;
+        if (ramped && gainSet_[clip.meter]) {
+          gl = gain_[clip.meter][0];
+          gr = gain_[clip.meter][1];
+        }
+        float peak = 0;
+        for (int f = 0; f < n; ++f) {
+          const double t = from + f / rate;
+          if (t < clip.from || t >= clip.to) continue;
+          const auto i = static_cast<std::int64_t>((t - clip.fileStart) * srate);
+          if (i < 0 || i >= sframes) continue;
+          gl += (clip.left - gl) * ramp;
+          gr += (clip.right - gr) * ramp;
+          const float* smp = &snd.samples[static_cast<std::size_t>(i * snd.channels)];
+          const float l = smp[0] * gl, r = (snd.channels > 1 ? smp[1] : smp[0]) * gr;
+          mix[2 * f] += l;
+          mix[2 * f + 1] += r;
+          peak = std::max({peak, std::fabs(l), std::fabs(r)});
+        }
+        if (ramped) {
+          gain_[clip.meter] = {gl, gr};
+          gainSet_[clip.meter] = true;
+        }
+        if (clip.meter >= 0 && peak > pb->meters[clip.meter].load(std::memory_order_relaxed))
+          pb->meters[clip.meter].store(peak, std::memory_order_relaxed);
       }
-      if (clip.meter >= 0 && peak > pb->meters[clip.meter].load(std::memory_order_relaxed))
-        pb->meters[clip.meter].store(peak, std::memory_order_relaxed);
-      master = std::max(master, peak);  // the loudest track: close to the sum, without a second pass
+      float master = 0;
+      for (int f = 0; f < n; ++f) {
+        out[(start + f) * channels + pb->pair] += mix[2 * f];
+        out[(start + f) * channels + pb->pair + 1] += mix[2 * f + 1];
+        master = std::max({master, std::fabs(mix[2 * f]), std::fabs(mix[2 * f + 1])});
+      }
+      if (master > masterPeak_.load(std::memory_order_relaxed)) masterPeak_.store(master, std::memory_order_relaxed);
     }
-    if (master > masterPeak_.load(std::memory_order_relaxed)) masterPeak_.store(master, std::memory_order_relaxed);
   }
 
   if (playing) audioPos_ += dur;

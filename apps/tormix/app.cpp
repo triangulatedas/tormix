@@ -864,6 +864,14 @@ std::string App::auxMix(const DeviceModel& m, const surface::DeviceLayout& layou
   return {};
 }
 
+float App::midiMeter(const std::string& track) {
+  const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  const auto count = midi_->trackActivity(track);
+  auto& seen = midiSeen_[track];
+  if (seen.first != count) seen = {count, now};
+  return now - seen.second < 0.12 ? 0.5f : 0.0f;  // about -6 dB: a blink, not a level
+}
+
 surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
   surface::SurfaceSnapshot snap;
   snap.page = unit.page();
@@ -903,6 +911,7 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
       st.solo = false;
       st.record = t.record;
       st.selected = t.selected;
+      st.level = t.audio ? std::max(midi_->recorderAudio().level(t.id), midi_->recorderAudio().playLevel(t.id)) : midiMeter(t.id);
       if (t.audio) {
         st.fader = static_cast<float>(t.volumeDb <= -60.0 ? 0.0 : dbToFader(t.volumeDb));
         st.value = t.volumeDb <= -60.0 ? std::string("off") : std::format("{:+.1f}dB", t.volumeDb);
@@ -920,7 +929,10 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
   }
   if (snap.page == surface::SurfacePage::MidiTracks) {
     snap.strips = midi_->surfaceStrips(unit.encoderMode());
-    for (auto& st : snap.strips) st.record = recorder_.recordMarked(st.id);
+    for (auto& st : snap.strips) {
+      st.record = recorder_.recordMarked(st.id);
+      st.level = midiMeter(st.id);
+    }
     return snap;
   }
   if (!model) return snap;
@@ -948,6 +960,7 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
     }
     s.mute = on(session(), std::format("mix.main.input.{}.mute", n));
     s.solo = on(session(), std::format("mix.main.input.{}.solo", n));
+    s.level = std::max(session().meter(ch->id).value_or(0.0f), partner ? session().meter(partner->id).value_or(0.0f) : 0.0f);
     s.detail = partner ? pairHardwareLabel(ch->hardwareLabel, partner->hardwareLabel) : ch->hardwareLabel;  // "In 5/6"
     // The encoder, in the current mode.
     switch (unit.encoderMode()) {

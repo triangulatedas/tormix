@@ -189,6 +189,39 @@ TEST_CASE("audio: inputs found by the mixer's label in the interface's channel n
   CHECK(inputsFor(ca, "ADAT 2") == std::vector<int>{15});
 }
 
+TEST_CASE("audio tape: a fader move ramps; the master level is the sum") {
+  constexpr int rate = 1000, frames = 100, outCh = 4;
+  AudioTape tape;
+  tape.setStream(rate, 0.0);
+  auto snd = std::make_shared<Sound>();
+  snd->rate = rate;
+  snd->channels = 1;
+  snd->samples.assign(10 * rate, 0.25f);
+  const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+  auto play = [&](float a, float b) {
+    tape.setPlayback({{.sound = snd, .fileStart = 0, .from = 0, .to = 10, .left = a, .right = a, .meter = 0},
+                      {.sound = snd, .fileStart = 0, .from = 0, .to = 10, .left = b, .right = b, .meter = 1}},
+                     0, {"a", "b"});
+  };
+  std::vector<float> out(outCh * frames);
+  play(1, 1);
+  tape.setClock(true, 1.0, now());
+  tape.process(nullptr, 0, out.data(), outCh, frames);
+  CHECK(out[0] == doctest::Approx(0.5));
+  CHECK(tape.takeMasterLevel() == doctest::Approx(0.5));  // both tracks, not the louder one
+  CHECK(tape.takePlayLevel("a") == doctest::Approx(0.25));
+
+  // Track a turned off: it fades over about 10 ms instead of stopping at once.
+  play(0, 1);
+  std::ranges::fill(out, 0.0f);
+  tape.process(nullptr, 0, out.data(), outCh, frames);
+  CHECK(out[0] > 0.45f);
+  CHECK(out[5 * outCh] < 0.45f);
+  CHECK(out[5 * outCh] > 0.25f);
+  CHECK(out[60 * outCh] == doctest::Approx(0.25).epsilon(0.001));
+  tape.idle();
+}
+
 TEST_CASE("audio tape: records inputs to a file, shifted by the latency; plays it back") {
   const auto dir = std::filesystem::temp_directory_path() / "tormix-test-audio-tape";
   std::filesystem::remove_all(dir);

@@ -714,14 +714,17 @@ SoftSynths::RackResult SoftSynths::drawRack(midi::Rig& rig, const AudioTarget& t
     const float iw = ui::iconSegmentWidth();
     ImGui::AlignTextToFramePadding();
     caption("INSTRUMENTS");
-    ImGui::SameLine(cw - iw + ImGui::GetStyle().WindowPadding.x);
+    ImGui::SameLine(cw - 2.0f * iw - ImGui::GetStyle().ItemSpacing.x + ImGui::GetStyle().WindowPadding.x);
+    if (ui::iconSegment("##addinst", ui::Icon::Plus, false, kNeutralOn, ui::Seg::Only)) res.add = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Add an instrument\nA VST3 instrument from this Mac");
+    ImGui::SameLine();
     if (ui::iconSegment("##audio", ui::Icon::Gear, false, kNeutralOn, ui::Seg::Only) && openAudioSettings) openAudioSettings();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Audio settings\nWhich device the instruments play on, and the buffer size");
     ImGui::Dummy(ImVec2(0, 2));
   }
 
   // The instruments, stacked.
-  ImGui::BeginChild("##rackcards", ImVec2(0, -(ImGui::GetFrameHeight() + theme::kSpaceCard)));
+  ImGui::BeginChild("##rackcards", ImVec2(0, 0));
   const float w = ImGui::GetContentRegionAvail().x;
   auto* cdl = ImGui::GetWindowDrawList();
   for (auto& si : rig.instruments) {
@@ -834,13 +837,11 @@ SoftSynths::RackResult SoftSynths::drawRack(midi::Rig& rig, const AudioTarget& t
   }
   if (rig.instruments.empty()) {
     ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextDisabled("No software instruments yet. Add one: it plays from your keyboard like a sound module, "
+    ImGui::TextDisabled("No software instruments yet. Add one with + above: it plays from your keyboard like a sound module, "
                         "into a pair of the audio interface.");
     ImGui::PopTextWrapPos();
   }
   ImGui::EndChild();
-  if (ImGui::Button("+  Add an instrument", ImVec2(-FLT_MIN, 0))) res.add = true;
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("A VST3 instrument from this Mac");
   ui::frameWindow();
   ImGui::EndChild();
   return res;

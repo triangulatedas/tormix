@@ -130,6 +130,7 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
 
   recording_ = std::move(recording);
   publishPlayback(stream.instrumentsPair);
+  fallMeters();
   tape_.idle();
 }
 
@@ -183,11 +184,21 @@ void RecorderAudio::publishPlayback(int pair) {
   tape_.setPlayback(std::move(clips), pair, std::move(meters));
 }
 
-float RecorderAudio::level(const std::string& track) {
-  // Peak hold with a fall of about 20 dB a second (at 60 frames a second).
-  auto& shown = levels_[track];
-  shown = std::max(tape_.takeLevel(track), shown * 0.93f);
-  return shown;
+float RecorderAudio::level(const std::string& track) const {
+  auto it = levels_.find(track);
+  return it == levels_.end() ? 0.0f : it->second;
+}
+
+void RecorderAudio::fallMeters() {
+  // Peak hold with a fall of about 20 dB a second (at 60 frames a second). Once a frame, here,
+  // so the view and the controllers read the same levels.
+  for (const auto& t : tracks_) {
+    auto& in = levels_[t.id];
+    in = std::max(tape_.takeLevel(t.id), in * 0.93f);
+    auto& play = playLevels_[t.id];
+    play = std::max(tape_.takePlayLevel(t.id), play * 0.93f);
+  }
+  masterShown_ = std::max(tape_.takeMasterLevel(), masterShown_ * 0.93f);
 }
 
 const std::vector<float>* RecorderAudio::peaks(const std::string& file) const {
@@ -195,15 +206,9 @@ const std::vector<float>* RecorderAudio::peaks(const std::string& file) const {
   return it == files_.end() || !it->second.ready ? nullptr : &it->second.loaded.peaks;
 }
 
-float RecorderAudio::playLevel(const std::string& track) {
-  auto& shown = playLevels_[track];
-  shown = std::max(tape_.takePlayLevel(track), shown * 0.93f);
-  return shown;
-}
-
-float RecorderAudio::masterLevel() {
-  masterShown_ = std::max(tape_.takeMasterLevel(), masterShown_ * 0.93f);
-  return masterShown_;
+float RecorderAudio::playLevel(const std::string& track) const {
+  auto it = playLevels_.find(track);
+  return it == playLevels_.end() ? 0.0f : it->second;
 }
 
 const audio::Sound* RecorderAudio::sound(const std::string& file) const {

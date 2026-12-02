@@ -3324,12 +3324,25 @@ void MidiView::drawHeaderMenu(midi::Track& t, std::size_t index, std::size_t cou
 }
 
 void MidiView::drawAddStrip(float height) {
-  ImGui::PushStyleColor(ImGuiCol_Button, theme::kControlQuiet);
-  if (ImGui::Button(rig_.tracks.empty() ? "+  Add a MIDI track\n\nPlay a keyboard\nthrough a sound module" : "+\nAdd\ntrack",
-                    ImVec2(rig_.tracks.empty() ? 200.0f : 64.0f, std::min(height, 160.0f))))
-    addTrack();
-  ImGui::PopStyleColor();
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("A new MIDI track: from All MIDI In to a sound module");
+  // A quiet tile with a plus, the size of a narrow strip; with no tracks yet, a line on what
+  // a track is beside it.
+  const ImVec2 size(64.0f, std::min(height, 160.0f));
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  if (ImGui::InvisibleButton("##addstrip", size)) addTrack();
+  const bool hot = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+  auto* dl = ImGui::GetWindowDrawList();
+  dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), held ? theme::kControlOn : hot ? theme::kSurfaceCardHover : theme::kControlQuiet,
+                    theme::kRadiusPanel);
+  ui::drawIcon(dl, ui::Icon::Plus, ImVec2(p.x + size.x * 0.5f, p.y + size.y * 0.5f), 22.0f,
+               hot ? theme::kText : ImGui::GetColorU32(ImGuiCol_Text, 0.7f));
+  if (hot) ImGui::SetTooltip("Add a MIDI track\nFrom All MIDI In to a sound module");
+  if (rig_.tracks.empty()) {
+    ImGui::SameLine();
+    ImGui::BeginGroup();
+    ImGui::Dummy(ImVec2(0, size.y * 0.5f - ImGui::GetTextLineHeight()));
+    ImGui::TextDisabled("Play a keyboard\nthrough a sound module");
+    ImGui::EndGroup();
+  }
 }
 
 }  // namespace tormix::desktop

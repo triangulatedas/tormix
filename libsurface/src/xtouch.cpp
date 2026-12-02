@@ -340,6 +340,8 @@ void XTouch::reset() {
   handUntil_ = {};
   handAt_ = {};
   handLeft_ = {};
+  meterSent_ = {};
+  meterAgain_ = {};
   pending_.clear();
 }
 
@@ -417,6 +419,21 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
       }
     }
     colors[static_cast<std::size_t>(i)] = st ? mackie::nearestColor(st->color) : mackie::Color::Off;
+    // The meter: -60 dB .. 0 dB over its 12 steps. The unit lets a lit meter fall by itself, so
+    // a level is sent when it rises and repeated while it lasts.
+    if (model_.meters) {
+      const auto si = static_cast<std::size_t>(i);
+      const float level = st ? st->level : 0.0f;
+      const float db = level > 0.0f ? 20.0f * std::log10(level) : -120.0f;
+      const int step = std::clamp(static_cast<int>(std::lround((db + 60.0f) / 60.0f * 12.0f)), 0, 12);
+      if (step > 0 && (step > meterSent_[si] || now_ >= meterAgain_[si])) {
+        out.push_back(mackie::meter(i, static_cast<float>(step) / 12.0f));
+        meterAgain_[si] = now_ + kMeterRepeat;
+        meterSent_[si] = step;
+      } else if (now_ >= meterAgain_[si]) {
+        meterSent_[si] = 0;
+      }
+    }
   }
   fader(mackie::kMaster, s.master);
   if (model_.colors && shown_.colors != colors) {

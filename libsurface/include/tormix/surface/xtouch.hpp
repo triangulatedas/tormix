@@ -38,6 +38,7 @@ struct SurfaceModel {
   bool modeButtons = false;      // Left/Right: the previous/next encoder mode (no Encoder Assign buttons)
   bool jogSounds = false;        // the jog wheel browses the selected track's sounds, its push loads one
   bool auxEncoder = false;       // a 9th encoder (CC 24, as the KeyLab sends it): the aux mix's level
+  bool meters = true;            // LED level meters on the strips
   std::string_view defaultPort;  // its usual port name ("" = choose)
   // Buttons that send another Mackie note than their label says: {sent, meant}; meant -1 =
   // a free button the surface leaves alone (commands can still be learned onto it).
@@ -78,6 +79,7 @@ inline constexpr std::array kSurfaceModels{
                  .modeButtons = true,
                  .jogSounds = true,
                  .auxEncoder = true,
+                 .meters = false,
                  .defaultPort = "KeyLab mkII 88 DAW",
                  .remap = {{{54, 80}, {84, 83}, {55, -1}, {56, -1}, {57, mackie::note::PunchIn}, {87, mackie::note::PunchOut}}}},
 };
@@ -109,6 +111,7 @@ struct SurfaceStrip {
   bool knobCentred = false;
   std::string knobText;
   std::string detail;  // bottom line in "names" mode (NAME/VALUE): a sound, an input's label
+  float level = 0;     // its meter: linear peak 0..1 (1 = full scale)
   bool operator==(const SurfaceStrip&) const = default;
 };
 
@@ -238,6 +241,9 @@ class XTouch {
   std::array<double, mackie::kMaster + 1> handUntil_{};      // motor off until then
   std::array<std::optional<float>, mackie::kMaster + 1> handAt_{};  // where the hand is / left it
   std::vector<midi::Message> pending_;  // hand positions to send back, ahead of update()
+  std::array<int, mackie::kStrips> meterSent_{};      // the last meter step sent to each strip
+  std::array<double, mackie::kStrips> meterAgain_{};  // ... sent again by then (the unit lets it fall)
+  static constexpr double kMeterRepeat = 0.15;
   std::array<bool, mackie::kMaster + 1> handLeft_{};  // the unit has the hand's position (not the app's)
   double now_ = 0.0;
   std::string greeting_;

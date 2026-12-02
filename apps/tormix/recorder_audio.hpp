@@ -49,10 +49,10 @@ class RecorderAudio : public midi::TapeAudio {
   // For the view: a track's input level (0..1, falling), a take file's waveform (kPeakRate
   // points a second, from its first sample; null until loaded), and why a track can't
   // record ("" = it can).
-  float level(const std::string& track);
+  [[nodiscard]] float level(const std::string& track) const;
   // Playback levels (0..1, falling): a track's after its fader, and the whole tape's.
-  float playLevel(const std::string& track);
-  float masterLevel();
+  [[nodiscard]] float playLevel(const std::string& track) const;
+  [[nodiscard]] float masterLevel() const { return masterShown_; }
   [[nodiscard]] const std::vector<float>* peaks(const std::string& file) const;
   [[nodiscard]] const audio::Sound* sound(const std::string& file) const;  // null until loaded
   [[nodiscard]] std::string problem(const std::string& track) const;
@@ -77,6 +77,7 @@ class RecorderAudio : public midi::TapeAudio {
   audio::AudioTape::Source resolve(const Track& t, const Stream& stream, std::string& why);
   void load(const std::string& file);
   void publishPlayback(int pair);
+  void fallMeters();  // once a frame
 
   audio::AudioTape tape_;
   std::filesystem::path folder_;
