@@ -125,9 +125,9 @@ struct SurfaceSnapshot {
   SurfacePage page = SurfacePage::Inputs;
   // What the app shows: lights the view buttons (INPUTS, AUX, MIDI TRACKS, AUDIO TRACKS).
   enum class View : std::uint8_t { Mixer, Aux, Midi, Recorder } view = View::Mixer;
-  // F1-F8 lit, as the app says for its view: a scene there (mixer), the current performance
-  // (MIDI), a sound slot stored (recorder).
-  std::array<bool, 8> fLit{};
+  // F1-F8, as the app says for its view: something there (a scene, a performance, a sound
+  // slot stored), and the one in use (the current performance; the slot whose sounds play).
+  std::array<bool, 8> fLit{}, fCurrent{};
   std::vector<SurfaceStrip> strips;  // all of them; the surface shows 8 from its bank
   std::optional<float> master;       // master fader 0..1
   // The setlist (MIDI performances): names in order, which one is loaded, unsaved changes.
@@ -233,6 +233,7 @@ class XTouch {
  private:
   [[nodiscard]] std::size_t pageIndex() const { return page() == SurfacePage::Inputs ? 0 : 1; }
   void moveBank(int by);
+  std::string selectedSeen_;  // the selected strip as of the last update: the bank follows a new one
   void fKey(int i, bool store, bool oneTrack, std::vector<SurfaceAction>& out) const;
 
   SurfaceModel model_ = kSurfaceModels[0];
@@ -250,13 +251,18 @@ class XTouch {
   double storeUntil_ = 0;
   double slotsUntil_ = 0;  // the display says which they are until then
   double colorNextAt_ = 0;
-  double colorRefreshAt_ = 0;  // all colours sent again then (after connecting)
+  double colorRefreshAt_ = 0;  // all colours sent again then (after connecting, then every few seconds)
+  static constexpr double kColorRefresh = 2.0;
   static constexpr double kLongPress = 1.0;
 
  public:
   // The KeyLab's select button colours (0xRRGGBB): tracks, the selected track, slots holding
-  // sounds, empty slots. On the unit (checked 2026-12-02): blue, white, yellow, dim red.
-  static constexpr std::uint32_t kTrackColor = 0x0000FF, kSelectedColor = 0xFFFFFF, kSlotColor = 0xFF2000, kEmptySlotColor = 0x300000;
+  // sounds, empty slots. The unit shows few colours and hardly any brightness (checked
+  // 2026-12-02): white and dim blue looked alike next to blue; orange shows yellow. So hues
+  // tell them apart (the user's choice): tracks green, selected blue, armed to record red,
+  // muted yellow; slots yellow, the one in use blue, empty off.
+  static constexpr std::uint32_t kRecordColor = 0xFF0000, kMutedColor = 0xFF2000;
+  static constexpr std::uint32_t kTrackColor = 0x00FF00, kSelectedColor = 0x0000FF, kSlotColor = 0xFF2000;
 
  private:
   bool names_ = false;                // NAME/VALUE: bottom line shows names

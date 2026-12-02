@@ -97,13 +97,14 @@ TEST_CASE("xtouch: faders, buttons and banking act on the right strip") {
   CHECK(x.handle(Message::noteOn(1, note::Mute + 7, 127))[0].strip == "8");
   CHECK(x.handle(Message::noteOff(1, note::Mute + 7)).empty());  // release does nothing
 
-  // Bank right by 8: only 10 strips, so it stops at 2 (strips 3..10 shown).
+  // Bank right by 8: the next page, strips 9-10 (the rest of the unit empty).
   x.handle(Message::noteOn(1, note::BankRight, 127));
-  CHECK(x.bankStart() == 2);
-  CHECK(x.shownCount() == 8);
-  CHECK(x.handle(Message::noteOn(1, note::Solo, 127))[0].strip == "3");
+  CHECK(x.bankStart() == 8);
+  CHECK(x.shownCount() == 2);
+  CHECK(x.handle(Message::noteOn(1, note::Solo, 127))[0].strip == "9");
+  CHECK(x.handle(Message::noteOn(1, note::Solo + 3, 127)).empty());  // nothing there
   x.handle(Message::noteOn(1, note::ChannelLeft, 127));
-  CHECK(x.bankStart() == 1);
+  CHECK(x.bankStart() == 7);
   // A position past the last strip does nothing.
   x.handle(Message::noteOn(1, note::BankLeft, 127));
   x.update(inputs(3));
@@ -249,7 +250,8 @@ TEST_CASE("xtouch master section: performances, scenes, jog, save, display") {
   s.performances = {"Ballad", "Jazz trio", "Rock"};
   s.currentPerformance = 1;
   s.view = SurfaceSnapshot::View::Midi;
-  s.fLit[1] = true;  // the app lights F2: the current performance
+  s.fLit = {true, true, true};
+  s.fCurrent[1] = true;  // F2: the current performance, lit
   auto first = x.update(s);
   CHECK(contains(first, mackie::led(note::F1 + 1, true)));
   CHECK(contains(first, mackie::led(note::Save, false)));
@@ -705,7 +707,10 @@ TEST_CASE("keylab: a long press on a select button makes them slots") {
   auto s = inputs(4);
   s.view = SurfaceSnapshot::View::Recorder;
   s.strips[1].selected = true;
+  s.strips[2].record = true;
+  s.strips[3].mute = true;
   s.fLit[2] = true;  // slot 3 holds sounds
+  s.fLit[6] = s.fCurrent[6] = true;  // slot 7 holds the sounds playing now
   auto out = k.update(s);
   const auto color = [](int button, std::uint32_t rgb) {
     return midi::Message{{0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42, 0x02, 0x00, 0x16, static_cast<std::uint8_t>(button),
@@ -718,8 +723,10 @@ TEST_CASE("keylab: a long press on a select button makes them slots") {
     const auto more = k.update(s);
     out.insert(out.end(), more.begin(), more.end());
   }
-  CHECK(contains(out, color(0x23, XTouch::kSelectedColor)));  // the selected track: white
-  CHECK(contains(out, color(0x22, XTouch::kTrackColor)));     // the others blue
+  CHECK(contains(out, color(0x23, XTouch::kSelectedColor)));  // the selected track: blue
+  CHECK(contains(out, color(0x24, XTouch::kRecordColor)));    // armed to record: red
+  CHECK(contains(out, color(0x25, XTouch::kMutedColor)));     // muted: yellow
+  CHECK(contains(out, color(0x22, XTouch::kTrackColor)));     // the others green
   using A = SurfaceAction::Kind;
   auto press = [](int n) { return midi::Message{{0x90, static_cast<std::uint8_t>(n), 0x7F}}; };
   auto release = [](int n) { return midi::Message{{0x90, static_cast<std::uint8_t>(n), 0x00}}; };
@@ -758,17 +765,73 @@ TEST_CASE("keylab: a long press on a select button makes them slots") {
     const auto more = k.update(s);
     out.insert(out.end(), more.begin(), more.end());
   }
-  CHECK(contains(out, color(0x24, XTouch::kSlotColor)));
-  CHECK(contains(out, color(0x23, XTouch::kEmptySlotColor)));  // (0x22 went with the update that switched)
+  CHECK(contains(out, color(0x24, XTouch::kSlotColor)));      // holds sounds: yellow
+  CHECK(contains(out, color(0x28, XTouch::kSelectedColor)));  // the one playing: blue
+  CHECK(contains(out, color(0x23, 0)));                       // empty: off  // (0x22 went with the update that switched)
   // In the mixer the slots are its scenes, as the X-Touch's F keys.
   s.view = SurfaceSnapshot::View::Mixer;
   k.update(s);
   k.handle(press(note::Select));
   CHECK(k.handle(release(note::Select))[0].kind == A::RecallScene);
-  // Held again: tracks.
-  k.setTime(10.0);
+  // A strip's light (record off) makes the unit reset its select buttons: all coloured again.
+  k.setTime(20.0);
   k.handle(press(note::Select + 7));
-  k.setTime(11.5);
-  k.update(s);
+  k.setTime(21.5);
+  k.update(s);  // tracks again
   CHECK_FALSE(k.selectsAreSlots());
+  k.handle(release(note::Select + 7));
+  for (int i = 0; i < 12; ++i) {
+    k.setTime(22.0 + 0.1 * i);
+    k.update(s);
+  }
+  s.strips[2].record = false;
+  out.clear();
+  for (int i = 0; i < 12; ++i) {
+    k.setTime(24.0 + 0.1 * i);
+    const auto more = k.update(s);
+    out.insert(out.end(), more.begin(), more.end());
+  }
+  CHECK(contains(out, color(0x22, XTouch::kTrackColor)));  // not only the one that changed
+  CHECK(contains(out, color(0x24, XTouch::kTrackColor)));
+  // Held again: slots.
+  k.setTime(40.0);
+  k.handle(press(note::Select + 7));
+  k.setTime(41.5);
+  k.update(s);
+  CHECK(k.selectsAreSlots());
+}
+
+TEST_CASE("xtouch: banks are pages of 8") {
+  XTouch x;
+  x.setTime(0.0);
+  auto s = inputs(10);
+  x.update(s);
+  x.handle(Message::noteOn(1, note::BankRight, 127));
+  x.update(s);
+  CHECK(x.bankStart() == 8);  // 9-10, not 3-10
+  x.handle(Message::noteOn(1, note::BankRight, 127));
+  x.update(s);
+  CHECK(x.bankStart() == 8);  // no further
+  x.handle(Message::noteOn(1, note::BankLeft, 127));
+  x.update(s);
+  CHECK(x.bankStart() == 0);
+}
+
+TEST_CASE("xtouch: the bank follows a newly selected strip") {
+  XTouch x;
+  x.setTime(0.0);
+  auto s = inputs(20);
+  x.update(s);
+  CHECK(x.bankStart() == 0);
+  s.strips[11].selected = true;  // chosen in the app, or with Channel >
+  x.update(s);
+  CHECK(x.bankStart() == 8);
+  // Banking by hand stays where it was put while the selection doesn't change.
+  x.handle(Message::noteOn(1, note::BankLeft, 127));
+  x.update(s);
+  CHECK(x.bankStart() == 0);
+  s.strips[11].selected = false;
+  s.strips[19].selected = true;
+  x.update(s);
+  CHECK(x.bankStart() == 16);  // its page: 17-20
 }

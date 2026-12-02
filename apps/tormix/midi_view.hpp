@@ -264,6 +264,7 @@ class MidiView {
   // The recorder's sound slots (F1-F8): every track's sound. Store (the same again clears),
   // recall (all tracks, or only the selected one); each returns a status line.
   [[nodiscard]] bool soundSlotStored(int slot) const;
+  [[nodiscard]] bool soundSlotPlaying(int slot) const;  // every track has the slot's sound now
   std::string storeSoundSlot(int slot);
   std::string recallSoundSlot(int slot, bool selectedOnly);
   // A program's name on a track's instrument (its sound list), else "Prog 13".

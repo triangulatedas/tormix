@@ -891,9 +891,10 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
   snap.currentPerformance = midi_->currentPerformance();
   for (std::size_t i = 0; i < snap.fLit.size(); ++i) {
     const int n = static_cast<int>(i);
-    snap.fLit[i] = snap.view == V::Midi ? snap.currentPerformance == n
+    snap.fLit[i] = snap.view == V::Midi       ? n < static_cast<int>(snap.performances.size())
                    : snap.view == V::Recorder ? midi_->soundSlotStored(n)
                                               : n < static_cast<int>(session().scenes().size());
+    snap.fCurrent[i] = snap.view == V::Midi ? snap.currentPerformance == n : snap.view == V::Recorder && midi_->soundSlotPlaying(n);
   }
   snap.performanceModified = midi_->performanceModified();
   std::tie(snap.soundTrack, snap.soundText) = midi_->selectedSound();

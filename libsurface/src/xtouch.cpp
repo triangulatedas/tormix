@@ -116,7 +116,10 @@ int XTouch::shownCount() const {
 void XTouch::moveBank(int by) {
   auto& b = bank_[pageIndex()];
   const int total = last_.page == page() ? static_cast<int>(last_.strips.size()) : 0;
-  b = std::clamp(b + by, 0, std::max(0, total - mackie::kStrips));
+  // Pages of 8 (1-8, 9-16 ...: the last one may be short), or a step at a time up to the
+  // last 8.
+  const int lastPage = total > 0 ? (total - 1) / mackie::kStrips * mackie::kStrips : 0;
+  b = std::clamp(b + by, 0, std::max({0, total - mackie::kStrips, lastPage}));
 }
 
 void XTouch::fKey(int i, bool store, bool oneTrack, std::vector<SurfaceAction>& out) const {
@@ -209,11 +212,11 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
       if (e->index == note::Option) option_ = e->down;
       // Select buttons as slots: a long press switches (see update()); in slot mode a short
       // one acts when let go (a long one only switches).
+      // The KeyLab resets its select buttons' lights by itself (a select press, Live): colour
+      // them all again after any button.
+      if (model_.arturiaColors) shown_.selectColor = {};
       if (model_.selectSlots && e->index >= note::Select && e->index < note::Select + 8) {
         const auto i = static_cast<std::size_t>(e->index - note::Select);
-        // The KeyLab lights the button pressed and darkens the others by itself: colour them
-        // all again.
-        if (model_.arturiaColors) shown_.selectColor = {};
         if (e->down) {
           selectDown_[i] = now_;
           selectSwitched_[i] = false;
@@ -416,6 +419,14 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
   last_ = s;
   if (!samePage) last_.strips.clear();  // the app hasn't switched yet: show nothing rather than the wrong page
   moveBank(0);                          // keep the bank inside the list (tracks may have been deleted)
+  // A newly selected strip outside the bank (Channel < >, the app): the bank moves to show it.
+  if (const auto sel = std::ranges::find_if(last_.strips, &SurfaceStrip::selected); sel != last_.strips.end()) {
+    if (sel->id != selectedSeen_) {
+      selectedSeen_ = sel->id;
+      const int idx = static_cast<int>(sel - last_.strips.begin());
+      if (idx < bankStart() || idx >= bankStart() + mackie::kStrips) moveBank(idx / mackie::kStrips * mackie::kStrips - bankStart());
+    }
+  }
   // A select button held long: the select buttons switch between tracks and slots.
   if (model_.selectSlots)
     for (std::size_t i = 0; i < selectDown_.size(); ++i)
@@ -430,7 +441,12 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     auto it = shown_.leds.find(note);
     if (it != shown_.leds.end() && it->second == on) return;
     shown_.leds[note] = on;
-    if (const auto n = model_.light(note)) out.push_back(mackie::led(*n, on));
+    if (const auto n = model_.light(note)) {
+      out.push_back(mackie::led(*n, on));
+      // The KeyLab resets its select buttons to its own lights on a strip's light (record,
+      // solo, mute): colour them all again.
+      if (model_.arturiaColors && note < note::Select + mackie::kStrips) shown_.selectColor = {};
+    }
   };
   auto fader = [&](int index, std::optional<float> v) {
     if (!model_.motors) return;
@@ -524,27 +540,32 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
   led(note::GlobalView, follow_);
   // The master section: performances on F1-F8, SAVE lit with unsaved changes, NAME/VALUE.
   if (browse_ && now_ >= browseUntil_) browse_.reset();
-  for (int i = 0; i < 8; ++i) led(note::F1 + i, s.fLit[static_cast<std::size_t>(i)]);
+  // The F keys: the current performance in the MIDI view; else what's there.
+  for (std::size_t i = 0; i < 8; ++i)
+    led(note::F1 + static_cast<int>(i), s.view == SurfaceSnapshot::View::Midi ? s.fCurrent[i] : s.fLit[i]);
   if (model_.arturiaColors) {
     // The select buttons' colour says what they are: tracks blue (the selected one white:
     // full blue looks deep, a dim one pale, so brightness doesn't tell them apart), slots
     // red-orange (dim when empty). Once more after the greeting: one sent while the display
     // draws is lost.
     // One message at a time: the unit lags when flooded.
-    if (colorRefreshAt_ < 0) colorRefreshAt_ = now_ + kGreetingSeconds + 0.5;  // after the greeting: the unit is busy drawing it
+    // Again after the greeting (the unit is busy drawing it), then every few seconds: Live
+    // resets them and sends nothing Tormix could see.
+    if (colorRefreshAt_ < 0) colorRefreshAt_ = now_ + kGreetingSeconds + 0.5;
     if (colorRefreshAt_ > 0 && now_ >= colorRefreshAt_) {
-      colorRefreshAt_ = 0;
+      colorRefreshAt_ = now_ + kColorRefresh;
       shown_.selectColor = {};
     }
     for (std::size_t i = 0; i < 8 && now_ >= colorNextAt_; ++i) {
       const auto idx = static_cast<std::size_t>(bankStart()) + i;
       const SurfaceStrip* st = idx < last_.strips.size() ? &last_.strips[idx] : nullptr;
-      const bool lit = slots_ ? s.fLit[i] : st && st->selected;
       // Pure colours: the KeyLab mixes red, green and blue coarsely (orange or a pale blue
-      // come out near white).
-      const std::uint32_t full = slots_ ? kSlotColor : kSelectedColor;
-      const std::uint32_t dim = slots_ ? kEmptySlotColor : kTrackColor;
-      const std::uint32_t c = lit ? full : (slots_ || st) ? dim : 0u;
+      // come out near white). Tracks: blue selected, else red armed to record, else yellow
+      // muted, else green; no track there: off. Slots: blue in use, yellow holding sounds,
+      // empty off.
+      std::uint32_t c = 0;
+      if (slots_) c = s.fCurrent[i] ? kSelectedColor : s.fLit[i] ? kSlotColor : 0u;
+      else if (st) c = st->selected ? kSelectedColor : st->record ? kRecordColor : st->mute ? kMutedColor : kTrackColor;
       if (shown_.selectColor[i] == c) continue;
       shown_.selectColor[i] = c;
       out.push_back(arturiaColor(0x22 + static_cast<int>(i), c));

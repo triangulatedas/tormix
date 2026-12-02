@@ -896,6 +896,16 @@ bool MidiView::soundSlotStored(int slot) const {
   return slot >= 0 && slot < static_cast<int>(rig_.soundSlots.size()) && !rig_.soundSlots[static_cast<std::size_t>(slot)].sounds.empty();
 }
 
+bool MidiView::soundSlotPlaying(int slot) const {
+  if (!soundSlotStored(slot)) return false;
+  for (const auto& s : rig_.soundSlots[static_cast<std::size_t>(slot)].sounds) {
+    const auto it = std::ranges::find(rig_.tracks, s.track, &midi::Track::id);
+    if (it == rig_.tracks.end()) continue;  // a track since removed doesn't count
+    if (it->bankMsb != s.bankMsb || it->bankLsb != s.bankLsb || it->program != s.program || it->scene != s.scene) return false;
+  }
+  return true;
+}
+
 std::string MidiView::storeSoundSlot(int slot) {
   if (slot < 0 || slot >= static_cast<int>(rig_.soundSlots.size())) return {};
   midi::SoundSlot now;
