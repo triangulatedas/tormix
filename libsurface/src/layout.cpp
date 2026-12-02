@@ -177,6 +177,7 @@ std::string LayoutStore::toJson() const {
   root["view"] = view;
   root["showFps"] = showFps;
   root["keepRunning"] = keepRunning;
+  if (!projectsFolder.empty()) root["projectsFolder"] = projectsFolder;
   nlohmann::json surfaces = nlohmann::json::array();
   for (const auto& s : controller.surfaces) surfaces.push_back({{"unit", s.unit}, {"port", s.port}, {"enabled", s.enabled}});
   root["controller"] = {{"surfaces", std::move(surfaces)},
@@ -231,6 +232,7 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
     store.view = root.value("view", std::string{"mixer"});
     store.showFps = root.value("showFps", true);
     store.keepRunning = root.value("keepRunning", true);
+    store.projectsFolder = root.value("projectsFolder", std::string{});
     if (auto c = root.find("controller"); c != root.end() && c->is_object()) {
       const ControllerSettings d;
       if (auto list = c->find("surfaces"); list != c->end() && list->is_array()) {

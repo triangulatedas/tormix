@@ -246,6 +246,9 @@ class Tape {
   [[nodiscard]] double position(double now) const;
   [[nodiscard]] double length() const;  // the end of the last event
   void play(double now);
+  // Whether play stops by itself just past the end (on; the master export's real-time pass
+  // turns it off: it records the hardware's tail).
+  void setStopAtEnd(bool on) { stopAtEnd_ = on; }
   void pause(double now, std::vector<TapeOut>& out);  // stops where it is
   void locate(double position, double now, std::vector<TapeOut>& out);
   // Record; while recording: stop recording and play on (punch out).
@@ -293,6 +296,7 @@ class Tape {
   TapeTempo tempo_;
   bool clickPreview_ = false;
   double masterDb_ = 0;
+  bool stopAtEnd_ = true;
   bool playing_ = false, recording_ = false, armed_ = false;
   double armedSeconds_ = 15;
   double preRoll_ = 0, countEnd_ = 0;

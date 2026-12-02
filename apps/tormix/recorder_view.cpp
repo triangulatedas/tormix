@@ -105,6 +105,47 @@ void RecorderView::setDeck(midi::Deck* deck, std::filesystem::path reelsFolder) 
   reelsDir_ = std::move(reelsFolder);
 }
 
+std::string RecorderView::moveReels(const std::filesystem::path& to) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  if (to.empty()) return "No folder";
+  if (reelsDir_.empty() || fs::equivalent(reelsDir_, to, ec)) {
+    reelsDir_ = to;
+    return {};
+  }
+  if (recording_ || exporting_.valid() || livePass_.phase != LivePass::Phase::None) return "Not while recording or exporting";
+  if (to.string().starts_with(reelsDir_.string() + "/")) return "Not into the folder the reels are in now";
+  saveNow();
+  // What there is to move: the reels' folders and the recorder's settings. Nothing moves when
+  // a reel of the same name is there already.
+  std::vector<fs::path> items;
+  for (const auto& e : fs::directory_iterator(reelsDir_, ec)) {
+    const auto name = e.path().filename().string();
+    if (name.starts_with(".")) continue;
+    if (e.is_directory() || name == "recorder.json") items.push_back(e.path());
+  }
+  for (const auto& p : items)
+    if (p.filename() != "recorder.json" && fs::exists(to / p.filename(), ec))
+      return std::format("{} already holds a reel named \"{}\"", to.string(), p.filename().string());
+  fs::create_directories(to, ec);
+  if (!fs::is_directory(to, ec)) return std::format("Cannot make the folder {}", to.string());
+  for (const auto& p : items) {
+    const auto dest = to / p.filename();
+    if (p.filename() == "recorder.json" && fs::exists(dest, ec)) continue;  // the one there wins
+    fs::rename(p, dest, ec);
+    if (ec) {  // another disk: copied, and the original removed only once the copy is whole
+      ec.clear();
+      fs::copy(p, dest, fs::copy_options::recursive, ec);
+      if (ec) return std::format("Cannot copy {}: {} (moved so far: in {})", p.filename().string(), ec.message(), to.string());
+      fs::remove_all(p, ec);
+    }
+  }
+  const auto old = reelsDir_;
+  reelsDir_ = to;
+  fs::remove(old, ec);  // only when empty
+  return {};
+}
+
 void RecorderView::setMidiTracks(const std::vector<MidiTrackRef>& refs) {
   refs_ = refs;
   if (!deck_) return;
@@ -510,7 +551,7 @@ void RecorderView::drawExportWindow() {
   ImGui::SetNextWindowSizeConstraints(ImVec2(520, 0), ImVec2(520, FLT_MAX));  // as tall as what it holds
   const auto title = std::format("Export \"{}\"  ·  {}###exportwin", reelName_, clock(length_));
   if (!ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) return;
-  const bool busy = exporting_.valid();
+  const bool busy = exporting_.valid() || livePass_.phase != LivePass::Phase::None;
 
   // What there is to export.
   int midiTracks = 0, audioTracks = 0, mutedAudio = 0;
@@ -557,75 +598,164 @@ void RecorderView::drawExportWindow() {
   ImGui::EndDisabled();
   ImGui::Spacing();
 
-  // What you get.
-  std::string what;
+  // What you get: a row of chips (an icon and a count; the tooltip says the rest).
+  // The master lists its tracks (toggle, icon, name) before the fields: a wider first column.
+  const float rowH = ImGui::GetFrameHeight();
+  const float nameW = 130.0f;
+  const float labelW = exportKind_ == ExportKind::Master ? 2 * rowH + 10 + nameW : 96.0f;
+  const float fieldW = exportKind_ == ExportKind::Master ? 280.0f : 300.0f;
+  int chips = 0;  // their ids: the text alone repeats ("1", "1")
+  auto chip = [&chips](ui::Icon icon, const std::string& text, const char* tip, ImU32 color = 0) {
+    const float h = ImGui::GetFrameHeight();
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float w = h + ImGui::CalcTextSize(text.c_str()).x + 6.0f;
+    ImGui::InvisibleButton(std::format("##chip{}", chips++).c_str(), ImVec2(w, h));
+    auto* dl = ImGui::GetWindowDrawList();
+    ui::drawIcon(dl, icon, ImVec2(at.x + h * 0.5f, at.y + h * 0.5f), h * 0.7f, color ? color : ImGui::GetColorU32(ImGuiCol_Text));
+    dl->AddText(ImVec2(at.x + h + 2.0f, at.y + (h - ImGui::GetTextLineHeight()) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text),
+                text.c_str());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+    ImGui::SameLine(0, 14);
+  };
+  auto plural = [](int n, const char* one, const char* many) { return std::format("{} {}", n, n == 1 ? one : many); };
+  const int audible = audioTracks - mutedAudio;
   bool possible = true;
+  std::string problem;
+  const auto rows = exportKind_ == ExportKind::Master ? masterRows() : std::vector<MasterRow>{};
+  auto inMaster = [&](const MasterRow& r) { return !r.muted && !masterOut_.contains(r.id); };
+  const int midiAll = static_cast<int>(std::ranges::count_if(tape_, [](const midi::TapeTrack& t) { return !t.audio && !t.events.empty(); }));
   switch (exportKind_) {
     case ExportKind::Midi:
       possible = midiTracks > 0;
-      what = possible ? std::format("{} MIDI track{}, one track each with its name. Muted tracks are left out.", midiTracks,
-                                    midiTracks == 1 ? "" : "s")
-                      : "No MIDI track plays anything on this reel.";
+      if (possible) chip(ui::Icon::Midi, plural(midiTracks, "track", "tracks"), "MIDI tracks, one track each with its name.\nMuted ones are left out.");
+      else problem = "No MIDI track plays anything";
       break;
     case ExportKind::Mix:
-      possible = audioTracks > mutedAudio;
-      what = possible ? std::format("{} audio track{} with their faders, pan and the master, faster than real time.{}",
-                                    audioTracks - mutedAudio, audioTracks - mutedAudio == 1 ? "" : "s",
-                                    midiTracks > 0 ? " Without the MIDI tracks: Master has them too." : "")
-                      : "No audio track holds a recording that plays.";
+      possible = audible > 0;
+      if (possible) {
+        chip(ui::Icon::Wave, plural(audible, "audio track", "audio tracks"), "With their faders, pan and the master.\nWithout the MIDI tracks: Master has them.");
+        chip(ui::Icon::Forward, "fast", "Faster than real time");
+      } else {
+        problem = "No audio track holds a recording that plays";
+      }
       break;
     case ExportKind::Master: {
-      const auto parts = masterParts();
-      const int audible = audioTracks - mutedAudio;
-      possible = audible + parts.soft > 0;
+      // The tracks are listed below; here only how long it takes.
+      possible = std::ranges::any_of(rows, inMaster);
       if (!possible) {
-        what = parts.hardware > 0 ? "The MIDI tracks play hardware instruments only: real-time export comes later."
-                                  : "Nothing plays on this reel.";
+        problem = rows.empty() ? "Nothing plays on this reel" : "Every track is off";
         break;
       }
-      std::string list;
-      if (audible > 0) list = std::format("{} audio track{}", audible, audible == 1 ? "" : "s");
-      if (parts.soft > 0)
-        list += std::format("{}{} MIDI track{} through their software instruments", list.empty() ? "" : " and ", parts.soft,
-                            parts.soft == 1 ? "" : "s");
-      what = std::format("{}, mixed to one stereo file, faster than real time.", list);
-      if (parts.hardware > 0) {
-        std::string devices;
-        for (const auto& d : parts.devices) devices += (devices.empty() ? "" : ", ") + d;
-        what += std::format(" Left out: {} track{} on {} (hardware plays in real time: later).", parts.hardware,
-                            parts.hardware == 1 ? "" : "s", devices);
-      }
+      if (std::ranges::any_of(rows, [&](const MasterRow& r) { return inMaster(r) && r.kind == MasterRow::Kind::Hardware; }))
+        chip(ui::Icon::Record, std::format("real time {}", clock(length_ + 1, false)),
+             "Hardware is on: the tape plays from 0:00 while it is recorded\nwhere it comes back. Cancel or Stop ends it.", theme::kStateRecord);
+      else
+        chip(ui::Icon::Forward, "fast", "Faster than real time: no hardware is on");
       break;
     }
     case ExportKind::Project:
-      possible = midiTracks + audioTracks > 0 || std::ranges::any_of(tape_, [](const midi::TapeTrack& t) { return !t.audio && !t.events.empty(); });
-      what = possible ? std::format("A project with every track that holds something ({} MIDI, {} audio), lined up as on the tape, "
-                                    "at {:g} BPM {}/{}. In Cubase 14: File > Import > DAWproject.",
-                                    std::ranges::count_if(tape_, [](const midi::TapeTrack& t) { return !t.audio && !t.events.empty(); }),
-                                    audioTracks, tempo_.bpm, tempo_.beats, tempo_.unit)
-                      : "Nothing on this reel yet.";
+      possible = midiAll + audioTracks > 0;
+      if (possible) {
+        if (midiAll > 0) chip(ui::Icon::Midi, std::to_string(midiAll), "MIDI tracks");
+        if (audioTracks > 0) chip(ui::Icon::Wave, std::to_string(audioTracks), "Audio tracks");
+        chip(ui::Icon::Metronome, std::format("{:g} {}/{}", tempo_.bpm, tempo_.beats, tempo_.unit), "The tempo map goes along");
+      } else {
+        problem = "Nothing on this reel yet";
+      }
       break;
     case ExportKind::Stems:
       possible = audioTracks > 0;
-      what = possible ? std::format("{} file{} in a folder, one per audio track, as recorded (no fader or pan).", audioTracks,
-                                    audioTracks == 1 ? "" : "s")
-                      : "No audio track holds a recording.";
+      if (possible) chip(ui::Icon::AllTracks, plural(audioTracks, "file", "files"), "One per audio track, as recorded (no fader or pan),\nall from 0:00");
+      else problem = "No audio track holds a recording";
       break;
   }
-  ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
-  if (possible) ImGui::TextUnformatted(what.c_str());
-  else ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", what.c_str());
-  ImGui::PopTextWrapPos();
+  if (!problem.empty()) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", problem.c_str());
+  } else {
+    ImGui::NewLine();
+  }
   ImGui::Spacing();
 
-  const float labelW = 80.0f;
   ImGui::BeginDisabled(busy);
+  // The master's tracks: each on or off, with what it is; hardware with where it comes back.
+  if (exportKind_ == ExportKind::Master && !rows.empty()) {
+    const auto choices = audioChoices ? audioChoices() : std::vector<AudioChoice>{};
+    const float h = rowH;
+    const float listH = std::min<float>(static_cast<float>(rows.size()), 8.0f) * (h + ImGui::GetStyle().ItemSpacing.y);
+    ImGui::BeginChild("##masterrows", ImVec2(0, listH), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      const auto& row = rows[i];
+      const bool on = inMaster(row);
+      ImGui::PushID(static_cast<int>(i));
+      // On/off: dark either way, the logo's colour when in, dimmed when out.
+      const ImVec2 p0 = ImGui::GetCursorScreenPos(), p1(p0.x + h, p0.y + h);
+      ImGui::BeginDisabled(row.muted);
+      if (ImGui::InvisibleButton("##on", ImVec2(h, h))) {
+        if (on) masterOut_.insert(row.id);
+        else masterOut_.erase(row.id);
+      }
+      ImGui::EndDisabled();
+      auto* dl = ImGui::GetWindowDrawList();
+      const bool hover = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+      dl->AddRectFilled(p0, p1, hover && !row.muted ? theme::kControlButtonHover : theme::kControlButton, theme::kRadiusFrame);
+      ui::drawIcon(dl, ui::Icon::Power, ImVec2((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f), h * 0.7f,
+                   on ? theme::kBrandElectric : theme::kTextMuted);
+      if (hover)
+        ImGui::SetTooltip("%s", row.muted ? "Muted on the tape: not in the master" : on ? "In the master. Click: leave it out" : "Left out. Click: put it in");
+      // What it is: an icon and the track's name.
+      ImGui::SameLine(0, 4);
+      const ImVec2 ic = ImGui::GetCursorScreenPos();
+      const auto icon = row.kind == MasterRow::Kind::Audio ? ui::Icon::Wave : row.kind == MasterRow::Kind::Soft ? ui::Icon::Rack : ui::Icon::Keyboard;
+      const ImU32 text = on ? ImGui::GetColorU32(ImGuiCol_Text) : theme::kTextMuted;
+      ImGui::Dummy(ImVec2(h, h));
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", row.kind == MasterRow::Kind::Audio  ? "Audio track: its recording, with its fader and pan"
+                                : row.kind == MasterRow::Kind::Soft ? "MIDI track on a software instrument: rendered, faster than real time"
+                                                                    : "MIDI track on hardware: recorded where it comes back, in real time");
+      ui::drawIcon(dl, icon, ImVec2(ic.x + h * 0.5f, ic.y + h * 0.5f), h * 0.65f, text);
+      ImGui::SameLine(0, 6);
+      ImGui::AlignTextToFramePadding();
+      const ImVec2 np = ImGui::GetCursorScreenPos();
+      ImGui::PushClipRect(np, ImVec2(np.x + nameW - 6, np.y + h), true);
+      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(text), "%s", row.name.c_str());
+      ImGui::PopClipRect();
+      ImGui::SameLine(labelW);
+      if (row.kind != MasterRow::Kind::Hardware) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kTextMuted), "%s",
+                           row.kind == MasterRow::Kind::Soft ? std::format("{}  ·  rendered", row.caption).c_str() : row.caption.c_str());
+      } else if (midiSide.deviceReturn) {
+        const auto r = midiSide.deviceReturn(row.port);
+        const auto it = std::ranges::find(choices, r.channel, &AudioChoice::id);
+        const std::string shown = r.channel.empty()       ? std::format("{}  ·  comes back on ...", row.caption)
+                                  : it != choices.end() ? std::format("{}  ·  {}  ({})", row.caption, it->name, it->source)
+                                                        : std::format("{}  ·  {}", row.caption, r.input);
+        ImGui::BeginDisabled(!on);
+        if (ui::dropButton("##ret", shown, fieldW)) ImGui::OpenPopup("##retlist");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The mixer channel %s comes back on: recorded there", row.caption.c_str());
+        if (ImGui::BeginPopup("##retlist")) {
+          for (std::size_t c = 0; c < choices.size(); ++c)
+            if (ui::dropItem(std::format("##rc{}", c).c_str(), choices[c].name, choices[c].source, choices[c].id == r.channel)) {
+              midiSide.setDeviceReturn(row.port, {choices[c].id, choices[c].source});
+              ImGui::CloseCurrentPopup();
+            }
+          if (choices.empty()) ImGui::TextDisabled("The mixer shows no channels");
+          ImGui::EndPopup();
+        }
+        ImGui::EndDisabled();
+      }
+      ImGui::PopID();
+    }
+    ImGui::EndChild();
+    ImGui::Spacing();
+  }
   // Format (audio).
   if (exportKind_ == ExportKind::Mix || exportKind_ == ExportKind::Master || exportKind_ == ExportKind::Stems) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Format");
     ImGui::SameLine(labelW);
-    if (ui::dropButton("##fmt", audio::formatName(encoding_), 260.0f)) ImGui::OpenPopup("##fmtlist");
+    if (ui::dropButton("##fmt", audio::formatName(encoding_), fieldW)) ImGui::OpenPopup("##fmtlist");
     if (ImGui::BeginPopup("##fmtlist")) {
       for (std::size_t i = 0; i < std::size(kFormatChoices); ++i) {
         const auto& c = kFormatChoices[i];
@@ -667,7 +797,7 @@ void RecorderView::drawExportWindow() {
     ImGui::TextDisabled("%s", status_.c_str());
   } else if (!exportResult_.empty()) {
     ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
-    const bool bad = exportResult_.starts_with("Export:") || exportResult_.starts_with("Cannot") || exportResult_.find("CLIPPED") != std::string::npos;
+    const bool bad = exportResult_.starts_with("Export:") || exportResult_.starts_with("Cannot") || exportResult_.find("CLIPPED") != std::string::npos || exportResult_.find("SILENT") != std::string::npos;
     if (bad) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", exportResult_.c_str());
     else ImGui::TextUnformatted(exportResult_.c_str());
     ImGui::PopTextWrapPos();
@@ -685,8 +815,12 @@ void RecorderView::drawExportWindow() {
   }
   ImGui::EndDisabled();
   ImGui::SameLine();
-  if (ImGui::Button(exportResult_.empty() ? "Cancel" : "Close", ImVec2(100, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
-    ImGui::CloseCurrentPopup();
+  if (ImGui::Button(exportResult_.empty() ? "Cancel" : "Close", ImVec2(100, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+    if (livePass_.phase == LivePass::Phase::Waiting || livePass_.phase == LivePass::Phase::Running)
+      cancelLivePass("Export cancelled");
+    else
+      ImGui::CloseCurrentPopup();
+  }
   ImGui::EndPopup();
 }
 
@@ -809,54 +943,65 @@ void RecorderView::exportAudio(bool stems, const audio::Encoding& encoding, cons
   });
 }
 
-RecorderView::MasterParts RecorderView::masterParts() const {
-  MasterParts p;
-  if (!midiSide.sound) return p;
+std::vector<RecorderView::MasterRow> RecorderView::masterRows() const {
+  std::vector<MasterRow> rows;
   for (const auto& tt : tape_) {
-    if (tt.audio || tt.mute || tt.events.empty()) continue;
-    const auto s = midiSide.sound(tt.id);
-    if (!s.instrument.empty()) ++p.soft;
-    else if (!s.device.empty()) {
-      ++p.hardware;
-      if (!std::ranges::contains(p.devices, s.device)) p.devices.push_back(s.device);
+    if (tt.audio) {
+      if (!tt.takes.empty()) rows.push_back({tt.id, tt.name.empty() ? tt.source : tt.name, tt.source, MasterRow::Kind::Audio, tt.mute, {}});
+      continue;
     }
+    if (tt.events.empty() || !midiSide.sound) continue;
+    const auto snd = midiSide.sound(tt.id);
+    const auto ref = std::ranges::find(refs_, tt.id, &MidiTrackRef::id);
+    const std::string where = ref != refs_.end() && !ref->output.empty() ? ref->output : snd.deviceName;
+    if (!snd.instrument.empty()) rows.push_back({tt.id, nameOf(tt.id), where, MasterRow::Kind::Soft, tt.mute, {}});
+    else if (!snd.device.empty()) rows.push_back({tt.id, nameOf(tt.id), where, MasterRow::Kind::Hardware, tt.mute, snd.device});
   }
-  return p;
+  return rows;
 }
 
 void RecorderView::exportMaster(const audio::Encoding& encoding, const std::filesystem::path& target) {
-  if (!deck_ || reelName_.empty() || exporting_.valid() || !midiSide.sound || !midiSide.loadOffline) return;
+  if (!deck_ || reelName_.empty() || exporting_.valid() || livePass_.phase != LivePass::Phase::None || !midiSide.sound ||
+      !midiSide.loadOffline)
+    return;
   saveNow();
-  // What plays, read from the tape now: the audio tracks' pieces (as the mix), and each MIDI
-  // track's messages for the software instrument it plays (several tracks may share one).
-  struct Clip {
-    std::string file;
-    double fileStart, from, to;
-    double volumeDb, pan;
-  };
-  std::vector<Clip> clips;
+  // What plays, read from the tape now: the audio tracks' pieces (as the mix), each MIDI track's
+  // messages for the software instrument it plays (several tracks may share one), and the
+  // hardware devices the others play.
+  MasterJob job;
+  job.folder = reelFolder();
+  job.target = target;
+  job.encoding = encoding;
   std::map<std::string, std::vector<audio::TimedMessage>> parts;  // by instrument
-  std::vector<std::string> leftOut;                                // hardware devices
-  double master = 0, end = 0;
+  struct Device {
+    std::string port, name;  // the MIDI output's name (the key), as shown
+  };
+  std::vector<Device> hardware;
+  double master = 0;
   auto shortOf = [](const midi::Message& m) -> std::optional<audio::ShortMessage> {
     if (m.bytes.empty() || m.status() < 0x80 || m.status() >= 0xF0) return std::nullopt;
     return audio::ShortMessage{m.status(), m.data1(), m.data2()};
   };
+  double hardwareEnd = 0;
   deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
     master = tape.masterDb();
     for (const auto& tt : tape.tracks()) {
-      if (tt.mute) continue;
+      if (tt.mute || masterOut_.contains(tt.id)) continue;
       if (tt.audio) {
         for (const auto& p : midi::audioPieces(tt)) {
-          clips.push_back({p.file, p.fileStart, p.from, p.to, tt.volumeDb, tt.pan});
-          end = std::max(end, p.to);
+          job.clips.push_back({p.file, p.fileStart, p.from, p.to, tt.volumeDb, tt.pan, master, false});
+          job.end = std::max(job.end, p.to);
         }
         continue;
       }
       if (tt.events.empty()) continue;
       const auto snd = midiSide.sound(tt.id);
       if (snd.instrument.empty()) {
-        if (!snd.device.empty() && !std::ranges::contains(leftOut, snd.device)) leftOut.push_back(snd.device);
+        if (!snd.device.empty()) {
+          hardwareEnd = std::max(hardwareEnd, tt.events.back().time);
+          if (std::ranges::none_of(hardware, [&](const auto& d) { return d.port == snd.device; }))
+            hardware.push_back({snd.device, snd.deviceName.empty() ? snd.device : snd.deviceName});
+        }
         continue;
       }
       auto& list = parts[snd.instrument];
@@ -866,65 +1011,239 @@ void RecorderView::exportMaster(const audio::Encoding& encoding, const std::file
       };
       for (const auto& m : snd.setup) put(0, m);  // its sound first, as when the rig loads
       for (const auto& e : tt.events) put(e.time, e.msg);
-      end = std::max(end, tt.events.back().time);
+      job.end = std::max(job.end, tt.events.back().time);
     }
   });
   for (auto& [id, list] : parts) std::ranges::stable_sort(list, {}, &audio::TimedMessage::time);
-  if (clips.empty() && parts.empty()) {
-    exportResult_ = status_ = leftOut.empty() ? "Nothing to export: nothing plays on this reel"
-                                              : "Nothing to export faster than real time: the MIDI tracks play hardware";
+  const bool live = !hardware.empty();
+  if (job.clips.empty() && parts.empty() && !live) {
+    exportResult_ = status_ = "Nothing to export: every track is off";
     return;
   }
+  // Where the hardware comes back: every device needs its channel.
+  std::vector<LivePass::Device> devices;
+  std::vector<AudioSide::Capture> capture;
+  if (live) {
+    if (!audio.setCapture || !midiSide.deviceReturn) return;
+    for (const auto& d : hardware) {
+      const auto r = midiSide.deviceReturn(d.port);
+      if (r.channel.empty()) {
+        exportResult_ = status_ = std::format("Export: choose where {} comes back into the interface", d.name);
+        return;
+      }
+      // Two devices into one channel (a submixer): recorded once.
+      if (std::ranges::any_of(devices, [&](const auto& x) { return x.channel == r.channel; })) continue;
+      const auto id = std::format("export:{}", devices.size() + 1);
+      devices.push_back({id, r.channel, d.name});
+      capture.push_back({id, std::format("Export {}", d.name), r.input});
+    }
+  }
   // The instruments, loaded here (plug-ins load on the main thread) at the stream's rate.
-  const unsigned rate = midiSide.rate && midiSide.rate() > 0 ? midiSide.rate() : 48000;
+  job.rate = midiSide.rate && midiSide.rate() > 0 ? midiSide.rate() : 48000;
   exportInstruments_.clear();
-  std::vector<std::pair<audio::Instrument*, std::vector<audio::TimedMessage>>> players;
   for (auto& [id, list] : parts) {
-    auto inst = midiSide.loadOffline(id, rate);
+    auto inst = midiSide.loadOffline(id, job.rate);
     if (!inst) {
       exportResult_ = status_ = std::format("Export: {}", inst.error());
       exportInstruments_.clear();
       return;
     }
-    players.emplace_back(inst->get(), std::move(list));
+    job.players.emplace_back(inst->get(), std::move(list));
     exportInstruments_.push_back(std::move(*inst));
   }
-  std::string note;
-  if (!leftOut.empty()) {
-    std::string devices;
-    for (const auto& d : leftOut) devices += (devices.empty() ? "" : ", ") + d;
-    note = std::format(" ({} left out: hardware plays in real time, later)", devices);
+  if (!live) {
+    status_ = "Exporting the master...";
+    exporting_ = std::async(std::launch::async, [job = std::move(job)]() mutable { return renderMaster(std::move(job)); });
+    return;
   }
-  status_ = "Exporting the master...";
-  exporting_ = std::async(std::launch::async, [clips = std::move(clips), players = std::move(players), master, end, rate, note,
-                                               folder = reelFolder(), target, encoding]() mutable -> std::string {
-    // Plug-ins that load their sounds in the background get a moment first.
-    if (!players.empty()) std::this_thread::sleep_for(std::chrono::seconds(1));
-    std::map<std::string, std::shared_ptr<const audio::Sound>> sounds;
-    std::vector<audio::AudioTape::Clip> tapeClips;
-    for (const auto& c : clips) {
-      auto& snd = sounds[c.file];
-      if (!snd) snd = audio::loadWav(folder / c.file);
-      if (!snd) return std::format("Export: cannot read {}", c.file);
-      if (snd->rate != rate)
-        return std::format("Export: {} was recorded at {} Hz, the instruments play at {} Hz", c.file, snd->rate, rate);
-      const auto [l, r] = audio::trackGains(c.volumeDb, c.pan, snd->channels, master);
-      tapeClips.push_back({snd, c.fileStart, c.from, c.to, l, r});
+  // The real-time pass: the inputs are set up now, the tape starts once they are ready.
+  livePass_ = LivePass{};
+  livePass_.phase = LivePass::Phase::Waiting;
+  livePass_.job = std::move(job);
+  livePass_.devices = std::move(devices);
+  livePass_.end = std::max({hardwareEnd, livePass_.job.end, 0.5});
+  livePass_.since = std::chrono::steady_clock::now();
+  audio.setCapture(std::move(capture));
+  status_ = "Getting the inputs ready...";
+}
+
+void RecorderView::cancelLivePass(const std::string& why) {
+  if (livePass_.phase == LivePass::Phase::None) return;
+  livePass_.cancelled = true;
+  livePass_.why = why;
+  if (livePass_.phase == LivePass::Phase::Waiting) {
+    audio.setCapture({});
+    livePass_ = LivePass{};
+    exportInstruments_.clear();
+    exportResult_ = status_ = why;
+    return;
+  }
+  if (livePass_.phase == LivePass::Phase::Running) {
+    deck_->edit([&](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) {
+      if (tape.playing()) tape.pause(now, out);
+      livePass_.written = audio.stopCapture();
+      tape.setLoop(livePass_.loop);
+      tape.setStopAtEnd(true);
+      if (livePass_.click) {
+        auto t = tape.tempo();
+        t.click = true;
+        tape.setTempo(t);
+      }
+    });
+    livePass_.phase = LivePass::Phase::Closing;
+  }
+}
+
+void RecorderView::updateLivePass() {
+  using Phase = LivePass::Phase;
+  if (livePass_.phase == Phase::None || !deck_) return;
+  const auto waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - livePass_.since).count();
+  if (livePass_.phase == Phase::Waiting) {
+    if (!audio.captureReady || !audio.captureReady()) {
+      if (waited < 8) return;  // the stream may have to open first
+      std::string why = "the inputs aren't ready";
+      for (const auto& d : livePass_.devices)
+        if (const auto p = audio.problem ? audio.problem(d.id) : std::string{}; !p.empty()) why = std::format("{}: {}", d.name, p);
+      cancelLivePass(std::format("Export: {}", why));
+      return;
     }
-    audio::Sound mix = audio::render(tapeClips, rate, 0, end);
-    for (auto& [inst, events] : players) audio::mixInto(mix, audio::renderOffline(*inst, events, rate, end));
-    if (auto e = audio::encode(target, mix, encoding); !e.empty()) return std::format("Export: {}", e);
-    reveal(target);
+    // From 0:00, without the loop and the click (a MIDI click could be on a recorded module).
+    deck_->edit([&](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) {
+      livePass_.loop = tape.markers().loop;
+      livePass_.click = tape.tempo().click;
+      tape.setLoop(false);
+      tape.setStopAtEnd(false);  // on past the end, through the hardware's tail
+      if (livePass_.click) {
+        auto t = tape.tempo();
+        t.click = false;
+        tape.setTempo(t);
+      }
+      tape.locate(0, now, out);
+      tape.play(now);
+      audio.startCapture(0);
+    });
+    livePass_.phase = Phase::Running;
+    livePass_.since = std::chrono::steady_clock::now();
+    sync();
+    return;
+  }
+  if (livePass_.phase == Phase::Running) {
+    sync();
+    const double pos = playhead_;
+    // Stopped before the end: cancelled. At or past it: done (as if the tail ended).
+    if (recording_ || (!playing_ && pos < livePass_.end)) {
+      cancelLivePass("Export cancelled: the tape was stopped before the end");
+      return;
+    }
+    const double dt = std::max(0.0, pos - livePass_.lastPos);
+    livePass_.lastPos = pos;
+    status_ = std::format("Recording the hardware in real time: {} of {}", clock(std::min(pos, livePass_.end)), clock(livePass_.end));
+    if (pos < livePass_.end) return;
+    // Past the end: on until every input has been quiet (-60 dB) for half a second, 10 s at most.
+    float level = 0;
+    for (const auto& d : livePass_.devices) level = std::max(level, audio.level ? audio.level(d.id) : 0.0f);
+    livePass_.quietFor = level < 0.001f ? livePass_.quietFor + dt : 0.0;
+    if (playing_ && livePass_.quietFor < 0.5 && pos < livePass_.end + 10) return;
+    deck_->edit([&](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) {
+      livePass_.stoppedAt = tape.position(now);
+      if (tape.playing()) tape.pause(now, out);
+      livePass_.written = audio.stopCapture();
+      tape.setLoop(livePass_.loop);
+      tape.setStopAtEnd(true);
+      if (livePass_.click) {
+        auto t = tape.tempo();
+        t.click = true;
+        tape.setTempo(t);
+      }
+      tape.locate(0, now, out);
+    });
+    livePass_.phase = Phase::Closing;
+    status_ = "Mixing the master...";
+    sync();
+    return;
+  }
+  // Closing: once the files are written, mix (or, cancelled, delete them).
+  if (audio.captureWriting && audio.captureWriting()) return;
+  audio.setCapture({});
+  auto job = std::move(livePass_.job);
+  if (livePass_.cancelled) {
+    std::error_code ec;
+    for (const auto& w : livePass_.written) std::filesystem::remove(job.folder / w.file, ec);
+    exportResult_ = status_ = livePass_.why;
+    livePass_ = LivePass{};
+    exportInstruments_.clear();
+    return;
+  }
+  std::vector<std::string> muted;
+  for (const auto& w : livePass_.written) {
+    const auto it = std::ranges::find(livePass_.devices, w.id, &LivePass::Device::id);
+    const auto mix = it != livePass_.devices.end() && audio.channelMix ? audio.channelMix(it->channel) : std::nullopt;
+    // As heard: its mixer channel's fader and pan (unity in the middle when not known).
+    const auto m = mix.value_or(AudioSide::ChannelMix{});
+    if (m.mute) {
+      if (it != livePass_.devices.end()) muted.push_back(it->name);
+      std::error_code ec;
+      std::filesystem::remove(job.folder / w.file, ec);
+      continue;
+    }
+    job.clips.push_back({w.file, w.fileStart, 0, livePass_.stoppedAt, m.db, m.pan, 0, true,
+                         it != livePass_.devices.end() ? it->name : w.id});
+  }
+  job.end = std::max(job.end, livePass_.stoppedAt);
+  if (!muted.empty()) {
+    std::string names;
+    for (const auto& n : muted) names += (names.empty() ? "" : ", ") + n;
+    job.note += std::format(" ({} muted on the mixer: left out)", names);
+  }
+  livePass_ = LivePass{};
+  exporting_ = std::async(std::launch::async, [job = std::move(job)]() mutable { return renderMaster(std::move(job)); });
+}
+
+std::string RecorderView::renderMaster(MasterJob job) {
+  // Delete the captures however this ends.
+  struct Cleanup {
+    const MasterJob& job;
+    ~Cleanup() {
+      std::error_code ec;
+      for (const auto& c : job.clips)
+        if (c.remove) std::filesystem::remove(job.folder / c.file, ec);
+    }
+  } cleanup{job};
+  // Plug-ins that load their sounds in the background get a moment first.
+  if (!job.players.empty()) std::this_thread::sleep_for(std::chrono::seconds(1));
+  std::map<std::string, std::shared_ptr<const audio::Sound>> sounds;
+  std::vector<audio::AudioTape::Clip> tapeClips;
+  for (const auto& c : job.clips) {
+    auto& snd = sounds[c.file];
+    if (!snd) snd = audio::loadWav(job.folder / c.file);
+    if (!snd) return std::format("Export: cannot read {}", c.file);
+    if (snd->rate != job.rate)
+      return std::format("Export: {} was recorded at {} Hz, the instruments play at {} Hz", c.file, snd->rate, job.rate);
+    const auto [l, r] = audio::trackGains(c.volumeDb, c.pan, snd->channels, c.masterDb);
+    tapeClips.push_back({snd, c.fileStart, c.from, c.to, l, r});
+  }
+  // What came back from the hardware: its level as recorded, and its fader (a silent one is
+  // a cable, a channel or a device not sending).
+  for (const auto& c : job.clips) {
+    if (!c.remove) continue;
     float peak = 0;
-    for (const float v : mix.samples) peak = std::max(peak, std::fabs(v));
-    const double db = peak > 0 ? 20.0 * std::log10(peak) : -120.0;
-    const bool integer = encoding.format != audio::Format::WavFloat;
-    const auto level = integer && peak > 1.0f ? std::format(", CLIPPED: peaks {:+.1f} dBFS, turn it down {:.1f} dB", db, db)
-                                              : std::format(", peaks {:.1f} dBFS", db);
-    const double secs = static_cast<double>(mix.frames()) / rate;
-    return std::format("Exported the master ({}, {}:{:04.1f}) to {}{}{}", audio::formatName(encoding), static_cast<int>(secs) / 60,
-                       std::fmod(secs, 60.0), target.filename().string(), level, note);
-  });
+    for (const float v : sounds[c.file]->samples) peak = std::max(peak, std::fabs(v));
+    if (peak < 1e-4f) job.note += std::format("; {} came back SILENT: check its cable and mixer channel", c.name);
+    else job.note += std::format("; {} recorded at {:.0f} dB, fader {:+.1f} dB", c.name, 20.0 * std::log10(peak), c.volumeDb);
+  }
+  audio::Sound mix = audio::render(tapeClips, job.rate, 0, job.end);
+  for (auto& [inst, events] : job.players) audio::mixInto(mix, audio::renderOffline(*inst, events, job.rate, job.end));
+  if (auto e = audio::encode(job.target, mix, job.encoding); !e.empty()) return std::format("Export: {}", e);
+  reveal(job.target);
+  float peak = 0;
+  for (const float v : mix.samples) peak = std::max(peak, std::fabs(v));
+  const double db = peak > 0 ? 20.0 * std::log10(peak) : -120.0;
+  const bool integer = job.encoding.format != audio::Format::WavFloat;
+  const auto level = integer && peak > 1.0f ? std::format(", CLIPPED: peaks {:+.1f} dBFS, turn it down {:.1f} dB", db, db)
+                                            : std::format(", peaks {:.1f} dBFS", db);
+  const double secs = static_cast<double>(mix.frames()) / job.rate;
+  return std::format("Exported the master ({}, {}:{:04.1f}) to {}{}{}", audio::formatName(job.encoding), static_cast<int>(secs) / 60,
+                     std::fmod(secs, 60.0), job.target.filename().string(), level, job.note);
 }
 
 void RecorderView::exportProject(const std::filesystem::path& file) {
@@ -1674,7 +1993,7 @@ void RecorderView::stop() {
 }
 
 void RecorderView::record() {
-  if (!deck_) return;
+  if (!deck_ || livePass_.phase != LivePass::Phase::None) return;
   deck_->edit([](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) { tape.record(now, out); });
   sync();
   if (!recording_ && !armed_ && std::ranges::none_of(tape_, &midi::TapeTrack::record))
@@ -1687,7 +2006,7 @@ void RecorderView::punch() {
 }
 
 void RecorderView::punchIn() {
-  if (!deck_) return;
+  if (!deck_ || livePass_.phase != LivePass::Phase::None) return;
   deck_->edit([](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) { tape.punchIn(now, out); });
   sync();
   if (!recording_ && !armed_ && std::ranges::none_of(tape_, &midi::TapeTrack::record))
@@ -2169,6 +2488,7 @@ void RecorderView::update(double) {
     exportResult_ = status_ = exporting_.get();
     exportInstruments_.clear();
   }
+  updateLivePass();
   for (const auto& tt : tape_)
     if (tt.audio && audio.level) meters_[tt.id] = audio.level(tt.id);
   followLive();

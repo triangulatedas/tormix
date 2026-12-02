@@ -1587,13 +1587,26 @@ MidiView::TrackSound MidiView::trackSound(const std::string& track) const {
   TrackSound out;
   const auto* t = rig_.track(track);
   if (!t || t->out.none()) return out;
-  if (t->out.isPort()) out.device = t->out.port.name;
-  else out.instrument = t->out.instrument;
+  if (t->out.isPort()) {
+    out.device = t->out.port.name;
+    out.deviceName = rig_.portName(midi::Direction::Out, t->out.port);
+    if (out.deviceName.empty()) out.deviceName = out.device;
+  } else {
+    out.instrument = t->out.instrument;
+  }
   out.channel = t->outChannel;
   std::vector<midi::Routed> setup;
   midi::Router::setup(*t, rig_.profile(t->profile), setup);
   for (auto& r : setup) out.setup.push_back(std::move(r.msg));
   return out;
+}
+
+void MidiView::setDeviceReturn(midi::DeviceReturn r) {
+  const auto* now = rig_.deviceReturn(r.port);
+  if (now ? *now == r : r.channel.empty()) return;
+  rig_.setDeviceReturn(std::move(r));
+  changed();
+  commit();
 }
 
 std::expected<std::unique_ptr<audio::Instrument>, std::string> MidiView::loadOffline(const std::string& instrument, unsigned rate) {

@@ -150,6 +150,15 @@ struct PortChannel {
   int channel = 0;  // 1..16
 };
 
+// Where a hardware device's sound comes back into the audio interface (docs/EXPORT_PLAN.md,
+// step 3: the master records it there in real time). By the MIDI output's port name.
+struct DeviceReturn {
+  std::string port;     // the MIDI output's name ("INTEGRA-7")
+  std::string channel;  // the mixer channel's id ("in:<device>:<n>", as the recorder's audio tracks)
+  std::string input;    // its hardware label, what is recorded ("In 5/6", "ADAT 3")
+  bool operator==(const DeviceReturn&) const = default;
+};
+
 // A saved MIDI setup ("song"): the tracks with everything about them, and the play mode.
 // Recalling one replaces the rig's tracks.
 struct Performance {
@@ -236,6 +245,7 @@ struct Rig {
   std::vector<SoftInstrument> instruments;  // software instruments, in the order added
   std::vector<MidiTrigger> triggers;        // MIDI learn: messages that run commands
   std::array<SoundSlot, 8> soundSlots;      // the recorder's sound slots (F1-F8)
+  std::vector<DeviceReturn> deviceReturns;  // where hardware comes back (the master export)
   AudioSettings audio;
 
   [[nodiscard]] const SoftInstrument* instrument(std::string_view id) const;
@@ -259,6 +269,10 @@ struct Rig {
   [[nodiscard]] int channelFor(const PortRef& out) const;
   [[nodiscard]] int portChannel(const PortRef& out) const;  // the user's setting only; 0 = none
   void setPortChannel(const PortRef& out, int channel);     // 0 = back to the list's default
+  // Where the device on an output port comes back (null: not set); setting an empty channel
+  // forgets it.
+  [[nodiscard]] const DeviceReturn* deviceReturn(std::string_view port) const;
+  void setDeviceReturn(DeviceReturn r);
   // All profiles: imported, then built in.
   [[nodiscard]] std::vector<const InstrumentProfile*> allInstruments() const;
 

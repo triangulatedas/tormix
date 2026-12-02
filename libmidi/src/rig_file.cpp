@@ -176,6 +176,11 @@ std::string rigToJson(const Rig& rig) {
     for (const auto& pi : rig.portInstruments) list.push_back({{"port", portToJson(pi.port)}, {"instruments", pi.profiles}});
     root["portInstruments"] = std::move(list);
   }
+  if (!rig.deviceReturns.empty()) {
+    auto list = json::array();
+    for (const auto& d : rig.deviceReturns) list.push_back({{"port", d.port}, {"channel", d.channel}, {"input", d.input}});
+    root["deviceReturns"] = std::move(list);
+  }
   if (!rig.portChannels.empty()) {
     json list = json::array();
     for (const auto& pc : rig.portChannels) list.push_back({{"port", portToJson(pc.port)}, {"channel", pc.channel}});
@@ -254,6 +259,10 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
         rig.setInstruments(portFromJson(pi.at("port")), std::move(ids));
       }
     }
+    if (auto drs = root.find("deviceReturns"); drs != root.end() && drs->is_array())
+      for (const auto& d : *drs)
+        if (d.is_object())
+          rig.setDeviceReturn({d.value("port", std::string{}), d.value("channel", std::string{}), d.value("input", std::string{})});
     if (auto pcs = root.find("portChannels"); pcs != root.end() && pcs->is_array())
       for (const auto& pc : *pcs)
         if (pc.is_object() && pc.contains("port")) rig.setPortChannel(portFromJson(pc.at("port")), pc.value("channel", 0));

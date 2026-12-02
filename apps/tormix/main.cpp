@@ -68,7 +68,8 @@ struct Options {
   std::filesystem::path icoFile;  // --write-ico: write the Windows icon there and quit
   bool version = false;           // --version: print it and quit
   bool about = false;             // --about: start with About Tormix open
-  bool exportWindow = false;      // --export: start with the recorder's export window open
+  bool exportWindow = false;      // --export [master|mix|stems|midi|cubase]: start with the recorder's export window open
+  std::string exportKind;
   std::string projectPage;        // --project [reel|tempo|click]: start with project settings open
   std::string settings;  // --settings [page]: open Settings (screenshots)
   bool sysex = false;             // --sysex: start with the SysEx utility open
@@ -161,7 +162,10 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
     else if (a == "--write-ico" && hasValue) o.icoFile = argv[++i];
     else if (a == "--version") o.version = true;
     else if (a == "--about") o.about = true;
-    else if (a == "--export") o.exportWindow = true;
+    else if (a == "--export") {
+      o.exportWindow = true;
+      if (hasValue && std::string_view(argv[i + 1]).front() != '-') o.exportKind = argv[++i];
+    }
     else if (a == "--project") o.projectPage = hasValue && std::string_view(argv[i + 1]).front() != '-' ? argv[++i] : "tempo";
     else if (a == "--settings") o.settings = hasValue && std::string_view(argv[i + 1]).front() != '-' ? argv[++i] : "general";
     else if (a == "--sysex") o.sysex = true;
@@ -421,7 +425,7 @@ int main(int argc, char** argv) {
     tormix::desktop::App app(opts->backends, opts->backendOptions, layoutFile, rigFile, opts->midi);
     if (!opts->view.empty()) app.setView(opts->view);
     if (opts->about) app.openAbout();
-    if (opts->exportWindow) app.openExport();
+    if (opts->exportWindow) app.openExport(opts->exportKind);
     if (!opts->projectPage.empty()) app.openProject(opts->projectPage);
     if (!opts->settings.empty()) {
       using P = tormix::desktop::App::Prefs;

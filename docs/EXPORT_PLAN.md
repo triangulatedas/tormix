@@ -64,6 +64,13 @@ one stereo file, optionally to a loudness target.
      audio tracks as the Mix tile mixes them. Tracks on hardware are left out, and the status
      line names them. `tormix-cli plugins render NAME FILE.wav` does the same with an arpeggio.
      Not taken into account: the Quantum's own faders for the instruments' pair.
+   - Hardware in real time: built 2026-12-03. Where each device comes back is chosen in the
+     export window (a mixer channel; saved in the rig as `deviceReturns`, by the MIDI output's
+     name). The tape plays from 0:00 without loop and click while the recorder's audio records
+     those inputs as extra sources (ids "export:n"); past the end it goes on until they have
+     been quiet (-60 dB) for half a second, 10 s at most. The recordings go into the master with
+     their mixer channel's fader and pan (a muted channel is left out) and are deleted after.
+     Stopping the tape or Cancel ends it. "Leave the hardware out" keeps it fast.
 
 ## Decided (2026-12-02)
 

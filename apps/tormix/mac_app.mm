@@ -328,4 +328,23 @@ std::string chooseSaveLocation(const std::string& title, const std::string& fold
   }
 }
 
+std::string chooseFolder(const std::string& title, const std::string& folder) {
+  @autoreleasepool {
+    NSOpenPanel* panel = [NSOpenPanel openPanel];
+    panel.title = [NSString stringWithUTF8String:title.c_str()];
+    panel.message = panel.title;
+    panel.canChooseDirectories = YES;
+    panel.canChooseFiles = NO;
+    panel.canCreateDirectories = YES;
+    panel.allowsMultipleSelection = NO;
+    panel.prompt = @"Choose";
+    if (!folder.empty()) panel.directoryURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:folder.c_str()] isDirectory:YES];
+    NSWindow* key = [NSApp keyWindow];
+    const NSModalResponse r = [panel runModal];
+    [key makeKeyAndOrderFront:nil];
+    if (r != NSModalResponseOK || !panel.URL) return {};
+    return panel.URL.path.UTF8String;
+  }
+}
+
 }  // namespace tormix::desktop

@@ -32,6 +32,18 @@ std::string lower(std::string s) {
 
 void RecorderAudio::start(const std::vector<std::string>& tracks, double at) { tape_.start(tracks, at); }
 
+void RecorderAudio::startCapture(double at) {
+  std::vector<std::string> ids;
+  for (const auto& c : capture_) ids.push_back(c.id);
+  tape_.start(ids, at);
+}
+
+std::vector<audio::AudioTape::Written> RecorderAudio::stopCapture() {
+  auto written = tape_.stop();
+  for (const auto& w : written) captureOpen_.insert(w.file);
+  return written;
+}
+
 std::vector<midi::TapeAudio::Written> RecorderAudio::stop() {
   std::vector<Written> out;
   auto written = tape_.stop();
@@ -94,7 +106,7 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
   // The built-in click wants the stream too (it sounds in Tormix's own pair); a MIDI click
   // plays on its track's module (the deck sends it).
   const bool builtIn = tempo.clickTrack.empty();
-  wanted_ = !tracks_.empty() || (builtIn && (tempo.click || preview));
+  wanted_ = !tracks_.empty() || !capture_.empty() || (builtIn && (tempo.click || preview));
   std::vector<audio::AudioTape::ClickSection> sections;
   for (const auto& sec : tempo.sections())
     sections.push_back({sec.start, sec.mark.beatSeconds(), sec.firstBeat, sec.mark.beats});
@@ -132,11 +144,23 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
     if (!why.empty()) problems_[t.id] = why;
     else sources.push_back(std::move(s));
   }
+  captureReady_ = true;
+  for (const auto& c : capture_) {
+    std::string why;
+    auto s = resolve(Track{c.id, c.name, c.input}, stream, why);
+    if (!why.empty()) {
+      problems_[c.id] = why;
+      captureReady_ = false;
+    } else {
+      sources.push_back(std::move(s));
+    }
+  }
   tape_.setSources(std::move(sources));
 
   // Takes whose files closed can load now.
   for (const auto& path : tape_.takeFinished()) {
     const auto name = path.filename().string();
+    if (captureOpen_.erase(name) > 0) continue;  // the export's: it reads it itself
     {
       std::lock_guard lock(writingMutex_);
       writing_.erase(name);
@@ -207,6 +231,10 @@ void RecorderAudio::fallMeters() {
     in = std::max(tape_.takeLevel(t.id), in * 0.93f);
     auto& play = playLevels_[t.id];
     play = std::max(tape_.takePlayLevel(t.id), play * 0.93f);
+  }
+  for (const auto& c : capture_) {
+    auto& in = levels_[c.id];
+    in = std::max(tape_.takeLevel(c.id), in * 0.93f);
   }
   masterShown_ = std::max(tape_.takeMasterLevel(), masterShown_ * 0.93f);
 }

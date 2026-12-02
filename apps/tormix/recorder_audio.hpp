@@ -42,6 +42,22 @@ class RecorderAudio : public midi::TapeAudio {
   };
   // Every frame: follows the tape's audio tracks and the reel's folder.
   void update(midi::Deck& deck, const std::filesystem::path& reelFolder, const Stream& stream);
+  // ---- the master export's real-time pass (docs/EXPORT_PLAN.md, step 3; main thread) ----
+  // Inputs recorded besides the audio tracks, by ids that aren't on the tape ("export:1"),
+  // resolved like an audio track's (problem(id) says why one can't record). They keep the
+  // stream open with its inputs; level(id) meters them.
+  struct Capture {
+    std::string id, name, input;  // input: the mixer channel's hardware label ("In 5/6")
+  };
+  void setCapture(std::vector<Capture> capture) { capture_ = std::move(capture); }
+  // Every capture is a source now (after an update() that resolved them all).
+  [[nodiscard]] bool captureReady() const { return captureReady_; }
+  // Under the tape's lock (in Deck::edit), right after the tape starts; and after it stops.
+  void startCapture(double at);
+  std::vector<audio::AudioTape::Written> stopCapture();
+  // Its files aren't all closed yet (after stopCapture()).
+  [[nodiscard]] bool captureWriting() const { return !captureOpen_.empty(); }
+
   // The tape has audio tracks: the stream should be open, with its inputs.
   [[nodiscard]] bool wanted() const { return wanted_; }
   audio::AudioTape& tape() { return tape_; }
@@ -94,6 +110,9 @@ class RecorderAudio : public midi::TapeAudio {
   std::map<std::string, float> playLevels_;
   float masterShown_ = 0;
   std::string playbackKey_;               // what was last published for playback
+  std::vector<Capture> capture_;
+  bool captureReady_ = false;
+  std::set<std::string> captureOpen_;     // capture files not closed yet
 
   std::mutex writingMutex_;               // the tape's thread adds, the main thread removes
   std::set<std::string> writing_;         // files not closed yet: not loaded until they are

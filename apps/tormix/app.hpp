@@ -49,7 +49,7 @@ class App {
   [[nodiscard]] std::string windowTitle() const;
   void setView(const std::string& view) { layouts_.view = view; }  // "mixer", "midi" or "recorder"
   void openAbout() { showAbout_ = true; }
-  void openExport() { recorder_.openExport(); }
+  void openExport(const std::string& kind = {}) { recorder_.openExport(kind); }
   void openProject(const std::string& page) { recorder_.openProject(page); }
   // Settings, in one window (⌘,): its pages.
   enum class Prefs { General, Devices, Hardware, Midi, Audio, Controller, Daw, Shortcuts };
@@ -135,6 +135,11 @@ class App {
   static std::string recordId(const DeviceModel& m, int n);
   void toggleChannelRecord(const DeviceModel& m, const surface::DeviceLayout& layout, int n);
   void recordMenuItem(const DeviceModel& m, const surface::DeviceLayout& layout, int n);
+  // Where reels are kept: the user's choice, else ~/Music/Tormix (with the real settings
+  // folder; another one, e.g. screenshots, keeps its own Reels/).
+  [[nodiscard]] std::filesystem::path defaultProjectsFolder() const;
+  [[nodiscard]] std::filesystem::path projectsFolder() const;
+  std::optional<RecorderView::AudioSide::ChannelMix> channelMix(const std::string& channel);  // the master export
   std::vector<RecorderView::AudioChoice> audioChoices();
   bool applyRecorderSurface(const surface::SurfaceAction& a);  // a strip in the recorder view
   void recordButton(const DeviceModel& m, const surface::DeviceLayout& layout, int n, float width);  // inside a strip's child window: the "on the X-Touch" bar

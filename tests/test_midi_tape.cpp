@@ -984,3 +984,26 @@ TEST_CASE("reel: a track's control lane is saved") {
   CHECK(reel->tracks[1].controlShow == ControlKind{ControlKind::Type::PitchBend, 0});
   std::filesystem::remove_all(dir);
 }
+
+TEST_CASE("tape: play stops just past the end, unless told to run on (the master's real-time pass)") {
+  Tape tape;
+  tape.ensure("piano").record = true;
+  std::vector<TapeOut> out;
+  tape.record(100.0, out);
+  tape.input("piano", Message::noteOn(1, 60, 100), 101.0);
+  tape.input("piano", Message::noteOff(1, 60), 102.0);
+  tape.pause(102.5, out);
+  REQUIRE(tape.length() == doctest::Approx(2.0));
+
+  tape.locate(0, 200.0, out);
+  tape.play(200.0);
+  playUntil(tape, 200.0, 203.0);
+  CHECK_FALSE(tape.playing());  // stopped at 2.5 s
+
+  tape.setStopAtEnd(false);
+  tape.locate(0, 300.0, out);
+  tape.play(300.0);
+  playUntil(tape, 300.0, 305.0);
+  CHECK(tape.playing());
+  CHECK(tape.position(305.0) == doctest::Approx(5.0));
+}

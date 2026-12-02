@@ -142,6 +142,8 @@ class LayoutStore {
   bool showFps = true;
   // Closing the window leaves Tormix running in the menu bar (routing and the controller go on).
   bool keepRunning = true;
+  // Where the recorder keeps its reels (projects); "" = the default (~/Music/Tormix).
+  std::string projectsFolder;
   ControllerSettings controller;
   // Devices in use, by backend id, in toolbar order; and the one the mixer view shows.
   std::vector<std::string> devices{"quantum", "scarlett2"};

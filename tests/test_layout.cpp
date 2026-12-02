@@ -99,6 +99,7 @@ TEST_CASE("layout JSON round trip") {
   store.view = "midi";
   store.showFps = false;
   store.keepRunning = false;
+  store.projectsFolder = "/Volumes/Studio/Reels";
   l.channels[2].label = "Room";
   l.setVisible(3, false);
 
@@ -117,6 +118,8 @@ TEST_CASE("layout JSON round trip") {
   CHECK_FALSE(loaded->showFps);
   CHECK_FALSE(loaded->keepRunning);
   CHECK(LayoutStore::fromJson("{}")->keepRunning);  // on unless switched off
+  CHECK(loaded->projectsFolder == "/Volumes/Studio/Reels");
+  CHECK(LayoutStore::fromJson("{}")->projectsFolder.empty());  // the default
   CHECK(r.channels[2].label == "Room");
   CHECK_FALSE(r.isVisible(3));
   CHECK(r.presets == l.presets);

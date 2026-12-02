@@ -96,6 +96,16 @@ int Rig::portChannel(const PortRef& out) const {
   return it == portChannels.end() ? 0 : it->channel;
 }
 
+const DeviceReturn* Rig::deviceReturn(std::string_view port) const {
+  const auto it = std::ranges::find(deviceReturns, port, &DeviceReturn::port);
+  return it == deviceReturns.end() ? nullptr : &*it;
+}
+
+void Rig::setDeviceReturn(DeviceReturn r) {
+  std::erase_if(deviceReturns, [&](const DeviceReturn& d) { return d.port == r.port; });
+  if (!r.channel.empty()) deviceReturns.push_back(std::move(r));
+}
+
 void Rig::setPortChannel(const PortRef& out, int channel) {
   std::erase_if(portChannels, [&](const PortChannel& p) { return p.port == out; });
   if (channel >= 1 && channel <= 16) portChannels.push_back({out, channel});

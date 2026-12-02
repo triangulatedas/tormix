@@ -44,6 +44,9 @@ bool startedAtLogin();
 std::string chooseSaveLocation(const std::string& title, const std::string& folder, const std::string& name,
                                const std::string& extension);
 
+// The open panel for a folder (one can be made in it), starting in `folder`. "" when cancelled.
+std::string chooseFolder(const std::string& title, const std::string& folder);
+
 // A window for a plug-in's own editor: a plain macOS window whose content view the plug-in
 // draws into. `onClose` when the user closes it (the window is gone after); `onResize`
 // when the user resizes it (content size in points).

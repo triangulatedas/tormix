@@ -275,6 +275,7 @@ class MidiView {
   struct TrackSound {
     std::string instrument;  // a software instrument's id
     std::string device;      // else the MIDI output's name; both "" = it plays nowhere
+    std::string deviceName;  // the user's name for that output, else its own
     int channel = 0;         // 1-16: every message on it; 0 = as recorded
     std::vector<midi::Message> setup;
   };
@@ -283,6 +284,12 @@ class MidiView {
   // thread (also to free it).
   std::expected<std::unique_ptr<audio::Instrument>, std::string> loadOffline(const std::string& instrument, unsigned rate);
   [[nodiscard]] unsigned audioRate() const { return soft_.streamRate(); }
+  // Where a hardware device (by its MIDI output's name) comes back into the interface.
+  [[nodiscard]] midi::DeviceReturn deviceReturn(const std::string& port) const {
+    const auto* r = rig_.deviceReturn(port);
+    return r ? *r : midi::DeviceReturn{port, {}, {}};
+  }
+  void setDeviceReturn(midi::DeviceReturn r);
  private:
   [[nodiscard]] int soundPosition(const midi::Track& t, const std::vector<int>& steps) const;
   [[nodiscard]] std::string soundName(const midi::Track& t, int step) const;

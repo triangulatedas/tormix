@@ -6,6 +6,8 @@
 #include <charconv>
 #include <cfloat>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <format>
 #include <optional>
 #include <span>
@@ -23,6 +25,7 @@
 #include "tormix/backends/registry.hpp"
 #include "tormix/surface/stereo.hpp"
 #include "tormix/version.hpp"
+#include "tormix/platform/paths.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
 #ifdef __APPLE__
@@ -265,12 +268,33 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
   };
   recorder_.midiSide.sound = [this](const std::string& track) {
     auto s = midi_->trackSound(track);
-    return RecorderView::MidiSide::Sound{std::move(s.instrument), std::move(s.device), s.channel, std::move(s.setup)};
+    return RecorderView::MidiSide::Sound{std::move(s.instrument), std::move(s.device), std::move(s.deviceName), s.channel,
+                                         std::move(s.setup)};
   };
+  recorder_.midiSide.deviceReturn = [this](const std::string& device) {
+    const auto r = midi_->deviceReturn(device);
+    return RecorderView::MidiSide::Return{r.channel, r.input};
+  };
+  recorder_.midiSide.setDeviceReturn = [this](const std::string& device, const RecorderView::MidiSide::Return& r) {
+    midi_->setDeviceReturn({device, r.channel, r.input});
+  };
+  recorder_.audio.setCapture = [this](std::vector<RecorderView::AudioSide::Capture> list) {
+    std::vector<RecorderAudio::Capture> out;
+    for (auto& c : list) out.push_back({std::move(c.id), std::move(c.name), std::move(c.input)});
+    midi_->recorderAudio().setCapture(std::move(out));
+  };
+  recorder_.audio.captureReady = [this] { return midi_->recorderAudio().captureReady(); };
+  recorder_.audio.startCapture = [this](double at) { midi_->recorderAudio().startCapture(at); };
+  recorder_.audio.stopCapture = [this] {
+    std::vector<RecorderView::AudioSide::Written> out;
+    for (auto& w : midi_->recorderAudio().stopCapture()) out.push_back({std::move(w.track), std::move(w.file), w.fileStart});
+    return out;
+  };
+  recorder_.audio.captureWriting = [this] { return midi_->recorderAudio().captureWriting(); };
+  recorder_.audio.channelMix = [this](const std::string& channel) { return channelMix(channel); };
   recorder_.midiSide.loadOffline = [this](const std::string& instrument, unsigned rate) { return midi_->loadOffline(instrument, rate); };
   recorder_.midiSide.rate = [this] { return midi_->audioRate(); };
   recorder_.audio.problem = [this](const std::string& track) { return midi_->recorderAudio().problem(track); };
-  if (const auto dir = midi_->settingsDir(); !dir.empty()) recorder_.setDeck(&midi_->deck(), dir / "Reels");
   midi_->openSettings = [this](MidiView::SettingsPage p) {
     openPrefs(p == MidiView::SettingsPage::Midi ? Prefs::Midi : Prefs::Audio);
   };
@@ -278,6 +302,23 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
   portProbe_ = std::make_unique<XTouchLink>(midi, "");
   if (auto loaded = surface::LayoutStore::load(layoutFile_)) layouts_ = std::move(*loaded);
   else status_ = "layout ignored: " + loaded.error().message;
+  if (const auto dir = midi_->settingsDir(); !dir.empty()) {
+    // Reels from before there was a choice (in the settings folder) move to where they go now.
+    const auto old = dir / "Reels", now = projectsFolder();
+    std::error_code ec;
+    if (old != now && std::filesystem::is_directory(old, ec)) {
+      // Left empty by a move (Finder's hidden files aside): gone.
+      bool empty = true;
+      for (const auto& e : std::filesystem::directory_iterator(old, ec))
+        if (!e.path().filename().string().starts_with(".")) empty = false;
+      if (empty) std::filesystem::remove_all(old, ec);
+    }
+    recorder_.setDeck(&midi_->deck(), std::filesystem::is_directory(old, ec) ? old : now);
+    if (old != now && std::filesystem::is_directory(old, ec)) {
+      if (const auto e = recorder_.moveReels(now); e.empty()) status_ = std::format("Your reels moved to {}", now.string());
+      else status_ = std::format("Reels stay in {}: {}", old.string(), e);
+    }
+  }
   if (fixedDevices_) {
     layouts_.devices = std::move(backends);
     layoutFile_.clear();  // a fixed run (screenshots, tests) doesn't rewrite the user's layout
@@ -725,6 +766,49 @@ void App::toggleChannelRecord(const DeviceModel& m, const surface::DeviceLayout&
     return;
   }
   recorder_.toggleRecordMark(id);
+}
+
+std::filesystem::path App::defaultProjectsFolder() const {
+  const auto dir = midi_->settingsDir();
+  std::error_code ec;
+  if (dir.empty() || !std::filesystem::equivalent(dir, tormix::platform::prefDir(), ec)) return dir / "Reels";
+  const char* home = std::getenv("HOME");
+#ifdef _WIN32
+  if (!home) home = std::getenv("USERPROFILE");
+#endif
+  return home ? std::filesystem::path(home) / "Music" / "Tormix" : dir / "Reels";
+}
+
+std::filesystem::path App::projectsFolder() const {
+  return layouts_.projectsFolder.empty() ? defaultProjectsFolder() : std::filesystem::path(layouts_.projectsFolder);
+}
+
+std::optional<RecorderView::AudioSide::ChannelMix> App::channelMix(const std::string& channel) {
+  const auto& model = session().model();
+  if (!model) return std::nullopt;
+  const auto& m = *model;
+  const auto prefix = std::format("in:{}:", m.info.id);
+  if (!channel.starts_with(prefix)) return std::nullopt;
+  const int n = std::atoi(channel.c_str() + prefix.size());
+  const auto* ch = m.input(n);
+  if (!ch) return std::nullopt;
+  const auto& layout = layouts_.forDevice(m.info.id);
+  const Channel* partner = nullptr;
+  if (auto soft = layout.softPartner(m, n)) partner = m.input(*soft);
+  else if (layout.mergeStereo && ch->stereoPartner && layout.isVisible(*ch->stereoPartner)) partner = m.input(*ch->stereoPartner);
+  RecorderView::AudioSide::ChannelMix mix;
+  const auto level = session().getFloat(std::format("mix.main.input.{}.level", n));
+  if (level) mix.db = *level <= 0.0f ? -60.0 : std::max(-60.0, faderToDb(*level));
+  mix.mute = on(session(), std::format("mix.main.input.{}.mute", n));
+  // Pan 0..1 on the device; a pair's balance is where its two pans sit together.
+  auto pan = [&](int c) { return 2.0 * session().getFloat(std::format("mix.main.input.{}.pan", c)).value_or(0.5f) - 1.0; };
+  if (partner) {
+    const bool first = n < partner->number;
+    mix.pan = std::clamp((pan(first ? n : partner->number) + 1.0) + (pan(first ? partner->number : n) - 1.0), -1.0, 1.0) / 2.0;
+  } else {
+    mix.pan = pan(n);
+  }
+  return mix;
 }
 
 std::vector<RecorderView::AudioChoice> App::audioChoices() {
@@ -1616,6 +1700,39 @@ void App::drawGeneralPrefs() {
   }
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("With \"Keep running\" on, it starts in the menu bar");
 #endif
+  ImGui::Dummy(ImVec2(0, 8));
+  caption("PROJECTS");
+  {
+    const auto folder = recorder_.reelsFolderRoot().empty() ? projectsFolder() : recorder_.reelsFolderRoot();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("Reels are kept in");
+    ImGui::SameLine(140);
+    auto shown = folder.string();
+    if (const char* home = std::getenv("HOME"); home && shown.starts_with(home)) shown = "~" + shown.substr(std::strlen(home));
+    ImGui::TextUnformatted(shown.c_str());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Every reel is a folder here: its tape, its takes' audio files");
+    auto moveTo = [&](const std::filesystem::path& to) {
+      const auto e = recorder_.moveReels(to);
+      if (!e.empty()) {
+        status_ = std::format("Reels not moved: {}", e);
+        return;
+      }
+      layouts_.projectsFolder = to == defaultProjectsFolder() ? std::string{} : to.string();
+      markLayoutDirty();
+      status_ = std::format("Reels are kept in {} now", to.string());
+    };
+    ImGui::SameLine();
+#ifdef __APPLE__
+    if (ui::iconSegment("##projects", ui::Icon::File, false, theme::kControlOn, ui::Seg::Only))
+      if (const auto p = chooseFolder("Where Tormix keeps its reels (they move there)", folder.string()); !p.empty()) moveTo(p);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Choose another folder: the reels move there");
+#endif
+    if (!layouts_.projectsFolder.empty()) {
+      ImGui::SameLine(0, 2);
+      if (ui::iconSegment("##projectsdefault", ui::Icon::Undo, false, theme::kControlOn, ui::Seg::Only)) moveTo(defaultProjectsFolder());
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Back to %s: the reels move there", defaultProjectsFolder().string().c_str());
+    }
+  }
   ImGui::Dummy(ImVec2(0, 8));
   caption("LOOKS");
   ImGui::AlignTextToFramePadding();

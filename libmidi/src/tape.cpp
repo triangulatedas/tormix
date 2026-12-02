@@ -927,7 +927,7 @@ void Tape::advance(double now, std::vector<TapeOut>& out) {
   tellClock(now);
   // The end of the tape: stop there (unless recording, which makes the tape longer, or
   // looping to a right marker beyond it).
-  if (!recording_ && pos > length() + 0.5 && length() > 0 && !(looping() && pos < markers_.right)) {
+  if (stopAtEnd_ && !recording_ && pos > length() + 0.5 && length() > 0 && !(looping() && pos < markers_.right)) {
     startPos_ = pos;
     playing_ = false;
     releaseAll(out);

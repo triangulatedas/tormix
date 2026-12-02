@@ -804,6 +804,22 @@ TEST_CASE("MIDI learn: what can be a trigger, and what presses and releases it")
   CHECK(back->soundSlots[0].sounds.empty());
 }
 
+TEST_CASE("rig: where hardware comes back (the master export), saved; set again replaces, empty forgets") {
+  Rig rig;
+  rig.setDeviceReturn({"INTEGRA-7", "in:quantum-1:5", "In 5/6"});
+  rig.setDeviceReturn({"GR-55", "in:quantum-1:3", "In 3"});
+  rig.setDeviceReturn({"GR-55", "in:quantum-1:4", "In 4"});
+  REQUIRE(rig.deviceReturn("GR-55"));
+  CHECK(rig.deviceReturn("GR-55")->input == "In 4");
+  CHECK(rig.deviceReturns.size() == 2);
+  const auto back = rigFromJson(rigToJson(rig));
+  REQUIRE(back);
+  CHECK(back->deviceReturns == rig.deviceReturns);
+  rig.setDeviceReturn({"INTEGRA-7", "", ""});
+  CHECK(rig.deviceReturn("INTEGRA-7") == nullptr);
+  CHECK(rig.deviceReturn("TD-25") == nullptr);
+}
+
 #include "tormix/midi/controllers.hpp"
 
 TEST_CASE("controllers: the built-in MPC Studio Mk2 names its controls") {
