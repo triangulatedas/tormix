@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <ServiceManagement/ServiceManagement.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <utmpx.h>
 #include <SDL3/SDL.h>
 
@@ -304,6 +305,26 @@ void captureWindowAsShown(PluginWindow* w, std::function<void(std::vector<std::u
     }];
   } else {
     done({}, 0, 0);
+  }
+}
+
+std::string chooseSaveLocation(const std::string& title, const std::string& folder, const std::string& name,
+                               const std::string& extension) {
+  @autoreleasepool {
+    NSSavePanel* panel = [NSSavePanel savePanel];
+    panel.title = [NSString stringWithUTF8String:title.c_str()];
+    panel.message = panel.title;
+    panel.canCreateDirectories = YES;
+    panel.nameFieldStringValue = [NSString stringWithUTF8String:name.c_str()];
+    if (!folder.empty()) panel.directoryURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:folder.c_str()] isDirectory:YES];
+    if (!extension.empty())
+      if (UTType* type = [UTType typeWithFilenameExtension:[NSString stringWithUTF8String:extension.c_str()]])
+        panel.allowedContentTypes = @[ type ];
+    NSWindow* key = [NSApp keyWindow];
+    const NSModalResponse r = [panel runModal];
+    [key makeKeyAndOrderFront:nil];
+    if (r != NSModalResponseOK || !panel.URL) return {};
+    return panel.URL.path.UTF8String;
   }
 }
 

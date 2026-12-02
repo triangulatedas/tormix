@@ -684,7 +684,8 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col, ImU32 acc
       break;
     }
     case Icon::Backup:
-    case Icon::Restore: {
+    case Icon::Restore:
+    case Icon::Export: {
       // A box with an arrow through its top: down into it (a backup keeps the data), up out
       // of it (a restore sends it back). The top edges run in from the corners to the arrow.
       const float x0 = c.x - s * 0.42f, x1 = c.x + s * 0.42f, y0 = c.y - s * 0.02f, y1 = c.y + s * 0.40f;
@@ -697,7 +698,7 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col, ImU32 acc
       dl->PathLineTo(ImVec2(c.x + gap, y0));
       dl->PathStroke(col, ImDrawFlags_None, th);
       // A solid, pointed head on a straight shaft.
-      const bool down = icon == Icon::Backup;
+      const bool down = icon == Icon::Backup;  // Export: out, as Restore
       const float head = s * 0.22f, half = s * 0.20f;
       const float tip = down ? c.y + s * 0.24f : c.y - s * 0.46f;
       const float base = down ? tip - head : tip + head;

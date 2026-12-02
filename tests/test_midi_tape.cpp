@@ -586,6 +586,32 @@ TEST_CASE("audio: an audio track records a take with its file; newer takes cover
   // Undo takes it away again.
   tape.undo(12.0, out);
   CHECK(audioPieces(*tape.track("in:q:1")).size() == 1);
+  // A take cut in two still plays as one piece (no fade at the cut).
+  const int id = tape.track("in:q:1")->takes[0].id;
+  REQUIRE(tape.cutTake("in:q:1", id, 2.5));
+  CHECK(tape.track("in:q:1")->takes.size() == 2);
+  const auto cut = audioPieces(*tape.track("in:q:1"));
+  REQUIRE(cut.size() == 1);
+  CHECK(cut[0].from == doctest::Approx(1.0));
+  CHECK(cut[0].to == doctest::Approx(4.0).epsilon(0.01));
+}
+
+TEST_CASE("smf: every MIDI track in one format 1 file (export)") {
+  std::vector<SmfTrack> tracks{{"Piano", {{0.0, {{0x90, 60, 100}}}, {0.5, {{0x80, 60, 0}}}}},
+                               {"Strings", {{1.25, {{0x91, 64, 80}}}, {2.0, {{0x81, 64, 0}}}}}};
+  const auto bytes = writeSmf(tracks);
+  REQUIRE(bytes.size() > 14);
+  CHECK(bytes[9] == 1);   // format 1
+  CHECK(bytes[11] == 3);  // a tempo track, then one per track
+  // The names are there, in order.
+  const std::string text(bytes.begin(), bytes.end());
+  CHECK(text.find("Piano") < text.find("Strings"));
+  const auto back = readSmf(bytes);
+  REQUIRE(back);
+  REQUIRE(back->size() == 4);
+  CHECK((*back)[2].time == doctest::Approx(1.25));
+  CHECK((*back)[2].msg.bytes == std::vector<std::uint8_t>{0x91, 64, 80});
+  CHECK((*back)[3].time == doctest::Approx(2.0));
 }
 
 TEST_CASE("reel: audio takes are saved with their files") {

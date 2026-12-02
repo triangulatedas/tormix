@@ -8,8 +8,10 @@
 
 #include <chrono>
 #include <cstdint>
+#include <array>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <map>
 #include <optional>
 #include <set>
@@ -19,6 +21,7 @@
 #include <imgui.h>
 
 #include "tormix/midi/deck.hpp"
+#include "tormix/audio/encode.hpp"
 #include "tormix/midi/reel.hpp"
 #include "ui_common.hpp"
 
@@ -49,6 +52,7 @@ class RecorderView {
   // A line for the status bar.
   void note(std::string text) { status_ = std::move(text); }
   void locate(double seconds);
+  void openExport() { showExport_ = true; }  // the export window
   void undo();  // the last take or edit
   void redo();
   // Follows the tape (and saves the reel after a change); call once a frame.
@@ -241,7 +245,31 @@ class RecorderView {
   void loadLatestReel();
   void openReel(const std::filesystem::path& dir);
   void newReel();
+  // Export (docs/TODO.md), where the user chooses (a save panel; elsewhere the reel's folder's
+  // Export/): what plays on every MIDI track as one MIDI file; the audio tracks as a stereo
+  // mix (faders, pan, master) or as stems (a folder, one file per track, as recorded),
+  // rendered in the background, faster than real time.
+  void exportMidi(const std::filesystem::path& file);
+  void exportAudio(bool stems, const audio::Encoding& encoding, const std::filesystem::path& target);
+  audio::Encoding encoding_;  // the last format chosen (recorder.json)
+  // The export window (the toolbar's export icon, Cmd+E): what, the format, where.
+  enum class ExportKind : std::uint8_t { Midi, Mix, Stems } exportKind_ = ExportKind::Mix;
+  bool showExport_ = false;
+  std::filesystem::path exportChosen_;  // where the user chose to save ("" = a name in the last folder)
+  std::string exportResult_;            // what the last export did
+  std::filesystem::path exportFolder();  // the last export's folder, else ~/Music
+  [[nodiscard]] std::filesystem::path exportTarget() const;
+  void drawExportWindow();
+  // Where to write: the save panel, starting where the last export went; "" = cancelled.
+  std::filesystem::path chooseExport(const std::string& title, const std::string& name, const std::string& extension);
+  std::filesystem::path exportDir_;  // the last export's folder (recorder.json)
+  std::future<std::string> exporting_;  // the status line when done
+  // Renames the open reel (its folder too); "" when done, else why not.
+  std::string renameReel(const std::string& name);
   void drawReelMenu();
+  bool showRename_ = false;
+  std::array<char, 64> renameBuf_{};
+  std::string renameError_;
   void drawEditTools();
   void editTape(const std::function<bool(midi::Tape&)>& f);
   void cutAtPlayhead();

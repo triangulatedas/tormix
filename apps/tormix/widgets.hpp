@@ -60,6 +60,7 @@ enum class Icon {
   Rewind, Forward, Stop, Play, Record,                // transport
   Pointer, Razor, Trash, Undo, Redo,                  // editing takes
   PreRoll, Armed, Loop,                               // the recorder: pre-roll, ARMED, loop
+  Export,                                             // export: a box with an arrow up out of it
 };
 // A dropdown button for a toolbar: an icon (the logo's colours), a status dot or a colour mark,
 // the current choice and a chevron. `width` fixed, so the toolbar doesn't jump. `markBar`

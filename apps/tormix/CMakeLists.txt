@@ -21,7 +21,11 @@ set(TORMIX_EMBEDS
   "${rtaudio_SOURCE_DIR}/LICENSE|tormix_license_rtaudio"
   "${TORMIX_VST3_DIR}/public.sdk/LICENSE.txt|tormix_license_vst3"
   "${PROJECT_SOURCE_DIR}/third_party/licenses/Roboto-Apache-2.0.txt|tormix_license_roboto"
-  "${PROJECT_SOURCE_DIR}/third_party/licenses/zlib.txt|tormix_license_zlib")
+  "${PROJECT_SOURCE_DIR}/third_party/licenses/zlib.txt|tormix_license_zlib"
+  "${ogg_SOURCE_DIR}/COPYING|tormix_license_ogg"
+  "${vorbis_SOURCE_DIR}/COPYING|tormix_license_vorbis"
+  "${flac_SOURCE_DIR}/COPYING.Xiph|tormix_license_flac"
+  "${lame_SOURCE_DIR}/COPYING|tormix_license_lame")
 set(TORMIX_EMBED_SOURCES "")
 foreach(entry IN LISTS TORMIX_EMBEDS)
   string(REPLACE "|" ";" parts "${entry}")
@@ -64,7 +68,7 @@ if(APPLE)
   set(TORMIX_ICNS "${PROJECT_SOURCE_DIR}/design/logo/Tormix.icns")
   target_sources(tormix PRIVATE "${TORMIX_ICNS}" mac_app.mm)
   set_source_files_properties(mac_app.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-  target_link_libraries(tormix PRIVATE "-framework AppKit" "-framework ServiceManagement" "-framework ScreenCaptureKit")
+  target_link_libraries(tormix PRIVATE "-framework AppKit" "-framework ServiceManagement" "-framework ScreenCaptureKit" "-framework UniformTypeIdentifiers")
   set_source_files_properties("${TORMIX_ICNS}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   configure_file(Info.plist.in "${CMAKE_CURRENT_BINARY_DIR}/Info.plist" @ONLY)
   # The signature. "-" (ad hoc) is new with every build, so macOS asks again for what the

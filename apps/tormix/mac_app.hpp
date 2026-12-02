@@ -38,6 +38,12 @@ std::string setStartAtLogin(bool on);
 // Tormix was started by the login (a login item opens apps within the first minute or two).
 bool startedAtLogin();
 
+// The save panel: where to write a file (`extension` without the dot; "" for a folder, e.g.
+// stems), starting in `folder` with `name`. "" when the user cancelled. Asks itself before
+// replacing something there.
+std::string chooseSaveLocation(const std::string& title, const std::string& folder, const std::string& name,
+                               const std::string& extension);
+
 // A window for a plug-in's own editor: a plain macOS window whose content view the plug-in
 // draws into. `onClose` when the user closes it (the window is gone after); `onResize`
 // when the user resizes it (content size in points).

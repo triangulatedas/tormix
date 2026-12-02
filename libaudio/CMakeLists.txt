@@ -49,6 +49,35 @@ target_include_directories(tormix_vst3sdk SYSTEM PUBLIC "${V}")
 target_compile_definitions(tormix_vst3sdk PUBLIC RELEASE=1)
 target_compile_options(tormix_vst3sdk PRIVATE -w)
 
+# Vorbis's encoder (libvorbis + vorbisenc), from its sources.
+set(VB "${vorbis_SOURCE_DIR}/lib")
+add_library(tormix_vorbis STATIC
+  ${VB}/analysis.c ${VB}/bitrate.c ${VB}/block.c ${VB}/codebook.c ${VB}/envelope.c ${VB}/floor0.c
+  ${VB}/floor1.c ${VB}/info.c ${VB}/lookup.c ${VB}/lpc.c ${VB}/lsp.c ${VB}/mapping0.c ${VB}/mdct.c
+  ${VB}/psy.c ${VB}/registry.c ${VB}/res0.c ${VB}/sharedbook.c ${VB}/smallft.c ${VB}/synthesis.c
+  ${VB}/vorbisenc.c ${VB}/window.c)
+target_include_directories(tormix_vorbis SYSTEM PUBLIC "${vorbis_SOURCE_DIR}/include" PRIVATE "${VB}")
+target_link_libraries(tormix_vorbis PUBLIC ogg)
+target_compile_options(tormix_vorbis PRIVATE -w)
+
+# LAME's encoder (no CMake of its own): libmp3lame with a small config.h, no SSE code (it is
+# optional, and absent on ARM), no decoder.
+set(LM "${lame_SOURCE_DIR}/libmp3lame")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/lame/config.h"
+  "#define STDC_HEADERS 1\n#define HAVE_ERRNO_H 1\n#define HAVE_FCNTL_H 1\n#define HAVE_LIMITS_H 1\n"
+  "#define HAVE_STDINT_H 1\n#define HAVE_INTTYPES_H 1\n#define HAVE_STRCHR 1\n#define HAVE_MEMCPY 1\n"
+  "#define PACKAGE \"lame\"\n#define PROTOTYPES 1\n#define USE_FAST_LOG 1\n"
+  "typedef float ieee754_float32_t;\n")
+add_library(tormix_lame STATIC
+  ${LM}/bitstream.c ${LM}/encoder.c ${LM}/fft.c ${LM}/gain_analysis.c ${LM}/id3tag.c ${LM}/lame.c
+  ${LM}/mpglib_interface.c ${LM}/newmdct.c ${LM}/presets.c ${LM}/psymodel.c ${LM}/quantize.c
+  ${LM}/quantize_pvt.c ${LM}/reservoir.c ${LM}/set_get.c ${LM}/tables.c ${LM}/takehiro.c ${LM}/util.c
+  ${LM}/vbrquantize.c ${LM}/VbrTag.c ${LM}/version.c)
+target_include_directories(tormix_lame SYSTEM PUBLIC "${lame_SOURCE_DIR}/include"
+                           PRIVATE "${LM}" "${CMAKE_CURRENT_BINARY_DIR}/lame")
+target_compile_definitions(tormix_lame PRIVATE HAVE_CONFIG_H)
+target_compile_options(tormix_lame PRIVATE -w)
+
 add_library(tormix_audio STATIC
   src/output.cpp
   src/tone.cpp
@@ -56,6 +85,8 @@ add_library(tormix_audio STATIC
   src/plugin_scan.cpp
   src/instrument.cpp
   src/rack.cpp
-  src/audio_tape.cpp)
+  src/audio_tape.cpp
+  src/encode.cpp)
 target_include_directories(tormix_audio PUBLIC include)
-target_link_libraries(tormix_audio PRIVATE rtaudio tormix_vst3sdk nlohmann_json::nlohmann_json tormix_warnings)
+target_link_libraries(tormix_audio PRIVATE rtaudio tormix_vst3sdk nlohmann_json::nlohmann_json tormix_warnings
+                                           FLAC tormix_vorbis tormix_lame)

@@ -11,6 +11,7 @@
 // The audio thread never locks, allocates or touches files. What it reads is published as
 // snapshots that are freed only after it has moved past them.
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <condition_variable>
@@ -20,6 +21,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace tormix::audio {
@@ -36,6 +38,11 @@ std::shared_ptr<const Sound> loadWav(const std::filesystem::path& file);
 bool saveWav(const std::filesystem::path& file, const Sound& sound);
 // The loudest level per 1/`perSecond` s (0..1), for drawing a waveform.
 std::vector<float> peaks(const Sound& sound, double perSecond);
+
+// A track's left and right gains on playback: its volume (-60 dB = off) times the master's;
+// a mono take is placed by pan (constant power, 1 in the middle: as recorded), a stereo one
+// balanced (the other side turned down).
+std::pair<float, float> trackGains(double volumeDb, double pan, int channels, double masterDb = 0);
 
 class AudioTape {
  public:
@@ -58,7 +65,9 @@ class AudioTape {
   void setFolder(std::filesystem::path folder);  // where takes are written (made when needed)
   // Where the tape is: `playing`, and at steady-clock seconds `wall` it was at `position`.
   void setClock(bool playing, double position, double wall);
-  // What plays: pieces of sounds, by tape time, into output pair `pair`.
+  // What plays: pieces of sounds, by tape time, into output pair `pair`. Each piece fades in
+  // and out over kFade at its ends (shorter for very short pieces), so take borders don't click.
+  static constexpr double kFade = 0.005;
   struct Clip {
     std::shared_ptr<const Sound> sound;
     double fileStart = 0;  // the tape time of the sound's first sample
@@ -68,6 +77,11 @@ class AudioTape {
   };
   // `meters`: names for the playback meters (the tracks), each clip's `meter` indexes them.
   void setPlayback(std::vector<Clip> clips, int pair, std::vector<std::string> meters = {});
+  // A clip's fade at tape time t: 0 at its ends, 1 inside it.
+  static float fadeAt(const Clip& clip, double t) {
+    const double fade = std::min(kFade, (clip.to - clip.from) / 4);
+    return fade > 0 ? static_cast<float>(std::clamp(std::min(t - clip.from, clip.to - t) / fade, 0.0, 1.0)) : 1.0f;
+  }
   // The playback level of a track (0..1, the peak since the last call), after its fader;
   // and of the whole tape.
   float takePlayLevel(const std::string& meter);
@@ -157,5 +171,9 @@ class AudioTape {
   bool stop_ = false;
   std::thread thread_;
 };
+
+// Plays clips offline, as fast as it can (for export): tape time `from` to `to` at `rate`, into
+// `channels` (1 or 2; mono sums both sides' gains / 2), with the same fades as playback.
+Sound render(const std::vector<AudioTape::Clip>& clips, unsigned rate, double from, double to, int channels = 2);
 
 }  // namespace tormix::audio

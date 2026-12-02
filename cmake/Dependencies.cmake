@@ -77,6 +77,45 @@ if(NOT ZLIB_FOUND)
   target_include_directories(zlibstatic INTERFACE ${zlib_SOURCE_DIR} ${zlib_BINARY_DIR})
 endif()
 
+# --- Audio export formats (docs/EXPORT_PLAN.md): FLAC, OGG Vorbis (BSD) and MP3 (LAME, LGPL),
+# all built statically from source; their warnings are not ours. ---
+FetchContent_Declare(ogg
+  URL https://github.com/xiph/ogg/releases/download/v1.3.5/libogg-1.3.5.tar.gz
+  URL_HASH SHA256=0eb4b4b9420a0f51db142ba3f9c64b333f826532dc0f48c6410ae51f4799b664
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE SYSTEM)
+set(INSTALL_DOCS OFF CACHE INTERNAL "")
+set(INSTALL_PKG_CONFIG_MODULE OFF CACHE INTERNAL "")
+set(INSTALL_CMAKE_PACKAGE_MODULE OFF CACHE INTERNAL "")
+FetchContent_MakeAvailable(ogg)
+target_compile_options(ogg PRIVATE -w)
+
+FetchContent_Declare(flac
+  URL https://github.com/xiph/flac/releases/download/1.4.3/flac-1.4.3.tar.xz
+  URL_HASH SHA256=6c58e69cd22348f441b861092b825e591d0b822e106de6eb0ee4d05d27205b70
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE SYSTEM)
+set(BUILD_CXXLIBS OFF CACHE INTERNAL "")
+set(BUILD_PROGRAMS OFF CACHE INTERNAL "")
+set(BUILD_EXAMPLES OFF CACHE INTERNAL "")
+set(BUILD_TESTING OFF CACHE INTERNAL "")
+set(BUILD_DOCS OFF CACHE INTERNAL "")
+set(INSTALL_MANPAGES OFF CACHE INTERNAL "")
+set(INSTALL_PKGCONFIG_MODULES OFF CACHE INTERNAL "")
+set(INSTALL_CMAKE_CONFIG_MODULE OFF CACHE INTERNAL "")
+set(WITH_OGG OFF CACHE INTERNAL "")
+FetchContent_MakeAvailable(flac)
+target_compile_options(FLAC PRIVATE -w)
+
+# Vorbis and LAME: their sources only (SOURCE_SUBDIR none), built by libaudio.
+FetchContent_Declare(vorbis
+  URL https://github.com/xiph/vorbis/releases/download/v1.3.7/libvorbis-1.3.7.tar.gz
+  URL_HASH SHA256=0e982409a9c3fc82ee06e08205b1355e5c6aa4c36bca58146ef399621b0ce5ab
+  SOURCE_SUBDIR none DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_Declare(lame
+  URL https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
+  URL_HASH SHA256=ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
+  SOURCE_SUBDIR none DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(vorbis lame)
+
 # --- doctest (tests only) ---
 if(TORMIX_BUILD_TESTS)
   FetchContent_Declare(doctest

@@ -4,6 +4,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <numbers>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -471,7 +472,8 @@ void AudioTape::process(const float* in, int inChannels, float* out, int channel
           gl += (clip.left - gl) * ramp;
           gr += (clip.right - gr) * ramp;
           const float* smp = &snd.samples[static_cast<std::size_t>(i * snd.channels)];
-          const float l = smp[0] * gl, r = (snd.channels > 1 ? smp[1] : smp[0]) * gr;
+          const float env = fadeAt(clip, t);  // no clicks at the piece's ends
+          const float l = smp[0] * gl * env, r = (snd.channels > 1 ? smp[1] : smp[0]) * gr * env;
           mix[2 * f] += l;
           mix[2 * f + 1] += r;
           peak = std::max({peak, std::fabs(l), std::fabs(r)});
@@ -495,6 +497,53 @@ void AudioTape::process(const float* in, int inChannels, float* out, int channel
 
   if (playing) audioPos_ += dur;
   blocks_.fetch_add(1, std::memory_order_release);
+}
+
+std::pair<float, float> trackGains(double volumeDb, double pan, int channels, double masterDb) {
+  const double master = masterDb <= -60.0 ? 0.0 : std::pow(10.0, masterDb / 20.0);
+  const double gain = master * (volumeDb <= -60.0 ? 0.0 : std::pow(10.0, volumeDb / 20.0));
+  pan = std::clamp(pan, -1.0, 1.0);
+  double l = 1, r = 1;
+  if (channels == 1) {
+    const double angle = (pan + 1.0) * std::numbers::pi / 4.0;
+    l = std::cos(angle) * std::numbers::sqrt2;
+    r = std::sin(angle) * std::numbers::sqrt2;
+  } else {
+    l = pan > 0 ? 1.0 - pan : 1.0;
+    r = pan < 0 ? 1.0 + pan : 1.0;
+  }
+  return {static_cast<float>(gain * l), static_cast<float>(gain * r)};
+}
+
+Sound render(const std::vector<AudioTape::Clip>& clips, unsigned rate, double from, double to, int channels) {
+  Sound out;
+  out.rate = rate;
+  out.channels = channels == 1 ? 1 : 2;
+  const auto frames = static_cast<std::size_t>(std::max(0.0, std::ceil((to - from) * rate)));
+  out.samples.assign(frames * static_cast<std::size_t>(out.channels), 0.0f);
+  for (const auto& clip : clips) {
+    if (!clip.sound || clip.to <= from || clip.from >= to) continue;
+    const auto& snd = *clip.sound;
+    const auto sframes = static_cast<std::int64_t>(snd.frames());
+    const auto first = static_cast<std::size_t>(std::max(0.0, std::floor((clip.from - from) * rate)));
+    const auto last = std::min(frames, static_cast<std::size_t>(std::ceil((clip.to - from) * rate)) + 1);
+    for (std::size_t f = first; f < last; ++f) {
+      const double t = from + static_cast<double>(f) / rate;
+      if (t < clip.from || t >= clip.to) continue;
+      const auto i = static_cast<std::int64_t>((t - clip.fileStart) * snd.rate);
+      if (i < 0 || i >= sframes) continue;
+      const float env = AudioTape::fadeAt(clip, t);
+      const float* smp = &snd.samples[static_cast<std::size_t>(i * snd.channels)];
+      const float l = smp[0] * clip.left * env, r = (snd.channels > 1 ? smp[1] : smp[0]) * clip.right * env;
+      if (out.channels == 1) {
+        out.samples[f] += (l + r) / 2;
+      } else {
+        out.samples[2 * f] += l;
+        out.samples[2 * f + 1] += r;
+      }
+    }
+  }
+  return out;
 }
 
 }  // namespace tormix::audio

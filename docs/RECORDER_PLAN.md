@@ -203,7 +203,11 @@ fights the music's. Instead:
   its Cubase mode: notes 57 and 87). Learning the sustain pedal (CC 64) warns.
 - Later, optional: a real count-in with tempo and a click (a note on a chosen MIDI track).
 
-## Comping: choosing what plays from each take (proposed 2026-12-01, not decided)
+## Comping: choosing what plays from each take (dropped 2026-12-02)
+
+> Dropped by the user (2026-12-02): dragging a take's ends already chooses what of it plays,
+> and the take underneath plays where it doesn't. Cut stays a separate option. Kept below
+> for the record only.
 
 The wish: takes stacked on one lane today; a button to open them into sub-lanes (one per take,
 per track), collapsible back to the stack, and choosing **which take plays where**, so the

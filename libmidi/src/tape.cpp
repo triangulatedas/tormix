@@ -52,7 +52,17 @@ std::vector<AudioPiece> audioPieces(const TapeTrack& t) {
       if (b > a) out.push_back({take.file, take.fileStart, a, b});
   }
   std::ranges::sort(out, {}, &AudioPiece::from);
-  return out;
+  // Pieces of one recording that meet (a take cut in two) play as one: no fade between them.
+  std::vector<AudioPiece> merged;
+  for (auto& p : out) {
+    if (!merged.empty() && merged.back().file == p.file && merged.back().fileStart == p.fileStart &&
+        std::abs(merged.back().to - p.from) < 1e-6) {
+      merged.back().to = p.to;
+      continue;
+    }
+    merged.push_back(std::move(p));
+  }
+  return merged;
 }
 
 void tidyEvents(std::vector<TapeEvent>& events) {

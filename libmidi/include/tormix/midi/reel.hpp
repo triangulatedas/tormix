@@ -23,6 +23,13 @@ inline constexpr int kSmfTempo = 500000;  // microseconds per beat: 120 BPM
 
 // A format 0 file with the events (and an end-of-track at the last one).
 std::vector<std::uint8_t> writeSmf(const std::vector<TapeEvent>& events, const std::string& trackName = {});
+// A format 1 file: a first track with the tempo, then one per entry with its name and events
+// (export: "the master", every MIDI track in one file).
+struct SmfTrack {
+  std::string name;
+  std::vector<TapeEvent> events;
+};
+std::vector<std::uint8_t> writeSmf(const std::vector<SmfTrack>& tracks);
 // Any format 0 or 1 file: every track's channel messages, in seconds (tempo changes followed).
 std::expected<std::vector<TapeEvent>, std::string> readSmf(std::span<const std::uint8_t> bytes);
 

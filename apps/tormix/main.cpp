@@ -1,7 +1,7 @@
 // tormix: Dear ImGui mixer UI.
 //
 //   tormix [--backend mock|quantum] [--host H] [--port P] [--layout file.json]
-//               [--rig file.json] [--view mixer|midi|recorder] [--screenshot out.png [--frames N]] [--no-midi] [--about] [--sysex] [--instruments]
+//               [--rig file.json] [--view mixer|midi|recorder] [--screenshot out.png [--frames N]] [--no-midi] [--about] [--export] [--sysex] [--instruments]
 //   tormix --version
 //   tormix --write-icons Tormix.iconset   (the app icon as PNGs; then: iconutil -c icns Tormix.iconset)
 //   tormix --write-ico Tormix.ico          (the Windows icon)
@@ -68,6 +68,7 @@ struct Options {
   std::filesystem::path icoFile;  // --write-ico: write the Windows icon there and quit
   bool version = false;           // --version: print it and quit
   bool about = false;             // --about: start with About Tormix open
+  bool exportWindow = false;      // --export: start with the recorder's export window open
   std::string settings;  // --settings [page]: open Settings (screenshots)
   bool sysex = false;             // --sysex: start with the SysEx utility open
   bool instruments = false;       // --instruments: start with the Instruments page open
@@ -159,6 +160,7 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
     else if (a == "--write-ico" && hasValue) o.icoFile = argv[++i];
     else if (a == "--version") o.version = true;
     else if (a == "--about") o.about = true;
+    else if (a == "--export") o.exportWindow = true;
     else if (a == "--settings") o.settings = hasValue && std::string_view(argv[i + 1]).front() != '-' ? argv[++i] : "general";
     else if (a == "--sysex") o.sysex = true;
     else if (a == "--instruments") o.instruments = true;
@@ -315,7 +317,7 @@ int main(int argc, char** argv) {
   if (!opts) {
     std::println(stderr,
                  "usage: tormix [--backend quantum,scarlett2,mock] [--host H] [--port P] [--layout file.json] [--rig file.json] [--view mixer|midi] "
-                 "[--screenshot out.png [--frames N]] [--no-midi] [--about] [--sysex] [--instruments]\n       tormix --version\n       tormix --write-icons Tormix.iconset\n       tormix --write-ico Tormix.ico");
+                 "[--screenshot out.png [--frames N]] [--no-midi] [--about] [--export] [--sysex] [--instruments]\n       tormix --version\n       tormix --write-icons Tormix.iconset\n       tormix --write-ico Tormix.ico");
     return 2;
   }
   if (opts->version) {
@@ -417,6 +419,7 @@ int main(int argc, char** argv) {
     tormix::desktop::App app(opts->backends, opts->backendOptions, layoutFile, rigFile, opts->midi);
     if (!opts->view.empty()) app.setView(opts->view);
     if (opts->about) app.openAbout();
+    if (opts->exportWindow) app.openExport();
     if (!opts->settings.empty()) {
       using P = tormix::desktop::App::Prefs;
       const std::string& p = opts->settings;

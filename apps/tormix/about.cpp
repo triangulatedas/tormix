@@ -27,6 +27,10 @@ TORMIX_EMBEDDED(tormix_license_rtaudio)
 TORMIX_EMBEDDED(tormix_license_vst3)
 TORMIX_EMBEDDED(tormix_license_roboto)
 TORMIX_EMBEDDED(tormix_license_zlib)
+TORMIX_EMBEDDED(tormix_license_ogg)
+TORMIX_EMBEDDED(tormix_license_vorbis)
+TORMIX_EMBEDDED(tormix_license_flac)
+TORMIX_EMBEDDED(tormix_license_lame)
 #undef TORMIX_EMBEDDED
 
 namespace tormix::desktop {
@@ -154,6 +158,10 @@ std::span<const License> licenses() {
               "MIT", text(tormix_license_vst3, tormix_license_vst3_size)},
       License{"Roboto", "the interface font", "Apache 2.0", text(tormix_license_roboto, tormix_license_roboto_size)},
       License{"zlib", "compression (mixer data, PNG files)", "zlib", text(tormix_license_zlib, tormix_license_zlib_size)},
+      License{"libFLAC", "exporting FLAC", "BSD-3-Clause", text(tormix_license_flac, tormix_license_flac_size)},
+      License{"libvorbis", "exporting OGG Vorbis", "BSD-3-Clause", text(tormix_license_vorbis, tormix_license_vorbis_size)},
+      License{"libogg", "exporting OGG Vorbis", "BSD-3-Clause", text(tormix_license_ogg, tormix_license_ogg_size)},
+      License{"LAME", "exporting MP3", "LGPL 2", text(tormix_license_lame, tormix_license_lame_size)},
   };
   return kList;
 }

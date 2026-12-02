@@ -89,10 +89,17 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
   });
   wanted_ = !tracks_.empty();
   if (reelFolder != folder_) {
+    // The same reel renamed (its old folder gone, the new one there): its files are the same,
+    // already loaded. Otherwise another reel, with its own files.
+    std::error_code ec;
+    const bool renamed = !folder_.empty() && !reelFolder.empty() && !std::filesystem::exists(folder_, ec) &&
+                         std::filesystem::exists(reelFolder, ec);
     folder_ = reelFolder;
     tape_.setFolder(folder_);
-    files_.clear();  // another reel: its own files
-    playbackKey_.clear();
+    if (!renamed) {
+      files_.clear();
+      playbackKey_.clear();
+    }
   }
   if (stream.device != device_) {
     device_ = stream.device;
@@ -153,30 +160,16 @@ void RecorderAudio::publishPlayback(int pair) {
   // What plays: every piece of the tracks not muted and not being recorded, once loaded.
   std::vector<audio::AudioTape::Clip> clips;
   std::vector<std::string> meters;
-  const double master = masterDb_ <= -60.0 ? 0.0 : std::pow(10.0, masterDb_ / 20.0);
-  std::string key = std::format("{}|{:.4f}|", pair, master);
+  std::string key = std::format("{}|{:.4f}|", pair, masterDb_);
   for (const auto& t : tracks_) {
     meters.push_back(t.id);
     if (t.mute || std::ranges::contains(recording_, t.id)) continue;
     for (const auto& p : t.pieces) {
       auto it = files_.find(p.file);
       if (it == files_.end() || !it->second.ready || !it->second.loaded.sound) continue;
-      // Volume, and pan: a mono take is placed (constant power, so it is as loud in the middle
-      // as at a side); a stereo one is balanced (the other side turned down).
-      const double gain = master * (t.volumeDb <= -60.0 ? 0.0 : std::pow(10.0, t.volumeDb / 20.0));
-      const double pan = std::clamp(t.pan, -1.0, 1.0);
-      double l = 1, r = 1;
-      if (it->second.loaded.sound->channels == 1) {
-        const double angle = (pan + 1.0) * std::numbers::pi / 4.0;
-        l = std::cos(angle) * std::numbers::sqrt2;  // 1 at the middle: as recorded
-        r = std::sin(angle) * std::numbers::sqrt2;
-      } else {
-        l = pan > 0 ? 1.0 - pan : 1.0;
-        r = pan < 0 ? 1.0 + pan : 1.0;
-      }
-      clips.push_back({it->second.loaded.sound, p.fileStart, p.from, p.to, static_cast<float>(gain * l), static_cast<float>(gain * r),
-                       static_cast<int>(meters.size()) - 1});
-      key += std::format("{}@{:.6f}:{:.6f}-{:.6f}x{:.4f}/{:.4f};", p.file, p.fileStart, p.from, p.to, gain * l, gain * r);
+      const auto [l, r] = audio::trackGains(t.volumeDb, t.pan, it->second.loaded.sound->channels, masterDb_);
+      clips.push_back({it->second.loaded.sound, p.fileStart, p.from, p.to, l, r, static_cast<int>(meters.size()) - 1});
+      key += std::format("{}@{:.6f}:{:.6f}-{:.6f}x{:.4f}/{:.4f};", p.file, p.fileStart, p.from, p.to, l, r);
     }
   }
   if (key == playbackKey_) return;

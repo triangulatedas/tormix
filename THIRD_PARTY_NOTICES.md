@@ -11,6 +11,9 @@ Tormix is built with these components:
 | [VST 3 SDK](https://github.com/steinbergmedia/vst3sdk) by Steinberg Media Technologies GmbH (base, pluginterfaces, public.sdk hosting parts) | hosting VST 3 instruments | MIT |
 | [nlohmann/json](https://github.com/nlohmann/json) | JSON | MIT |
 | [zlib](https://zlib.net) | UCNET compression, PNG screenshots | zlib |
+| [libFLAC](https://github.com/xiph/flac) | exporting FLAC | BSD-3-Clause |
+| [libvorbis](https://github.com/xiph/vorbis) and [libogg](https://github.com/xiph/ogg) | exporting OGG Vorbis | BSD-3-Clause |
+| [LAME](https://lame.sourceforge.io) (libmp3lame) | exporting MP3 | LGPL 2 (compatible with Tormix's GPL-3) |
 | [doctest](https://github.com/doctest/doctest) | unit tests (not shipped) | MIT |
 | **Roboto Medium** font by Christian Robertson (shipped with Dear ImGui), embedded in `tormix` | UI text | Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0 |
 

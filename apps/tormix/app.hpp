@@ -49,6 +49,7 @@ class App {
   [[nodiscard]] std::string windowTitle() const;
   void setView(const std::string& view) { layouts_.view = view; }  // "mixer", "midi" or "recorder"
   void openAbout() { showAbout_ = true; }
+  void openExport() { recorder_.openExport(); }
   // Settings, in one window (⌘,): its pages.
   enum class Prefs { General, Devices, Hardware, Midi, Audio, Controller, Daw, Shortcuts };
   void openPrefs(Prefs page) {

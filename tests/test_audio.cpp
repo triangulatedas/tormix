@@ -8,6 +8,8 @@
 
 #include "tormix/audio/output.hpp"
 #include "tormix/audio/tone.hpp"
+#include "tormix/audio/encode.hpp"
+#include "tormix/audio/audio_tape.hpp"
 
 using namespace tormix::audio;
 
@@ -164,7 +166,7 @@ TEST_CASE("audio: WAV files, written as float and read back; 16-bit read") {
   CHECK(b->samples[0] == doctest::Approx(0.5));
   CHECK(b->samples[1] == doctest::Approx(-1.0));
   CHECK(peaks(*back, 1.0) == std::vector<float>{1.0f});
-  std::filesystem::remove_all(dir);
+  if (!std::getenv("TORMIX_KEEP_ENCODED")) std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("audio: inputs found by the mixer's label in the interface's channel names") {
@@ -222,6 +224,62 @@ TEST_CASE("audio tape: a fader move ramps; the master level is the sum") {
   tape.idle();
 }
 
+TEST_CASE("audio tape: a piece fades in and out at its ends (no clicks at take borders)") {
+  constexpr int rate = 1000, frames = 100, outCh = 2;
+  AudioTape tape;
+  tape.setStream(rate, 0.0);
+  auto snd = std::make_shared<Sound>();
+  snd->rate = rate;
+  snd->samples.assign(10 * rate, 0.5f);
+  const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+  tape.setPlayback({{.sound = snd, .fileStart = 0, .from = 1.0, .to = 1.05}}, 0);
+  tape.setClock(true, 1.0, now());
+  std::vector<float> out(outCh * frames);
+  tape.process(nullptr, 0, out.data(), outCh, frames);
+  CHECK(out[0] < 0.01f);                          // its first sample: silent
+  CHECK(out[2 * outCh] == doctest::Approx(0.2).epsilon(0.05));  // 2 of 5 ms in
+  CHECK(out[5 * outCh] == 0.5f);                  // full from 5 ms
+  CHECK(out[44 * outCh] == 0.5f);
+  CHECK(out[47 * outCh] == doctest::Approx(0.3).epsilon(0.05));  // 3 ms before its end
+  CHECK(out[50 * outCh] == 0.0f);
+  // A piece shorter than 20 ms fades over a quarter of its length.
+  tape.setPlayback({{.sound = snd, .fileStart = 0, .from = 2.0, .to = 2.008}}, 0);
+  tape.setClock(true, 2.0, now());
+  std::ranges::fill(out, 0.0f);
+  tape.process(nullptr, 0, out.data(), outCh, frames);
+  CHECK(out[1 * outCh] == doctest::Approx(0.25).epsilon(0.05));
+  CHECK(out[2 * outCh] == 0.5f);
+  tape.idle();
+}
+
+TEST_CASE("audio tape: render (export) mixes clips with gains and fades, faster than real time") {
+  auto snd = std::make_shared<Sound>();
+  snd->rate = 1000;
+  snd->samples.assign(1000, 0.5f);
+  // Placed at 1.0 .. 1.1, left only; and the same sound at 0.5 .. 0.6 both sides.
+  const auto mix = render({{.sound = snd, .fileStart = 1.0, .from = 1.0, .to = 1.1, .left = 1, .right = 0},
+                           {.sound = snd, .fileStart = 0.5, .from = 0.5, .to = 0.6, .left = 0.5f, .right = 0.5f}},
+                          1000, 0, 1.2);
+  CHECK(mix.channels == 2);
+  CHECK(mix.frames() == 1200);
+  CHECK(mix.samples[2 * 100] == 0.0f);
+  CHECK(mix.samples[2 * 1000] == 0.0f);                       // its first sample: faded in
+  CHECK(mix.samples[2 * 1050] == 0.5f);                       // left
+  CHECK(mix.samples[2 * 1050 + 1] == 0.0f);                   // right
+  CHECK(mix.samples[2 * 550 + 1] == doctest::Approx(0.25));   // half gain
+  CHECK(mix.samples[2 * 1150] == 0.0f);                       // after its end
+  // Mono: both sides' gains, halved.
+  const auto mono = render({{.sound = snd, .fileStart = 0, .from = 0, .to = 1, .left = 1, .right = 1}}, 1000, 0, 1, 1);
+  CHECK(mono.channels == 1);
+  CHECK(mono.samples[500] == 0.5f);
+  // Track gains: 0 dB in the middle is as recorded; -60 is off; a stereo take is balanced.
+  CHECK(trackGains(0, 0, 1).first == doctest::Approx(1.0));
+  CHECK(trackGains(-60, 0, 1).first == 0.0f);
+  CHECK(trackGains(0, 1, 2).first == 0.0f);
+  CHECK(trackGains(0, 1, 2).second == 1.0f);
+  CHECK(trackGains(-6, 0, 2, -6).first == doctest::Approx(0.251).epsilon(0.01));
+}
+
 TEST_CASE("audio tape: records inputs to a file, shifted by the latency; plays it back") {
   const auto dir = std::filesystem::temp_directory_path() / "tormix-test-audio-tape";
   std::filesystem::remove_all(dir);
@@ -262,12 +320,67 @@ TEST_CASE("audio tape: records inputs to a file, shifted by the latency; plays i
   CHECK(out[0 * outCh + 2] == 0.25f);
   CHECK(out[0 * outCh + 3] == 0.25f);  // mono plays on both sides
   CHECK(out[0 * outCh + 0] == 0.0f);
-  // Past `to` it's silent; before it, it ends 10 ms early (heard at the right time).
+  // Past `to` it's silent; before it, it ends 10 ms early (heard at the right time), fading
+  // out over its last 5 ms.
   tape.setClock(true, 5.1, now());
   std::ranges::fill(out, 0.0f);
   tape.process(nullptr, 0, out.data(), outCh, frames);
-  CHECK(out[88 * outCh + 2] == 0.25f);
+  CHECK(out[84 * outCh + 2] == 0.25f);
+  CHECK(out[88 * outCh + 2] == doctest::Approx(0.1).epsilon(0.05));  // 2 ms before its end
   CHECK(out[90 * outCh + 2] == 0.0f);
   tape.idle();
+  if (!std::getenv("TORMIX_KEEP_ENCODED")) std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("encode: every export format writes a file a player can read") {
+  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-encode";
   std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  Sound s;
+  s.rate = 48000;
+  s.channels = 2;
+  for (int i = 0; i < 48000; ++i) {
+    const float v = 0.5f * std::sin(2.0f * 3.14159265f * 440.0f * static_cast<float>(i) / 48000.0f);
+    s.samples.push_back(v);
+    s.samples.push_back(-v);
+  }
+  s.samples[10] = 1.5f;  // over full scale: clipped, not wrapped
+  auto head = [](const std::filesystem::path& p, std::size_t n) {
+    std::ifstream f(p, std::ios::binary);
+    std::string b(n, '\0');
+    f.read(b.data(), static_cast<std::streamsize>(n));
+    return b;
+  };
+  for (const auto f : kFormats) {
+    const Encoding e{.format = f};
+    const auto file = dir / ("t." + extension(f));
+    CAPTURE(formatName(e));
+    CHECK(encode(file, s, e).empty());
+    REQUIRE(std::filesystem::exists(file));
+    CHECK(std::filesystem::file_size(file) > 1000);
+    const auto h = head(file, 4);
+    if (extension(f) == "wav") {
+      CHECK(h == "RIFF");
+      const auto back = loadWav(file);
+      REQUIRE(back);
+      CHECK(back->frames() == 48000);
+      CHECK(back->samples[10] == doctest::Approx(f == Format::WavFloat ? 1.5 : 1.0).epsilon(0.001));  // float keeps it
+      CHECK(back->samples[2 * 100] == doctest::Approx(s.samples[2 * 100]).epsilon(0.001));
+    } else if (extension(f) == "flac") {
+      CHECK(h == "fLaC");
+    } else if (extension(f) == "ogg") {
+      CHECK(h == "OggS");
+    } else {
+      CHECK(static_cast<unsigned char>(h[0]) == 0xFF);  // an MPEG frame
+      CHECK((static_cast<unsigned char>(h[1]) & 0xE0) == 0xE0);
+      // 320 kbit/s for a second: about 40 KB.
+      CHECK(std::filesystem::file_size(file) > 35000);
+      CHECK(std::filesystem::file_size(file) < 45000);
+    }
+  }
+  CHECK(encodingFor("a.flac", {.format = Format::Wav16}).format == Format::Flac16);
+  CHECK(encodingFor("a.MP3", {}).format == Format::Mp3);
+  CHECK(encodingFor("a.wav", {.format = Format::WavFloat}).format == Format::WavFloat);
+  CHECK(encodingFor("a.wav", {.format = Format::Ogg}).format == Format::Wav24);
+  if (!std::getenv("TORMIX_KEEP_ENCODED")) std::filesystem::remove_all(dir);
 }

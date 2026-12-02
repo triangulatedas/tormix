@@ -5,11 +5,18 @@
 #include <cmath>
 #include <format>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <fstream>
 #include <map>
 
 #include <nlohmann/json.hpp>
+
+#include "tormix/audio/audio_tape.hpp"
+
+#ifdef __APPLE__
+#include "mac_app.hpp"
+#endif
 
 #include "theme.hpp"
 #include "tormix/mixer/taper.hpp"
@@ -366,6 +373,378 @@ void RecorderView::newReel() {
   scroll_ = 0;
 }
 
+namespace {
+
+// Opens Finder with the file selected.
+void reveal(const std::filesystem::path& p) {
+  const auto cmd = std::format("open -R \"{}\"", p.string());
+  (void)std::system(cmd.c_str());
+}
+
+std::string safeName(std::string s) {
+  for (auto& c : s)
+    if (c == '/' || c == '\\' || c == ':') c = '-';
+  return s.empty() ? std::string("Track") : s;
+}
+
+}  // namespace
+
+std::filesystem::path RecorderView::exportFolder() {
+  std::error_code ec;
+  if (exportDir_.empty() || !std::filesystem::is_directory(exportDir_, ec)) {
+    const char* home = std::getenv("HOME");
+    exportDir_ = home ? std::filesystem::path(home) / "Music" : reelFolder();
+  }
+  return exportDir_;
+}
+
+std::filesystem::path RecorderView::chooseExport(const std::string& title, const std::string& name, const std::string& extension) {
+#ifdef __APPLE__
+  const std::filesystem::path chosen = chooseSaveLocation(title, exportFolder().string(), name, extension);
+#else
+  (void)title, (void)extension;
+  const auto chosen = exportFolder() / name;
+#endif
+  if (chosen.empty()) return {};
+  exportDir_ = chosen.parent_path();
+  saveSettings();
+  return chosen;
+}
+
+// ---------- the export window ----------
+
+namespace {
+
+struct FormatChoice {
+  audio::Encoding enc;
+  const char* caption;
+};
+const FormatChoice kFormatChoices[] = {
+    {{.format = audio::Format::Wav24}, "studio quality, opens anywhere"},
+    {{.format = audio::Format::WavFloat}, "keeps peaks over 0 dB"},
+    {{.format = audio::Format::Wav16}, "CD quality"},
+    {{.format = audio::Format::Flac24}, "lossless, about half the size"},
+    {{.format = audio::Format::Flac16}, "lossless, CD quality"},
+    {{.format = audio::Format::Mp3, .mp3Kbps = 320}, "small, plays everywhere"},
+    {{.format = audio::Format::Mp3, .mp3Kbps = 192}, "smaller"},
+    {{.format = audio::Format::Ogg, .oggQuality = 8}, "small, open format"},
+    {{.format = audio::Format::Ogg, .oggQuality = 5}, "smaller"},
+};
+
+bool sameEncoding(const audio::Encoding& a, const audio::Encoding& b) {
+  return a.format == b.format && (a.format != audio::Format::Mp3 || a.mp3Kbps == b.mp3Kbps) &&
+         (a.format != audio::Format::Ogg || a.oggQuality == b.oggQuality);
+}
+
+std::string tilde(const std::filesystem::path& p) {
+  const char* home = std::getenv("HOME");
+  auto s = p.string();
+  if (home && s.starts_with(home)) s = "~" + s.substr(std::strlen(home));
+  return s;
+}
+
+}  // namespace
+
+std::filesystem::path RecorderView::exportTarget() const {
+  // What the user chose for this kind, else in the last folder, numbered past what is there.
+  if (!exportChosen_.empty()) return exportChosen_;
+  const auto dir = const_cast<RecorderView*>(this)->exportFolder();
+  const std::string ext = exportKind_ == ExportKind::Midi ? ".mid" : exportKind_ == ExportKind::Mix ? "." + audio::extension(encoding_.format) : "";
+  const std::string base = reelName_ + (exportKind_ == ExportKind::Mix ? " mix" : exportKind_ == ExportKind::Stems ? " stems" : "");
+  std::error_code ec;
+  auto p = dir / (base + ext);
+  for (int i = 2; std::filesystem::exists(p, ec); ++i) p = dir / std::format("{} {}{}", base, i, ext);
+  return p;
+}
+
+void RecorderView::drawExportWindow() {
+  if (showExport_) {
+    showExport_ = false;
+    exportResult_.clear();
+    exportChosen_.clear();
+    ImGui::OpenPopup("###exportwin");
+  }
+  ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_Appearing);
+  const auto title = std::format("Export \"{}\"  ·  {}###exportwin", reelName_, clock(length_));
+  if (!ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_NoSavedSettings)) return;
+  const bool busy = exporting_.valid();
+
+  // What there is to export.
+  int midiTracks = 0, audioTracks = 0, mutedAudio = 0;
+  for (const auto& tt : tape_) {
+    if (!tt.audio && !tt.mute && !tt.events.empty()) ++midiTracks;
+    if (tt.audio && !tt.takes.empty()) {
+      ++audioTracks;
+      if (tt.mute) ++mutedAudio;
+    }
+  }
+  ImGui::Spacing();
+
+  // What: three tiles.
+  const float tile = 92.0f;
+  struct Kind {
+    ExportKind kind;
+    ui::Icon icon;
+    const char* title;
+    const char* tip;
+  };
+  const Kind kinds[] = {
+      {ExportKind::Midi, ui::Icon::Midi, "MIDI file", "Every MIDI track in one MIDI file, for Cubase or any other program"},
+      {ExportKind::Mix, ui::Icon::Fader, "Mix", "The audio tracks mixed to one stereo file, as you hear them"},
+      {ExportKind::Stems, ui::Icon::AllTracks, "Stems", "A folder with one file per audio track, all lined up from 0:00"},
+  };
+  ImGui::BeginDisabled(busy);
+  for (std::size_t i = 0; i < std::size(kinds); ++i) {
+    if (i) ImGui::SameLine(0, 10);
+    if (ui::iconTile(std::format("##kind{}", i).c_str(), kinds[i].icon, kinds[i].title, exportKind_ == kinds[i].kind, tile) &&
+        exportKind_ != kinds[i].kind) {
+      exportKind_ = kinds[i].kind;
+      exportChosen_.clear();
+      exportResult_.clear();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kinds[i].tip);
+  }
+  ImGui::EndDisabled();
+  ImGui::Spacing();
+
+  // What you get.
+  std::string what;
+  bool possible = true;
+  switch (exportKind_) {
+    case ExportKind::Midi:
+      possible = midiTracks > 0;
+      what = possible ? std::format("{} MIDI track{}, one track each with its name. Muted tracks are left out.", midiTracks,
+                                    midiTracks == 1 ? "" : "s")
+                      : "No MIDI track plays anything on this reel.";
+      break;
+    case ExportKind::Mix:
+      possible = audioTracks > mutedAudio;
+      what = possible ? std::format("{} audio track{} with their faders, pan and the master, faster than real time.{}",
+                                    audioTracks - mutedAudio, audioTracks - mutedAudio == 1 ? "" : "s",
+                                    midiTracks > 0 ? " The MIDI tracks are not in it yet: export them as a MIDI file." : "")
+                      : "No audio track holds a recording that plays.";
+      break;
+    case ExportKind::Stems:
+      possible = audioTracks > 0;
+      what = possible ? std::format("{} file{} in a folder, one per audio track, as recorded (no fader or pan).", audioTracks,
+                                    audioTracks == 1 ? "" : "s")
+                      : "No audio track holds a recording.";
+      break;
+  }
+  ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
+  if (possible) ImGui::TextUnformatted(what.c_str());
+  else ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", what.c_str());
+  ImGui::PopTextWrapPos();
+  ImGui::Spacing();
+
+  const float labelW = 80.0f;
+  ImGui::BeginDisabled(busy);
+  // Format (audio).
+  if (exportKind_ != ExportKind::Midi) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Format");
+    ImGui::SameLine(labelW);
+    if (ui::dropButton("##fmt", audio::formatName(encoding_), 260.0f)) ImGui::OpenPopup("##fmtlist");
+    if (ImGui::BeginPopup("##fmtlist")) {
+      for (std::size_t i = 0; i < std::size(kFormatChoices); ++i) {
+        const auto& c = kFormatChoices[i];
+        if (ui::dropItem(std::format("##f{}", i).c_str(), audio::formatName(c.enc), c.caption, sameEncoding(c.enc, encoding_))) {
+          encoding_ = c.enc;
+          saveSettings();
+          if (!exportChosen_.empty() && exportKind_ == ExportKind::Mix)
+            exportChosen_.replace_extension(audio::extension(encoding_.format));
+          ImGui::CloseCurrentPopup();
+        }
+      }
+      ImGui::EndPopup();
+    }
+  }
+  // Where.
+  const auto target = exportTarget();
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted("Save to");
+  ImGui::SameLine(labelW);
+  if (ui::iconSegment("##where", ui::Icon::File, false, theme::kControlOn, ui::Seg::Only)) {
+    const std::string ext = exportKind_ == ExportKind::Midi ? "mid" : exportKind_ == ExportKind::Mix ? audio::extension(encoding_.format) : "";
+    if (auto p = chooseExport(exportKind_ == ExportKind::Stems ? "A folder for the stems" : "Export to", target.filename().string(), ext);
+        !p.empty())
+      exportChosen_ = p;
+  }
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Choose where it goes and its name");
+  ImGui::SameLine();
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(tilde(target).c_str());
+  ImGui::EndDisabled();
+
+  ImGui::Spacing();
+  ImGui::Separator();
+  // The result (or progress).
+  if (busy) {
+    ImGui::TextDisabled("%s", status_.c_str());
+  } else if (!exportResult_.empty()) {
+    ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
+    const bool bad = exportResult_.starts_with("Export:") || exportResult_.starts_with("Cannot") || exportResult_.find("CLIPPED") != std::string::npos;
+    if (bad) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", exportResult_.c_str());
+    else ImGui::TextUnformatted(exportResult_.c_str());
+    ImGui::PopTextWrapPos();
+  }
+  ImGui::BeginDisabled(busy || !possible);
+  if (ImGui::Button("Export", ImVec2(100, 0)) || (!busy && possible && ImGui::IsKeyPressed(ImGuiKey_Enter))) {
+    exportResult_.clear();
+    std::error_code ec;
+    std::filesystem::create_directories(target.parent_path(), ec);
+    if (exportKind_ == ExportKind::Midi) exportMidi(target);
+    else exportAudio(exportKind_ == ExportKind::Stems, encoding_, target);
+    exportChosen_.clear();  // the next one gets a new name
+  }
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  if (ImGui::Button(exportResult_.empty() ? "Cancel" : "Close", ImVec2(100, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+    ImGui::CloseCurrentPopup();
+  ImGui::EndPopup();
+}
+
+void RecorderView::exportMidi(const std::filesystem::path& file) {
+  if (!deck_ || reelName_.empty()) return;
+  std::vector<midi::SmfTrack> tracks;
+  for (const auto& tt : tape_)
+    if (!tt.audio && !tt.mute && !tt.events.empty()) tracks.push_back({nameOf(tt.id), tt.events});
+  if (tracks.empty()) {
+    status_ = "Nothing to export: no MIDI track plays anything";
+    return;
+  }
+  const auto bytes = midi::writeSmf(tracks);
+  std::ofstream f(file, std::ios::binary | std::ios::trunc);
+  f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+  if (!f) {
+    exportResult_ = status_ = std::format("Cannot write {}", file.string());
+    return;
+  }
+  status_ = std::format("Exported {} MIDI track{} to {}", tracks.size(), tracks.size() == 1 ? "" : "s", file.filename().string());
+  exportResult_ = status_;
+  reveal(file);
+}
+
+void RecorderView::exportAudio(bool stems, const audio::Encoding& encoding, const std::filesystem::path& target) {
+  if (!deck_ || reelName_.empty() || exporting_.valid()) return;
+  saveNow();
+  // What plays of each audio track, read from the tape now; rendered on another thread from
+  // the files on disk.
+  struct Job {
+    std::string name;
+    double volumeDb = 0, pan = 0;
+    bool mute = false;
+    std::vector<midi::AudioPiece> pieces;
+  };
+  std::vector<Job> jobs;
+  double master = 0, end = 0;
+  deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
+    master = tape.masterDb();
+    for (const auto& tt : tape.tracks()) {
+      if (!tt.audio) continue;
+      Job j{tt.name.empty() ? tt.id : tt.name, tt.volumeDb, tt.pan, tt.mute, midi::audioPieces(tt)};
+      for (const auto& p : j.pieces) end = std::max(end, p.to);
+      if (!j.pieces.empty()) jobs.push_back(std::move(j));
+    }
+  });
+  const bool midi = std::ranges::any_of(tape_, [](const midi::TapeTrack& t) { return !t.audio && !t.mute && !t.events.empty(); });
+  if (!stems) std::erase_if(jobs, [](const Job& j) { return j.mute; });
+  if (jobs.empty()) {
+    exportResult_ = status_ = midi ? "Nothing to export as audio: the MIDI tracks export as a MIDI file (audio from them comes later)"
+                                   : "Nothing to export: no audio track holds a recording";
+    return;
+  }
+  status_ = stems ? "Exporting the stems..." : "Exporting the mix...";
+  exporting_ = std::async(std::launch::async, [jobs = std::move(jobs), master, end, stems, midi, folder = reelFolder(),
+                                               target, encoding]() -> std::string {
+    const auto how = audio::formatName(encoding);
+    const bool integer = encoding.format != audio::Format::WavFloat;
+    // The loudest sample, as dBFS; over 0 is clipped in every format but float.
+    auto peakOf = [](const audio::Sound& s) {
+      float p = 0;
+      for (const float v : s.samples) p = std::max(p, std::fabs(v));
+      return p;
+    };
+    std::map<std::string, std::shared_ptr<const audio::Sound>> sounds;
+    unsigned rate = 0;
+    for (const auto& j : jobs)
+      for (const auto& p : j.pieces)
+        if (!sounds.contains(p.file)) {
+          sounds[p.file] = audio::loadWav(folder / p.file);
+          if (!sounds[p.file]) return std::format("Export: cannot read {}", p.file);
+          if (rate == 0) rate = sounds[p.file]->rate;
+        }
+    std::error_code ec;
+    auto clipsOf = [&](const Job& j, bool asRecorded) {
+      std::vector<audio::AudioTape::Clip> clips;
+      for (const auto& p : j.pieces) {
+        const auto& snd = sounds[p.file];
+        const auto [l, r] = asRecorded ? std::pair{1.0f, 1.0f} : audio::trackGains(j.volumeDb, j.pan, snd->channels, master);
+        clips.push_back({snd, p.fileStart, p.from, p.to, l, r});
+      }
+      return clips;
+    };
+    const char* note = midi ? " (MIDI tracks not included)" : "";
+    if (!stems) {
+      std::vector<audio::AudioTape::Clip> all;
+      for (const auto& j : jobs) std::ranges::move(clipsOf(j, false), std::back_inserter(all));
+      const auto& file = target;
+      const auto sound = audio::render(all, rate, 0, end);
+      if (auto e = audio::encode(file, sound, encoding); !e.empty()) return std::format("Export: {}", e);
+      reveal(file);
+      const float peak = peakOf(sound);
+      const double db = peak > 0 ? 20.0 * std::log10(peak) : -120.0;
+      const auto level = integer && peak > 1.0f ? std::format(", CLIPPED: peaks {:+.1f} dBFS, turn the master down {:.1f} dB", db, db)
+                                                : std::format(", peaks {:.1f} dBFS", db);
+      return std::format("Exported the mix ({}, {}:{:04.1f}) to {}{}{}", how, static_cast<int>(end) / 60, std::fmod(end, 60.0),
+                         file.filename().string(), level, note);
+    }
+    // Stems: every one from 0:00 to the same end, so they line up in any program; mono stays mono.
+    const auto& sub = target;
+    std::filesystem::create_directories(sub, ec);
+    if (!std::filesystem::is_directory(sub, ec)) return std::format("Export: cannot make the folder {}", sub.string());
+    std::set<std::string> used;
+    std::vector<std::string> clipped;
+    for (const auto& j : jobs) {
+      int channels = 1;
+      for (const auto& p : j.pieces) channels = std::max(channels, sounds[p.file]->channels);
+      std::string name = safeName(j.name);
+      for (int i = 2; used.contains(name); ++i) name = std::format("{} {}", safeName(j.name), i);
+      used.insert(name);
+      const auto file = sub / (name + "." + audio::extension(encoding.format));
+      const auto sound = audio::render(clipsOf(j, true), rate, 0, end, channels);
+      if (auto e = audio::encode(file, sound, encoding); !e.empty()) return std::format("Export: {}", e);
+      if (integer && peakOf(sound) > 1.0f) clipped.push_back(j.name);
+    }
+    reveal(sub);
+    return std::format("Exported {} stem{} ({}) to {}{}{}", jobs.size(), jobs.size() == 1 ? "" : "s", how, sub.filename().string(),
+                       clipped.empty() ? std::string{} : std::format(", CLIPPED: {} (as recorded; float keeps it)", clipped.front()), note);
+  });
+}
+
+std::string RecorderView::renameReel(const std::string& wanted) {
+  std::string name = wanted;
+  while (!name.empty() && (name.front() == ' ')) name.erase(name.begin());
+  while (!name.empty() && (name.back() == ' ' || name.back() == '.')) name.pop_back();
+  if (name.empty()) return "A name, please";
+  if (name.find_first_of("/\\:") != std::string::npos || name.front() == '.') return "No / \\ : or leading dot, please";
+  if (name == reelName_) return {};
+  if (recording_) return "Not while recording";
+  if (exporting_.valid()) return "Not while exporting";
+  // A different name only in upper/lower case is the same folder on macOS: allowed.
+  const auto from = reelsDir_ / reelName_, to = reelsDir_ / name;
+  std::error_code ec;
+  const bool caseOnly = std::filesystem::exists(to, ec) && std::filesystem::equivalent(from, to, ec);
+  if (std::filesystem::exists(to, ec) && !caseOnly) return "That name is taken";
+  saveNow();
+  if (std::filesystem::exists(from, ec)) {
+    std::filesystem::rename(from, to, ec);
+    if (ec) return ec.message();
+  }
+  reelName_ = name;
+  return {};
+}
+
 void RecorderView::saveNow() {
   if (!deck_ || reelsDir_.empty() || reelName_.empty()) return;
   std::vector<midi::TapeTrack> tracks;
@@ -396,6 +775,13 @@ void RecorderView::loadSettings() {
     preRoll_ = std::clamp(j.value("preRoll", j.value("countIn", 0.0)), 0.0, 16.0);
     armedSeconds_ = std::clamp(j.value("armedSeconds", 15.0), 5.0, 600.0);
     lower_ = j.value("lower", std::string()) == "mixer" ? Lower::Mixer : Lower::Sound;
+    exportDir_ = j.value("exportDir", std::string());
+    if (const auto e = j.find("export"); e != j.end() && e->is_object()) {
+      const int f = e->value("format", 0);
+      if (f >= 0 && f <= static_cast<int>(audio::Format::Ogg)) encoding_.format = static_cast<audio::Format>(f);
+      encoding_.mp3Kbps = e->value("mp3Kbps", 320);
+      encoding_.oggQuality = e->value("oggQuality", 8.0f);
+    }
   }
   deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
     tape.setPreRoll(preRoll_);
@@ -411,7 +797,12 @@ void RecorderView::saveSettings() {
   std::error_code ec;
   std::filesystem::create_directories(reelsDir_, ec);
   std::ofstream f(reelsDir_ / "recorder.json", std::ios::trunc);
-  f << nlohmann::json{{"preRoll", preRoll_}, {"armedSeconds", armedSeconds_}, {"lower", lower_ == Lower::Mixer ? "mixer" : "sound"}}.dump(1)
+  f << nlohmann::json{{"preRoll", preRoll_},
+                      {"armedSeconds", armedSeconds_},
+                      {"lower", lower_ == Lower::Mixer ? "mixer" : "sound"},
+                      {"exportDir", exportDir_.string()},
+                      {"export", {{"format", static_cast<int>(encoding_.format)}, {"mp3Kbps", encoding_.mp3Kbps}, {"oggQuality", encoding_.oggQuality}}}}
+           .dump(1)
     << '\n';
 }
 
@@ -974,6 +1365,7 @@ void RecorderView::update(double) {
     loadLatestReel();
   }
   sync();
+  if (exporting_.valid() && exporting_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) exportResult_ = status_ = exporting_.get();
   for (const auto& tt : tape_)
     if (tt.audio && audio.level) meters_[tt.id] = audio.level(tt.id);
   followLive();
@@ -990,16 +1382,18 @@ void RecorderView::drawReelMenu() {
   const float w = 170.0f;
   if (ui::dropButton("##reel", reelName_.empty() ? std::string("Reel") : reelName_, w, {.icon = ui::Icon::Tape}))
     ImGui::OpenPopup("##reels");
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("The reel: what's on the tape, saved by itself.\nNew, open, undo the last take");
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("The reel: what's on the tape, saved by itself.\nNew, rename, export, open, undo the last take");
   Toolbar::popupBelowItem();
   if (ImGui::BeginPopup("##reels")) {
     if (ImGui::MenuItem("New reel")) newReel();
+    if (ImGui::MenuItem("Rename...", nullptr, false, !recording_)) showRename_ = true;
     if (ImGui::MenuItem("Undo the last take", "Cmd+Z", false, canUndo_)) undo();
     if (ImGui::MenuItem("Show in Finder", nullptr, false, std::filesystem::exists(reelsDir_ / reelName_))) {
       saveNow();
       const auto cmd = std::format("open \"{}\"", (reelsDir_ / reelName_).string());
       (void)std::system(cmd.c_str());
     }
+    if (ImGui::MenuItem("Export...", "Cmd+E", false, !recording_)) showExport_ = true;
     const auto reels = midi::listReels(reelsDir_);
     if (!reels.empty()) {
       ImGui::Separator();
@@ -1011,11 +1405,36 @@ void RecorderView::drawReelMenu() {
     }
     ImGui::EndPopup();
   }
+  if (showRename_) {
+    showRename_ = false;
+    renameBuf_.fill('\0');
+    std::copy_n(reelName_.begin(), std::min(reelName_.size(), renameBuf_.size() - 1), renameBuf_.begin());
+    renameError_.clear();
+    ImGui::OpenPopup("##renamereel");
+  }
+  if (ImGui::BeginPopup("##renamereel")) {
+    ImGui::TextDisabled("New name for the reel (its folder too).  Enter: rename, Esc: keep");
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(260);
+    if (ImGui::InputText("##name", renameBuf_.data(), renameBuf_.size(), ImGuiInputTextFlags_EnterReturnsTrue)) {
+      renameError_ = renameReel(renameBuf_.data());
+      if (renameError_.empty()) ImGui::CloseCurrentPopup();
+    }
+    if (!renameError_.empty()) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", renameError_.c_str());
+    ImGui::EndPopup();
+  }
 }
 
 void RecorderView::drawToolbar(Toolbar& tb) {
-  tb.beginGroup("REEL", 170.0f);
+  tb.beginGroup("REEL", 170.0f + ui::iconSegmentWidth() + 4.0f);
   drawReelMenu();
+  ImGui::SameLine(0, 4);
+  ImGui::BeginDisabled(recording_);
+  if (ui::iconSegment("##export", ui::Icon::Export, false, theme::kControlOn, ui::Seg::Only)) showExport_ = true;
+  ImGui::EndDisabled();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ImGui::SetTooltip("Export  (Cmd+E)\nThe MIDI tracks as a MIDI file, or the audio as a mix or stems:\nWAV, FLAC, MP3 or OGG");
+  drawExportWindow();
   tb.endGroup();
   const float seg = ui::iconSegmentWidth();
   tb.beginGroup("TRANSPORT", seg * 6 + 5);
@@ -1537,6 +1956,7 @@ void RecorderView::drawRemoveAsk() {
 void RecorderView::drawBody(float height) {
   if (!ImGui::GetIO().WantTextInput) {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Super | ImGuiKey_Z)) undo();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Super | ImGuiKey_E) && !recording_) showExport_ = true;
     if (ImGui::IsKeyChordPressed(ImGuiMod_Super | ImGuiMod_Shift | ImGuiKey_Z)) redo();
     if (ImGui::IsKeyChordPressed(ImGuiKey_C)) cutAtPlayhead();
     if (ImGui::IsKeyChordPressed(ImGuiKey_Backspace) || ImGui::IsKeyChordPressed(ImGuiKey_Delete)) deleteSelected();

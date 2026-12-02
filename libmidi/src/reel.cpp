@@ -37,32 +37,67 @@ std::string safeFileName(std::string s) {
 
 }  // namespace
 
-std::vector<std::uint8_t> writeSmf(const std::vector<TapeEvent>& events, const std::string& trackName) {
-  std::vector<std::uint8_t> trk;
-  // Tempo 120 BPM, and the track's name.
+namespace {
+
+void putTempo(std::vector<std::uint8_t>& trk) {
   trk.insert(trk.end(), {0x00, 0xFF, 0x51, 0x03, static_cast<std::uint8_t>(kSmfTempo >> 16),
                          static_cast<std::uint8_t>(kSmfTempo >> 8), static_cast<std::uint8_t>(kSmfTempo)});
-  if (!trackName.empty()) {
-    trk.insert(trk.end(), {0x00, 0xFF, 0x03});
-    putVar(trk, static_cast<std::uint32_t>(trackName.size()));
-    trk.insert(trk.end(), trackName.begin(), trackName.end());
-  }
+}
+
+void putName(std::vector<std::uint8_t>& trk, const std::string& name) {
+  if (name.empty()) return;
+  trk.insert(trk.end(), {0x00, 0xFF, 0x03});
+  putVar(trk, static_cast<std::uint32_t>(name.size()));
+  trk.insert(trk.end(), name.begin(), name.end());
+}
+
+// The channel messages at 1 tick = 1 ms, then the end of the track.
+void putEvents(std::vector<std::uint8_t>& trk, const std::vector<TapeEvent>& events) {
   std::uint32_t last = 0;
   for (const auto& e : events) {
     if (e.msg.bytes.empty() || !e.msg.isChannel()) continue;
-    const auto tick = static_cast<std::uint32_t>(std::lround(std::max(0.0, e.time) * 1000.0));  // 1 tick = 1 ms
+    const auto tick = static_cast<std::uint32_t>(std::lround(std::max(0.0, e.time) * 1000.0));
     putVar(trk, tick - std::min(tick, last));
     last = std::max(last, tick);
     trk.insert(trk.end(), e.msg.bytes.begin(), e.msg.bytes.end());
   }
   trk.insert(trk.end(), {0x00, 0xFF, 0x2F, 0x00});
-  std::vector<std::uint8_t> out{'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1};
+}
+
+std::vector<std::uint8_t> smfFile(int format, const std::vector<std::vector<std::uint8_t>>& tracks) {
+  std::vector<std::uint8_t> out{'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, static_cast<std::uint8_t>(format)};
+  out.push_back(static_cast<std::uint8_t>(tracks.size() >> 8));
+  out.push_back(static_cast<std::uint8_t>(tracks.size() & 0xFF));
   out.push_back(static_cast<std::uint8_t>(kSmfTicksPerBeat >> 8));
   out.push_back(static_cast<std::uint8_t>(kSmfTicksPerBeat & 0xFF));
-  out.insert(out.end(), {'M', 'T', 'r', 'k'});
-  put32(out, static_cast<std::uint32_t>(trk.size()));
-  out.insert(out.end(), trk.begin(), trk.end());
+  for (const auto& trk : tracks) {
+    out.insert(out.end(), {'M', 'T', 'r', 'k'});
+    put32(out, static_cast<std::uint32_t>(trk.size()));
+    out.insert(out.end(), trk.begin(), trk.end());
+  }
   return out;
+}
+
+}  // namespace
+
+std::vector<std::uint8_t> writeSmf(const std::vector<TapeEvent>& events, const std::string& trackName) {
+  std::vector<std::uint8_t> trk;
+  putTempo(trk);
+  putName(trk, trackName);
+  putEvents(trk, events);
+  return smfFile(0, {trk});
+}
+
+std::vector<std::uint8_t> writeSmf(const std::vector<SmfTrack>& tracks) {
+  std::vector<std::vector<std::uint8_t>> chunks(1);
+  putTempo(chunks[0]);
+  chunks[0].insert(chunks[0].end(), {0x00, 0xFF, 0x2F, 0x00});
+  for (const auto& t : tracks) {
+    auto& trk = chunks.emplace_back();
+    putName(trk, t.name);
+    putEvents(trk, t.events);
+  }
+  return smfFile(1, chunks);
 }
 
 std::expected<std::vector<TapeEvent>, std::string> readSmf(std::span<const std::uint8_t> b) {
