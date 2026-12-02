@@ -1493,7 +1493,7 @@ int cmdAudio(const Options& o) {
   const int seconds = o.seconds > 0 ? o.seconds : 3;
   audio::Output out;
   std::atomic<audio::Tone*> tone{nullptr};
-  auto opened = out.open({o.device, o.buffer}, [&](float* buf, int channels, int frames) {
+  auto opened = out.open({o.device, o.buffer}, [&](const float*, int, float* buf, int channels, int frames) {
     if (auto* t = tone.load(std::memory_order_acquire)) t->render(buf, channels, frames, first);
   });
   if (!opened) {
@@ -1671,7 +1671,7 @@ int cmdPluginPlay(const Options& o) {
   audio::Output out;
   std::atomic<audio::Instrument*> playing{nullptr};
   auto opened = out.open({o.device.empty() ? std::string("Quantum") : o.device, o.buffer},
-                         [&](float* buf, int channels, int frames) {
+                         [&](const float*, int, float* buf, int channels, int frames) {
                            if (auto* i = playing.load(std::memory_order_acquire)) i->process(buf, channels, frames, first);
                          });
   if (!opened) {

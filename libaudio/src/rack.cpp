@@ -18,15 +18,28 @@ Rack::~Rack() {
 }
 
 std::expected<void, std::string> Rack::open(const Output::Settings& settings) {
-  return output_.open(settings, [this](float* out, int channels, int frames) { render(out, channels, frames); });
+  return output_.open(settings, [this](const float* in, int inChannels, float* out, int channels, int frames) {
+    render(in, inChannels, out, channels, frames);
+  });
 }
 
 void Rack::close() { output_.close(); }
 
-void Rack::render(float* out, int channels, int frames) {
+void Rack::render(const float* in, int inChannels, float* out, int channels, int frames) {
   if (const auto* s = snapshot_.load(std::memory_order_acquire))
     for (const auto& [inst, pair] : s->list) inst->process(out, channels, frames, pair->load(std::memory_order_relaxed));
+  // The recorder: it takes the inputs and the instruments' sound, and plays the tape into `out`.
+  if (auto* tap = tap_.load(std::memory_order_acquire)) tap->process(in, inChannels, out, channels, frames);
   blocks_.fetch_add(1, std::memory_order_release);
+}
+
+void Rack::setTap(AudioTape* tap) {
+  if (tap_.exchange(tap, std::memory_order_acq_rel) == tap || !output_.isOpen()) return;
+  // Wait until the audio thread is past the old one (as publish() does).
+  const auto seen = blocks_.load(std::memory_order_acquire);
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  while (blocks_.load(std::memory_order_acquire) < seen + 2 && std::chrono::steady_clock::now() < until)
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
 void Rack::publish() {

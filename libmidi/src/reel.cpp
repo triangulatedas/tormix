@@ -159,7 +159,8 @@ std::expected<std::vector<TapeEvent>, std::string> readSmf(std::span<const std::
 }
 
 std::expected<void, std::string> saveReel(const fs::path& dir, const std::vector<TapeTrack>& tracks,
-                                          const std::function<std::string(const std::string&)>& nameOf, const TapeMarkers& markers) {
+                                          const std::function<std::string(const std::string&)>& nameOf, const TapeMarkers& markers,
+                                          double masterDb) {
   std::error_code ec;
   fs::create_directories(dir, ec);
   if (ec) return std::unexpected(std::format("{}: {}", dir.string(), ec.message()));
@@ -172,6 +173,14 @@ std::expected<void, std::string> saveReel(const fs::path& dir, const std::vector
       j["audio"] = true;
       j["name"] = t.name;
       j["source"] = t.source;
+      j["volume"] = t.volumeDb;
+      j["pan"] = t.pan;
+      // Its takes: the sound files are the recorder's, already in the folder.
+      json takes = json::array();
+      for (const auto& k : t.takes)
+        if (!k.file.empty())
+          takes.push_back({{"id", k.id}, {"begin", k.begin}, {"end", k.end}, {"pre", k.pre}, {"audio", k.file}, {"fileStart", k.fileStart}});
+      if (!takes.empty()) j["takes"] = std::move(takes);
     } else if (!t.events.empty() || !t.takes.empty()) {
       const std::string name = nameOf ? nameOf(t.id) : t.id;
       const std::string base = safeFileName(name);
@@ -204,6 +213,7 @@ std::expected<void, std::string> saveReel(const fs::path& dir, const std::vector
   for (const auto& e : fs::directory_iterator(dir, ec))
     if (e.path().extension() == ".mid" && !written.contains(e.path().filename().string())) fs::remove(e.path(), ec);
   json root{{"version", 1}, {"tracks", std::move(list)}};
+  if (masterDb != 0) root["master"] = masterDb;
   if (markers != TapeMarkers{}) root["markers"] = {{"left", markers.left}, {"right", markers.right}, {"loop", markers.loop}};
   const auto tmp = dir / "reel.json.tmp";
   {
@@ -224,6 +234,7 @@ std::expected<Reel, std::string> loadReel(const fs::path& dir) {
   Reel reel{dir.filename().string(), {}, {}};
   if (const auto m = root.find("markers"); m != root.end() && m->is_object())
     reel.markers = {m->value("left", 0.0), m->value("right", 0.0), m->value("loop", false)};
+  reel.masterDb = root.value("master", 0.0);
   for (const auto& j : root.value("tracks", json::array())) {
     if (!j.is_object()) continue;
     TapeTrack t;
@@ -235,6 +246,8 @@ std::expected<Reel, std::string> loadReel(const fs::path& dir) {
     t.record = j.value("record", false);
     t.mute = j.value("mute", false);
     t.hidden = j.value("hidden", false);
+    t.volumeDb = j.value("volume", 0.0);
+    t.pan = j.value("pan", 0.0);
     auto read = [&](const std::string& file) -> std::expected<std::vector<TapeEvent>, std::string> {
       std::ifstream mf(dir / file, std::ios::binary);
       if (!mf) return std::unexpected(std::format("{}: missing", file));
@@ -246,6 +259,8 @@ std::expected<Reel, std::string> loadReel(const fs::path& dir) {
     for (const auto& k : j.value("takes", json::array())) {
       if (!k.is_object()) continue;
       TapeTake take{k.value("id", 0), k.value("begin", 0.0), k.value("end", 0.0), k.value("pre", 0.0), {}};
+      take.file = k.value("audio", std::string{});
+      take.fileStart = k.value("fileStart", 0.0);
       if (const auto file = k.value("file", ""); !file.empty()) {
         auto events = read(file);
         if (!events) return std::unexpected(events.error());

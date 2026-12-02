@@ -1,0 +1,153 @@
+#pragma once
+// The recorder's audio (docs/RECORDER_PLAN.md, "Audio"): records the audio tracks' inputs to
+// WAV files and plays the tape's audio takes, inside the interface's stream (Rack calls
+// process() on the audio thread).
+//
+// Threads:
+// - main thread: sources, playback clips, the clock, loading sounds;
+// - the tape (under its lock): start() and stop(), which only set things up and return;
+// - the audio thread: process(), which copies inputs into ring buffers and mixes the clips;
+// - a writer thread: empties the ring buffers into the files and closes them.
+// The audio thread never locks, allocates or touches files. What it reads is published as
+// snapshots that are freed only after it has moved past them.
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace tormix::audio {
+
+// A sound file in memory: interleaved floats.
+struct Sound {
+  std::vector<float> samples;
+  int channels = 1;
+  unsigned rate = 48000;
+  [[nodiscard]] std::size_t frames() const { return channels > 0 ? samples.size() / static_cast<std::size_t>(channels) : 0; }
+};
+// WAV files: 32-bit float when written; 16/24-bit PCM and 32-bit float when read.
+std::shared_ptr<const Sound> loadWav(const std::filesystem::path& file);
+bool saveWav(const std::filesystem::path& file, const Sound& sound);
+// The loudest level per 1/`perSecond` s (0..1), for drawing a waveform.
+std::vector<float> peaks(const Sound& sound, double perSecond);
+
+class AudioTape {
+ public:
+  AudioTape();
+  ~AudioTape();
+  AudioTape(const AudioTape&) = delete;
+  AudioTape& operator=(const AudioTape&) = delete;
+
+  // ---- main thread ----
+  // What an audio track records: one or two of the interface's inputs (0-based), or the
+  // software instruments' pair (their sound before the tape is added).
+  struct Source {
+    std::string track;
+    std::string name;          // for its file names ("Vocal")
+    std::vector<int> inputs;   // 1 (mono) or 2 (stereo)
+    int instrumentsPair = -1;  // >= 0: record this output pair instead (Tormix's instruments)
+    bool operator==(const Source&) const = default;
+  };
+  void setSources(std::vector<Source> sources);
+  void setFolder(std::filesystem::path folder);  // where takes are written (made when needed)
+  // Where the tape is: `playing`, and at steady-clock seconds `wall` it was at `position`.
+  void setClock(bool playing, double position, double wall);
+  // What plays: pieces of sounds, by tape time, into output pair `pair`.
+  struct Clip {
+    std::shared_ptr<const Sound> sound;
+    double fileStart = 0;  // the tape time of the sound's first sample
+    double from = 0, to = 0;
+    float left = 1, right = 1;  // gains into the pair (the track's volume and pan, the master)
+    int meter = -1;             // which of the playback meters it shows on
+  };
+  // `meters`: names for the playback meters (the tracks), each clip's `meter` indexes them.
+  void setPlayback(std::vector<Clip> clips, int pair, std::vector<std::string> meters = {});
+  // The playback level of a track (0..1, the peak since the last call), after its fader;
+  // and of the whole tape.
+  float takePlayLevel(const std::string& meter);
+  float takeMasterLevel() { return masterPeak_.exchange(0, std::memory_order_relaxed); }
+  // The stream's rate and latency (seconds, input + output), from the open stream.
+  void setStream(unsigned rate, double latency);
+  // An input meter per source (0..1, the peak since the last call).
+  float takeLevel(const std::string& track);
+  // Takes written and closed since the last call (their files can be loaded now).
+  std::vector<std::filesystem::path> takeFinished();
+  // Main thread, every frame: frees what the audio thread no longer uses.
+  void idle();
+
+  // ---- the tape ----
+  void start(const std::vector<std::string>& tracks, double at);
+  struct Written {
+    std::string track;
+    std::string file;  // its name in the folder
+    double fileStart = 0;
+  };
+  std::vector<Written> stop();
+  [[nodiscard]] bool recording() const { return recording_.load(std::memory_order_relaxed) != nullptr; }
+
+  // ---- audio thread ----
+  void process(const float* in, int inChannels, float* out, int channels, int frames);
+
+ private:
+  struct Ring;
+  struct Writer;
+  struct Sources {
+    std::vector<Source> list;
+    std::unique_ptr<std::atomic<float>[]> peaks;  // one per source
+  };
+  struct Recording {
+    std::vector<Writer*> writers;  // owned by writers_
+    std::vector<int> source;       // each writer's index in the sources
+    std::uint64_t seq = 0;         // the clock it starts with (a block on an older one waits)
+  };
+  struct Playback {
+    std::vector<Clip> clips;
+    int pair = 2;
+    std::vector<std::string> meterNames;
+    std::unique_ptr<std::atomic<float>[]> meters;
+  };
+  std::atomic<float> masterPeak_{0};
+  template <class T>
+  struct Retired {
+    std::unique_ptr<T> ptr;
+    std::uint64_t after;  // freed once the audio thread finished this many blocks ...
+    double until;         // ... or by this steady-clock time (the stream has stopped)
+  };
+  void writerLoop();
+  template <class T>
+  void publish(std::atomic<T*>& slot, std::unique_ptr<T> next, std::vector<Retired<T>>& retired);
+
+  std::atomic<Sources*> sources_{nullptr};
+  std::atomic<Recording*> recording_{nullptr};
+  std::atomic<Playback*> playback_{nullptr};
+  std::vector<Retired<Sources>> retiredSources_;
+  std::vector<Retired<Recording>> retiredRecordings_;
+  std::vector<Retired<Playback>> retiredPlayback_;
+  std::atomic<std::uint64_t> blocks_{0};
+
+  // The clock, as the tape set it (a sequence number tells the audio thread it changed).
+  std::atomic<bool> playing_{false};
+  std::atomic<double> clockPos_{0}, clockWall_{0};
+  std::atomic<std::uint64_t> clockSeq_{0};
+  // The audio thread's own idea of where the tape is (it counts samples between changes).
+  double audioPos_ = 0;
+  std::uint64_t seenSeq_ = ~0ull;
+  std::atomic<unsigned> rate_{48000};
+  std::atomic<double> latency_{0};
+
+  std::filesystem::path folder_;
+  std::vector<Source> sourceList_;  // main thread's copy, for start()
+  mutable std::mutex mutex_;        // writers_, finished_, sourceList_, folder_
+  std::vector<std::unique_ptr<Writer>> writers_;
+  std::vector<std::filesystem::path> finished_;
+  std::condition_variable wake_;
+  bool stop_ = false;
+  std::thread thread_;
+};
+
+}  // namespace tormix::audio

@@ -99,6 +99,11 @@ float jackSegmentWidth();
 // A toggle (see above) showing an icon.
 bool iconToggle(const char* id, Icon icon, bool on, ImVec2 size, ImU32 onColor);
 
+// A dock's frame (the recorder's and the MIDI view's docks): a border, lit along its top.
+void dockFrame(ImDrawList* dl, ImVec2 a, ImVec2 b);
+// Frames the current child window around its whole rect (call before EndChild).
+void frameWindow();
+
 // Button with a down caret, for opening a popup menu. Returns true when clicked.
 bool dropdown(const char* label);
 float dropdownWidth(const char* label);

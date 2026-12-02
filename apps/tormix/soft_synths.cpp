@@ -64,6 +64,15 @@ void SoftSynths::detach(midi::Engine& engine) {
 
 std::string SoftSynths::specKey(const midi::SoftInstrument& si) { return si.file + "|" + si.pluginId; }
 
+void SoftSynths::setRecorder(audio::AudioTape* tape, bool needed) {
+  recorderNeeded_ = needed && tape;
+  if (tape != recorder_) {
+    recorder_ = tape;
+    rack_.setTap(tape);
+    if (tape && rack_.output().isOpen()) tape->setStream(rack_.output().rate(), rack_.output().latencyMs() / 1000.0);
+  }
+}
+
 void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioTarget& target, bool paused) {
   if (!enabled_) return;
 #ifdef __APPLE__
@@ -98,7 +107,7 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
     }
   std::erase_if(failed_, [&](const auto& f) { return !rig.instrument(f.first); });
 
-  const bool want = !paused && !rig.instruments.empty();
+  const bool want = !paused && (!rig.instruments.empty() || recorderNeeded_);
   if (!want) {
     if (rack_.output().isOpen()) rack_.close();
     return;
@@ -106,7 +115,7 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
   const auto now = std::chrono::steady_clock::now();
   // The user's device, else the interface whose mixer Tormix shows, else the system output.
   const audio::Output::Settings wanted{rig.audio.device.empty() ? target.device : rig.audio.device,
-                                       static_cast<unsigned>(std::max(16, rig.audio.bufferFrames))};
+                                       static_cast<unsigned>(std::max(16, rig.audio.bufferFrames)), recorderNeeded_};
   if (rack_.output().isOpen() && wanted != opened_) {
     rack_.close();  // opened again below with the new settings
     retryAudioAt_ = {};
@@ -135,6 +144,7 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
     }
     loadedRate_ = rack_.output().rate();
     loadedFrames_ = rack_.output().bufferFrames();
+    if (recorder_) recorder_->setStream(rack_.output().rate(), rack_.output().latencyMs() / 1000.0);
   }
   for (const auto& si : rig.instruments) {
     if (rack_.has(si.id)) {
@@ -831,6 +841,7 @@ SoftSynths::RackResult SoftSynths::drawRack(midi::Rig& rig, const AudioTarget& t
   ImGui::EndChild();
   if (ImGui::Button("+  Add an instrument", ImVec2(-FLT_MIN, 0))) res.add = true;
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("A VST3 instrument from this Mac");
+  ui::frameWindow();
   ImGui::EndChild();
   return res;
 }

@@ -19,6 +19,7 @@
 #include <string_view>
 #include <vector>
 
+#include "tormix/audio/audio_tape.hpp"
 #include "tormix/audio/instrument.hpp"
 #include "tormix/audio/output.hpp"
 
@@ -68,6 +69,11 @@ class Rack {
   void send(const std::string& id, std::span<const std::uint8_t> bytes);
   void panic();
 
+  // The recorder's audio: it hears the inputs and the instruments, and adds the tape's audio
+  // (after the instruments, each block). Set or cleared on the main thread; the tape must
+  // outlive the stream or be cleared first.
+  void setTap(AudioTape* tap);
+
  private:
   struct Entry {
     std::unique_ptr<Instrument> instrument;
@@ -78,13 +84,14 @@ class Rack {
     std::vector<std::pair<Instrument*, const std::atomic<int>*>> list;
   };
   void publish();  // main thread: a new snapshot for the audio thread; frees the old one once unused
-  void render(float* out, int channels, int frames);
+  void render(const float* in, int inChannels, float* out, int channels, int frames);
 
   Output output_;
   std::map<std::string, std::unique_ptr<Entry>> entries_;  // main thread changes it under sendMutex_
   mutable std::mutex sendMutex_;                           // the MIDI thread reads entries_ under it
   std::atomic<Snapshot*> snapshot_{nullptr};
   std::atomic<std::uint64_t> blocks_{0};                   // audio callbacks finished
+  std::atomic<AudioTape*> tap_{nullptr};
 };
 
 }  // namespace tormix::audio

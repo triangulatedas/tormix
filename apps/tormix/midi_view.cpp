@@ -1,6 +1,7 @@
 #include "midi_view.hpp"
 
 #include <algorithm>
+#include <numbers>
 #include <cctype>
 #include <cmath>
 #include <format>
@@ -226,6 +227,7 @@ std::string curveText(int c) { return c == 0 ? "Linear" : c > 0 ? std::format("S
 MidiView::MidiView(std::filesystem::path rigFile, bool midi)
     : soft_(rigFile.empty() ? std::filesystem::path{} : rigFile.parent_path(), midi), rigFile_(std::move(rigFile)) {
   engine_.setEnabled(midi);
+  deck_->edit([this](midi::Tape& tape, double, std::vector<midi::TapeOut>&) { tape.setAudio(&recAudio_); });
   loadControllerProfiles();
   soft_.openAudioSettings = [this] {
     if (openSettings) openSettings(SettingsPage::Audio);
@@ -281,6 +283,9 @@ void MidiView::update() {
     rig_ = engine_.rig();
   }
   if (started_) {
+    // The recorder's audio first: whether the stream is wanted for it, and where it plays.
+    recAudio_.update(*deck_, reelFolder_, {soft_.streamDevice(), soft_.streamInputs(), instrumentsPair(), loopbacks_});
+    soft_.setRecorder(&recAudio_.tape(), recAudio_.wanted());
     soft_.update(rig_, engine_, audioTarget_, paused_);
     // A preset Tormix chose itself (the plug-in's first): remember which, so its name shows.
     for (auto& si : rig_.instruments)
@@ -1421,6 +1426,32 @@ std::vector<surface::SurfaceStrip> MidiView::surfaceStrips(surface::EncoderMode 
   return out;
 }
 
+std::optional<MidiView::TrackMix> MidiView::trackMix(const std::string& id) const {
+  const auto* t = rig_.track(id);
+  if (!t) return std::nullopt;
+  const auto* profile = rig_.profile(t->profile);
+  TrackMix m;
+  if (!profile || profile->volumeCc) m.volume = t->volume < 0 ? 100 : t->volume;
+  if (!profile || profile->panCc) m.pan = t->pan < 0 ? 64 : t->pan;
+  return m;
+}
+
+void MidiView::setTrackVolume(const std::string& id, int volume) {
+  auto it = std::ranges::find(rig_.tracks, id, &midi::Track::id);
+  if (it == rig_.tracks.end() || it->volume == std::clamp(volume, 0, 127)) return;
+  it->volume = std::clamp(volume, 0, 127);
+  changed();
+  commit();
+}
+
+void MidiView::setTrackPan(const std::string& id, int pan) {
+  auto it = std::ranges::find(rig_.tracks, id, &midi::Track::id);
+  if (it == rig_.tracks.end() || it->pan == std::clamp(pan, 0, 127)) return;
+  it->pan = std::clamp(pan, 0, 127);
+  changed();
+  commit();
+}
+
 void MidiView::applySurface(const surface::SurfaceAction& a) {
   using K = surface::SurfaceAction::Kind;
   using M = surface::EncoderMode;
@@ -1525,7 +1556,9 @@ void MidiView::drawBody(float height) {
   const float mainW = ImGui::GetContentRegionAvail().x - (showRack_ ? rackW + ImGui::GetStyle().ItemSpacing.x : 0.0f);
   ImGui::BeginChild("##midimain", ImVec2(mainW, height), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
   ImGui::BeginGroup();
-  ImGui::BeginChild("##midistrips", ImVec2(0, height - kbH), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::kSurfacePanel);
+  ImGui::BeginChild("##midistrips", ImVec2(0, height - kbH), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_HorizontalScrollbar);
+  ImGui::PopStyleColor();
   const float stripH = ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ScrollbarSize;
   const std::size_t count = rig_.tracks.size();
   for (std::size_t i = 0; i < count; ++i) {
@@ -1533,6 +1566,7 @@ void MidiView::drawBody(float height) {
     ImGui::SameLine();
   }
   drawAddStrip(stripH);
+  ui::frameWindow();
   ImGui::EndChild();
   if (showKeyboard_) drawKeyboard(kbH - ImGui::GetStyle().ItemSpacing.y);
   ImGui::EndGroup();
@@ -1636,7 +1670,9 @@ float MidiView::keyboardHeight() const {
 }
 
 void MidiView::drawKeyboard(float height) {
-  ImGui::BeginChild("##keyboard", ImVec2(0, height), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::kSurfacePanel);
+  ImGui::BeginChild("##keyboard", ImVec2(0, height), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar);
+  ImGui::PopStyleColor();
   caption("KEY RANGES");
   const float pad = 4.0f;
   KeyGeom g{ImGui::GetCursorScreenPos().x + pad, ImGui::GetContentRegionAvail().x - 2 * pad};
@@ -1809,6 +1845,7 @@ void MidiView::drawKeyboard(float height) {
       }
     ImGui::SetTooltip("%s", tip.c_str());
   }
+  ui::frameWindow();
   ImGui::EndChild();
 }
 
@@ -1852,7 +1889,9 @@ void MidiView::portLabel(midi::Direction d, const midi::PortRef& ref, bool isCon
 }
 
 void MidiView::drawInspector(float height) {
-  ImGui::BeginChild("##inspector", ImVec2(kInspectorWidth, height), ImGuiChildFlags_Borders);
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::kSurfacePanel);
+  ImGui::BeginChild("##inspector", ImVec2(kInspectorWidth, height), ImGuiChildFlags_AlwaysUseWindowPadding);
+  ImGui::PopStyleColor();
   ImGui::SetWindowFontScale(settingsScale_);
   auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
   if (it == rig_.tracks.end()) {
@@ -1866,11 +1905,35 @@ void MidiView::drawInspector(float height) {
     {
       const auto colors = stripColors(parseRgb(it->color), kTrackFallback, false);
       const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
-      ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(wp.x + 1, wp.y + 1), ImVec2(wp.x + 4, wp.y + ws.y - 1), colors.header,
-                                                theme::kRadiusPanel, ImDrawFlags_RoundCornersLeft);
+      // Inside the dock's frame, following it round its corners and a little along the top
+      // and bottom.
+      constexpr float kIn = 4.75f, kThick = 2.5f, kTail = 26.0f;
+      constexpr float kPi = std::numbers::pi_v<float>;
+      const float r = std::max(3.0f, theme::kRadiusPanel * 0.75f);
+      const float x = wp.x + kIn, top = wp.y + kIn, bottom = wp.y + ws.y - kIn;
+      auto* dl = ImGui::GetWindowDrawList();
+      dl->PathArcTo(ImVec2(x + r, top + r), r, -kPi * 0.5f, -kPi, 12);
+      dl->PathArcTo(ImVec2(x + r, bottom - r), r, kPi, kPi * 0.5f, 12);
+      dl->PathStroke(colors.header, ImDrawFlags_None, kThick);
+      // The ends thin out to nothing, straight along the border and tapering on the inside.
+      const float h = kThick * 0.5f, x0 = x + r - 0.5f, x1 = x + r + kTail;
+      const ImVec2 topTail[] = {ImVec2(x0, top - h), ImVec2(x1, top - h), ImVec2(x0, top + h)};
+      const ImVec2 bottomTail[] = {ImVec2(x0, bottom - h), ImVec2(x1, bottom + h), ImVec2(x0, bottom + h)};
+      // Antialiased, then faded out along their length too, so they end smoothly.
+      const int first = dl->VtxBuffer.Size;
+      dl->AddConvexPolyFilled(topTail, 3, colors.header);
+      dl->AddConvexPolyFilled(bottomTail, 3, colors.header);
+      for (int i = first; i < dl->VtxBuffer.Size; ++i) {
+        auto& v = dl->VtxBuffer[i];
+        const float t = std::clamp((v.pos.x - x0) / (x1 - x0), 0.0f, 1.0f);
+        const float fade = (1.0f - t) * (1.0f - t);
+        const auto alpha = static_cast<ImU32>(static_cast<float>((v.col >> IM_COL32_A_SHIFT) & 0xFF) * fade);
+        v.col = (v.col & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
+      }
     }
     drawTrackSettings(*it, kInspectorWidth - 2 * st.WindowPadding.x - st.ScrollbarSize - 2 * st.ChildBorderSize);
   }
+  ui::frameWindow();
   ImGui::EndChild();
 }
 

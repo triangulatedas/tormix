@@ -1,6 +1,7 @@
 #include "tormix/midi/tape.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <set>
 
@@ -12,7 +13,47 @@ bool isPedal(const Message& m) { return m.type() == Type::ControlChange && m.con
 void sortEvents(std::vector<TapeEvent>& e) {
   std::ranges::stable_sort(e, {}, &TapeEvent::time);
 }
+
+// A take, all of it later (or earlier) on the tape.
+void shiftTake(TapeTake& k, double by) {
+  k.begin += by;
+  k.end += by;
+  k.pre += by;
+  k.fileStart += by;
+  for (auto& e : k.events) e.time += by;
+}
+
+// Where take `k` of `t` shows: its span, minus what later takes cover.
+std::vector<std::pair<double, double>> visibleSpans(const TapeTrack& t, std::size_t k) {
+  std::vector<std::pair<double, double>> visible{{t.takes[k].begin, t.takes[k].end}};
+  for (std::size_t j = k + 1; j < t.takes.size(); ++j) {
+    const double a = t.takes[j].begin, b = t.takes[j].end;
+    std::vector<std::pair<double, double>> next;
+    for (const auto& [x, y] : visible) {
+      if (b <= x || a >= y) {
+        next.emplace_back(x, y);
+        continue;
+      }
+      if (a > x) next.emplace_back(x, a);
+      if (b < y) next.emplace_back(b, y);
+    }
+    visible = std::move(next);
+  }
+  return visible;
+}
 }  // namespace
+
+std::vector<AudioPiece> audioPieces(const TapeTrack& t) {
+  std::vector<AudioPiece> out;
+  for (std::size_t k = 0; k < t.takes.size(); ++k) {
+    const auto& take = t.takes[k];
+    if (take.file.empty()) continue;
+    for (const auto& [a, b] : visibleSpans(t, k))
+      if (b > a) out.push_back({take.file, take.fileStart, a, b});
+  }
+  std::ranges::sort(out, {}, &AudioPiece::from);
+  return out;
+}
 
 void tidyEvents(std::vector<TapeEvent>& events) {
   sortEvents(events);
@@ -41,21 +82,7 @@ void flatten(TapeTrack& t) {
   std::vector<TapeEvent> out;
   for (std::size_t k = 0; k < t.takes.size(); ++k) {
     const auto& take = t.takes[k];
-    // Where this take shows: its span, minus what later takes cover.
-    std::vector<std::pair<double, double>> visible{{take.begin, take.end}};
-    for (std::size_t j = k + 1; j < t.takes.size(); ++j) {
-      const double a = t.takes[j].begin, b = t.takes[j].end;
-      std::vector<std::pair<double, double>> next;
-      for (const auto& [x, y] : visible) {
-        if (b <= x || a >= y) {
-          next.emplace_back(x, y);
-          continue;
-        }
-        if (a > x) next.emplace_back(x, a);
-        if (b < y) next.emplace_back(b, y);
-      }
-      visible = std::move(next);
-    }
+    const auto visible = visibleSpans(t, k);
     for (const auto& [a, b] : visible) {
       if (b <= a) continue;
       std::set<std::pair<int, int>> open;
@@ -133,8 +160,11 @@ double Tape::position(double now) const { return playing_ ? startPos_ + (now - s
 
 double Tape::length() const {
   double end = 0;
-  for (const auto& t : tracks_)
+  for (const auto& t : tracks_) {
     if (!t.events.empty()) end = std::max(end, t.events.back().time);
+    for (const auto& k : t.takes)
+      if (!k.file.empty()) end = std::max(end, k.end);
+  }
   return end;
 }
 
@@ -217,9 +247,12 @@ void Tape::record(double now, std::vector<TapeOut>& out) {
   (void)out;
   double pos = position(now);
   recTracks_.clear();
+  recAudio_.clear();
   take_.clear();
-  for (const auto& t : tracks_)
+  for (const auto& t : tracks_) {
     if (t.record && !t.audio) recTracks_.push_back(t.id);
+    if (t.record && t.audio && audio_) recAudio_.push_back(t.id);
+  }
 
   // ARMED: what was played in the last seconds, from the first note after the last silence.
   double from = now;  // wall time the take starts at
@@ -261,7 +294,7 @@ void Tape::record(double now, std::vector<TapeOut>& out) {
           recTracks_.push_back(id);
     }
   }
-  if (recTracks_.empty()) return;  // nothing marked and nothing caught
+  if (recTracks_.empty() && recAudio_.empty()) return;  // nothing marked and nothing caught
 
   // Where the take goes: back in time, where it was played, ending where the tape is. When
   // that reaches before 0:00, the whole reel moves later to make room.
@@ -271,12 +304,7 @@ void Tape::record(double now, std::vector<TapeOut>& out) {
   if (takeStart_ < 0) {
     const double by = -takeStart_;
     for (auto& t : tracks_) {
-      for (auto& k : t.takes) {
-        k.begin += by;
-        k.end += by;
-        k.pre += by;
-        for (auto& e : k.events) e.time += by;
-      }
+      for (auto& k : t.takes) shiftTake(k, by);
       for (auto& e : t.events) e.time += by;
     }
     pos += by;
@@ -307,6 +335,11 @@ void Tape::record(double now, std::vector<TapeOut>& out) {
   startPos_ = pos;
   startWall_ = now;
   playing_ = recording_ = true;
+  startAudio(pos);
+}
+
+void Tape::startAudio(double at) {
+  if (audio_ && !recAudio_.empty()) audio_->start(recAudio_, at);
 }
 
 void Tape::finishTake(double now, std::optional<double> endAt) {
@@ -322,12 +355,7 @@ void Tape::finishTake(double now, std::optional<double> endAt) {
   if (earliest < 0) {
     const double by = -earliest;
     for (auto& t : tracks_) {
-      for (auto& k : t.takes) {
-        k.begin += by;
-        k.end += by;
-        k.pre += by;
-        for (auto& e : k.events) e.time += by;
-      }
+      for (auto& k : t.takes) shiftTake(k, by);
       for (auto& e : t.events) e.time += by;
     }
     for (auto& [id, events] : take_)
@@ -354,8 +382,22 @@ void Tape::finishTake(double now, std::optional<double> endAt) {
     flatten(t);
     any = true;
   }
+  // Audio: the files the recorder wrote, as takes. A pre-roll's part stays in the file,
+  // trimmed off (it shows greyed and can be dragged back out).
+  if (audio_ && !recAudio_.empty()) {
+    const double begin = countEnd_ > 0 ? std::max(0.0, takePre_) : std::max(0.0, takeStart_);
+    for (auto& w : audio_->stop()) {
+      if (w.file.empty()) continue;
+      auto& t = ensure(w.track);
+      TapeTake take{nextTake_++, begin, std::max(takeEnd, begin + 1e-3), begin, {}, std::move(w.file), w.fileStart};
+      lastTake_ = {t.id, take.id};
+      t.takes.push_back(std::move(take));
+      any = true;
+    }
+  }
   take_.clear();
   recTracks_.clear();
+  recAudio_.clear();
   if (any) saveUndo(std::move(before));
   else if (before != tracks_) saveUndo(std::move(before));  // the reel moved, nothing recorded
   ++version_;
@@ -406,10 +448,7 @@ bool Tape::moveTake(const std::string& track, int take, double by) {
   if (!k || by == 0) return false;
   by = std::max(by, -k->begin);  // not before 0:00
   auto before = tracks_;
-  k->begin += by;
-  k->end += by;
-  k->pre += by;
-  for (auto& e : k->events) e.time += by;
+  shiftTake(*k, by);
   flatten(*t);
   saveUndo(std::move(before));
   ++version_;
@@ -550,7 +589,20 @@ void Tape::playUpTo(double pos, std::vector<TapeOut>& out) {
   fromHere_ = false;
 }
 
+void Tape::tellClock(double now) {
+  if (!audio_) return;
+  // Moved since it was told: a jump, a start or a stop (a steady tape is where it says).
+  const double pos = position(now);
+  const double expected = toldPos_ + (toldPlaying_ ? now - toldWall_ : 0.0);
+  if (playing_ == toldPlaying_ && std::abs(pos - expected) < 5e-4) return;
+  toldPlaying_ = playing_;
+  toldPos_ = pos;
+  toldWall_ = now;
+  audio_->clock(playing_, pos, now);
+}
+
 void Tape::advance(double now, std::vector<TapeOut>& out) {
+  tellClock(now);
   if (!playing_) return;
   const double pos = position(now);
   // The loop: reaching the right marker from before it, back to the left one.
@@ -558,12 +610,22 @@ void Tape::advance(double now, std::vector<TapeOut>& out) {
     const double over = pos - markers_.right;  // keep the time the tape ran past it
     playUpTo(markers_.right - 1e-9, out);
     releaseAll(out);
+    // The audio side goes round first, so the next take's audio starts at the left marker.
+    if (audio_) {
+      toldPlaying_ = true;
+      toldPos_ = markers_.left;
+      toldWall_ = now - over;
+      audio_->clock(true, markers_.left, now - over);
+    }
     if (recording_) {
       // This pass is a take; the next one starts at once, on the same tracks.
       auto tracks = recTracks_;
+      auto audio = recAudio_;
       finishTake(now, markers_.right);
       beforeTake_ = tracks_;
       recTracks_ = std::move(tracks);
+      recAudio_ = std::move(audio);
+      startAudio(markers_.left);
       for (const auto& id : recTracks_) take_.emplace_back(id, std::vector<TapeEvent>{});
       takeStart_ = takePre_ = markers_.left;
       countEnd_ = 0;
@@ -577,6 +639,7 @@ void Tape::advance(double now, std::vector<TapeOut>& out) {
     return;
   }
   playUpTo(pos, out);
+  tellClock(now);
   // The end of the tape: stop there (unless recording, which makes the tape longer, or
   // looping to a right marker beyond it).
   if (!recording_ && pos > length() + 0.5 && length() > 0 && !(looping() && pos < markers_.right)) {

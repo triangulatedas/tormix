@@ -236,6 +236,24 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
   midi_->recordMarked = [this](const std::string& id) { return recorder_.recordMarked(id); };
   midi_->toggleRecordMark = [this](const std::string& id) { recorder_.toggleRecordMark(id); };
   recorder_.audioChoices = [this] { return audioChoices(); };
+  recorder_.audio.peaks = [this](const std::string& file) { return midi_->recorderAudio().peaks(file); };
+  recorder_.audio.level = [this](const std::string& track) { return midi_->recorderAudio().level(track); };
+  recorder_.audio.samples = [this](const std::string& file) {
+    RecorderView::AudioSide::Samples out;
+    if (const auto* s = midi_->recorderAudio().sound(file)) out = {s->samples.data(), s->frames(), s->channels, static_cast<double>(s->rate)};
+    return out;
+  };
+  recorder_.audio.playLevel = [this](const std::string& track) { return midi_->recorderAudio().playLevel(track); };
+  recorder_.audio.masterLevel = [this] { return midi_->recorderAudio().masterLevel(); };
+  recorder_.midiSide.mix = [this](const std::string& track) -> std::optional<RecorderView::MidiSide::Mix> {
+    const auto m = midi_->trackMix(track);
+    if (!m) return std::nullopt;
+    return RecorderView::MidiSide::Mix{m->volume, m->pan};
+  };
+  recorder_.midiSide.setVolume = [this](const std::string& track, int v) { midi_->setTrackVolume(track, v); };
+  recorder_.midiSide.setPan = [this](const std::string& track, int v) { midi_->setTrackPan(track, v); };
+  recorder_.midiSide.activity = [this](const std::string& track) { return midi_->trackActivity(track); };
+  recorder_.audio.problem = [this](const std::string& track) { return midi_->recorderAudio().problem(track); };
   if (const auto dir = midi_->settingsDir(); !dir.empty()) recorder_.setDeck(&midi_->deck(), dir / "Reels");
   midi_->openSettings = [this](MidiView::SettingsPage p) {
     openPrefs(p == MidiView::SettingsPage::Midi ? Prefs::Midi : Prefs::Audio);
@@ -317,6 +335,8 @@ void App::update() {
   }
   {
     const auto now = std::chrono::steady_clock::now();
+    midi_->setReelFolder(recorder_.reelFolder());
+    connectLoopbacks();
     if (lastFrame_ != std::chrono::steady_clock::time_point{}) recorder_.update(std::chrono::duration<double>(now - lastFrame_).count());
     lastFrame_ = now;
   }
@@ -584,6 +604,93 @@ void App::stripSelection(int n) {
   dl->PopClipRect();
 }
 
+void App::connectLoopbacks() {
+  auto lower = [](std::string t) {
+    for (auto& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return t;
+  };
+  auto firstNumber = [](const std::string& t) {
+    int n = 0;
+    bool in = false;
+    for (const char c : t) {
+      if (std::isdigit(static_cast<unsigned char>(c))) n = n * 10 + (c - '0'), in = true;
+      else if (in) break;
+    }
+    return n;
+  };
+  std::map<std::string, RecorderAudio::Stream::Loopback> result;
+  std::set<std::pair<std::string, std::string>> keep;
+  const int instruments = midi_->instrumentsPair();
+  for (const auto& t : recorder_.surfaceTracks()) {
+    if (!t.audio || !lower(t.source).starts_with("usb") || firstNumber(t.source) - 1 == instruments) continue;
+    auto& out = result[t.id];
+    // The track's channel: its id is "in:<device id>:<channel>" (recordId).
+    const auto colon = t.id.rfind(':');
+    int n = 0;
+    if (!t.id.starts_with("in:") || colon <= 3 ||
+        std::from_chars(t.id.data() + colon + 1, t.id.data() + t.id.size(), n).ec != std::errc{}) {
+      out.why = std::format("{}: add it again from the mixer to record it", t.source);
+      continue;
+    }
+    const auto deviceId = t.id.substr(3, colon - 3);
+    MixerSession* session = nullptr;
+    for (auto& d : devices_)
+      if (d.session->model() && d.session->model()->info.id == deviceId) session = d.session.get();
+    if (!session) {
+      out.why = std::format("The interface with {} isn't connected", t.source);
+      continue;
+    }
+    const auto& m = *session->model();
+    std::vector<int> channels{n};
+    if (const auto* ch = m.input(n); ch && ch->stereoPartner) channels.push_back(*ch->stereoPartner);
+    else if (t.source.contains('/')) channels.push_back(pairNeighbour(n));
+    auto sendId = [](const std::string& aux, int c) { return std::format("mix.{}.input.{}.level", aux, c); };
+    // A loopback that only this track sends to (connected before), else one nothing sends to.
+    const Mix* chosen = nullptr;
+    bool fresh = false;
+    for (int pass = 0; pass < 2 && !chosen; ++pass)
+      for (const auto& mix : m.mixes) {
+        if (!lower(mix.hardwareLabel).starts_with("loopback")) continue;
+        if (std::ranges::any_of(keep, [&](const auto& k) { return k.first == deviceId && k.second.starts_with("mix." + mix.id + "."); }))
+          continue;  // taken by another track this frame
+        std::vector<int> senders;
+        for (const auto& in : m.inputs)
+          if (auto v = session->getFloat(sendId(mix.id, in.number)); v && *v > 0.001f) senders.push_back(in.number);
+        const bool ours = !senders.empty() && std::ranges::all_of(senders, [&](int c) { return std::ranges::contains(channels, c); });
+        if ((pass == 0 && ours) || (pass == 1 && senders.empty())) {
+          chosen = &mix;
+          fresh = pass == 1;
+          break;
+        }
+      }
+    if (!chosen) {
+      out.why = std::format("To record {}, Tormix needs a loopback of {} that nothing else is sent to", t.source, m.info.name);
+      continue;
+    }
+    const float unity = static_cast<float>(dbToFader(0.0));
+    for (const int c : channels) {
+      const auto id = sendId(chosen->id, c);
+      if (!session->param(id)) continue;
+      if (auto v = session->getFloat(id); !v || std::abs(*v - unity) > 0.002f) (void)session->set(id, unity);
+      keep.insert({deviceId, id});
+    }
+    if (fresh) {
+      // A loopback just taken: its own level at 0 dB and on, so it records what plays.
+      if (session->param("mix." + chosen->id + ".level")) (void)session->set("mix." + chosen->id + ".level", unity);
+      if (session->param("mix." + chosen->id + ".mute")) (void)session->set("mix." + chosen->id + ".mute", 0.0f);
+    }
+    out.input = chosen->hardwareLabel;
+  }
+  // Sends Tormix turned on that no track needs now: off again.
+  for (const auto& [deviceId, id] : loopbackSends_) {
+    if (keep.contains({deviceId, id})) continue;
+    for (auto& d : devices_)
+      if (d.session->model() && d.session->model()->info.id == deviceId) (void)d.session->set(id, 0.0f);
+  }
+  loopbackSends_ = std::move(keep);
+  midi_->setLoopbacks(std::move(result));
+}
+
 std::string App::recordId(const DeviceModel& m, int n) { return std::format("in:{}:{}", m.info.id, n); }
 
 void App::toggleChannelRecord(const DeviceModel& m, const surface::DeviceLayout& layout, int n) {
@@ -778,6 +885,39 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
   snap.transport = {recorder_.playing(), recorder_.recording(), recorder_.armed(),
                     recorderView() || recorder_.playing(), recorder_.position(),
                     recorder_.preRollLeft(), recorder_.looping(), recorderView()};
+  if (snap.page == surface::SurfacePage::MidiTracks && recorderView()) {
+    // The master fader: the tape's master.
+    const double mdb = recorder_.masterDb();
+    snap.master = static_cast<float>(mdb <= -60.0 ? 0.0 : dbToFader(mdb));
+    // The recorder's tracks, as its lanes show them: MIDI tracks keep their MIDI strip (volume,
+    // encoder); audio tracks get their playback volume and pan. Mute and REC are the tape's.
+    const auto midiStrips = midi_->surfaceStrips(unit.encoderMode());
+    for (const auto& t : recorder_.surfaceTracks()) {
+      surface::SurfaceStrip st;
+      if (!t.audio)
+        if (auto it = std::ranges::find(midiStrips, t.id, &surface::SurfaceStrip::id); it != midiStrips.end()) st = *it;
+      st.id = t.id;
+      st.name = t.name;
+      st.color = t.color;
+      st.mute = t.mute;
+      st.solo = false;
+      st.record = t.record;
+      st.selected = t.selected;
+      if (t.audio) {
+        st.fader = static_cast<float>(t.volumeDb <= -60.0 ? 0.0 : dbToFader(t.volumeDb));
+        st.value = t.volumeDb <= -60.0 ? std::string("off") : std::format("{:+.1f}dB", t.volumeDb);
+        st.detail = t.source;
+        if (unit.encoderMode() == surface::EncoderMode::Pan) {
+          const int pct = static_cast<int>(std::lround(t.pan * 100.0));
+          st.knob = static_cast<float>((t.pan + 1.0) * 0.5);
+          st.knobCentred = true;
+          st.knobText = pct == 0 ? "C" : pct < 0 ? std::format("L{}", -pct) : std::format("R{}", pct);
+        }
+      }
+      snap.strips.push_back(std::move(st));
+    }
+    return snap;
+  }
   if (snap.page == surface::SurfacePage::MidiTracks) {
     snap.strips = midi_->surfaceStrips(unit.encoderMode());
     for (auto& st : snap.strips) st.record = recorder_.recordMarked(st.id);
@@ -860,6 +1000,40 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
   return snap;
 }
 
+bool App::applyRecorderSurface(const surface::SurfaceAction& a) {
+  // A strip in the recorder: true when handled here; false sends it on to the MIDI track (its
+  // MIDI volume and encoder). The master fader is the tape's master.
+  using K = surface::SurfaceAction::Kind;
+  if (a.kind == K::Master) {
+    recorder_.setMasterDb(a.value <= 0.0f ? -60.0 : std::clamp(faderToDb(a.value), -60.0, 6.0));
+    return true;
+  }
+  if (a.kind == K::MasterTouch || a.kind == K::MasterRelease) return true;
+  const auto tracks = recorder_.surfaceTracks();
+  const auto it = std::ranges::find(tracks, a.strip, &RecorderView::SurfaceTrack::id);
+  if (it == tracks.end()) return false;
+  switch (a.kind) {
+    case K::Mute: recorder_.toggleMute(a.strip); return true;
+    case K::Solo: recorder_.note("The recorder has no solo: mute the others"); return true;
+    case K::Select:
+      recorder_.select(a.strip);
+      return it->audio;  // a MIDI track is selected in the MIDI view too
+    default: break;
+  }
+  if (!it->audio) return false;
+  switch (a.kind) {
+    case K::Fader: recorder_.setVolume(a.strip, a.value <= 0.0f ? -60.0 : std::max(-60.0, faderToDb(a.value))); break;
+    case K::Encoder:
+      if (a.mode == surface::EncoderMode::Pan) recorder_.setPan(a.strip, it->pan + 0.02 * a.delta);
+      break;
+    case K::EncoderPush:
+      if (a.mode == surface::EncoderMode::Pan) recorder_.setPan(a.strip, 0.0);
+      break;
+    default: break;
+  }
+  return true;
+}
+
 void App::applySurface(const surface::SurfaceAction& a) {
   using K = surface::SurfaceAction::Kind;
   const auto& model = session().model();
@@ -922,6 +1096,7 @@ void App::applySurface(const surface::SurfaceAction& a) {
     }
     return;
   }
+  if (a.page == surface::SurfacePage::MidiTracks && recorderView() && applyRecorderSurface(a)) return;
   if (!model) {
     if (a.page == surface::SurfacePage::MidiTracks) midi_->applySurface(a);
     return;
@@ -2854,8 +3029,12 @@ void App::drawStatusBar() {
   const auto& log = session().log();
   std::string text = status_;
   if (midiView()) text = midi_->status();
-  if (recorderView() && !recorder_.status().empty()) text = recorder_.status();
-  else if (text.empty() && !log.empty()) text = log.back().text;
+  if (recorderView()) {
+    text = recorder_.info();
+    if (!recorder_.status().empty()) text += (text.empty() ? "" : "     ") + recorder_.status();
+  } else if (text.empty() && !log.empty()) {
+    text = log.back().text;
+  }
   ImGui::TextDisabled("%s", text.c_str());
   auto hint = std::string("Shift = fine  |  wheel adjusts");
   if (const auto audio = midi_->audioStatus(); !audio.empty()) hint += "  |  " + audio;

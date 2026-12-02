@@ -127,14 +127,41 @@ the recorder view is shown or while recording.
 - The recorder view has a reel menu: New, Open, Rename, and "Show in Finder" for taking
   files to Cubase.
 
-## Audio
+## Audio (decided 2026-12-02)
 
-- An audio track records one input (or a pair) of the **audio interface Tormix plays
-  into** (Settings > Audio). On the Quantum a mixer channel arrives at the Mac as a USB
-  input. Which mixer channel is which USB input has to be checked live, read-only **(?)**.
-- Audio playback goes into the same output pair as the instruments (USB 3/4 on the
-  Quantum), mixed with them by Tormix.
-- A disk-writer thread; the audio thread only fills buffers.
+Audio tracks are only the recorder's audio tracks: a mic, a guitar amp, a hardware synth on
+an input, and the USB channels (other apps, Tormix's own instruments).
+
+**Where it comes from.** Tormix's audio stream to the interface also takes its inputs. The
+Quantum HD 8 gives macOS 30 inputs (checked read-only, 2026-12-02):
+
+| Core Audio input | Quantum mixer channel |
+|---|---|
+| 1-8 "Instrument / Mic / Line 1" ... "Mic / Line 8" | In 1-8 |
+| 9-10, 11-12 "Loopback 1 Left/Right", "Loopback 2 ..." | aux mixes 13 and 14 (Loopback 1, 2) |
+| 13-14 "SPDIF In Left/Right" | S/PDIF L/R |
+| 15-30 "ADAT In 1-16" | ADAT 1-16 (ADAT 1-8: the Scarlett's inputs) |
+
+A mixer channel is matched to its input by name ("In 3" to "... Line 3", "ADAT 5" to
+"ADAT In 5"), so other interfaces work the same way when their inputs are named.
+
+- **Tormix's own instruments** are recorded straight from Tormix: a clean digital copy of
+  what they play, no mixer change (decided).
+- **USB channels from other apps** (Spotify on USB 1/2) are playback, not inputs. Tormix
+  connects them itself: it sends that USB strip to a free loopback (Loopback 1 or 2, at
+  0 dB, other sends there off) and records the loopback. The user only picks "USB 1/2" as the
+  source (decided: simple for users). Done 2026-12-02: a loopback only that track sends to is
+  reused, else one nothing sends to is taken (its level set to 0 dB, unmuted); the sends go
+  off again when the track is deleted or its source changes. Works with Spotify on USB 1/2.
+- You hear live inputs through the interface's mixer, as now (no latency); Tormix plays back
+  only what's on tape.
+- **Playback** goes into the same pair as the instruments (USB 3/4 on the Quantum), its
+  strip named **"Tormix Audio"** by default (decided).
+- Recordings are moved earlier by the stream's latency, so overdubs line up with what you
+  heard.
+- One 32-bit float WAV per take, at the interface's rate; audio takes work like MIDI takes
+  (newest on top, move, trim, cut, delete, undo, loop passes). A disk-writer thread; the
+  audio thread only fills ring buffers.
 
 ## Takes and editing (step 3b, decided 2026-12-01)
 

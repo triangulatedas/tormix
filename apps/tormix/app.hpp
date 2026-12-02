@@ -134,6 +134,7 @@ class App {
   void toggleChannelRecord(const DeviceModel& m, const surface::DeviceLayout& layout, int n);
   void recordMenuItem(const DeviceModel& m, const surface::DeviceLayout& layout, int n);
   std::vector<RecorderView::AudioChoice> audioChoices();
+  bool applyRecorderSurface(const surface::SurfaceAction& a);  // a strip in the recorder view
   void recordButton(const DeviceModel& m, const surface::DeviceLayout& layout, int n, float width);  // inside a strip's child window: the "on the X-Touch" bar
   void drawStatusBar();
   [[nodiscard]] std::optional<std::uint32_t> channelColor(int channel) const;  // 0xRRGGBB set on the device
@@ -200,6 +201,10 @@ class App {
   [[nodiscard]] const MixerSession* sessionFor(std::string_view backend) const;
   [[nodiscard]] std::string deviceName(const Device& d) const;  // model name, else the backend's short name
   void syncDevices();  // sessions for layouts_.devices
+  // The recorder's USB tracks of other apps: each sent to a free loopback of its interface
+  // (pre-fader, 0 dB), which is recorded like an input. Sends no longer needed are turned off.
+  void connectLoopbacks();
+  std::set<std::pair<std::string, std::string>> loopbackSends_;  // {device id, send param} turned on by Tormix
   void focusDevice(std::size_t i);
   void drawDeviceSwitcher(Toolbar& tb);
   void drawDevicesPopup();

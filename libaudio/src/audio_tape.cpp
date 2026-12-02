@@ -1,0 +1,476 @@
+#include "tormix/audio/audio_tape.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <utility>
+
+namespace tormix::audio {
+
+namespace {
+
+double wallNow() {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void put16(std::FILE* f, std::uint16_t v) {
+  const unsigned char b[2] = {static_cast<unsigned char>(v), static_cast<unsigned char>(v >> 8)};
+  std::fwrite(b, 1, 2, f);
+}
+void put32(std::FILE* f, std::uint32_t v) {
+  const unsigned char b[4] = {static_cast<unsigned char>(v), static_cast<unsigned char>(v >> 8),
+                              static_cast<unsigned char>(v >> 16), static_cast<unsigned char>(v >> 24)};
+  std::fwrite(b, 1, 4, f);
+}
+
+// A 32-bit float WAV header; the sizes are filled in when the file closes.
+void writeHeader(std::FILE* f, int channels, unsigned rate, std::uint32_t dataBytes) {
+  std::fseek(f, 0, SEEK_SET);
+  std::fwrite("RIFF", 1, 4, f);
+  put32(f, 36 + dataBytes);
+  std::fwrite("WAVEfmt ", 1, 8, f);
+  put32(f, 16);
+  put16(f, 3);  // IEEE float
+  put16(f, static_cast<std::uint16_t>(channels));
+  put32(f, rate);
+  put32(f, rate * static_cast<unsigned>(channels) * 4);
+  put16(f, static_cast<std::uint16_t>(channels * 4));
+  put16(f, 32);
+  std::fwrite("data", 1, 4, f);
+  put32(f, dataBytes);
+}
+
+std::uint32_t le32(const unsigned char* p) {
+  return p[0] | (p[1] << 8) | (p[2] << 16) | (static_cast<std::uint32_t>(p[3]) << 24);
+}
+std::uint16_t le16(const unsigned char* p) { return static_cast<std::uint16_t>(p[0] | (p[1] << 8)); }
+
+}  // namespace
+
+std::shared_ptr<const Sound> loadWav(const std::filesystem::path& file) {
+  std::ifstream in(file, std::ios::binary);
+  if (!in) return nullptr;
+  std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  if (bytes.size() < 12 || std::memcmp(bytes.data(), "RIFF", 4) != 0 || std::memcmp(bytes.data() + 8, "WAVE", 4) != 0)
+    return nullptr;
+  int format = 0, channels = 0, bits = 0;
+  unsigned rate = 0;
+  const unsigned char* data = nullptr;
+  std::size_t dataSize = 0;
+  for (std::size_t at = 12; at + 8 <= bytes.size();) {
+    const auto size = static_cast<std::size_t>(le32(&bytes[at + 4]));
+    const unsigned char* body = &bytes[at + 8];
+    const std::size_t have = std::min(size, bytes.size() - at - 8);
+    if (std::memcmp(&bytes[at], "fmt ", 4) == 0 && have >= 16) {
+      format = le16(body);
+      channels = le16(body + 2);
+      rate = le32(body + 4);
+      bits = le16(body + 14);
+      if (format == 0xFFFE && have >= 26) format = le16(body + 24);  // extensible: its sub-format
+    } else if (std::memcmp(&bytes[at], "data", 4) == 0) {
+      data = body;
+      dataSize = have;  // a file cut short (or still being written) reads what's there
+    }
+    at += 8 + size + (size & 1);
+  }
+  if (!data || channels <= 0 || rate == 0) return nullptr;
+  auto sound = std::make_shared<Sound>();
+  sound->channels = channels;
+  sound->rate = rate;
+  const int bytesPer = bits / 8;
+  if (bytesPer <= 0) return nullptr;
+  const std::size_t n = dataSize / static_cast<std::size_t>(bytesPer);
+  sound->samples.resize(n - n % static_cast<std::size_t>(channels));
+  for (std::size_t i = 0; i < sound->samples.size(); ++i) {
+    const unsigned char* p = data + i * static_cast<std::size_t>(bytesPer);
+    float v = 0;
+    if (format == 3 && bits == 32) {
+      std::memcpy(&v, p, 4);
+    } else if (format == 1 && bits == 16) {
+      v = static_cast<float>(static_cast<std::int16_t>(le16(p))) / 32768.0f;
+    } else if (format == 1 && bits == 24) {
+      std::int32_t s = p[0] | (p[1] << 8) | (p[2] << 16);
+      if (s & 0x800000) s -= 0x1000000;
+      v = static_cast<float>(s) / 8388608.0f;
+    } else if (format == 1 && bits == 32) {
+      v = static_cast<float>(static_cast<std::int32_t>(le32(p))) / 2147483648.0f;
+    } else {
+      return nullptr;
+    }
+    sound->samples[i] = v;
+  }
+  return sound;
+}
+
+bool saveWav(const std::filesystem::path& file, const Sound& sound) {
+  std::FILE* f = std::fopen(file.string().c_str(), "wb");
+  if (!f) return false;
+  const auto bytes = static_cast<std::uint32_t>(sound.samples.size() * 4);
+  writeHeader(f, sound.channels, sound.rate, bytes);
+  std::fwrite(sound.samples.data(), 4, sound.samples.size(), f);  // little-endian hosts only
+  return std::fclose(f) == 0;
+}
+
+std::vector<float> peaks(const Sound& sound, double perSecond) {
+  std::vector<float> out;
+  if (perSecond <= 0 || sound.frames() == 0) return out;
+  const auto step = std::max<std::size_t>(1, static_cast<std::size_t>(sound.rate / perSecond));
+  const auto ch = static_cast<std::size_t>(sound.channels);
+  out.reserve(sound.frames() / step + 1);
+  for (std::size_t f = 0; f < sound.frames(); f += step) {
+    float m = 0;
+    const std::size_t end = std::min(sound.frames(), f + step);
+    for (std::size_t i = f * ch; i < end * ch; ++i) m = std::max(m, std::fabs(sound.samples[i]));
+    out.push_back(std::min(m, 1.0f));
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+
+// One producer (the audio thread), one consumer (the writer thread).
+struct AudioTape::Ring {
+  explicit Ring(std::size_t size) : buf(size) {}
+  std::vector<float> buf;
+  std::atomic<std::size_t> head{0}, tail{0};  // written, read (never wrap: they only grow)
+  std::atomic<std::uint64_t> dropped{0};
+  bool push(const float* v, std::size_t n) {
+    const auto h = head.load(std::memory_order_relaxed);
+    if (h - tail.load(std::memory_order_acquire) + n > buf.size()) {
+      dropped.fetch_add(n, std::memory_order_relaxed);
+      return false;
+    }
+    for (std::size_t i = 0; i < n; ++i) buf[(h + i) % buf.size()] = v[i];
+    head.store(h + n, std::memory_order_release);
+    return true;
+  }
+};
+
+struct AudioTape::Writer {
+  std::string track;
+  std::filesystem::path path;
+  int channels = 1;
+  unsigned rate = 48000;
+  double startAt = 0;                 // where the tape said it started
+  std::atomic<double> firstPos{NAN};  // the tape time of its first sample (the audio thread)
+  Ring ring;
+  std::FILE* file = nullptr;          // the writer thread's
+  std::uint64_t written = 0;          // samples
+  std::atomic<bool> closing{false};
+  std::uint64_t closeAfter = 0;       // blocks: the audio thread has left it by then
+  double closeBy = 0;                 // ... or the stream has stopped
+  std::atomic<bool> done{false};
+  explicit Writer(std::size_t ringSize) : ring(ringSize) {}
+};
+
+AudioTape::AudioTape() : thread_([this] { writerLoop(); }) {}
+
+AudioTape::~AudioTape() {
+  stop();
+  {
+    std::lock_guard lock(mutex_);
+    stop_ = true;
+  }
+  wake_.notify_all();
+  thread_.join();
+  delete sources_.exchange(nullptr);
+  delete playback_.exchange(nullptr);
+  delete recording_.exchange(nullptr);
+}
+
+template <class T>
+void AudioTape::publish(std::atomic<T*>& slot, std::unique_ptr<T> next, std::vector<Retired<T>>& retired) {
+  std::unique_ptr<T> old(slot.exchange(next.release(), std::memory_order_acq_rel));
+  if (old) retired.push_back({std::move(old), blocks_.load(std::memory_order_acquire) + 2, wallNow() + 1.0});
+}
+
+void AudioTape::setSources(std::vector<Source> sources) {
+  std::lock_guard lock(mutex_);
+  if (sources == sourceList_) return;
+  sourceList_ = sources;
+  auto next = std::make_unique<Sources>();
+  next->peaks = std::make_unique<std::atomic<float>[]>(sources.size());
+  for (std::size_t i = 0; i < sources.size(); ++i) next->peaks[i].store(0);
+  next->list = std::move(sources);
+  publish(sources_, std::move(next), retiredSources_);
+}
+
+void AudioTape::setFolder(std::filesystem::path folder) {
+  std::lock_guard lock(mutex_);
+  folder_ = std::move(folder);
+}
+
+void AudioTape::setClock(bool playing, double position, double wall) {
+  clockPos_.store(position, std::memory_order_relaxed);
+  clockWall_.store(wall, std::memory_order_relaxed);
+  playing_.store(playing, std::memory_order_relaxed);
+  clockSeq_.fetch_add(1, std::memory_order_release);
+}
+
+void AudioTape::setPlayback(std::vector<Clip> clips, int pair, std::vector<std::string> meters) {
+  std::lock_guard lock(mutex_);
+  auto next = std::make_unique<Playback>();
+  next->clips = std::move(clips);
+  next->pair = pair;
+  next->meters = std::make_unique<std::atomic<float>[]>(meters.size());
+  for (std::size_t i = 0; i < meters.size(); ++i) next->meters[i].store(0);
+  next->meterNames = std::move(meters);
+  for (auto& c : next->clips)
+    if (c.meter >= static_cast<int>(next->meterNames.size())) c.meter = -1;
+  publish(playback_, std::move(next), retiredPlayback_);
+}
+
+float AudioTape::takePlayLevel(const std::string& meter) {
+  const auto* p = playback_.load(std::memory_order_acquire);  // freed only by this thread (idle)
+  if (!p) return 0;
+  for (std::size_t i = 0; i < p->meterNames.size(); ++i)
+    if (p->meterNames[i] == meter) return p->meters[i].exchange(0, std::memory_order_relaxed);
+  return 0;
+}
+
+void AudioTape::setStream(unsigned rate, double latency) {
+  if (rate > 0) rate_.store(rate, std::memory_order_relaxed);
+  latency_.store(std::max(0.0, latency), std::memory_order_relaxed);
+}
+
+float AudioTape::takeLevel(const std::string& track) {
+  // The snapshot can't go while this runs: only this (main) thread frees them, in idle().
+  const auto* s = sources_.load(std::memory_order_acquire);
+  if (!s) return 0;
+  for (std::size_t i = 0; i < s->list.size(); ++i)
+    if (s->list[i].track == track) return s->peaks[i].exchange(0, std::memory_order_relaxed);
+  return 0;
+}
+
+std::vector<std::filesystem::path> AudioTape::takeFinished() {
+  std::lock_guard lock(mutex_);
+  return std::exchange(finished_, {});
+}
+
+void AudioTape::idle() {
+  std::lock_guard lock(mutex_);
+  const auto blocks = blocks_.load(std::memory_order_acquire);
+  const auto now = wallNow();
+  auto sweep = [&](auto& retired) {
+    std::erase_if(retired, [&](const auto& r) { return blocks >= r.after || now >= r.until; });
+  };
+  sweep(retiredSources_);
+  sweep(retiredPlayback_);
+  sweep(retiredRecordings_);
+  // Writers whose files are closed and that no recording points at any more.
+  if (retiredRecordings_.empty()) {
+    const auto* live = recording_.load(std::memory_order_acquire);
+    std::erase_if(writers_, [&](const auto& w) {
+      return w->done.load() && !(live && std::ranges::find(live->writers, w.get()) != live->writers.end());
+    });
+  }
+}
+
+void AudioTape::start(const std::vector<std::string>& tracks, double at) {
+  std::lock_guard lock(mutex_);
+  if (folder_.empty()) return;
+  const auto rate = rate_.load(std::memory_order_relaxed);
+  auto rec = std::make_unique<Recording>();
+  std::error_code ec;
+  std::filesystem::create_directories(folder_, ec);
+  for (std::size_t i = 0; i < sourceList_.size(); ++i) {
+    const auto& src = sourceList_[i];
+    if (std::ranges::find(tracks, src.track) == tracks.end()) continue;
+    const int channels = src.instrumentsPair >= 0 ? 2 : std::clamp(static_cast<int>(src.inputs.size()), 1, 2);
+    // 20 s of room: the writer thread empties it every few milliseconds.
+    auto w = std::make_unique<Writer>(static_cast<std::size_t>(rate) * 20 * static_cast<std::size_t>(channels));
+    w->track = src.track;
+    w->channels = channels;
+    w->rate = rate;
+    w->startAt = at;
+    // A file name from the track's name, numbered past the ones there.
+    std::string base;
+    for (char c : src.name.empty() ? src.track : src.name)
+      base += (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_') ? c : '_';
+    for (int n = 1;; ++n) {
+      auto p = folder_ / (base + "-" + std::to_string(n) + ".wav");
+      const bool taken = std::filesystem::exists(p, ec) ||
+                         std::ranges::any_of(writers_, [&](const auto& o) { return o->path == p; });
+      if (!taken) {
+        w->path = std::move(p);
+        break;
+      }
+    }
+    rec->writers.push_back(w.get());
+    rec->source.push_back(static_cast<int>(i));
+    writers_.push_back(std::move(w));
+  }
+  if (rec->writers.empty()) return;
+  rec->seq = clockSeq_.load(std::memory_order_acquire);
+  publish(recording_, std::move(rec), retiredRecordings_);
+  wake_.notify_all();
+}
+
+std::vector<AudioTape::Written> AudioTape::stop() {
+  std::vector<Written> out;
+  std::lock_guard lock(mutex_);
+  std::unique_ptr<Recording> rec(recording_.exchange(nullptr, std::memory_order_acq_rel));
+  if (!rec) return out;
+  const auto blocks = blocks_.load(std::memory_order_acquire);
+  // Input arrives half the stream's latency late (the other half is the way out, which the
+  // playback is ahead by): the take is shifted back by it.
+  const double inLatency = latency_.load(std::memory_order_relaxed) / 2;
+  for (auto* w : rec->writers) {
+    const double first = w->firstPos.load(std::memory_order_acquire);
+    const double fileStart = (std::isnan(first) ? w->startAt : first) - inLatency;
+    out.push_back({w->track, w->path.filename().string(), fileStart});
+    w->closeAfter = blocks + 2;
+    w->closeBy = wallNow() + 1.0;
+    w->closing.store(true, std::memory_order_release);
+  }
+  retiredRecordings_.push_back({std::move(rec), blocks + 2, wallNow() + 1.0});
+  wake_.notify_all();
+  return out;
+}
+
+void AudioTape::writerLoop() {
+  std::vector<float> chunk(1 << 14);
+  std::unique_lock lock(mutex_);
+  while (!stop_) {
+    wake_.wait_for(lock, std::chrono::milliseconds(20));
+    // The files are written without the lock (start() and stop() don't wait on the disk);
+    // a writer is only freed (idle()) once this thread has marked it done.
+    std::vector<Writer*> open;
+    for (auto& w : writers_)
+      if (!w->done.load()) open.push_back(w.get());
+    lock.unlock();
+    std::vector<std::filesystem::path> closed;
+    for (auto* w : open) {
+      if (!w->file) {
+        w->file = std::fopen(w->path.string().c_str(), "wb");
+        if (!w->file) {  // nowhere to write: drop it
+          w->done = true;
+          continue;
+        }
+        writeHeader(w->file, w->channels, w->rate, 0);
+      }
+      auto& r = w->ring;
+      for (;;) {
+        const auto tail = r.tail.load(std::memory_order_relaxed);
+        const auto n = std::min(r.head.load(std::memory_order_acquire) - tail, chunk.size());
+        if (n == 0) break;
+        for (std::size_t i = 0; i < n; ++i) chunk[i] = r.buf[(tail + i) % r.buf.size()];
+        r.tail.store(tail + n, std::memory_order_release);
+        std::fwrite(chunk.data(), 4, n, w->file);
+        w->written += n;
+      }
+      if (!w->closing.load(std::memory_order_acquire)) continue;
+      const bool left = blocks_.load(std::memory_order_acquire) >= w->closeAfter || wallNow() >= w->closeBy;
+      if (left && r.head.load(std::memory_order_acquire) == r.tail.load()) {
+        writeHeader(w->file, w->channels, w->rate, static_cast<std::uint32_t>(w->written * 4));
+        std::fclose(w->file);
+        w->file = nullptr;
+        closed.push_back(w->path);
+        w->done = true;
+      }
+    }
+    lock.lock();
+    for (auto& p : closed) finished_.push_back(std::move(p));
+  }
+  // Leaving: close what's open.
+  for (auto& w : writers_)
+    if (w->file) {
+      writeHeader(w->file, w->channels, w->rate, static_cast<std::uint32_t>(w->written * 4));
+      std::fclose(w->file);
+      w->file = nullptr;
+    }
+}
+
+void AudioTape::process(const float* in, int inChannels, float* out, int channels, int frames) {
+  const double rate = rate_.load(std::memory_order_relaxed);
+  const double dur = frames / rate;
+  // Where the tape is: counted in samples, set again when the tape says something changed or
+  // when the two clocks drift apart by more than a block and 25 ms.
+  const bool playing = playing_.load(std::memory_order_relaxed);
+  if (const auto seq = clockSeq_.load(std::memory_order_acquire); seq != seenSeq_ || playing) {
+    const double wallPos = clockPos_.load(std::memory_order_relaxed) +
+                           (playing ? wallNow() - clockWall_.load(std::memory_order_relaxed) : 0.0);
+    if (seq != seenSeq_ || std::fabs(wallPos - audioPos_) > 0.025 + dur) audioPos_ = wallPos;
+    seenSeq_ = seq;
+  }
+  const double pos = audioPos_;
+
+  // Inputs: meters always, the ring buffers while recording.
+  const auto* src = sources_.load(std::memory_order_acquire);
+  const auto* rec = playing ? recording_.load(std::memory_order_acquire) : nullptr;
+  if (rec && seenSeq_ < rec->seq) rec = nullptr;  // started after a clock change this block hasn't seen
+  if (src) {
+    for (std::size_t s = 0; s < src->list.size(); ++s) {
+      const auto& source = src->list[s];
+      int a = -1, b = -1;
+      const float* buf = in;
+      int stride = inChannels;
+      if (source.instrumentsPair >= 0) {
+        buf = out;
+        stride = channels;
+        a = source.instrumentsPair;
+        b = a + 1;
+      } else if (!source.inputs.empty()) {
+        a = source.inputs[0];
+        b = source.inputs.size() > 1 ? source.inputs[1] : -1;
+      }
+      if (!buf || a < 0 || a >= stride || b >= stride) continue;
+      float peak = 0;
+      for (int f = 0; f < frames; ++f) {
+        peak = std::max(peak, std::fabs(buf[f * stride + a]));
+        if (b >= 0) peak = std::max(peak, std::fabs(buf[f * stride + b]));
+      }
+      if (peak > src->peaks[s].load(std::memory_order_relaxed)) src->peaks[s].store(peak, std::memory_order_relaxed);
+      if (!rec) continue;
+      for (std::size_t w = 0; w < rec->writers.size(); ++w) {
+        if (rec->source[w] != static_cast<int>(s) || s >= src->list.size()) continue;
+        auto* writer = rec->writers[w];
+        if (std::isnan(writer->firstPos.load(std::memory_order_relaxed)))
+          writer->firstPos.store(pos, std::memory_order_release);
+        float frame[2];
+        for (int f = 0; f < frames; ++f) {
+          frame[0] = buf[f * stride + a];
+          if (writer->channels == 2) frame[1] = b >= 0 ? buf[f * stride + b] : frame[0];
+          writer->ring.push(frame, static_cast<std::size_t>(writer->channels));
+        }
+      }
+    }
+  }
+
+  // The tape's audio, ahead by the way out (half the latency) so it's heard where the tape is.
+  if (const auto* pb = playback_.load(std::memory_order_acquire); pb && playing && pb->pair >= 0 && pb->pair + 1 < channels) {
+    const double at = pos + latency_.load(std::memory_order_relaxed) / 2;
+    float master = 0;
+    for (const auto& clip : pb->clips) {
+      if (!clip.sound || clip.to <= at || clip.from >= at + dur) continue;
+      const auto& snd = *clip.sound;
+      const double srate = snd.rate;
+      const auto sframes = static_cast<std::int64_t>(snd.frames());
+      float peak = 0;
+      for (int f = 0; f < frames; ++f) {
+        const double t = at + f / rate;
+        if (t < clip.from || t >= clip.to) continue;
+        const auto i = static_cast<std::int64_t>((t - clip.fileStart) * srate);
+        if (i < 0 || i >= sframes) continue;
+        const float* s = &snd.samples[static_cast<std::size_t>(i * snd.channels)];
+        const float l = s[0] * clip.left, r = (snd.channels > 1 ? s[1] : s[0]) * clip.right;
+        out[f * channels + pb->pair] += l;
+        out[f * channels + pb->pair + 1] += r;
+        peak = std::max({peak, std::fabs(l), std::fabs(r)});
+      }
+      if (clip.meter >= 0 && peak > pb->meters[clip.meter].load(std::memory_order_relaxed))
+        pb->meters[clip.meter].store(peak, std::memory_order_relaxed);
+      master = std::max(master, peak);  // the loudest track: close to the sum, without a second pass
+    }
+    if (master > masterPeak_.load(std::memory_order_relaxed)) masterPeak_.store(master, std::memory_order_relaxed);
+  }
+
+  if (playing) audioPos_ += dur;
+  blocks_.fetch_add(1, std::memory_order_release);
+}
+
+}  // namespace tormix::audio

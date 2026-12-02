@@ -37,7 +37,36 @@ struct TapeTake {
   double begin = 0, end = 0;  // what of it is shown and plays (trimming only moves these)
   double pre = 0;             // the end of the pre-recording (ARMED); == begin when none
   std::vector<TapeEvent> events;  // tape times, sorted; may reach outside begin..end
+  // An audio take: its sound file (in the reel's folder) and the tape time of its first sample.
+  std::string file{};
+  double fileStart = 0;
   bool operator==(const TapeTake&) const = default;
+};
+
+// What plays of an audio track: a piece of a take's file, from tape time `from` to `to`.
+struct AudioPiece {
+  std::string file{};
+  double fileStart = 0;  // the tape time of the file's first sample
+  double from = 0, to = 0;
+  bool operator==(const AudioPiece&) const = default;
+};
+
+// The recorder's audio side, for audio tracks: the tape tells it when to start and stop, and
+// gets back what it wrote. Called with the tape locked: both must be quick.
+class TapeAudio {
+ public:
+  virtual ~TapeAudio() = default;
+  // Start recording these tracks; the tape is at `at` now.
+  virtual void start(const std::vector<std::string>& tracks, double at) = 0;
+  struct Written {
+    std::string track, file;
+    double fileStart = 0;
+  };
+  // Stop; what was written for each track.
+  virtual std::vector<Written> stop() = 0;
+  // Where the tape is, whenever that changes (play, stop, locate, a loop going round): it was
+  // at `position` at clock time `now` and moves on from there when `playing`.
+  virtual void clock(bool playing, double position, double now) { (void)playing, (void)position, (void)now; }
 };
 
 struct TapeTrack {
@@ -47,10 +76,15 @@ struct TapeTrack {
   bool record = false;          // records when Record is pressed (the red dot)
   bool mute = false;            // silent on playback
   bool hidden = false;          // not shown in the recorder (MIDI tracks; a view choice)
+  double volumeDb = 0;          // audio: its playback level (recording is always the raw input)
+  double pan = 0;               // audio: -1 left .. 1 right
   std::vector<TapeTake> takes;     // the oldest first: later ones are on top
   std::vector<TapeEvent> events;   // what plays, from the takes (flatten); sorted by time
   bool operator==(const TapeTrack&) const = default;
 };
+
+// An audio track's pieces, as flatten() works out MIDI: the newest take where they overlap.
+std::vector<AudioPiece> audioPieces(const TapeTrack& t);
 
 // The left and right markers, and whether play and record loop between them.
 struct TapeMarkers {
@@ -73,6 +107,10 @@ class Tape {
 
   // ---- tracks ----
   [[nodiscard]] const std::vector<TapeTrack>& tracks() const { return tracks_; }
+  // Where audio tracks record (null: they don't).
+  void setAudio(TapeAudio* audio) { audio_ = audio; }
+  // The audio tracks being recorded now (for showing their takes as they grow).
+  [[nodiscard]] const std::vector<std::string>& recordingAudio() const { return recAudio_; }
   [[nodiscard]] const TapeTrack* track(const std::string& id) const;
   TapeTrack* track(const std::string& id);
   TapeTrack& ensure(const std::string& id);  // adds a MIDI track if missing
@@ -108,6 +146,12 @@ class Tape {
   void setLeft(double at);   // the markers swap if left would be after right
   void setRight(double at);
   void setLoop(bool on);
+  // The tape's audio master (dB, -60 = off), after the audio tracks' faders.
+  [[nodiscard]] double masterDb() const { return masterDb_; }
+  void setMasterDb(double db) {
+    masterDb_ = db;
+    ++version_;
+  }
   [[nodiscard]] bool looping() const { return markers_.loop && markers_.range(); }
   [[nodiscard]] double position(double now) const;
   [[nodiscard]] double length() const;  // the end of the last event
@@ -154,6 +198,7 @@ class Tape {
   std::vector<TapeTrack> tracks_;
   std::uint64_t version_ = 0;
   TapeMarkers markers_;
+  double masterDb_ = 0;
   bool playing_ = false, recording_ = false, armed_ = false;
   double armedSeconds_ = 15;
   double preRoll_ = 0, countEnd_ = 0;
@@ -162,6 +207,13 @@ class Tape {
   bool fromHere_ = true;                 // the next advance also plays what is exactly at played_
   // The take being recorded.
   std::vector<std::string> recTracks_;
+  std::vector<std::string> recAudio_;  // audio tracks being recorded
+  TapeAudio* audio_ = nullptr;
+  void startAudio(double at);
+  // The clock as last told to audio_.
+  bool toldPlaying_ = false;
+  double toldPos_ = -1, toldWall_ = 0;
+  void tellClock(double now);
   double takeStart_ = 0;
   std::vector<std::pair<std::string, std::vector<TapeEvent>>> take_;
   // ARMED: the last seconds per track, by wall time.

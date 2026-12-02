@@ -48,6 +48,7 @@ add_executable(tormix MACOSX_BUNDLE
   sysex_tool.cpp
   add_device.cpp
   soft_synths.cpp
+  recorder_audio.cpp
   ${TORMIX_EMBED_SOURCES}
   ${CMAKE_CURRENT_BINARY_DIR}/font_ui.cpp)
 target_include_directories(tormix PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -66,13 +67,17 @@ if(APPLE)
   target_link_libraries(tormix PRIVATE "-framework AppKit" "-framework ServiceManagement" "-framework ScreenCaptureKit")
   set_source_files_properties("${TORMIX_ICNS}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   configure_file(Info.plist.in "${CMAKE_CURRENT_BINARY_DIR}/Info.plist" @ONLY)
+  # The signature. "-" (ad hoc) is new with every build, so macOS asks again for what the
+  # user allowed (microphone, local network); a certificate keeps one identity across builds:
+  # cmake -DTORMIX_SIGN_IDENTITY="Apple Development: ..." (security find-identity -p codesigning).
+  set(TORMIX_SIGN_IDENTITY "-" CACHE STRING "codesign identity for Tormix.app (- = ad hoc)")
   set_target_properties(tormix PROPERTIES
     OUTPUT_NAME Tormix
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/Info.plist")
   add_custom_command(TARGET tormix POST_BUILD
     COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DFALLBACK=${PROJECT_VERSION}
             "-DPLIST=$<TARGET_BUNDLE_CONTENT_DIR:tormix>/Info.plist" -P ${PROJECT_SOURCE_DIR}/cmake/Version.cmake
-    COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:tormix>"
+    COMMAND codesign --force --sign "${TORMIX_SIGN_IDENTITY}" "$<TARGET_BUNDLE_DIR:tormix>"
     COMMAND ${CMAKE_COMMAND} -E create_symlink "Tormix.app/Contents/MacOS/Tormix" "${CMAKE_CURRENT_BINARY_DIR}/tormix"
     COMMENT "Tormix.app: version, signature"
     VERBATIM)

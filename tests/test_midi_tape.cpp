@@ -530,3 +530,80 @@ TEST_CASE("reel: markers and loop are saved with the reel") {
   CHECK(reel->markers == TapeMarkers{1.5, 4.0, true});
   std::filesystem::remove_all(dir);
 }
+
+namespace {
+// Stands in for the audio recorder: says what it would have written.
+struct FakeAudio : TapeAudio {
+  std::vector<std::string> started;
+  double at = -1;
+  int n = 0;
+  void start(const std::vector<std::string>& tracks, double a) override {
+    started = tracks;
+    at = a;
+  }
+  std::vector<Written> stop() override {
+    std::vector<Written> out;
+    for (const auto& t : started) out.push_back({t, t + "-" + std::to_string(++n) + ".wav", at});
+    started.clear();
+    return out;
+  }
+};
+}  // namespace
+
+TEST_CASE("audio: an audio track records a take with its file; newer takes cover older ones") {
+  Tape tape;
+  FakeAudio audio;
+  tape.setAudio(&audio);
+  auto& vox = tape.ensure("in:q:1");
+  vox.audio = true;
+  vox.record = true;
+  std::vector<TapeOut> out;
+  tape.locate(1.0, 0.0, out);
+  tape.record(0.0, out);
+  CHECK(audio.started == std::vector<std::string>{"in:q:1"});
+  CHECK(audio.at == doctest::Approx(1.0));
+  playUntil(tape, 0.0, 3.0);
+  tape.pause(3.0, out);
+  const auto* t = tape.track("in:q:1");
+  REQUIRE(t->takes.size() == 1);
+  CHECK(t->takes[0].file == "in:q:1-1.wav");
+  CHECK(t->takes[0].begin == doctest::Approx(1.0));
+  CHECK(t->takes[0].end == doctest::Approx(4.0).epsilon(0.01));
+  CHECK(tape.length() >= 3.9);
+  // A second take over the middle: the first plays around it.
+  tape.locate(2.0, 10.0, out);
+  tape.record(10.0, out);
+  playUntil(tape, 10.0, 11.0);
+  tape.pause(11.0, out);
+  const auto pieces = audioPieces(*tape.track("in:q:1"));
+  REQUIRE(pieces.size() == 3);
+  CHECK(pieces[0].file == "in:q:1-1.wav");
+  CHECK(pieces[0].to == doctest::Approx(2.0));
+  CHECK(pieces[1].file == "in:q:1-2.wav");
+  CHECK(pieces[1].fileStart == doctest::Approx(2.0));
+  CHECK(pieces[2].file == "in:q:1-1.wav");
+  CHECK(pieces[2].fileStart == doctest::Approx(1.0));  // the same file, further in
+  // Undo takes it away again.
+  tape.undo(12.0, out);
+  CHECK(audioPieces(*tape.track("in:q:1")).size() == 1);
+}
+
+TEST_CASE("reel: audio takes are saved with their files") {
+  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-reel-audio";
+  std::filesystem::remove_all(dir);
+  std::vector<TapeTrack> tracks{{.id = "in:q:1", .audio = true, .name = "Vocal", .volumeDb = -6.5, .pan = 0.25}};
+  TapeTake take{.id = 1, .begin = 1.0, .end = 3.0, .pre = 1.0};
+  take.file = "Vocal-1.wav";
+  take.fileStart = 0.5;
+  tracks[0].takes.push_back(take);
+  REQUIRE(saveReel(dir, tracks, {}));
+  const auto reel = loadReel(dir);
+  REQUIRE(reel);
+  REQUIRE(reel->tracks[0].takes.size() == 1);
+  CHECK(reel->tracks[0].takes[0].file == "Vocal-1.wav");
+  CHECK(reel->tracks[0].takes[0].fileStart == doctest::Approx(0.5));
+  CHECK(reel->tracks[0].takes[0].end == doctest::Approx(3.0));
+  CHECK(reel->tracks[0].volumeDb == doctest::Approx(-6.5));
+  CHECK(reel->tracks[0].pan == doctest::Approx(0.25));
+  std::filesystem::remove_all(dir);
+}

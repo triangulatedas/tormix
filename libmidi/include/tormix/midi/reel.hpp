@@ -30,11 +30,12 @@ struct Reel {
   std::string name;  // the folder's name
   std::vector<TapeTrack> tracks;
   TapeMarkers markers;
+  double masterDb = 0;  // the tape's audio master
 };
 // `nameOf` gives a MIDI track's name for its file ("Piano.mid"); audio tracks have theirs.
 std::expected<void, std::string> saveReel(const std::filesystem::path& dir, const std::vector<TapeTrack>& tracks,
                                           const std::function<std::string(const std::string& id)>& nameOf,
-                                          const TapeMarkers& markers = {});
+                                          const TapeMarkers& markers = {}, double masterDb = 0);
 std::expected<Reel, std::string> loadReel(const std::filesystem::path& dir);
 // The reels in a folder (subfolders with a reel.json), newest first.
 std::vector<std::filesystem::path> listReels(const std::filesystem::path& folder);

@@ -55,6 +55,7 @@ add_library(tormix_audio STATIC
   src/plugins.cpp
   src/plugin_scan.cpp
   src/instrument.cpp
-  src/rack.cpp)
+  src/rack.cpp
+  src/audio_tape.cpp)
 target_include_directories(tormix_audio PUBLIC include)
 target_link_libraries(tormix_audio PRIVATE rtaudio tormix_vst3sdk nlohmann_json::nlohmann_json tormix_warnings)

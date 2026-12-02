@@ -12,6 +12,7 @@
 #include <nlohmann/json.hpp>
 
 #include "theme.hpp"
+#include "tormix/mixer/taper.hpp"
 #include "widgets.hpp"
 
 namespace tormix::desktop {
@@ -23,8 +24,11 @@ constexpr float kLaneHeight = 54.0f;
 constexpr float kSplitter = 6.0f;
 constexpr float kVelocityHeight = 46.0f;
 constexpr float kTakeRow = 26.0f;
-constexpr float kTimeBar = 16.0f;  // the scrollbar along the tape, under the tracks
-constexpr double kZoomMin = 1.0, kZoomMax = 4000.0;  // px per second: a 1 ms step is 4 px at the closest
+constexpr float kTimeBar = 16.0f;
+constexpr float kDockPad = 6.0f;     // between a dock's frame and what's in it
+constexpr float kDockTitle = 26.0f;  // the lower dock's top: its frame runs through its title and tabs  // the scrollbar along the tape, under the tracks
+constexpr double kZoomMin = 1.0, kZoomMax = 48000.0;  // px per second: a sample a pixel at 48 kHz at the closest
+constexpr double kWaveZoom = 200.0;  // px per second from which audio is drawn from its samples
 
 // A track's colour for what a take holds but doesn't play (trimmed away): dark, nearly grey.
 ImU32 ghost(ImU32 c) {
@@ -51,6 +55,14 @@ std::string noteName(int pitch) {
   return std::format("{}{}", kNames[pitch % 12], pitch / 12 - 1);  // C4 = 60, as Cubase and Roland
 }
 
+// A waveform's height for a level (0..1): on a dB scale, -48 dB at the middle line and 0 dB
+// at the edge, so quiet playing shows as well as the peaks.
+float waveHeight(float level) {
+  constexpr float kFloorDb = -48.0f;
+  if (level <= 0.0f) return 0.0f;
+  return std::clamp((20.0f * std::log10(level) - kFloorDb) / -kFloorDb, 0.0f, 1.0f);
+}
+
 bool blackKey(int pitch) {
   const int k = pitch % 12;
   return k == 1 || k == 3 || k == 6 || k == 8 || k == 10;
@@ -75,6 +87,109 @@ void RecorderView::setMidiTracks(const std::vector<MidiTrackRef>& refs) {
   });
 }
 
+std::vector<float> RecorderView::audioPeaks(const midi::TapeTrack& tt) const {
+  // What plays, as flatten() works it out, from each take file's waveform; where a file hasn't
+  // loaded yet (just recorded), the waveform drawn from the meter while it was recorded.
+  std::vector<float> out;
+  const auto live = live_.find(tt.id);
+  const auto liveAt = [&](std::ptrdiff_t i) -> float {
+    if (live == live_.end()) return 0.0f;
+    const auto j = i - static_cast<std::ptrdiff_t>(std::lround(liveStart_ * kPeakRate));
+    return j >= 0 && j < static_cast<std::ptrdiff_t>(live->second.size()) ? live->second[static_cast<std::size_t>(j)] : 0.0f;
+  };
+  auto put = [&](std::ptrdiff_t i, float v) {
+    if (i < 0) return;
+    if (static_cast<std::size_t>(i) >= out.size()) out.resize(static_cast<std::size_t>(i) + 1, 0.0f);
+    out[static_cast<std::size_t>(i)] = v;
+  };
+  for (const auto& piece : midi::audioPieces(tt)) {
+    const auto* p = audio.peaks ? audio.peaks(piece.file) : nullptr;
+    const auto i0 = static_cast<std::ptrdiff_t>(std::lround(piece.from * kPeakRate));
+    const auto i1 = static_cast<std::ptrdiff_t>(std::lround(piece.to * kPeakRate));
+    const auto first = static_cast<std::ptrdiff_t>(std::lround(piece.fileStart * kPeakRate));
+    for (auto i = i0; i < i1; ++i) {
+      if (!p) {
+        put(i, liveAt(i));
+        continue;
+      }
+      const auto j = i - first;
+      put(i, j >= 0 && j < static_cast<std::ptrdiff_t>(p->size()) ? (*p)[static_cast<std::size_t>(j)] : 0.0f);
+    }
+  }
+  // Being recorded: the take so far, on top.
+  if (live != live_.end() && std::ranges::contains(recAudio_, tt.id)) {
+    const auto first = static_cast<std::ptrdiff_t>(std::lround(liveStart_ * kPeakRate));
+    for (std::size_t j = 0; j < live->second.size(); ++j) put(first + static_cast<std::ptrdiff_t>(j), live->second[j]);
+  }
+  return out;
+}
+
+bool RecorderView::drawWave(ImDrawList* dl, const std::string& file, double fileStart, double x, double y, double shift, float y0,
+                            float y1, ImU32 c, float x0, float clipA, float clipB) const {
+  if (zoom_ < kWaveZoom || !audio.samples) return false;
+  const auto s = audio.samples(file);
+  if (!s.data || s.frames == 0) return false;
+  // Linear, as the signal goes: each pixel column from its lowest to its highest sample (all
+  // channels); closer than a sample a pixel, a line through the samples.
+  const float mid = (y0 + y1) * 0.5f, half = (y1 - y0) * 0.5f;
+  const float xa = std::max(clipA, timeToX(x + shift, x0)), xb = std::min(clipB, timeToX(y + shift, x0));
+  const auto ch = static_cast<std::size_t>(std::max(1, s.channels));
+  auto frameAt = [&](double tapeTime) { return (tapeTime - shift - fileStart) * s.rate; };
+  auto value = [&](std::size_t f) {
+    float v = 0;
+    for (std::size_t k = 0; k < ch; ++k) v += s.data[f * ch + k];
+    return v / static_cast<float>(ch);
+  };
+  const double perPixel = s.rate / zoom_;
+  if (perPixel < 1.0) {
+    ImVec2 last{};
+    bool have = false;
+    for (float px = xa; px <= xb + 1.0f; px += 1.0f) {
+      const double f = frameAt(xToTime(px, x0));
+      if (f < 0 || f >= static_cast<double>(s.frames - 1)) {
+        have = false;
+        continue;
+      }
+      const auto i = static_cast<std::size_t>(f);
+      const float frac = static_cast<float>(f - static_cast<double>(i));
+      const float v = std::clamp(value(i) + (value(i + 1) - value(i)) * frac, -1.0f, 1.0f);
+      const ImVec2 p(px, mid - v * half);
+      if (have) dl->AddLine(last, p, c, 1.5f);
+      last = p;
+      have = true;
+    }
+    return true;
+  }
+  for (float px = xa; px < xb; px += 1.0f) {
+    const double f0 = frameAt(xToTime(px, x0)), f1 = frameAt(xToTime(px + 1.0f, x0));
+    if (f1 <= 0 || f0 >= static_cast<double>(s.frames)) continue;
+    const auto i0 = static_cast<std::size_t>(std::max(0.0, f0));
+    const auto i1 = std::min(s.frames, static_cast<std::size_t>(std::max(f0 + 1.0, f1)));
+    float lo = 1.0f, hi = -1.0f;
+    for (auto i = i0; i < i1; ++i)
+      for (std::size_t k = 0; k < ch; ++k) {
+        const float v = s.data[i * ch + k];
+        lo = std::min(lo, v);
+        hi = std::max(hi, v);
+      }
+    if (hi < lo) continue;
+    lo = std::clamp(lo, -1.0f, 1.0f), hi = std::clamp(hi, -1.0f, 1.0f);
+    dl->AddLine(ImVec2(px, mid - hi * half), ImVec2(px, mid - lo * half + 1.0f), c);
+  }
+  return true;
+}
+
+void RecorderView::followLive() {
+  // The meters while recording, as a waveform at the playhead. A loop going round starts again.
+  const auto at = static_cast<std::ptrdiff_t>(std::lround((playhead_ - liveStart_) * kPeakRate));
+  for (const auto& id : recAudio_) {
+    auto& w = live_[id];
+    if (at < static_cast<std::ptrdiff_t>(w.size()) - 50) w.clear();
+    const float level = meters_.contains(id) ? meters_[id] : 0.0f;
+    while (static_cast<std::ptrdiff_t>(w.size()) < at) w.push_back(level);
+  }
+}
+
 void RecorderView::rebuildLanes() {
   // The lanes: the rig's MIDI tracks in its order, then the audio tracks; hidden ones out.
   std::vector<Track> lanes;
@@ -83,6 +198,8 @@ void RecorderView::rebuildLanes() {
     t.record = tt.record;
     t.mute = tt.mute;
     t.hidden = tt.hidden;
+    t.volumeDb = tt.volumeDb;
+    t.pan = tt.pan;
     // Notes from the tape's messages: each Note On to its Note Off.
     t.notes.clear();
     std::map<std::pair<int, int>, std::pair<double, int>> open;
@@ -121,7 +238,18 @@ void RecorderView::rebuildLanes() {
           }
       }
       for (const auto& n : box.notes) box.from = std::min(box.from, n.start), box.to = std::max(box.to, n.start + n.length);
+      if (!k.file.empty()) {  // audio: all of its file, also what trimming hides
+        box.file = k.file;
+        box.fileStart = k.fileStart;
+        const auto* p = audio.peaks ? audio.peaks(k.file) : nullptr;
+        box.from = std::min(box.begin, k.fileStart);
+        box.to = p ? std::max(box.end, k.fileStart + static_cast<double>(p->size()) / kPeakRate) : box.end;
+      }
       t.takes.push_back(std::move(box));
+    }
+    if (tt.audio) {
+      t.peaks = audioPeaks(tt);
+      t.pieces = midi::audioPieces(tt);
     }
     t.lowPitch = 127;
     t.highPitch = 0;
@@ -205,6 +333,7 @@ void RecorderView::openReel(const std::filesystem::path& dir) {
     tape.locate(0, now, out);
     tape.setTracks(std::move(reel->tracks));
     tape.setMarkers(reel->markers);
+    tape.setMasterDb(reel->masterDb);
     for (const auto& r : refs_)
       if (!tape.track(r.id)) tape.ensure(r.id);
     savedVersion_ = tape.version();
@@ -226,9 +355,13 @@ void RecorderView::newReel() {
     tape.locate(0, now, out);
     // A new reel keeps which tracks are on it and marked, without what they hold.
     auto tracks = tape.tracks();
-    for (auto& t : tracks) t.events.clear();
+    for (auto& t : tracks) {
+      t.events.clear();
+      t.takes.clear();
+    }
     tape.setTracks(std::move(tracks));
     tape.setMarkers({});
+    tape.setMasterDb(0);
   });
   scroll_ = 0;
 }
@@ -237,10 +370,11 @@ void RecorderView::saveNow() {
   if (!deck_ || reelsDir_.empty() || reelName_.empty()) return;
   std::vector<midi::TapeTrack> tracks;
   midi::TapeMarkers markers;
+  double master = 0;
   std::uint64_t version = 0;
   deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
     version = tape.version();
-    if (version != savedVersion_) tracks = tape.tracks(), markers = tape.markers();
+    if (version != savedVersion_) tracks = tape.tracks(), markers = tape.markers(), master = tape.masterDb();
   });
   if (version == savedVersion_) return;
   // Nothing recorded on a reel that has never been saved: no folder yet.
@@ -249,7 +383,7 @@ void RecorderView::saveNow() {
     savedVersion_ = version;
     return;
   }
-  if (auto r = midi::saveReel(reelsDir_ / reelName_, tracks, [&](const std::string& id) { return nameOf(id); }, markers); !r)
+  if (auto r = midi::saveReel(reelsDir_ / reelName_, tracks, [&](const std::string& id) { return nameOf(id); }, markers, master); !r)
     status_ = r.error();
   savedVersion_ = version;
 }
@@ -261,6 +395,7 @@ void RecorderView::loadSettings() {
   if (j.is_object()) {
     preRoll_ = std::clamp(j.value("preRoll", j.value("countIn", 0.0)), 0.0, 16.0);
     armedSeconds_ = std::clamp(j.value("armedSeconds", 15.0), 5.0, 600.0);
+    lower_ = j.value("lower", std::string()) == "mixer" ? Lower::Mixer : Lower::Sound;
   }
   deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
     tape.setPreRoll(preRoll_);
@@ -276,7 +411,8 @@ void RecorderView::saveSettings() {
   std::error_code ec;
   std::filesystem::create_directories(reelsDir_, ec);
   std::ofstream f(reelsDir_ / "recorder.json", std::ios::trunc);
-  f << nlohmann::json{{"preRoll", preRoll_}, {"armedSeconds", armedSeconds_}}.dump(1) << '\n';
+  f << nlohmann::json{{"preRoll", preRoll_}, {"armedSeconds", armedSeconds_}, {"lower", lower_ == Lower::Mixer ? "mixer" : "sound"}}.dump(1)
+    << '\n';
 }
 
 // ---------- tracks ----------
@@ -299,6 +435,39 @@ void RecorderView::editTrack(const std::string& id, const std::function<void(mid
     }
   });
   sync();  // show it this frame
+}
+
+std::string RecorderView::info() const {
+  if (lower_ == Lower::Mixer) return std::format("Mixer: {} track{}", tracks_.size(), tracks_.size() == 1 ? "" : "s");
+  const auto it = std::ranges::find(tracks_, selected_, &Track::id);
+  if (it == tracks_.end()) return {};
+  if (it->kind == Track::Kind::Midi) return std::format("{}  ·  {} notes", it->name, it->notes.size());
+  return std::format("{}  ·  waveform  ·  {} recorded", it->name, clock(recordedSeconds(*it), false));
+}
+
+std::vector<RecorderView::SurfaceTrack> RecorderView::surfaceTracks() const {
+  std::vector<SurfaceTrack> out;
+  for (const auto& t : tracks_) {
+    SurfaceTrack s{t.id, t.name, t.source, t.kind == Track::Kind::Audio, t.color, t.mute, t.record, t.id == selected_, t.volumeDb, t.pan};
+    if (!s.color) {
+      const ImU32 k = s.audio ? theme::kKindAnalog : theme::kTrackDefault;  // ImGui colours are ABGR
+      s.color = ((k & 0xFF) << 16) | (k & 0xFF00) | ((k >> 16) & 0xFF);
+    }
+    out.push_back(std::move(s));
+  }
+  return out;
+}
+
+void RecorderView::setVolume(const std::string& id, double db) {
+  editTrack(id, [db](midi::TapeTrack& x) { x.volumeDb = std::clamp(db, -60.0, 6.0); });
+}
+
+void RecorderView::setPan(const std::string& id, double pan) {
+  editTrack(id, [pan](midi::TapeTrack& x) { x.pan = std::abs(pan) < 0.005 ? 0.0 : std::clamp(pan, -1.0, 1.0); });
+}
+
+void RecorderView::toggleMute(const std::string& id) {
+  editTrack(id, [](midi::TapeTrack& x) { x.mute = !x.mute; });
 }
 
 bool RecorderView::onTape(const std::string& id) const { return std::ranges::contains(tape_, id, &midi::TapeTrack::id); }
@@ -516,6 +685,22 @@ void RecorderView::drawTakes(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b)
     }
     return s;
   };
+  // An audio take's waveform from tape time x to y (shifted while dragged), between y0 and y1.
+  auto wave = [&](const Track::Box& k, double x, double y, double shift, float y0, float y1, ImU32 c) {
+    if (k.file.empty() || drawWave(dl, k.file, k.fileStart, x - shift, y - shift, shift, y0, y1, c, a.x, a.x, b.x)) return;
+    const auto* p = !audio.peaks ? nullptr : audio.peaks(k.file);
+    if (!p || p->empty()) return;
+    const float mid = (y0 + y1) * 0.5f, half = (y1 - y0) * 0.5f;
+    const float xa = std::max(a.x, timeToX(x, a.x)), xb = std::min(b.x, timeToX(y, a.x));
+    for (float px = xa; px < xb; px += 1.0f) {
+      const double t0 = xToTime(px, a.x) - shift - k.fileStart, t1 = xToTime(px + 1.0f, a.x) - shift - k.fileStart;
+      auto i0 = std::max<std::ptrdiff_t>(0, static_cast<std::ptrdiff_t>(t0 * kPeakRate));
+      auto i1 = std::min<std::ptrdiff_t>(static_cast<std::ptrdiff_t>(p->size()), static_cast<std::ptrdiff_t>(t1 * kPeakRate) + 1);
+      float v = 0.0f;
+      for (auto i = i0; i < i1; ++i) v = std::max(v, (*p)[static_cast<std::size_t>(i)]);
+      if (const float h = waveHeight(v); h > 0.01f) dl->AddLine(ImVec2(px, mid - h * half), ImVec2(px, mid + h * half), c);
+    }
+  };
   // What a take recorded but trimming hides: dark, nearly grey, with its notes, so you can see
   // there's more to drag back out. On the top row only where no take shows.
   const ImU32 dim = ghost(col);
@@ -543,6 +728,7 @@ void RecorderView::drawTakes(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b)
       const float xa = timeToX(x, a.x), xb = timeToX(y, a.x);
       if (xb < a.x || xa > b.x || xb - xa < 0.5f) continue;
       dl->AddRectFilled(ImVec2(xa, y0 + 1), ImVec2(xb, y1 - 1), withAlpha(dim, 0.35f), 3.0f);
+      wave(k, x, y, s.shift, y0 + pad, y1 - pad, dim);
       dl->PushClipRect(ImVec2(std::max(xa, a.x), y0), ImVec2(std::min(xb, b.x), y1), true);
       for (const auto& n : k.notes) {
         const double ns = n.start + s.shift, ne = ns + n.length;
@@ -581,6 +767,10 @@ void RecorderView::drawTakes(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b)
       dl->AddRectFilled(ImVec2(a.x, y0), ImVec2(b.x, y1), theme::kSurfaceWell);
       hidden(k, y0, y1, 3.0f, false);
       box(k, y0, y1, false);
+      {
+        const Span sp = spanOf(k);
+        wave(k, sp.begin, sp.end, sp.shift, y0 + 3.0f, y1 - 3.0f, withAlpha(col, 0.7f));
+      }
       const float rowH = (kTakeRow - 6.0f) / static_cast<float>(t.highPitch - t.lowPitch + 1);
       for (const auto& n : k.notes) {
         if (n.start + n.length < k.begin || n.start > k.end) continue;
@@ -747,6 +937,14 @@ void RecorderView::sync() {
       lastSeenTake_ = tape.lastTake();
       if (!lastSeenTake_.first.empty()) std::tie(selTrack_, selTake_) = lastSeenTake_;
     }
+    if (const auto& rec = tape.recordingAudio(); rec != recAudio_) {
+      if (recAudio_.empty() || (!rec.empty() && playhead_ < liveStart_)) {  // a new take: a new live waveform
+        live_.clear();
+        liveStart_ = playhead_;
+      }
+      recAudio_ = rec;
+      lanesDirty_ = true;
+    }
     if (tape.recording() || !take_.empty()) {  // the take as it grows (and once more when it ends)
       take_ = tape.recording() ? tape.take() : decltype(take_){};
       takeStart_ = tape.takeStart();
@@ -754,6 +952,7 @@ void RecorderView::sync() {
     }
     if (tape.version() != tapeVersion_) {
       tape_ = tape.tracks();
+      masterDb_ = tape.masterDb();
       tapeVersion_ = tape.version();
       length_ = tape.length();
       lanesDirty_ = true;
@@ -775,6 +974,9 @@ void RecorderView::update(double) {
     loadLatestReel();
   }
   sync();
+  for (const auto& tt : tape_)
+    if (tt.audio && audio.level) meters_[tt.id] = audio.level(tt.id);
+  followLive();
   rebuildLanes();  // names and colours follow the MIDI view
   if (saveAt_ != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= saveAt_) {
     saveAt_ = {};
@@ -1002,7 +1204,6 @@ void RecorderView::handleTimeArea(const char* id, ImVec2 a, ImVec2 b, float x0, 
     if (lane) selected_ = lane->id;
   }
   if (ImGui::IsItemHovered()) {
-    const auto& io = ImGui::GetIO();
     wheelOverTime(x0);
   }
 }
@@ -1133,14 +1334,17 @@ void RecorderView::drawLaneContent(ImDrawList* dl, const Track& t, ImVec2 a, ImV
     // The waveform: the loudest level in each pixel column, mirrored around the middle.
     const float mid = (a.y + b.y) * 0.5f, half = (b.y - a.y) * 0.5f - (large ? 8.0f : 4.0f);
     if (large)
-      for (const float db : {-6.0f, -12.0f}) {
-        const float h = half * std::pow(10.0f, db / 20.0f);
+      for (const float db : {-6.0f, -18.0f, -30.0f}) {
+        const float h = half * waveHeight(std::pow(10.0f, db / 20.0f));
         dl->AddLine(ImVec2(a.x, mid - h), ImVec2(b.x, mid - h), theme::kSurfaceSlot);
         dl->AddLine(ImVec2(a.x, mid + h), ImVec2(b.x, mid + h), theme::kSurfaceSlot);
       }
     dl->AddLine(ImVec2(a.x, mid), ImVec2(b.x, mid), theme::kBorderDivider);
     if (t.peaks.empty()) dl->AddText(ImVec2(a.x + 12.0f, mid - ImGui::GetFontSize() - 4.0f), theme::kTextCaption, "Nothing recorded yet");
-    const auto n = t.peaks.size();
+    bool drawn = !t.pieces.empty();
+    for (const auto& piece : t.pieces)
+      drawn = drawWave(dl, piece.file, piece.fileStart, piece.from, piece.to, 0.0, mid - half, mid + half, withAlpha(col, alpha), a.x, a.x, b.x) && drawn;
+    const auto n = drawn ? 0 : t.peaks.size();
     for (float x = a.x; x < b.x; x += 1.0f) {
       const double t0 = xToTime(x, a.x), t1 = xToTime(x + 1.0f, a.x);
       auto i0 = static_cast<std::ptrdiff_t>(t0 * kPeakRate), i1 = static_cast<std::ptrdiff_t>(t1 * kPeakRate) + 1;
@@ -1148,7 +1352,7 @@ void RecorderView::drawLaneContent(ImDrawList* dl, const Track& t, ImVec2 a, ImV
       i1 = std::min<std::ptrdiff_t>(static_cast<std::ptrdiff_t>(n), i1);
       float p = 0.0f;
       for (auto i = i0; i < i1; ++i) p = std::max(p, t.peaks[static_cast<std::size_t>(i)]);
-      if (p > 0.004f) dl->AddLine(ImVec2(x, mid - p * half), ImVec2(x, mid + p * half), withAlpha(col, alpha));
+      if (const float h = waveHeight(p); h > 0.01f) dl->AddLine(ImVec2(x, mid - h * half), ImVec2(x, mid + h * half), withAlpha(col, alpha));
     }
   }
   dl->PopClipRect();
@@ -1190,6 +1394,29 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
   dl->PushClipRect(a, ImVec2(b.x - (t.takes.size() > 1 ? 100.0f : 60.0f), b.y), true);
   dl->AddText(ImVec2(a.x + pad + 2.0f, a.y + 28.0f), theme::kTextCaption, src.c_str());
   dl->PopClipRect();
+  if (t.kind == Track::Kind::Audio) {
+    // Along the header's foot: its input level, to set record levels by (its playback
+    // volume is in the mixer, under the lanes).
+    const float level = meters_.contains(t.id) ? meters_[t.id] : 0.0f;
+    const ImVec2 m0(a.x + pad + 2.0f, b.y - 8.0f), m1(b.x - 2 * 22.0f - 18.0f - (t.takes.size() > 1 ? 40.0f : 0.0f), b.y - 5.0f);
+    dl->AddRectFilled(m0, m1, theme::kSurfaceWell, 1.0f);
+    const float db = level > 1e-6f ? 20.0f * std::log10(level) : ui::kMeterFloorDb;
+    const float f = std::clamp((db - ui::kMeterFloorDb) / -ui::kMeterFloorDb, 0.0f, 1.0f);
+    if (f > 0.0f)
+      dl->AddRectFilled(m0, ImVec2(m0.x + (m1.x - m0.x) * f, m1.y),
+                        db > -1.0f ? theme::kMeterRed : db > -12.0f ? theme::kMeterYellow : theme::kMeterGreen, 1.0f);
+    if (ImGui::IsMouseHoveringRect(ImVec2(m0.x, m0.y - 3.0f), ImVec2(m1.x, m1.y + 3.0f)))
+      ImGui::SetTooltip("Input level: what records (set it on the mixer or the source)");
+    // Why it can't record: a warning mark, the reason on hover.
+    if (const auto why = audio.problem ? audio.problem(t.id) : std::string{}; !why.empty()) {
+      const float r = 7.0f;
+      const ImVec2 c(b.x - 2 * 22.0f - 30.0f - (t.takes.size() > 1 ? 40.0f : 0.0f), a.y + 15.0f);
+      dl->AddTriangleFilled(ImVec2(c.x, c.y - r), ImVec2(c.x - r, c.y + r * 0.8f), ImVec2(c.x + r, c.y + r * 0.8f), theme::kStateWarning);
+      dl->AddLine(ImVec2(c.x, c.y - r * 0.35f), ImVec2(c.x, c.y + r * 0.25f), theme::kSurfaceWell, 1.6f);
+      dl->AddCircleFilled(ImVec2(c.x, c.y + r * 0.55f), 1.0f, theme::kSurfaceWell);
+      if (ImGui::IsMouseHoveringRect(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r))) ImGui::SetTooltip("%s", why.c_str());
+    }
+  }
   // Record (red dot) and Mute, at the right. Submitted before the header's own click area,
   // which would otherwise take their clicks.
   const float bs = 22.0f, y = a.y + kLaneHeight * 0.5f - bs * 0.5f;
@@ -1250,7 +1477,8 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
       if (ImGui::MenuItem("Hide in the recorder")) editTrack(id, [](midi::TapeTrack& x) { x.hidden = true; });
       ImGui::TextDisabled("It still records when marked, and ARMED still listens to it.\n"
                           "It comes back by itself when it gets a recording.");
-    } else if (ImGui::MenuItem("Remove from the recorder")) {
+    }
+    if (t.kind == Track::Kind::Audio && ImGui::MenuItem("Remove from the recorder")) {
       if (recordedSeconds(t) > 0) removeAsk_ = id;  // it holds a recording: ask first
       else removeTrack(id);
     }
@@ -1266,9 +1494,9 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
 }
 
 void RecorderView::drawAddAudio(ImVec2 a, ImVec2 b) {
-  ImGui::SetCursorScreenPos(ImVec2(b.x - 112.0f, a.y + 1.0f));
-  if (ImGui::SmallButton("+ Audio track")) ImGui::OpenPopup("##addaudio");
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Put a mixer channel on the tape, as an audio track");
+  ImGui::SetCursorScreenPos(ImVec2(b.x - ui::iconSegmentWidth() - 8.0f, a.y + 1.0f));
+  if (ui::iconSegment("##addaudio", ui::Icon::Plus, false, theme::kControlOn, ui::Seg::Only)) ImGui::OpenPopup("##addaudio");
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Add an audio track: put a mixer channel on the tape");
   if (ImGui::BeginPopup("##addaudio")) {
     ImGui::TextDisabled("Mixer channels");
     const auto choices = audioChoices ? audioChoices() : std::vector<AudioChoice>{};
@@ -1313,14 +1541,24 @@ void RecorderView::drawBody(float height) {
     if (ImGui::IsKeyChordPressed(ImGuiKey_C)) cutAtPlayhead();
     if (ImGui::IsKeyChordPressed(ImGuiKey_Backspace) || ImGui::IsKeyChordPressed(ImGuiKey_Delete)) deleteSelected();
   }
-  const ImVec2 origin = ImGui::GetCursorScreenPos();
-  const float width = ImGui::GetContentRegionAvail().x;
+  // Two docks, each in a frame: the tape's lanes on top, under them the selected track's
+  // sound or the mixer (its title and tabs on its frame). The content sits inset in each.
+  const ImVec2 outer = ImGui::GetCursorScreenPos();
+  const float outerW = ImGui::GetContentRegionAvail().x;
+  auto* dl = ImGui::GetWindowDrawList();
+  editorHeight_ = std::clamp(editorHeight_, 140.0f, std::max(140.0f, height - kRulerHeight - kLaneHeight * 2 - kSplitter));
+  const float topFrameH = height - editorHeight_ - kSplitter;
+  const ImVec2 topA = outer, topB(outer.x + outerW, outer.y + topFrameH);
+  const ImVec2 lowA(outer.x, outer.y + topFrameH + kSplitter), lowB(outer.x + outerW, outer.y + height);
+  const float lowLine = lowA.y + kDockTitle * 0.5f;  // the lower frame's top edge, through its title
+  dl->AddRectFilled(topA, topB, theme::kSurfacePanel, theme::kRadiusPanel);
+  dl->AddRectFilled(ImVec2(lowA.x, lowLine), lowB, theme::kSurfacePanel, theme::kRadiusPanel);
+  const ImVec2 origin(outer.x + kDockPad, outer.y + kDockPad);
+  const float width = outerW - 2.0f * kDockPad;
   const float x0 = origin.x + kHeaderWidth;  // where time starts
   const float x1 = origin.x + width;
   lanesWidth_ = x1 - x0;
-  auto* dl = ImGui::GetWindowDrawList();
-  editorHeight_ = std::clamp(editorHeight_, 140.0f, std::max(140.0f, height - kRulerHeight - kLaneHeight * 2 - kSplitter));
-  const float topH = height - editorHeight_ - kSplitter;
+  const float topH = topFrameH - 2.0f * kDockPad;
   // Keep the playhead in view while the tape runs, and when it is moved (wind, jog) off screen.
   if (playing_ && timeToX(playhead_, x0) > x1 - 40.0f) scroll_ = playhead_ - (x1 - x0) * 0.1 / zoom_;
   if (!playing_ && playhead_ != shownPlayhead_ && (timeToX(playhead_, x0) < x0 || timeToX(playhead_, x0) > x1 - 40.0f))
@@ -1371,7 +1609,7 @@ void RecorderView::drawBody(float height) {
   playheadLine(dl, origin.y, origin.y + kRulerHeight);
   if (countdown_ > 0)  // the pre-roll's punch-in: a red mark on the ruler and down the lanes
     if (const float x = timeToX(playhead_ + countdown_, x0); x >= x0 && x <= x1) {
-      dl->AddRectFilled(ImVec2(x - 1.5f, origin.y + 2.0f), ImVec2(x + 1.5f, origin.y + height), withAlpha(theme::kStateRecord, 0.7f));
+      dl->AddRectFilled(ImVec2(x - 1.5f, origin.y + 2.0f), ImVec2(x + 1.5f, origin.y + topH), withAlpha(theme::kStateRecord, 0.7f));
       dl->AddText(ImVec2(x + 5.0f, origin.y + 3.0f), theme::kStateRecord, "punch in");
     }
   if (const float x = timeToX(playhead_, x0); x >= x0 && x <= x1)
@@ -1427,24 +1665,23 @@ void RecorderView::drawBody(float height) {
   ImGui::EndChild();
   drawTimeBar(ImVec2(x0, origin.y + topH - kTimeBar), ImVec2(x1, origin.y + topH));
 
-  // The splitter: drag to give the editor more or less room.
-  const float sy = origin.y + topH;
+  // The splitter, between the docks: drag to give the lower one more or less room.
+  const float sy = topB.y;
   ImGui::SetCursorScreenPos(ImVec2(origin.x, sy));
   ImGui::InvisibleButton("##split", ImVec2(width, kSplitter));
   if (ImGui::IsItemActive()) editorHeight_ -= io.MouseDelta.y;
-  if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
-  dl->AddRectFilled(ImVec2(origin.x, sy), ImVec2(x1, sy + kSplitter), theme::kSurfaceToolbar);
+  const bool splitHot = ImGui::IsItemHovered() || ImGui::IsItemActive();
+  if (splitHot) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
   dl->AddLine(ImVec2(origin.x + width * 0.5f - 16.0f, sy + kSplitter * 0.5f), ImVec2(origin.x + width * 0.5f + 16.0f, sy + kSplitter * 0.5f),
-              theme::kBorderFloating, 2.0f);
+              splitHot ? theme::kText : theme::kBorderFloating, 2.0f);
 
-  // The editor: the selected track, larger.
-  const float ey = sy + kSplitter, eb = origin.y + height;
-  dl->AddRectFilled(ImVec2(origin.x, ey), ImVec2(x0, eb), theme::kSurfacePanel);
+  // The lower dock: the header column at the left (room for effects later), the content from
+  // where the lanes start.
+  const float ey = lowA.y + kDockTitle, eb = lowB.y - kDockPad;
   dl->AddRectFilled(ImVec2(x0, ey), ImVec2(x1, eb), theme::kSurfaceWell);
-  if (auto* t = selectedTrack()) {
-    dl->AddText(ImVec2(origin.x + 10.0f, ey + 8.0f), theme::kText, t->name.c_str());
-    dl->AddText(ImVec2(origin.x + 10.0f, ey + 28.0f), theme::kTextCaption,
-                t->kind == Track::Kind::Midi ? std::format("{} notes", t->notes.size()).c_str() : "Waveform");
+  if (lower_ == Lower::Mixer) {
+    drawMixer(ImVec2(x0, ey), ImVec2(x1, eb));  // the strips start where the lanes do
+  } else if (auto* t = selectedTrack()) {
     if (t->kind == Track::Kind::Midi) drawPianoKeys(dl, *t, ImVec2(origin.x, ey), ImVec2(x0, eb));
     const ImVec2 ea(x0, ey), eb2(x1, eb);
     drawLaneContent(dl, *t, ea, eb2, true);
@@ -1454,8 +1691,256 @@ void RecorderView::drawBody(float height) {
   } else {
     dl->AddText(ImVec2(x0 + 12.0f, ey + 12.0f), theme::kTextCaption, "Click a track to see it here");
   }
+  // The frames, over the docks' edges: a border, lit along its top.
+  ui::dockFrame(dl, topA, topB);
+  ui::dockFrame(dl, ImVec2(lowA.x, lowLine), lowB);
+  // The lower dock's title on its frame: what it shows, in the track's colour.
+  {
+    std::string title = "Mixer";
+    ImU32 dot = 0;
+    if (lower_ == Lower::Sound) {
+      const auto* t = selectedTrack();
+      title = t ? t->name : std::string("Sound");
+      if (t) dot = t->color ? fromRgb(t->color) : t->kind == Track::Kind::Audio ? theme::kKindAnalog : theme::kTrackDefault;
+    }
+    const ImVec2 ts = ImGui::CalcTextSize(title.c_str());
+    const float tx = origin.x + 14.0f + (dot ? 14.0f : 0.0f);
+    dl->AddRectFilled(ImVec2(origin.x + 6.0f, lowLine - ts.y * 0.5f - 1.0f), ImVec2(tx + ts.x + 8.0f, lowLine + ts.y * 0.5f + 1.0f),
+                      theme::kSurfaceWindow, theme::kRadiusFrame);
+    if (dot) dl->AddCircleFilled(ImVec2(origin.x + 18.0f, lowLine), 4.5f, dot, 16);
+    dl->AddText(ImVec2(tx, lowLine - ts.y * 0.5f), theme::kText, title.c_str());
+  }
+  // Its tabs, small, on the frame's top right corner.
+  {
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, 1.0f));
+    const float h = ImGui::GetFrameHeight(), w = ui::iconSegmentWidth();
+    const float tx = x1 - 2.0f * w - 1.0f - 10.0f;
+    dl->AddRectFilled(ImVec2(tx - 5.0f, lowLine - h * 0.5f - 2.0f), ImVec2(x1 - 5.0f, lowLine + h * 0.5f + 2.0f), theme::kSurfaceWindow,
+                      theme::kRadiusFrame);
+    ImGui::SetCursorScreenPos(ImVec2(tx, lowLine - h * 0.5f));
+    if (ui::iconSegment("##lowerSound", ui::Icon::Wave, lower_ == Lower::Sound, theme::kControlOn, ui::Seg::First) && lower_ != Lower::Sound) {
+      lower_ = Lower::Sound;
+      saveSettings();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Sound: the selected track, larger (its notes or its waveform)");
+    ImGui::SameLine(0, 1);
+    if (ui::iconSegment("##lowerMixer", ui::Icon::Mixer, lower_ == Lower::Mixer, theme::kControlOn, ui::Seg::Last) && lower_ != Lower::Mixer) {
+      lower_ = Lower::Mixer;
+      saveSettings();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Mixer: a strip per track and the tape's master");
+    ImGui::PopStyleVar();
+  }
   drawRemoveAsk();
-  ImGui::SetCursorScreenPos(ImVec2(origin.x, eb));
+  ImGui::SetCursorScreenPos(ImVec2(outer.x, outer.y + height));
+}
+
+void RecorderView::setMasterDb(double db) {
+  if (!deck_) return;
+  deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) { tape.setMasterDb(std::clamp(db, -60.0, 6.0)); });
+  sync();
+}
+
+void RecorderView::drawMixer(ImVec2 a, ImVec2 b) {
+  // A strip per track, as the lanes go (MIDI tracks: the MIDI view's volume and pan; audio
+  // tracks: their playback volume and pan), and the tape's master at the right.
+  // Strips are kStripW wide while they fit, then narrower together down to kStripMin (the
+  // source then only in the tooltip, values shorter); past that the row scrolls.
+  constexpr float kStripW = 84.0f, kStripMin = 52.0f, kGap = 6.0f, kHeader = 40.0f;
+  auto* dl = ImGui::GetWindowDrawList();
+  const float top = a.y + 8.0f;
+  const float valueH = ImGui::GetTextLineHeight() + 6.0f;
+  const double now = ImGui::GetTime();
+  auto meterOf = [](float level) {
+    const float db = level > 1e-6f ? 20.0f * std::log10(level) : -120.0f;
+    return ui::MeterView{db, db};
+  };
+  const float audioDetent = static_cast<float>(dbToFader(0.0));
+  auto audioFader = [](double db) { return db <= -60.0 ? 0.0f : static_cast<float>(dbToFader(db)); };
+  auto audioDb = [](float v) { return v <= 0.0f ? -60.0 : std::clamp(faderToDb(v), -60.0, 6.0); };
+  auto dbText = [](double db) { return db <= -60.0 ? std::string("off") : std::format("{:+.1f} dB", db); };
+
+  // One strip: header (name, source; click selects), pan, M and record, fader with its meter.
+  struct Strip {
+    std::string id, name, caption;
+    ImU32 color;
+    bool selected, mute, record, lit;
+    std::optional<float> pan, fader;
+    float detent;
+    std::vector<ui::MeterView> meters;
+    std::string value, tip;
+    bool buttons = true;  // mute and record (not on the master)
+  };
+  struct Result {
+    bool select = false, mute = false, record = false;
+    std::optional<float> pan, fader;
+  };
+  auto strip = [&](const Strip& st, ImVec2 p, float bottom, float w) {
+    Result r;
+    ImGui::PushID(st.id.c_str());
+    const bool narrow = w < 70.0f;
+    auto* d = ImGui::GetWindowDrawList();
+    d->AddRectFilled(p, ImVec2(p.x + w, bottom), st.selected ? theme::kControlRow : theme::kSurfaceFloating, theme::kRadiusFrame);
+    d->AddRectFilled(p, ImVec2(p.x + w, p.y + kHeader), withAlpha(st.color, 0.85f), theme::kRadiusFrame);
+    d->PushClipRect(p, ImVec2(p.x + w - 2.0f, p.y + kHeader), true);
+    const ImVec2 ns = ImGui::CalcTextSize(st.name.c_str());
+    d->AddText(ImVec2(p.x + std::max(4.0f, (w - ns.x) * 0.5f), p.y + (narrow ? (kHeader - ns.y) * 0.5f : 3.0f)), theme::kTextOnLit,
+               st.name.c_str());
+    if (!narrow) {
+      const ImVec2 cs = ImGui::CalcTextSize(st.caption.c_str());
+      d->AddText(ImVec2(p.x + std::max(4.0f, (w - cs.x) * 0.5f), p.y + 21.0f), withAlpha(theme::kTextOnLit, 0.75f), st.caption.c_str());
+    }
+    d->PopClipRect();
+    if (st.lit) d->AddCircleFilled(ImVec2(p.x + w - 7.0f, p.y + 7.0f), 3.5f, theme::kStateOn);
+    ImGui::SetCursorScreenPos(p);
+    if (ImGui::InvisibleButton("##hdr", ImVec2(w, kHeader))) r.select = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", st.tip.c_str());
+    float y = p.y + kHeader + 8.0f;
+    // Pan.
+    ImGui::SetCursorScreenPos(ImVec2(p.x + 6.0f, y));
+    if (st.pan) {
+      float v = *st.pan;
+      if (ui::pan("##pan", &v, w - 12.0f)) r.pan = v;
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pan (double-click: middle)");
+    }
+    y += ImGui::GetFrameHeight() * 0.6f + 8.0f;
+    // Mute and record, half each.
+    if (st.buttons) {
+      const float bw = (w - 12.0f - 4.0f) * 0.5f, bh = ImGui::GetFrameHeight();
+      ImGui::SetCursorScreenPos(ImVec2(p.x + 6.0f, y));
+      if (ui::iconToggle("##m", ui::Icon::Mute, st.mute, ImVec2(bw, bh), theme::kStateMute)) r.mute = true;
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip(st.mute ? "Muted on playback (click: unmute)" : "Mute on playback");
+      ImGui::SetCursorScreenPos(ImVec2(p.x + 10.0f + bw, y));
+      if (ImGui::InvisibleButton("##rec", ImVec2(bw, bh))) r.record = true;
+      const bool rh = ImGui::IsItemHovered();
+      if (rh) ImGui::SetTooltip(st.record ? "Records when you press Record (click: no longer)" : "Click to record on this track");
+      {
+        const ImVec2 c(p.x + 10.0f + bw * 1.5f, y + bh * 0.5f);
+        d->AddRectFilled(ImVec2(p.x + 10.0f + bw, y), ImVec2(p.x + 10.0f + 2 * bw, y + bh),
+                         rh ? theme::kControlButtonHover : theme::kControlButton, theme::kRadiusFrame);
+        if (st.record) d->AddCircleFilled(c, bh * 0.28f, recording_ ? theme::kStateRecord : withAlpha(theme::kStateRecord, 0.8f), 16);
+        else d->AddCircle(c, bh * 0.28f, theme::kTextMuted, 16, 1.5f);
+      }
+    }
+    y += ImGui::GetFrameHeight() + 8.0f;  // also without them: faders line up
+    // Fader, and its value.
+    const float fh = std::max(40.0f, bottom - y - valueH - 4.0f);
+    ImGui::SetCursorScreenPos(ImVec2(p.x + 6.0f, y));
+    if (st.fader) {
+      float v = *st.fader;
+      if (ui::fader("##f", &v, ImVec2(w - 12.0f, fh), st.color, st.meters, st.detent, st.record)) r.fader = v;
+    } else {
+      ImGui::Dummy(ImVec2(w - 12.0f, fh));
+    }
+    std::string value = st.value;
+    if (narrow && value.ends_with(" dB")) value.resize(value.size() - 3);
+    const ImVec2 vs = ImGui::CalcTextSize(value.c_str());
+    d->AddText(ImVec2(p.x + (w - vs.x) * 0.5f, y + fh + 3.0f), theme::kTextCaption, value.c_str());
+    ImGui::PopID();
+    return r;
+  };
+
+  // The tracks, scrolling sideways when they don't fit; the master stays at the right.
+  const float masterX = b.x - kStripW - 12.0f;
+  const ImVec2 areaA(a.x + 8.0f, top), areaB(masterX - 14.0f, b.y - 6.0f);
+  if (areaB.x - areaA.x < kStripW || areaB.y - areaA.y < 120.0f) return;
+  ImGui::SetCursorScreenPos(areaA);
+  ImGui::BeginChild("##mixerstrips", ImVec2(areaB.x - areaA.x, areaB.y - areaA.y), ImGuiChildFlags_None,
+                    ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoBackground);
+  const ImVec2 o = ImGui::GetCursorScreenPos();
+  const float n = static_cast<float>(std::max<std::size_t>(1, tracks_.size()));
+  const float stripW = std::clamp(std::floor((areaB.x - areaA.x - (n - 1.0f) * kGap) / n), kStripMin, kStripW);
+  const float scrollbar = ImGui::GetScrollMaxX() > 0 ? ImGui::GetStyle().ScrollbarSize : 0.0f;
+  const float stripBottom = o.y + ImGui::GetContentRegionAvail().y - scrollbar;
+  float x = o.x;
+  std::vector<std::pair<std::string, Result>> results;
+  for (const auto& t : tracks_) {
+    const bool audioTrack = t.kind == Track::Kind::Audio;
+    Strip st;
+    st.id = t.id;
+    st.name = t.name;
+    st.caption = audioTrack ? t.source : std::string("MIDI");
+    st.color = t.color ? fromRgb(t.color) : audioTrack ? theme::kKindAnalog : theme::kTrackDefault;
+    st.selected = t.id == selected_;
+    st.mute = t.mute;
+    st.record = t.record;
+    st.lit = false;
+    if (audioTrack) {
+      st.pan = static_cast<float>((t.pan + 1.0) * 0.5);
+      st.fader = audioFader(t.volumeDb);
+      st.detent = audioDetent;
+      st.value = dbText(t.volumeDb);
+      // Playing back: what it plays, after its fader; else (and while it records) its input.
+      const bool fromTape = playing_ && !std::ranges::contains(recAudio_, t.id);
+      const float level = fromTape ? (audio.playLevel ? audio.playLevel(t.id) : 0.0f) : (meters_.contains(t.id) ? meters_[t.id] : 0.0f);
+      st.meters = {meterOf(level)};
+      st.tip = std::format("{}: {}\nThe meter: {}. Click: show its lane", t.name, t.source,
+                           fromTape ? "what it plays back, after its fader" : "its input");
+    } else {
+      const auto mix = midiSide.mix ? midiSide.mix(t.id) : std::nullopt;
+      if (mix && mix->pan) st.pan = static_cast<float>(*mix->pan) / 127.0f;
+      if (mix && mix->volume) {
+        st.fader = static_cast<float>(*mix->volume) / 127.0f;
+        st.value = std::to_string(*mix->volume);
+      } else {
+        st.value = "-";
+      }
+      st.detent = 100.0f / 127.0f;
+      if (midiSide.activity) {
+        auto& [count, at] = activity_[t.id];
+        if (const auto c = midiSide.activity(t.id); c != count) count = c, at = now;
+        st.lit = now - at < 0.15;
+      }
+      st.tip = std::format("{}: {}\nVolume and pan are the MIDI track's (the same as in the MIDI view).\n"
+                           "The light: it sends MIDI. Click: show its lane",
+                           t.name, t.source);
+    }
+    results.emplace_back(t.id, strip(st, ImVec2(x, o.y), stripBottom, stripW));
+    x += stripW + kGap;
+  }
+  ImGui::SetCursorScreenPos(ImVec2(x, o.y));
+  ImGui::Dummy(ImVec2(1, 1));
+  if (tracks_.empty()) dl->AddText(ImVec2(o.x, o.y + 4.0f), theme::kTextCaption, "No tracks on the tape yet");
+  ImGui::EndChild();
+
+  // The tape's master: every audio track's sound before it goes to the instruments' pair.
+  dl->AddLine(ImVec2(masterX - 8.0f, top), ImVec2(masterX - 8.0f, b.y - 6.0f), theme::kBorderDivider);
+  Strip m;
+  m.id = "##master";
+  m.name = "Tape";
+  m.caption = "master";
+  m.color = theme::kMasterText;
+  m.selected = m.mute = m.record = m.lit = false;
+  m.buttons = false;
+  m.fader = audioFader(masterDb_);
+  m.detent = audioDetent;
+  m.value = dbText(masterDb_);
+  m.meters = {meterOf(audio.masterLevel ? audio.masterLevel() : 0.0f)};
+  m.tip = "The tape's master: all audio tracks, after their faders, as they go out\n"
+          "(into the same pair as the software instruments; that strip on the mixer is the overall level)";
+  const Result mr = strip(m, ImVec2(masterX, top), stripBottom, kStripW);  // level with the tracks' strips
+  if (mr.fader) setMasterDb(audioDb(*mr.fader));
+
+  // Carry out what was clicked (after drawing: these change the tracks).
+  for (const auto& [id, r] : results) {
+    const auto it = std::ranges::find(tracks_, id, &Track::id);
+    if (it == tracks_.end()) continue;
+    const bool audioTrack = it->kind == Track::Kind::Audio;
+    if (r.select) selected_ = id;
+    if (r.mute) toggleMute(id);
+    if (r.record) {
+      toggleRecordMark(id);
+      continue;  // may have removed it
+    }
+    if (r.pan) {
+      if (audioTrack) setPan(id, *r.pan * 2.0 - 1.0);
+      else if (midiSide.setPan) midiSide.setPan(id, static_cast<int>(std::lround(*r.pan * 127.0f)));
+    }
+    if (r.fader) {
+      if (audioTrack) setVolume(id, audioDb(*r.fader));
+      else if (midiSide.setVolume) midiSide.setVolume(id, static_cast<int>(std::lround(*r.fader * 127.0f)));
+    }
+  }
 }
 
 }  // namespace tormix::desktop

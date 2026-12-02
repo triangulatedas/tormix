@@ -57,6 +57,12 @@ class SoftSynths {
   // An editor was closed since the last call (its sound may have changed: save).
   bool takeStatesChanged() { return std::exchange(statesChanged_, false); }
   void panic() { rack_.panic(); }
+  // The recorder's audio: played inside the stream; `needed` keeps the stream open (with the
+  // interface's inputs) even without instruments. Set before update().
+  void setRecorder(audio::AudioTape* tape, bool needed);
+  // The open stream, for the recorder: its device ("" = closed) and inputs.
+  [[nodiscard]] std::string streamDevice() const { return rack_.output().isOpen() ? rack_.output().device() : std::string{}; }
+  [[nodiscard]] int streamInputs() const { return rack_.output().inputChannels(); }
   void detach(midi::Engine& engine);  // before the engine goes
 
   [[nodiscard]] bool loaded(const std::string& id) const { return rack_.has(id); }
@@ -111,6 +117,8 @@ class SoftSynths {
   bool drawAudioSettings(midi::Rig& rig, const AudioTarget& target);
 
   audio::Rack rack_;
+  audio::AudioTape* recorder_ = nullptr;
+  bool recorderNeeded_ = false;
   std::filesystem::path rigFolder_;
   bool enabled_ = true;
   bool attached_ = false;

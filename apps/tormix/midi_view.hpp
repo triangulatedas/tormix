@@ -18,6 +18,7 @@
 #include "tormix/midi/engine.hpp"
 #include "add_device.hpp"
 #include "controller_screen.hpp"
+#include "recorder_audio.hpp"
 #include "soft_synths.hpp"
 #include "sysex_tool.hpp"
 #include "tormix/midi/integra.hpp"
@@ -73,8 +74,24 @@ class MidiView {
     std::uint32_t color = 0;
   };
   [[nodiscard]] std::vector<TrackSummary> trackSummaries() const;
+  // A track's volume and pan (0..127; nullopt when its instrument has no such control), the
+  // same ones the MIDI view's faders set: for the recorder's mixer.
+  struct TrackMix {
+    std::optional<int> volume, pan;
+  };
+  [[nodiscard]] std::optional<TrackMix> trackMix(const std::string& id) const;
+  void setTrackVolume(const std::string& id, int volume);
+  void setTrackPan(const std::string& id, int pan);
+  [[nodiscard]] std::uint32_t trackActivity(const std::string& id) const { return engine_.trackActivity(id); }
   // The recorder's tape machine, and the settings folder (where the rig and reels are).
   midi::Deck& deck() { return *deck_; }
+  // The recorder's audio tracks (recorded and played in the instruments' stream).
+  RecorderAudio& recorderAudio() { return recAudio_; }
+  void setReelFolder(std::filesystem::path folder) { reelFolder_ = std::move(folder); }
+  // The recorder's USB tracks of other apps: the loopback each records from (set by the app).
+  void setLoopbacks(std::map<std::string, RecorderAudio::Stream::Loopback> l) { loopbacks_ = std::move(l); }
+  // The USB pair Tormix's instruments play into (0-based first channel: 2 = USB 3/4).
+  [[nodiscard]] int instrumentsPair() const { return rig_.instruments.empty() ? 2 : rig_.instruments.front().outputPair; }
   [[nodiscard]] std::filesystem::path settingsDir() const { return rigFile_.empty() ? std::filesystem::path{} : rigFile_.parent_path(); }
   // Performances, for the X-Touch and keyboard shortcuts.
   [[nodiscard]] std::vector<std::string> performanceNames() const;
@@ -168,6 +185,11 @@ class MidiView {
   void commit();  // after drawing: hand the edited rig to the engine, schedule a save
   void save();
 
+  // The recorder's audio: before the engine and the deck, so it outlives the tape that calls it
+  // and the stream that plays it.
+  RecorderAudio recAudio_;
+  std::filesystem::path reelFolder_;
+  std::map<std::string, RecorderAudio::Stream::Loopback> loopbacks_;
   midi::Engine engine_;
   std::unique_ptr<midi::Deck> deck_ = std::make_unique<midi::Deck>(engine_);  // the recorder's tape; after the engine
   midi::Rig rig_;  // the UI's copy; the engine has its own

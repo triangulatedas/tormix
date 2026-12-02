@@ -1004,4 +1004,20 @@ void iconLabel(Icon icon) {
            ImGui::GetColorU32(ImGuiCol_TextDisabled));
 }
 
+void dockFrame(ImDrawList* dl, ImVec2 a, ImVec2 b) {
+  dl->AddRect(a, b, theme::kBorderFloating, theme::kRadiusPanel, 0, 1.5f);
+  ImU32 lit = theme::kBorderStrong;
+  lit = (lit & ~IM_COL32_A_MASK) | (((((lit >> IM_COL32_A_SHIFT) & 0xFF) / 2)) << IM_COL32_A_SHIFT);
+  dl->AddLine(ImVec2(a.x + theme::kRadiusPanel, a.y + 1.5f), ImVec2(b.x - theme::kRadiusPanel, a.y + 1.5f), lit);
+}
+
+void frameWindow() {
+  auto* dl = ImGui::GetWindowDrawList();
+  const ImVec2 a = ImGui::GetWindowPos();
+  const ImVec2 b(a.x + ImGui::GetWindowWidth(), a.y + ImGui::GetWindowHeight());
+  dl->PushClipRect(a, b, false);
+  dockFrame(dl, ImVec2(a.x + 0.5f, a.y + 0.5f), ImVec2(b.x - 0.5f, b.y - 0.5f));
+  dl->PopClipRect();
+}
+
 }  // namespace tormix::ui

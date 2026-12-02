@@ -1,0 +1,101 @@
+#pragma once
+// The recorder's audio tracks in the app (docs/RECORDER_PLAN.md, "Audio"): the tape's audio
+// side (libmidi's TapeAudio) on top of libaudio's AudioTape. Each frame it works out where
+// each audio track records from (an input of the interface by the mixer's label, or Tormix's
+// own instruments), what plays back (the takes' files, loaded in the background) and tells
+// the software instruments' stream that it needs the inputs.
+
+#include <filesystem>
+#include <future>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "tormix/audio/audio_tape.hpp"
+#include "tormix/midi/deck.hpp"
+
+namespace tormix::desktop {
+
+class RecorderAudio : public midi::TapeAudio {
+ public:
+  static constexpr double kPeakRate = 100.0;  // waveform points per second
+
+  // ---- the tape (its thread, under its lock) ----
+  void start(const std::vector<std::string>& tracks, double at) override;
+  std::vector<Written> stop() override;
+  void clock(bool playing, double position, double now) override { tape_.setClock(playing, position, now); }
+
+  // ---- main thread ----
+  struct Stream {
+    std::string device;       // the open stream's device; "" = not open
+    int inputs = 0;           // its inputs (0: opened without them)
+    int instrumentsPair = 2;  // where Tormix's instruments play: recorded from there, and played back into it
+    // USB tracks of other apps: the interface's loopback each is sent to by the app ("Loopback
+    // 1", recorded like an input), or why it couldn't be. By track id.
+    struct Loopback {
+      std::string input, why;
+    };
+    std::map<std::string, Loopback> loopbacks;
+  };
+  // Every frame: follows the tape's audio tracks and the reel's folder.
+  void update(midi::Deck& deck, const std::filesystem::path& reelFolder, const Stream& stream);
+  // The tape has audio tracks: the stream should be open, with its inputs.
+  [[nodiscard]] bool wanted() const { return wanted_; }
+  audio::AudioTape& tape() { return tape_; }
+
+  // For the view: a track's input level (0..1, falling), a take file's waveform (kPeakRate
+  // points a second, from its first sample; null until loaded), and why a track can't
+  // record ("" = it can).
+  float level(const std::string& track);
+  // Playback levels (0..1, falling): a track's after its fader, and the whole tape's.
+  float playLevel(const std::string& track);
+  float masterLevel();
+  [[nodiscard]] const std::vector<float>* peaks(const std::string& file) const;
+  [[nodiscard]] const audio::Sound* sound(const std::string& file) const;  // null until loaded
+  [[nodiscard]] std::string problem(const std::string& track) const;
+
+ private:
+  struct Loaded {
+    std::shared_ptr<const audio::Sound> sound;
+    std::vector<float> peaks;
+  };
+  struct File {
+    std::future<Loaded> loading;
+    Loaded loaded;
+    bool ready = false;
+  };
+  struct Track {
+    std::string id, name, source;
+    bool mute = false;
+    double volumeDb = 0, pan = 0;
+    std::vector<midi::AudioPiece> pieces;
+  };
+  // Where a track records from; sets `why` when it can't.
+  audio::AudioTape::Source resolve(const Track& t, const Stream& stream, std::string& why);
+  void load(const std::string& file);
+  void publishPlayback(int pair);
+
+  audio::AudioTape tape_;
+  std::filesystem::path folder_;
+  std::uint64_t version_ = ~0ull;
+  std::vector<Track> tracks_;
+  std::vector<std::string> recording_;
+  double masterDb_ = 0;
+  bool wanted_ = false;
+  std::string device_;
+  std::vector<std::string> inputNames_;  // the device's inputs, as Core Audio names them
+  std::map<std::string, std::string> problems_;
+  std::map<std::string, File> files_;     // by file name in the reel's folder
+  std::map<std::string, float> levels_;   // falling meters
+  std::map<std::string, float> playLevels_;
+  float masterShown_ = 0;
+  std::string playbackKey_;               // what was last published for playback
+
+  std::mutex writingMutex_;               // the tape's thread adds, the main thread removes
+  std::set<std::string> writing_;         // files not closed yet: not loaded until they are
+};
+
+}  // namespace tormix::desktop

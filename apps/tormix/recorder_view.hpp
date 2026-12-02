@@ -3,12 +3,14 @@
 // are swim lanes with time running right; below them, the selected track larger (a piano
 // roll, or the waveform). The tape itself is the MIDI side's Deck (libmidi deck.hpp); the
 // view draws a copy of it and sends every change there. Reels are saved a second after a
-// change, in the settings folder's Reels/. Audio tracks don't record yet.
+// change, in the settings folder's Reels/. Audio tracks record through the app's
+// RecorderAudio (recorder_audio.hpp), which the view asks for waveforms and levels.
 
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -53,6 +55,8 @@ class RecorderView {
   void update(double dt);
   void saveNow();
   [[nodiscard]] const std::string& status() const { return status_; }
+  // What the lower dock shows, for the status bar ("Vocal · waveform · 0:12 recorded").
+  [[nodiscard]] std::string info() const;
 
   [[nodiscard]] bool playing() const { return playing_; }
   [[nodiscard]] bool recording() const { return recording_; }
@@ -81,12 +85,59 @@ class RecorderView {
   void addAudio(const std::string& id, const std::string& name, const std::string& source);
   void removeTrack(const std::string& id);  // an audio track, with what it holds
   void renameAudio(const std::string& id, const std::string& name);
+  // The tracks for the control surfaces, as the lanes show them (top to bottom).
+  struct SurfaceTrack {
+    std::string id, name, source;
+    bool audio = false;
+    std::uint32_t color = 0;  // 0xRRGGBB
+    bool mute = false, record = false, selected = false;
+    double volumeDb = 0, pan = 0;  // audio
+  };
+  [[nodiscard]] std::vector<SurfaceTrack> surfaceTracks() const;
+  void setVolume(const std::string& id, double db);  // audio: playback volume (-60 = off .. +6)
+  void setPan(const std::string& id, double pan);    // audio: -1 .. 1
+  void toggleMute(const std::string& id);
+  void select(const std::string& id) { selected_ = id; }
   // The audio channels that can be added (the app's mixer channels), for "+ Audio track".
   struct AudioChoice {
     std::string id, name, source;
   };
   std::function<std::vector<AudioChoice>()> audioChoices;
-
+  // The reel's folder (its takes' files are there); empty before a reel is open.
+  [[nodiscard]] std::filesystem::path reelFolder() const {
+    return reelName_.empty() || reelsDir_.empty() ? std::filesystem::path{} : reelsDir_ / reelName_;
+  }
+  // The audio side: a take file's waveform (kPeakRate points a second from its first sample;
+  // null until loaded), a track's input level (0..1), why a track can't record ("" = it can).
+  struct AudioSide {
+    std::function<const std::vector<float>*(const std::string& file)> peaks;
+    std::function<float(const std::string& track)> level;
+    std::function<std::string(const std::string& track)> problem;
+    // A take file's samples (interleaved), for drawing the wave itself when zoomed in.
+    struct Samples {
+      const float* data = nullptr;
+      std::size_t frames = 0;
+      int channels = 1;
+      double rate = 48000;
+    };
+    std::function<Samples(const std::string& file)> samples;
+    // Playback levels (0..1) after the fader: a track's, and the whole tape's.
+    std::function<float(const std::string& track)> playLevel;
+    std::function<float()> masterLevel;
+  } audio;
+  // MIDI tracks in the mixer: their volume and pan are the MIDI view's (0..127; nullopt when
+  // the instrument has none), and their activity (a counter that goes up per message).
+  struct MidiSide {
+    struct Mix {
+      std::optional<int> volume, pan;
+    };
+    std::function<std::optional<Mix>(const std::string& track)> mix;
+    std::function<void(const std::string& track, int volume)> setVolume;
+    std::function<void(const std::string& track, int pan)> setPan;
+    std::function<std::uint32_t(const std::string& track)> activity;
+  } midiSide;
+  void setMasterDb(double db);
+  [[nodiscard]] double masterDb() const { return masterDb_; }
  private:
   struct Note {
     double start = 0, length = 0;
@@ -97,15 +148,19 @@ class RecorderView {
     std::string id, name, source;
     std::uint32_t color = 0;  // 0xRRGGBB, 0 = by kind
     bool record = false, mute = false, hidden = false;
+    double volumeDb = 0, pan = 0;  // audio: playback level and pan
     std::vector<Note> notes;   // MIDI: what plays
     struct Box {               // a take: where it shows, its pre-recording, its own notes
       int id = 0;
       double begin = 0, end = 0, pre = 0;
       double from = 0, to = 0;  // all it recorded, also what trimming hides
       std::vector<Note> notes;
+      std::string file{};       // audio: its sound file, and the tape time of its first sample
+      double fileStart = 0;
     };
     std::vector<Box> takes;    // the oldest first
     std::vector<float> peaks;  // audio: the level 0..1 per 1/kPeakRate s
+    std::vector<midi::AudioPiece> pieces;  // audio: what plays, for drawing the wave zoomed in
     int lowPitch = 48, highPitch = 72;  // MIDI: the notes' range, for drawing
   };
   static constexpr double kPeakRate = 100.0;
@@ -119,7 +174,23 @@ class RecorderView {
   std::vector<midi::TapeTrack> tape_;  // a copy of the deck's tape, as of tapeVersion_
   std::vector<std::pair<std::string, std::vector<midi::TapeEvent>>> take_;  // being recorded
   double takeStart_ = 0;
-  std::vector<MidiTrackRef> refs_;     // the rig's MIDI tracks
+  // Audio tracks being recorded, and their waveforms so far (from the meters, kPeakRate
+  // points a second from liveStart_), shown until the takes' files have loaded.
+  std::vector<std::string> recAudio_;
+  std::map<std::string, std::vector<float>> live_;
+  double liveStart_ = 0;
+  void followLive();
+  // Under the lanes: the selected track larger (Sound) or the tape's mixer (Mixer).
+  enum class Lower : std::uint8_t { Sound, Mixer } lower_ = Lower::Sound;
+  void drawMixer(ImVec2 a, ImVec2 b);
+  std::map<std::string, std::pair<std::uint32_t, double>> activity_;  // MIDI: counter, when it last moved
+  [[nodiscard]] std::vector<float> audioPeaks(const midi::TapeTrack& tt) const;
+  // Zoomed in far enough, the wave itself from a file's samples (tape time x..y, moved by
+  // `shift`), between y0 and y1; false when it can't (not loaded, or zoomed out).
+  bool drawWave(ImDrawList* dl, const std::string& file, double fileStart, double x, double y, double shift, float y0, float y1,
+                ImU32 c, float x0, float clipA, float clipB) const;
+  std::map<std::string, float> meters_;  // audio tracks' input levels, this frame
+  std::vector<MidiTrackRef> refs_;       // the rig's MIDI tracks     // the rig's MIDI tracks
   std::vector<Track> tracks_;          // the lanes shown
   bool lanesDirty_ = true;
   int hiddenCount_ = 0;
@@ -127,6 +198,7 @@ class RecorderView {
   std::string status_;
   // The transport as of the last sync().
   double playhead_ = 0, length_ = 0;
+  double masterDb_ = 0;  // the tape's audio master
   midi::TapeMarkers markers_;
   enum class MarkerDrag : std::uint8_t { None, Left, Right };
   MarkerDrag markerDrag_ = MarkerDrag::None;

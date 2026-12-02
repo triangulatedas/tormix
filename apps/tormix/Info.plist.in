@@ -16,6 +16,8 @@
   <key>LSApplicationCategoryType</key>   <string>public.app-category.music</string>
   <key>NSHighResolutionCapable</key>     <true/>
   <key>NSHumanReadableCopyright</key>    <string>© 2026 Triangulated AS. All rights reserved.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Tormix records your interface's inputs on the recorder's audio tracks.</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>Tormix talks to your audio interface's mixer over the network.</string>
 </dict>

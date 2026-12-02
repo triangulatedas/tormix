@@ -33,15 +33,28 @@ std::string pairName(int first);
 // The pairs of a device with `outputs` outputs: 0, 2, 4 ... (an odd last output is left out).
 std::vector<int> pairs(int outputs);
 
-// Called on the audio thread for each block: add into `out` (`frames` frames of `channels`
-// interleaved floats, zeroed before). Realtime: no locks, no allocation, no files.
-using Render = std::function<void(float* out, int channels, int frames)>;
+// The names the system gives a device's inputs ("Mic / Line 3", "ADAT In 5"), in order; empty
+// when it doesn't name them (or on systems where this isn't asked yet). `device` as in
+// Output::Settings.
+std::vector<std::string> inputNames(std::string_view device);
+// Which inputs (0-based) carry a mixer channel, by its hardware label: "In 3", "ADAT 5",
+// "S/PDIF L", "In 5/6" (two). Matched against the input names; without names, "In n" is
+// input n. Empty when nothing matches.
+std::vector<int> inputsFor(const std::vector<std::string>& names, std::string_view hardwareLabel);
+
+// Called on the audio thread for each block: `in` holds `inChannels` interleaved inputs (null
+// when there are none); add into `out` (`frames` frames of `channels` interleaved floats,
+// zeroed before). Realtime: no locks, no allocation, no files.
+using Render = std::function<void(const float* in, int inChannels, float* out, int channels, int frames)>;
 
 class Output {
  public:
   struct Settings {
     std::string device;          // its name, or part of it ("Quantum"); "" = the system output
     unsigned bufferFrames = 128;
+    // Its inputs too (the recorder's audio tracks). Off unless needed: macOS asks the user
+    // for microphone access the first time an app opens inputs.
+    bool inputs = false;
     bool operator==(const Settings&) const = default;
   };
   Output();
@@ -58,6 +71,7 @@ class Output {
   [[nodiscard]] unsigned rate() const;
   [[nodiscard]] unsigned bufferFrames() const;  // as the device granted it
   [[nodiscard]] int channels() const;
+  [[nodiscard]] int inputChannels() const;  // 0 when the device has none
   // From a key press to the sound leaving the interface, roughly: the buffer plus what the
   // device reports, in milliseconds.
   [[nodiscard]] double latencyMs() const;
