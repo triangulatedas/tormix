@@ -791,54 +791,38 @@ void RecorderView::drawExportWindow() {
   }
   // Loudness (one stereo file): as mixed, or to a target with a true-peak limit.
   if (exportKind_ == ExportKind::Mix || exportKind_ == ExportKind::Master) {
-    // One row of segments (no list to open): as mixed, the two common targets, own; own
-    // shows its value beside them (drag or scroll).
-    struct Choice {
-      Loudness which;
-      const char* label;
-      const char* tip;
-    };
-    static constexpr Choice kLoud[] = {
-        {Loudness::AsMixed, "As mixed##loud", "As mixed: left as it is (the status line says how loud it is)"},
-        {Loudness::Streaming, "-14##loud", "-14 LUFS: Spotify, YouTube, Tidal"},
-        {Loudness::AppleMusic, "-16##loud", "-16 LUFS: Apple Music, podcasts"},
-        {Loudness::Own, "Own##loud", "A target of your own (set beside it)"},
-    };
+    // An icon toggle (to a target, or as mixed) and a ruler with the target as a pin.
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Loudness");
     ImGui::SameLine(labelW);
     ImGui::BeginGroup();
-    for (std::size_t i = 0; i < std::size(kLoud); ++i) {
-      if (i) ImGui::SameLine(0, 1);
-      if (ui::segment(kLoud[i].label, loudness_ == kLoud[i].which, theme::kControlOn, segPos(i, std::size(kLoud))) &&
-          loudness_ != kLoud[i].which) {
-        loudness_ = kLoud[i].which;
+    const bool on = loudness_ != Loudness::AsMixed;
+    const float h = loudnessRulerHeight();
+    const float ruleW = std::min(560.0f, ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - 8.0f);
+    {
+      // Dark either way: on, the icon in the brand's colours; off, dimmed.
+      const float sz = ImGui::GetFrameHeight();
+      ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (h - sz) * 0.5f - 5.0f);
+      const ImVec2 a = ImGui::GetCursorScreenPos();
+      if (ImGui::InvisibleButton("##loudon", ImVec2(sz, sz))) {
+        setLoudnessTarget(on ? std::nullopt : std::optional<double>(lastLufs_));
         saveSettings();
       }
+      auto* dl = ImGui::GetWindowDrawList();
+      dl->AddRectFilled(a, ImVec2(a.x + sz, a.y + sz), ImGui::IsItemHovered() ? theme::kControlHover : theme::kControl, theme::kRadiusFrame);
+      const ImVec2 c(a.x + sz * 0.5f, a.y + sz * 0.5f);
+      if (on) ui::drawIcon(dl, ui::Icon::Calibrate, c, sz * 0.9f, theme::kBrandElectric, theme::kBrandSpark);
+      else ui::drawIcon(dl, ui::Icon::Calibrate, c, sz * 0.9f, theme::kTextMuted, theme::kTextMuted);
       if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s%s", kLoud[i].tip,
-                          kLoud[i].which == Loudness::AsMixed ? ""
-                                                              : "\nThe whole file is turned up or down to it; a limiter keeps\n"
-                                                                "peaks under -1 dBTP only where they would go over.");
+        ImGui::SetTooltip(on ? "To a loudness target: the whole file is turned up or down to it, and a limiter\n"
+                               "keeps peaks under -1 dBTP only where they would go over. Click: as mixed"
+                             : "As mixed: the file is left as it is. Click: to a loudness target");
     }
-    if (loudness_ == Loudness::Own) {
-      ImGui::SameLine();
-      float own = static_cast<float>(ownLufs_);
-      ImGui::SetNextItemWidth(96.0f);
-      if (ImGui::DragFloat("##ownlufs", &own, 0.1f, -30.0f, -6.0f, "%.0f LUFS")) ownLufs_ = std::round(own);
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Your target, -30 to -6 LUFS: drag or scroll");
-        if (const float w = ImGui::GetIO().MouseWheel; w != 0.0f) {
-          ownLufs_ = std::clamp(std::round(ownLufs_ + w), -30.0, -6.0);
-          saveSettings();
-        }
-      }
-      if (ImGui::IsItemDeactivatedAfterEdit()) saveSettings();
-    } else if (loudness_ != Loudness::AsMixed) {
-      ImGui::SameLine();
-      ImGui::AlignTextToFramePadding();
-      ImGui::TextDisabled("LUFS, peaks under -1 dBTP");
-    }
+    ImGui::SameLine(0, 8.0f);
+    double lufs = lastLufs_;
+    const auto r = loudnessRuler("##loudruler", lufs, on, ruleW);
+    if (r.changed) setLoudnessTarget(lufs);
+    if (r.released) saveSettings();
     ImGui::EndGroup();
   }
   // Where.
@@ -893,6 +877,105 @@ void RecorderView::drawExportWindow() {
       ImGui::CloseCurrentPopup();
   }
   ImGui::EndPopup();
+}
+
+void RecorderView::setLoudnessTarget(std::optional<double> lufs) {
+  if (!lufs) {
+    loudness_ = Loudness::AsMixed;
+    return;
+  }
+  lastLufs_ = std::clamp(std::round(*lufs), kLufsMin, kLufsMax);
+  loudness_ = lastLufs_ == -14.0 ? Loudness::Streaming : lastLufs_ == -16.0 ? Loudness::AppleMusic : Loudness::Own;
+  ownLufs_ = lastLufs_;
+}
+
+namespace {
+
+// What a target suits, for the ruler's caption.
+const char* lufsUse(double lufs) {
+  if (lufs == -14.0) return "Spotify, YouTube, Tidal";
+  if (lufs == -16.0) return "Apple Music, podcasts";
+  if (lufs > -12.0) return "loud: club, CD-like";
+  if (lufs < -20.0) return "quiet: film, classical";
+  return "your own";
+}
+
+}  // namespace
+
+float RecorderView::loudnessRulerHeight() { return ImGui::GetFrameHeight() + ImGui::GetTextLineHeight() + 4.0f; }
+
+RecorderView::RulerResult RecorderView::loudnessRuler(const char* id, double& lufs, bool on, float width) {
+  RulerResult res;
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  const float h = loudnessRulerHeight();
+  ImGui::InvisibleButton(id, ImVec2(width, h));
+  const bool hovered = ImGui::IsItemHovered(), active = ImGui::IsItemActive();
+  auto* dl = ImGui::GetWindowDrawList();
+  // The scale fills the left part; what the target suits is written after it.
+  const float capW = std::round(ImGui::CalcTextSize("-16 LUFS  Spotify, YouTube, Tidal").x * 0.62f);
+  const float x0 = p.x + 6.0f, x1 = p.x + width - capW - 10.0f;
+  const auto xOf = [&](double v) { return x0 + static_cast<float>((v - kLufsMin) / (kLufsMax - kLufsMin)) * (x1 - x0); };
+  const auto valueAt = [&](float x) { return kLufsMin + (std::clamp(x, x0, x1) - x0) / (x1 - x0) * (kLufsMax - kLufsMin); };
+  const float barY = p.y + 9.0f, barH = 6.0f;
+  const float alpha = on ? 1.0f : 0.28f;
+  auto fade = [&](ImU32 c) { return (c & 0x00FFFFFFu) | (static_cast<ImU32>(static_cast<float>(c >> 24) * alpha) << 24); };
+  // Quiet to loud: the brand's electric blue into its spark orange.
+  dl->AddRectFilled(ImVec2(x0 - 1, barY - 1), ImVec2(x1 + 1, barY + barH + 1), theme::kSurfaceSlot, barH);
+  dl->AddRectFilledMultiColor(ImVec2(x0 + 2, barY), ImVec2(x1 - 2, barY + barH), fade(theme::kBrandElectric), fade(theme::kBrandSpark),
+                              fade(theme::kBrandSpark), fade(theme::kBrandElectric));
+  dl->AddCircleFilled(ImVec2(x0 + 2, barY + barH * 0.5f), barH * 0.5f, fade(theme::kBrandElectric));
+  dl->AddCircleFilled(ImVec2(x1 - 2, barY + barH * 0.5f), barH * 0.5f, fade(theme::kBrandSpark));
+  // Scale: a tick every 2 LU, numbers at the ends and at the two common targets.
+  const float ty = barY + barH + 3.0f;
+  for (int v = static_cast<int>(kLufsMin); v <= static_cast<int>(kLufsMax); v += 2) {
+    const bool common = v == -16 || v == -14;
+    dl->AddLine(ImVec2(xOf(v), ty), ImVec2(xOf(v), ty + (common ? 5.0f : 3.0f)), fade(common ? theme::kText : theme::kTextMuted), 1.0f);
+  }
+  auto label = [&](double v, const char* text, ImU32 c) {
+    const float w = ImGui::CalcTextSize(text).x * 0.8f;
+    dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.8f, ImVec2(xOf(v) - w * 0.5f, ty + 6.0f), fade(c), text);
+  };
+  label(kLufsMin, "-24", theme::kTextMuted);
+  label(-16, "-16", theme::kTextCaption);
+  label(-14, "-14", theme::kTextCaption);
+  label(kLufsMax, "-6", theme::kTextMuted);
+  // The target: a pin over the bar, in the spark colour.
+  const float px = xOf(lufs);
+  if (on) {
+    const ImU32 pin = active || hovered ? theme::kText : theme::kBrandSpark;
+    dl->AddTriangleFilled(ImVec2(px - 6.0f, barY - 8.0f), ImVec2(px + 6.0f, barY - 8.0f), ImVec2(px, barY - 1.0f), pin);
+    dl->AddLine(ImVec2(px, barY - 1.0f), ImVec2(px, barY + barH + 1.0f), pin, 2.0f);
+  }
+  // Caption: the value and what it suits; as mixed: says so.
+  const float cy = p.y + (h - ImGui::GetTextLineHeight()) * 0.5f - 3.0f;
+  if (on) {
+    const std::string v = std::format("{:.0f} LUFS", lufs);
+    dl->AddText(ImVec2(x1 + 14.0f, cy - 7.0f), theme::kText, v.c_str());
+    dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.8f, ImVec2(x1 + 14.0f, cy + ImGui::GetTextLineHeight() - 6.0f),
+                theme::kTextCaption, lufsUse(lufs));
+  } else {
+    dl->AddText(ImVec2(x1 + 14.0f, cy), theme::kTextCaption, "As mixed");
+  }
+  if (!on) {
+    if (hovered) ImGui::SetTooltip("As mixed: turn the target on (the icon) to set one");
+    return res;
+  }
+  // Drag or click: the pin follows (whole LUFS; -16 and -14 hold it a little); the wheel: 1 LU.
+  if (active) {
+    double v = std::round(valueAt(ImGui::GetIO().MousePos.x));
+    for (double common : {-16.0, -14.0})
+      if (std::abs(valueAt(ImGui::GetIO().MousePos.x) - common) < 0.7) v = common;
+    if (v != lufs) lufs = v, res.changed = true;
+  }
+  if (ImGui::IsItemDeactivated()) res.released = true;
+  if (hovered) {
+    if (const float w = ImGui::GetIO().MouseWheel; w != 0.0f) {
+      lufs = std::clamp(std::round(lufs + w), kLufsMin, kLufsMax);
+      res.changed = res.released = true;
+    }
+    if (!active) ImGui::SetTooltip("The target: drag the pin or scroll. -14: Spotify, YouTube, Tidal; -16: Apple Music, podcasts");
+  }
+  return res;
 }
 
 std::optional<double> RecorderView::exportLufs() const {
@@ -1937,7 +2020,8 @@ void RecorderView::loadSettings() {
       encoding_.oggQuality = e->value("oggQuality", 8.0f);
       const int loud = e->value("loudness", 0);
       if (loud >= 0 && loud <= static_cast<int>(Loudness::Own)) loudness_ = static_cast<Loudness>(loud);
-      ownLufs_ = std::clamp(e->value("ownLufs", -12.0), -30.0, -6.0);
+      ownLufs_ = std::clamp(e->value("ownLufs", -12.0), kLufsMin, kLufsMax);
+      lastLufs_ = loudness_ == Loudness::Streaming ? -14.0 : loudness_ == Loudness::AppleMusic ? -16.0 : ownLufs_;
     }
   }
   deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {

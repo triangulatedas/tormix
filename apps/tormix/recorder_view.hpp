@@ -365,6 +365,14 @@ class RecorderView {
   // The loudness target of a mix or master (recorder.json): as mixed, a preset, or own.
   enum class Loudness : std::uint8_t { AsMixed, Streaming, AppleMusic, Own } loudness_ = Loudness::AsMixed;
   double ownLufs_ = -12.0;
+  double lastLufs_ = -16.0;  // the target shown (kept while As mixed)
+  static constexpr double kLufsMin = -24.0, kLufsMax = -6.0;
+  void setLoudnessTarget(std::optional<double> lufs);  // nullopt: as mixed
+  struct RulerResult {
+    bool changed = false, released = false;
+  };
+  static float loudnessRulerHeight();
+  RulerResult loudnessRuler(const char* id, double& lufs, bool on, float width);
   [[nodiscard]] std::optional<double> exportLufs() const;
   // The export window (the toolbar's export icon, Cmd+E): what, the format, where.
   midi::TapeTempo tempo_;              // as of the last sync()
