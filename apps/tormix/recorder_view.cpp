@@ -14,6 +14,7 @@
 #include <nlohmann/json.hpp>
 
 #include "tormix/audio/audio_tape.hpp"
+#include "tormix/audio/loudness.hpp"
 #include "tormix/audio/offline.hpp"
 #include "tormix/midi/dawproject.hpp"
 #include "tormix/midi/midi_clock.hpp"
@@ -514,6 +515,23 @@ bool sameEncoding(const audio::Encoding& a, const audio::Encoding& b) {
          (a.format != audio::Format::Ogg || a.oggQuality == b.oggQuality);
 }
 
+// The export's loudness (docs/EXPORT_PLAN.md, step 3): brings a mix to the target, or only
+// measures it ("as mixed"); what the status line says about it.
+std::string applyLoudness(audio::Sound& s, std::optional<double> target, bool integer) {
+  if (target) {
+    const auto r = audio::toLoudness(s, *target);
+    if (!r.after) return ", silent: no loudness to set";
+    return std::format(", {:.1f} LUFS, peaks {:.1f} dBTP, {:+.1f} dB{}", *r.after, r.peakDb, r.gainDb, r.limited ? " (limited)" : "");
+  }
+  const auto m = audio::measureLoudness(s);
+  float peak = 0;
+  for (const float v : s.samples) peak = std::max(peak, std::fabs(v));
+  const double db = peak > 0 ? 20.0 * std::log10(peak) : -120.0;
+  const auto lufs = m.after ? std::format(", {:.1f} LUFS", *m.after) : std::string();
+  if (integer && peak > 1.0f) return std::format("{}, CLIPPED: peaks {:+.1f} dBFS, turn it down {:.1f} dB", lufs, db, db);
+  return std::format("{}, peaks {:.1f} dBTP", lufs, m.peakDb);
+}
+
 std::string tilde(const std::filesystem::path& p) {
   const char* home = std::getenv("HOME");
   auto s = p.string();
@@ -770,6 +788,47 @@ void RecorderView::drawExportWindow() {
       ImGui::EndPopup();
     }
   }
+  // Loudness (one stereo file): as mixed, or to a target with a true-peak limit.
+  if (exportKind_ == ExportKind::Mix || exportKind_ == ExportKind::Master) {
+    struct Choice {
+      Loudness which;
+      const char* name;
+      const char* caption;
+    };
+    static constexpr Choice kLoud[] = {
+        {Loudness::AsMixed, "As mixed", "no change; the status line says how loud"},
+        {Loudness::Streaming, "Streaming  -14 LUFS", "Spotify, YouTube, Tidal"},
+        {Loudness::AppleMusic, "Apple Music  -16 LUFS", "Apple Music, podcasts"},
+        {Loudness::Own, "Own value", "set below"},
+    };
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Loudness");
+    ImGui::SameLine(labelW);
+    const std::string shown = loudness_ == Loudness::Own ? std::format("Own  {:.0f} LUFS", ownLufs_)
+                                                         : std::ranges::find(kLoud, loudness_, &Choice::which)->name;
+    if (ui::dropButton("##loud", shown, fieldW)) ImGui::OpenPopup("##loudlist");
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("To a loudness target: the whole file is turned up or down to it, and a\n"
+                        "limiter keeps peaks under -1 dBTP only where they would go over.\n"
+                        "As mixed: left as it is.");
+    if (ImGui::BeginPopup("##loudlist")) {
+      for (std::size_t i = 0; i < std::size(kLoud); ++i)
+        if (ui::dropItem(std::format("##l{}", i).c_str(), kLoud[i].name, kLoud[i].caption, loudness_ == kLoud[i].which)) {
+          loudness_ = kLoud[i].which;
+          saveSettings();
+          if (loudness_ != Loudness::Own) ImGui::CloseCurrentPopup();
+        }
+      ImGui::Separator();
+      float own = static_cast<float>(ownLufs_);
+      ImGui::SetNextItemWidth(fieldW - 16.0f);
+      if (ImGui::SliderFloat("##own", &own, -30.0f, -6.0f, "Own value  %.0f LUFS")) {
+        ownLufs_ = std::round(own);
+        loudness_ = Loudness::Own;
+      }
+      if (ImGui::IsItemDeactivatedAfterEdit()) saveSettings();
+      ImGui::EndPopup();
+    }
+  }
   // Where.
   const auto target = exportTarget();
   ImGui::AlignTextToFramePadding();
@@ -822,6 +881,16 @@ void RecorderView::drawExportWindow() {
       ImGui::CloseCurrentPopup();
   }
   ImGui::EndPopup();
+}
+
+std::optional<double> RecorderView::exportLufs() const {
+  switch (loudness_) {
+    case Loudness::Streaming: return -14.0;
+    case Loudness::AppleMusic: return -16.0;
+    case Loudness::Own: return ownLufs_;
+    case Loudness::AsMixed: break;
+  }
+  return std::nullopt;
 }
 
 void RecorderView::exportMidi(const std::filesystem::path& file) {
@@ -877,7 +946,7 @@ void RecorderView::exportAudio(bool stems, const audio::Encoding& encoding, cons
   }
   status_ = stems ? "Exporting the stems..." : "Exporting the mix...";
   exporting_ = std::async(std::launch::async, [jobs = std::move(jobs), master, end, stems, midi, folder = reelFolder(),
-                                               target, encoding]() -> std::string {
+                                               target, encoding, lufs = exportLufs()]() -> std::string {
     const auto how = audio::formatName(encoding);
     const bool integer = encoding.format != audio::Format::WavFloat;
     // The loudest sample, as dBFS; over 0 is clipped in every format but float.
@@ -910,13 +979,10 @@ void RecorderView::exportAudio(bool stems, const audio::Encoding& encoding, cons
       std::vector<audio::AudioTape::Clip> all;
       for (const auto& j : jobs) std::ranges::move(clipsOf(j, false), std::back_inserter(all));
       const auto& file = target;
-      const auto sound = audio::render(all, rate, 0, end);
+      auto sound = audio::render(all, rate, 0, end);
+      const auto level = applyLoudness(sound, lufs, integer);
       if (auto e = audio::encode(file, sound, encoding); !e.empty()) return std::format("Export: {}", e);
       reveal(file);
-      const float peak = peakOf(sound);
-      const double db = peak > 0 ? 20.0 * std::log10(peak) : -120.0;
-      const auto level = integer && peak > 1.0f ? std::format(", CLIPPED: peaks {:+.1f} dBFS, turn the master down {:.1f} dB", db, db)
-                                                : std::format(", peaks {:.1f} dBFS", db);
       return std::format("Exported the mix ({}, {}:{:04.1f}) to {}{}{}", how, static_cast<int>(end) / 60, std::fmod(end, 60.0),
                          file.filename().string(), level, note);
     }
@@ -972,6 +1038,7 @@ void RecorderView::exportMaster(const audio::Encoding& encoding, const std::file
   job.folder = reelFolder();
   job.target = target;
   job.encoding = encoding;
+  job.lufs = exportLufs();
   std::map<std::string, std::vector<audio::TimedMessage>> parts;  // by instrument
   struct Device {
     std::string port, name;  // the MIDI output's name (the key), as shown
@@ -1233,14 +1300,9 @@ std::string RecorderView::renderMaster(MasterJob job) {
   }
   audio::Sound mix = audio::render(tapeClips, job.rate, 0, job.end);
   for (auto& [inst, events] : job.players) audio::mixInto(mix, audio::renderOffline(*inst, events, job.rate, job.end));
+  const auto level = applyLoudness(mix, job.lufs, job.encoding.format != audio::Format::WavFloat);
   if (auto e = audio::encode(job.target, mix, job.encoding); !e.empty()) return std::format("Export: {}", e);
   reveal(job.target);
-  float peak = 0;
-  for (const float v : mix.samples) peak = std::max(peak, std::fabs(v));
-  const double db = peak > 0 ? 20.0 * std::log10(peak) : -120.0;
-  const bool integer = job.encoding.format != audio::Format::WavFloat;
-  const auto level = integer && peak > 1.0f ? std::format(", CLIPPED: peaks {:+.1f} dBFS, turn it down {:.1f} dB", db, db)
-                                            : std::format(", peaks {:.1f} dBFS", db);
   const double secs = static_cast<double>(mix.frames()) / job.rate;
   return std::format("Exported the master ({}, {}:{:04.1f}) to {}{}{}", audio::formatName(job.encoding), static_cast<int>(secs) / 60,
                      std::fmod(secs, 60.0), job.target.filename().string(), level, job.note);
@@ -1849,6 +1911,9 @@ void RecorderView::loadSettings() {
       if (fmt >= 0 && fmt <= static_cast<int>(audio::Format::Ogg)) encoding_.format = static_cast<audio::Format>(fmt);
       encoding_.mp3Kbps = e->value("mp3Kbps", 320);
       encoding_.oggQuality = e->value("oggQuality", 8.0f);
+      const int loud = e->value("loudness", 0);
+      if (loud >= 0 && loud <= static_cast<int>(Loudness::Own)) loudness_ = static_cast<Loudness>(loud);
+      ownLufs_ = std::clamp(e->value("ownLufs", -12.0), -30.0, -6.0);
     }
   }
   deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
@@ -1870,7 +1935,8 @@ void RecorderView::saveSettings() {
                       {"armedSeconds", armedSeconds_},
                       {"lower", lower_ == Lower::Mixer ? "mixer" : "sound"},
                       {"exportDir", exportDir_.string()},
-                      {"export", {{"format", static_cast<int>(encoding_.format)}, {"mp3Kbps", encoding_.mp3Kbps}, {"oggQuality", encoding_.oggQuality}}}}
+                      {"export", {{"format", static_cast<int>(encoding_.format)}, {"mp3Kbps", encoding_.mp3Kbps}, {"oggQuality", encoding_.oggQuality},
+                                  {"loudness", static_cast<int>(loudness_)}, {"ownLufs", ownLufs_}}}}
            .dump(1)
     << '\n';
 }
@@ -2631,7 +2697,8 @@ void RecorderView::drawToolbar(Toolbar& tb) {
     ImGui::EndPopup();
   }
   if (ImGui::IsItemHovered())
-    ImGui::SetTooltip("ARMED (%s): Tormix keeps the last %.0f seconds of every MIDI track.\n"
+    ImGui::SetTooltip("ARMED (%s): Tormix keeps the last %.0f seconds of every MIDI track\n"
+                      "and of every audio track marked to record.\n"
                       "Record then starts %.0f seconds back; Record and Stop keeps what you just played.  (Shift+R)\n"
                       "Right-click: how many seconds",
                       armed_ ? "on" : "off", armedSeconds_, armedSeconds_);

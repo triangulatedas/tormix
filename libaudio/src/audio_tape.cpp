@@ -151,6 +151,33 @@ struct AudioTape::Ring {
   }
 };
 
+// ARMED's buffer of one source: the last seconds of its input, written by the audio thread
+// only, and its level every 10 ms (for where the sound starts).
+struct AudioTape::PreBuffer {
+  PreBuffer(int ch, unsigned r, double seconds)
+      : channels(ch),
+        rate(r),
+        frames(static_cast<std::size_t>(std::ceil(seconds * r))),
+        buf(frames * static_cast<std::size_t>(ch), 0.0f),
+        slotFrames(std::max<std::size_t>(1, r / 100)),
+        slots(frames / slotFrames + 2),
+        level(std::make_unique<std::atomic<float>[]>(slots)) {
+    for (std::size_t i = 0; i < slots; ++i) level[i].store(0);
+  }
+  int channels;
+  unsigned rate;
+  std::size_t frames;       // room, in frames
+  std::vector<float> buf;   // interleaved, frame g at g % frames
+  std::size_t slotFrames, slots;
+  std::unique_ptr<std::atomic<float>[]> level;  // the peak of frames g .. by g / slotFrames % slots
+  std::atomic<std::uint64_t> head{0};           // frames written so far
+  std::atomic<double> headWall{0};              // steady-clock time the frame at head was heard
+  double seconds = 0;                           // what it was made for (room = this)
+};
+// What of a PreBuffer a reader may take: the frames this far behind its head (the rest of its
+// room is time for the writer thread to copy them before the audio thread comes round).
+constexpr double kPreMargin = 10.0;
+
 struct AudioTape::Writer {
   std::string track;
   std::filesystem::path path;
@@ -165,6 +192,13 @@ struct AudioTape::Writer {
   std::uint64_t closeAfter = 0;       // blocks: the audio thread has left it by then
   double closeBy = 0;                 // ... or the stream has stopped
   std::atomic<bool> done{false};
+  // ARMED: what was caught before the start goes first. The audio thread says which frames of
+  // `pre` (preFrom..preTo) when it first sees the recording; the writer thread copies them.
+  std::shared_ptr<PreBuffer> pre;
+  double caughtFrom = NAN;
+  std::uint64_t preFrom = 0, preTo = 0;
+  std::atomic<bool> preReady{false};
+  bool preDone = false;  // the writer thread's
   explicit Writer(std::size_t ringSize) : ring(ringSize) {}
 };
 
@@ -190,15 +224,82 @@ void AudioTape::publish(std::atomic<T*>& slot, std::unique_ptr<T> next, std::vec
   if (old) retired.push_back({std::move(old), blocks_.load(std::memory_order_acquire) + 2, wallNow() + 1.0});
 }
 
+namespace {
+int channelsOf(const AudioTape::Source& src) {
+  return src.instrumentsPair >= 0 ? 2 : std::clamp(static_cast<int>(src.inputs.size()), 1, 2);
+}
+}  // namespace
+
 void AudioTape::setSources(std::vector<Source> sources) {
   std::lock_guard lock(mutex_);
   if (sources == sourceList_) return;
-  sourceList_ = sources;
+  sourceList_ = std::move(sources);
+  publishSources();
+}
+
+void AudioTape::setArmed(std::vector<std::string> tracks, double seconds) {
+  std::lock_guard lock(mutex_);
+  const auto rate = rate_.load(std::memory_order_relaxed);
+  if (tracks.empty()) seconds = 0;
+  if (tracks == armedTracks_ && seconds == armedSeconds_ && rate == armedRate_) return;
+  armedTracks_ = std::move(tracks);
+  armedSeconds_ = seconds;
+  armedRate_ = rate;
+  publishSources();
+}
+
+void AudioTape::publishSources() {
+  // An ARMED track's buffer is kept while it fits (the same channels, rate and seconds), so
+  // what it caught survives other tracks coming and going.
+  std::map<std::string, std::shared_ptr<PreBuffer>> keep;
+  const auto rate = rate_.load(std::memory_order_relaxed);
+  const double room = armedSeconds_ + kPreMargin;
   auto next = std::make_unique<Sources>();
-  next->peaks = std::make_unique<std::atomic<float>[]>(sources.size());
-  for (std::size_t i = 0; i < sources.size(); ++i) next->peaks[i].store(0);
-  next->list = std::move(sources);
+  next->peaks = std::make_unique<std::atomic<float>[]>(sourceList_.size());
+  for (const auto& src : sourceList_) {
+    next->peaks[next->pre.size()].store(0);
+    std::shared_ptr<PreBuffer> pre;
+    if (armedSeconds_ > 0 && std::ranges::contains(armedTracks_, src.track)) {
+      const int ch = channelsOf(src);
+      if (auto it = preBuffers_.find(src.track);
+          it != preBuffers_.end() && it->second->channels == ch && it->second->rate == rate && it->second->seconds == room)
+        pre = it->second;
+      else {
+        pre = std::make_shared<PreBuffer>(ch, rate, room);
+        pre->seconds = room;
+      }
+      keep[src.track] = pre;
+    }
+    next->pre.push_back(std::move(pre));
+  }
+  preBuffers_ = std::move(keep);
+  next->list = sourceList_;
   publish(sources_, std::move(next), retiredSources_);
+}
+
+std::vector<std::pair<double, double>> AudioTape::armedSound(const std::vector<std::string>& tracks, double since) const {
+  std::vector<std::pair<double, double>> spans;
+  std::lock_guard lock(mutex_);
+  for (const auto& track : tracks) {
+    auto it = preBuffers_.find(track);
+    if (it == preBuffers_.end()) continue;
+    const auto& p = *it->second;
+    const auto head = p.head.load(std::memory_order_acquire);
+    const double wall = p.headWall.load(std::memory_order_relaxed);
+    const auto keep = static_cast<std::uint64_t>((p.seconds - kPreMargin) * p.rate);
+    const std::uint64_t first = head > keep ? head - keep : 0;
+    const double slot = static_cast<double>(p.slotFrames) / p.rate;
+    bool loud = false;
+    for (std::uint64_t g = first - first % p.slotFrames; g < head; g += p.slotFrames) {
+      const double at = wall - static_cast<double>(head - g) / p.rate;
+      if (at + slot < since) continue;
+      const bool over = p.level[(g / p.slotFrames) % p.slots].load(std::memory_order_relaxed) >= kArmedThreshold;
+      if (over && loud) spans.back().second = at + slot;
+      else if (over) spans.emplace_back(std::max(at, since), at + slot);
+      loud = over;
+    }
+  }
+  return spans;
 }
 
 void AudioTape::setFolder(std::filesystem::path folder) {
@@ -273,7 +374,7 @@ void AudioTape::idle() {
   }
 }
 
-void AudioTape::start(const std::vector<std::string>& tracks, double at) {
+void AudioTape::start(const std::vector<std::string>& tracks, double at, double caughtFrom) {
   std::lock_guard lock(mutex_);
   if (folder_.empty()) return;
   const auto rate = rate_.load(std::memory_order_relaxed);
@@ -283,13 +384,18 @@ void AudioTape::start(const std::vector<std::string>& tracks, double at) {
   for (std::size_t i = 0; i < sourceList_.size(); ++i) {
     const auto& src = sourceList_[i];
     if (std::ranges::find(tracks, src.track) == tracks.end()) continue;
-    const int channels = src.instrumentsPair >= 0 ? 2 : std::clamp(static_cast<int>(src.inputs.size()), 1, 2);
+    const int channels = channelsOf(src);
     // 20 s of room: the writer thread empties it every few milliseconds.
     auto w = std::make_unique<Writer>(static_cast<std::size_t>(rate) * 20 * static_cast<std::size_t>(channels));
     w->track = src.track;
     w->channels = channels;
     w->rate = rate;
     w->startAt = at;
+    if (!std::isnan(caughtFrom))
+      if (auto it = preBuffers_.find(src.track); it != preBuffers_.end() && it->second->channels == channels) {
+        w->pre = it->second;
+        w->caughtFrom = caughtFrom;
+      }
     // A file name from the track's name, numbered past the ones there.
     std::string base;
     for (char c : src.name.empty() ? src.track : src.name)
@@ -356,6 +462,28 @@ void AudioTape::writerLoop() {
         }
         writeHeader(w->file, w->channels, w->rate, 0);
       }
+      const bool left = w->closing.load(std::memory_order_acquire) &&
+                        (blocks_.load(std::memory_order_acquire) >= w->closeAfter || wallNow() >= w->closeBy);
+      if (w->pre && !w->preDone) {
+        // ARMED's caught seconds come first; until the audio thread has said which, nothing
+        // else has been recorded either.
+        if (w->preReady.load(std::memory_order_acquire)) {
+          const auto& p = *w->pre;
+          const auto ch = static_cast<std::size_t>(p.channels);
+          for (std::uint64_t g = w->preFrom; g < w->preTo;) {
+            const auto at = static_cast<std::size_t>(g % p.frames);
+            const auto n = std::min<std::uint64_t>(w->preTo - g, p.frames - at);
+            std::fwrite(&p.buf[at * ch], 4, static_cast<std::size_t>(n) * ch, w->file);
+            w->written += static_cast<std::uint64_t>(n) * ch;
+            g += n;
+          }
+          w->preDone = true;
+        } else if (left) {
+          w->preDone = true;  // it never got a block
+        } else {
+          continue;
+        }
+      }
       auto& r = w->ring;
       for (;;) {
         const auto tail = r.tail.load(std::memory_order_relaxed);
@@ -366,8 +494,6 @@ void AudioTape::writerLoop() {
         std::fwrite(chunk.data(), 4, n, w->file);
         w->written += n;
       }
-      if (!w->closing.load(std::memory_order_acquire)) continue;
-      const bool left = blocks_.load(std::memory_order_acquire) >= w->closeAfter || wallNow() >= w->closeBy;
       if (left && r.head.load(std::memory_order_acquire) == r.tail.load()) {
         writeHeader(w->file, w->channels, w->rate, static_cast<std::uint32_t>(w->written * 4));
         std::fclose(w->file);
@@ -428,18 +554,52 @@ void AudioTape::process(const float* in, int inChannels, float* out, int channel
         if (b >= 0) peak = std::max(peak, std::fabs(buf[f * stride + b]));
       }
       if (peak > src->peaks[s].load(std::memory_order_relaxed)) src->peaks[s].store(peak, std::memory_order_relaxed);
-      if (!rec) continue;
-      for (std::size_t w = 0; w < rec->writers.size(); ++w) {
-        if (rec->source[w] != static_cast<int>(s) || s >= src->list.size()) continue;
-        auto* writer = rec->writers[w];
-        if (std::isnan(writer->firstPos.load(std::memory_order_relaxed)))
-          writer->firstPos.store(pos, std::memory_order_release);
-        float frame[2];
-        for (int f = 0; f < frames; ++f) {
-          frame[0] = buf[f * stride + a];
-          if (writer->channels == 2) frame[1] = b >= 0 ? buf[f * stride + b] : frame[0];
-          writer->ring.push(frame, static_cast<std::size_t>(writer->channels));
+      // ARMED: when this block's first frame was heard (the block came in over the last `dur`,
+      // and the input is half the latency late).
+      auto* pre = s < src->pre.size() ? src->pre[s].get() : nullptr;
+      const std::uint64_t preHead = pre ? pre->head.load(std::memory_order_relaxed) : 0;
+      const double heard = pre ? wallNow() - latency_.load(std::memory_order_relaxed) / 2 - dur : 0;
+      if (rec)
+        for (std::size_t w = 0; w < rec->writers.size(); ++w) {
+          if (rec->source[w] != static_cast<int>(s) || s >= src->list.size()) continue;
+          auto* writer = rec->writers[w];
+          if (std::isnan(writer->firstPos.load(std::memory_order_relaxed))) {
+            // Its first block: with what ARMED caught since `caughtFrom` before it (what the
+            // buffer still holds of that), so the file starts back then.
+            std::uint64_t caught = 0;
+            if (writer->pre.get() == pre && pre && !std::isnan(writer->caughtFrom)) {
+              const auto want = static_cast<std::uint64_t>(std::max(0.0, (heard - writer->caughtFrom) * rate));
+              const auto keep = static_cast<std::uint64_t>((pre->seconds - kPreMargin) * pre->rate);
+              caught = std::min({want, keep, preHead});
+            }
+            writer->preFrom = preHead - caught;
+            writer->preTo = preHead;
+            writer->preReady.store(true, std::memory_order_release);
+            writer->firstPos.store(pos - static_cast<double>(caught) / rate, std::memory_order_release);
+          }
+          float frame[2];
+          for (int f = 0; f < frames; ++f) {
+            frame[0] = buf[f * stride + a];
+            if (writer->channels == 2) frame[1] = b >= 0 ? buf[f * stride + b] : frame[0];
+            writer->ring.push(frame, static_cast<std::size_t>(writer->channels));
+          }
         }
+      if (pre) {
+        const auto ch = static_cast<std::size_t>(pre->channels);
+        for (int f = 0; f < frames; ++f) {
+          const std::uint64_t g = preHead + static_cast<std::uint64_t>(f);
+          const auto at = static_cast<std::size_t>(g % pre->frames) * ch;
+          const float l = buf[f * stride + a];
+          const float r = b >= 0 ? buf[f * stride + b] : l;
+          pre->buf[at] = l;
+          if (ch == 2) pre->buf[at + 1] = r;
+          auto& slot = pre->level[(g / pre->slotFrames) % pre->slots];
+          const float v = std::max(std::fabs(l), std::fabs(r));
+          if (g % pre->slotFrames == 0) slot.store(v, std::memory_order_relaxed);
+          else if (v > slot.load(std::memory_order_relaxed)) slot.store(v, std::memory_order_relaxed);
+        }
+        pre->headWall.store(heard + frames / rate, std::memory_order_relaxed);
+        pre->head.store(preHead + static_cast<std::uint64_t>(frames), std::memory_order_release);
       }
     }
   }

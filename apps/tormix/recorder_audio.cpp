@@ -30,7 +30,9 @@ std::string lower(std::string s) {
 
 }  // namespace
 
-void RecorderAudio::start(const std::vector<std::string>& tracks, double at) { tape_.start(tracks, at); }
+void RecorderAudio::start(const std::vector<std::string>& tracks, double at, std::optional<double> caughtFrom) {
+  tape_.start(tracks, at, caughtFrom.value_or(NAN));
+}
 
 void RecorderAudio::startCapture(double at) {
   std::vector<std::string> ids;
@@ -89,13 +91,20 @@ audio::AudioTape::Source RecorderAudio::resolve(const Track& t, const Stream& st
 
 void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFolder, const Stream& stream) {
   // The tape's audio tracks (copied when they change: they hold no events).
-  std::vector<std::string> recording;
+  std::vector<std::string> recording, armed;
   midi::TapeTempo tempo;
   bool preview = false;
+  double armedSeconds = 0;
   deck.edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
     recording = tape.recordingAudio();
     tempo = tape.tempo();
     preview = tape.clickPreview();
+    // ARMED keeps the marked audio tracks' last seconds (and a silence before them).
+    if (tape.armed()) {
+      armedSeconds = tape.armedSeconds() + midi::Tape::kSilence;
+      for (const auto& tt : tape.tracks())
+        if (tt.audio && tt.record) armed.push_back(tt.id);
+    }
     if (tape.version() == version_) return;
     version_ = tape.version();
     masterDb_ = tape.masterDb();
@@ -156,6 +165,7 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
     }
   }
   tape_.setSources(std::move(sources));
+  tape_.setArmed(std::move(armed), armedSeconds);
 
   // Takes whose files closed can load now.
   for (const auto& path : tape_.takeFinished()) {

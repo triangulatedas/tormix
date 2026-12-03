@@ -17,6 +17,8 @@
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
+#include <map>
+#include <cmath>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -122,8 +124,18 @@ class AudioTape {
   // Main thread, every frame: frees what the audio thread no longer uses.
   void idle();
 
+  // ARMED (docs/RECORDER_PLAN.md): while on, these tracks' inputs are kept for the last
+  // `seconds` (steady-clock time), so a recording can start back in time. Empty: off.
+  void setArmed(std::vector<std::string> tracks, double seconds);
+  // Where the ARMED tracks among `tracks` sounded since `since` (steady-clock seconds): spans
+  // where any was over kArmedThreshold, in 10 ms steps. Any thread.
+  static constexpr float kArmedThreshold = 0.00316f;  // -50 dBFS
+  [[nodiscard]] std::vector<std::pair<double, double>> armedSound(const std::vector<std::string>& tracks, double since) const;
+
   // ---- the tape ----
-  void start(const std::vector<std::string>& tracks, double at);
+  // Records `tracks`; the tape is at `at` now. `caughtFrom` (steady-clock seconds, NaN: none):
+  // ARMED caught them from then on, so each file starts with what they played since then.
+  void start(const std::vector<std::string>& tracks, double at, double caughtFrom = NAN);
   struct Written {
     std::string track;
     std::string file;  // its name in the folder
@@ -138,10 +150,17 @@ class AudioTape {
  private:
   struct Ring;
   struct Writer;
+  struct PreBuffer;
   struct Sources {
     std::vector<Source> list;
     std::unique_ptr<std::atomic<float>[]> peaks;  // one per source
+    std::vector<std::shared_ptr<PreBuffer>> pre;  // per source: ARMED's buffer, or null
   };
+  void publishSources();  // under mutex_: sourceList_ and the ARMED buffers, to the audio thread
+  std::vector<std::string> armedTracks_;          // under mutex_
+  double armedSeconds_ = 0;
+  unsigned armedRate_ = 0;
+  std::map<std::string, std::shared_ptr<PreBuffer>> preBuffers_;  // under mutex_, by track
   struct Recording {
     std::vector<Writer*> writers;  // owned by writers_
     std::vector<int> source;       // each writer's index in the sources

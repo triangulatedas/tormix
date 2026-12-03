@@ -87,6 +87,7 @@ add_library(tormix_audio STATIC
   src/rack.cpp
   src/audio_tape.cpp
   src/encode.cpp
+  src/loudness.cpp
   src/offline.cpp)
 target_include_directories(tormix_audio PUBLIC include)
 target_link_libraries(tormix_audio PRIVATE rtaudio tormix_vst3sdk nlohmann_json::nlohmann_json tormix_warnings

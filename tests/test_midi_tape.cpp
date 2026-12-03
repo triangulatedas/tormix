@@ -540,9 +540,18 @@ struct FakeAudio : TapeAudio {
   std::vector<std::string> started;
   double at = -1;
   int n = 0;
-  void start(const std::vector<std::string>& tracks, double a) override {
+  std::optional<double> caught;
+  std::vector<std::pair<double, double>> sound;  // what armedSound() says
+  void start(const std::vector<std::string>& tracks, double a, std::optional<double> from) override {
     started = tracks;
     at = a;
+    caught = from;
+  }
+  std::vector<std::pair<double, double>> armedSound(const std::vector<std::string>&, double since) override {
+    std::vector<std::pair<double, double>> out;
+    for (const auto& [a, b] : sound)
+      if (b >= since) out.emplace_back(std::max(a, since), b);
+    return out;
   }
   std::vector<Written> stop() override {
     std::vector<Written> out;
@@ -597,6 +606,47 @@ TEST_CASE("audio: an audio track records a take with its file; newer takes cover
   REQUIRE(cut.size() == 1);
   CHECK(cut[0].from == doctest::Approx(1.0));
   CHECK(cut[0].to == doctest::Approx(4.0).epsilon(0.01));
+}
+
+TEST_CASE("audio: ARMED starts a marked audio track's take where it began to sound") {
+  Tape tape;
+  FakeAudio audio;
+  tape.setAudio(&audio);
+  auto& vox = tape.ensure("in:q:1");
+  vox.audio = true;
+  vox.record = true;
+  std::vector<TapeOut> out;
+  tape.locate(30.0, 0.0, out);
+  tape.setArmed(true, 0.0);
+  // Sung from 6 to 7.5, then again from 10 (after a silence): the take starts at 10.
+  audio.sound = {{6.0, 7.5}, {10.0, 13.9}};
+  tape.record(14.0, out);
+  REQUIRE(audio.caught);
+  CHECK(*audio.caught == doctest::Approx(10.0));
+  CHECK(audio.at == doctest::Approx(30.0));
+  audio.at = 26.0;  // the file's first sample: where it was sung
+  tape.pause(16.0, out);
+  const auto& k = tape.track("in:q:1")->takes.back();
+  CHECK(k.begin == doctest::Approx(26.0));
+  CHECK(k.pre == doctest::Approx(30.0));
+  CHECK(k.end == doctest::Approx(32.0));
+  // The caught part can go on its own, as on a MIDI take.
+  REQUIRE(tape.deletePre("in:q:1", k.id));
+  CHECK(tape.track("in:q:1")->takes.back().begin == doctest::Approx(30.0));
+
+  // MIDI and audio together: the take starts where the first of them began.
+  tape.input("piano", Message::noteOn(1, 60, 100), 21.0);
+  tape.input("piano", Message::noteOff(1, 60), 22.0);
+  audio.sound = {{19.5, 23.0}};
+  tape.record(24.0, out);
+  REQUIRE(audio.caught);
+  CHECK(*audio.caught == doctest::Approx(19.5));
+  tape.pause(25.0, out);
+  // Not ARMED: nothing caught.
+  tape.setArmed(false, 26.0);
+  tape.record(30.0, out);
+  CHECK_FALSE(audio.caught);
+  tape.pause(31.0, out);
 }
 
 TEST_CASE("smf: every MIDI track in one format 1 file (export)") {

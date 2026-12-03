@@ -454,22 +454,42 @@ void Tape::record(double now, std::vector<TapeOut>& out) {
       for (const auto& b : buf)
         if (b.wall >= now - armedSeconds_) all.push_back({b.wall, id, &b.msg});
     std::ranges::stable_sort(all, {}, &Ev::wall);
+    // Where something sounds: held notes, and the marked audio tracks over their threshold
+    // (each span as a note of its own).
+    struct Edge {
+      double wall;
+      int by;  // +1 starts sounding, -1 stops
+    };
+    std::vector<Edge> edges;
     std::map<std::tuple<std::string, int, int>, int> held;
-    int sounding = 0;
-    double quietSince = now - armedSeconds_;
-    std::optional<double> start;
     for (const auto& e : all) {
       const auto& m = *e.msg;
       if (m.isNoteOn()) {
-        if (sounding == 0 && (!start || e.wall - quietSince >= kSilence)) start = e.wall;
         ++held[{e.track, m.channel(), m.note()}];
-        ++sounding;
+        edges.push_back({e.wall, +1});
       } else if (m.isNoteOff()) {
         auto it = held.find({e.track, m.channel(), m.note()});
         if (it != held.end() && it->second > 0) {
           --it->second;
-          if (--sounding == 0) quietSince = e.wall;
+          edges.push_back({e.wall, -1});
         }
+      }
+    }
+    if (audio_ && !recAudio_.empty())
+      for (const auto& [a, b] : audio_->armedSound(recAudio_, now - armedSeconds_)) {
+        edges.push_back({a, +1});
+        edges.push_back({b, -1});
+      }
+    std::ranges::stable_sort(edges, {}, &Edge::wall);
+    int sounding = 0;
+    double quietSince = now - armedSeconds_;
+    std::optional<double> start;
+    for (const auto& e : edges) {
+      if (e.by > 0) {
+        if (sounding == 0 && (!start || e.wall - quietSince >= kSilence)) start = e.wall;
+        ++sounding;
+      } else if (--sounding == 0) {
+        quietSince = e.wall;
       }
     }
     if (start) {
@@ -522,11 +542,11 @@ void Tape::record(double now, std::vector<TapeOut>& out) {
   startPos_ = pos;
   startWall_ = now;
   playing_ = recording_ = true;
-  startAudio(pos);
+  startAudio(pos, caught > 0 ? std::optional<double>(from) : std::nullopt);
 }
 
-void Tape::startAudio(double at) {
-  if (audio_ && !recAudio_.empty()) audio_->start(recAudio_, at);
+void Tape::startAudio(double at, std::optional<double> caughtFrom) {
+  if (audio_ && !recAudio_.empty()) audio_->start(recAudio_, at, caughtFrom);
 }
 
 void Tape::finishTake(double now, std::optional<double> endAt) {
@@ -570,13 +590,16 @@ void Tape::finishTake(double now, std::optional<double> endAt) {
     any = true;
   }
   // Audio: the files the recorder wrote, as takes. A pre-roll's part stays in the file,
-  // trimmed off (it shows greyed and can be dragged back out).
+  // trimmed off (it shows greyed and can be dragged back out). What ARMED caught is the
+  // take's pre-recording, as on a MIDI take.
   if (audio_ && !recAudio_.empty()) {
     const double begin = countEnd_ > 0 ? std::max(0.0, takePre_) : std::max(0.0, takeStart_);
+    const double end = std::max(takeEnd, begin + 1e-3);
+    const double pre = countEnd_ > 0 ? begin : std::clamp(takePre_, begin, end);
     for (auto& w : audio_->stop()) {
       if (w.file.empty()) continue;
       auto& t = ensure(w.track);
-      TapeTake take{nextTake_++, begin, std::max(takeEnd, begin + 1e-3), begin, {}, std::move(w.file), w.fileStart};
+      TapeTake take{nextTake_++, begin, end, pre, {}, std::move(w.file), w.fileStart};
       lastTake_ = {t.id, take.id};
       t.takes.push_back(std::move(take));
       any = true;

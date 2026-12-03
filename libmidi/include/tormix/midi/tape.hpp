@@ -75,8 +75,14 @@ struct AudioPiece {
 class TapeAudio {
  public:
   virtual ~TapeAudio() = default;
-  // Start recording these tracks; the tape is at `at` now.
-  virtual void start(const std::vector<std::string>& tracks, double at) = 0;
+  // Start recording these tracks; the tape is at `at` now. `caughtFrom` (clock time): ARMED
+  // caught them since then, so their recording starts there, before `at`.
+  virtual void start(const std::vector<std::string>& tracks, double at, std::optional<double> caughtFrom) = 0;
+  // ARMED: where these tracks sounded since clock time `since` (spans of clock time).
+  virtual std::vector<std::pair<double, double>> armedSound(const std::vector<std::string>& tracks, double since) {
+    (void)tracks, (void)since;
+    return {};
+  }
   struct Written {
     std::string track, file;
     double fileStart = 0;
@@ -307,7 +313,7 @@ class Tape {
   std::vector<std::string> recTracks_;
   std::vector<std::string> recAudio_;  // audio tracks being recorded
   TapeAudio* audio_ = nullptr;
-  void startAudio(double at);
+  void startAudio(double at, std::optional<double> caughtFrom = std::nullopt);
   // The clock as last told to audio_.
   bool toldPlaying_ = false;
   double toldPos_ = -1, toldWall_ = 0;

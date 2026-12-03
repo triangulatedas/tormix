@@ -354,6 +354,10 @@ class RecorderView {
   };
   [[nodiscard]] std::vector<MasterRow> masterRows() const;
   audio::Encoding encoding_;  // the last format chosen (recorder.json)
+  // The loudness target of a mix or master (recorder.json): as mixed, a preset, or own.
+  enum class Loudness : std::uint8_t { AsMixed, Streaming, AppleMusic, Own } loudness_ = Loudness::AsMixed;
+  double ownLufs_ = -12.0;
+  [[nodiscard]] std::optional<double> exportLufs() const;
   // The export window (the toolbar's export icon, Cmd+E): what, the format, where.
   midi::TapeTempo tempo_;              // as of the last sync()
   std::vector<double> taps_;           // tap tempo: the last taps (steady-clock seconds)
@@ -413,6 +417,7 @@ class RecorderView {
     std::string note;
     std::filesystem::path folder, target;
     audio::Encoding encoding;
+    std::optional<double> lufs;  // the loudness target; none: as mixed
   };
   static std::string renderMaster(MasterJob job);
   // The real-time pass: the tape plays from 0:00 while the hardware is recorded.

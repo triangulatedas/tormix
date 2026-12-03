@@ -258,6 +258,12 @@ comes with audio); "keep only what plays" (deleting unused takes); a separate li
 4. **ARMED** for MIDI.
 5. **Audio input** (the interface's inputs, after the live check) and ● on mixer channels.
 6. **Audio recording and playback**, the waveform, ARMED for audio.
+   ARMED for audio done 2026-12-03: while ARMED, every ● audio track keeps its input on the
+   audio thread (the ARMED seconds plus a 2 s look-back for a silence). REC starts the take
+   at the first sound after a silence, over -50 dBFS (or the first note, whichever came
+   first, with MIDI tracks): the file begins with the caught seconds, placed back in time,
+   hatched as the take's pre-recording ("Delete the pre-recording" works as for MIDI).
+   Memory: about 50 MB per stereo track at 48 kHz with 120 s.
 
 ## Decided in round two (2026-12-01)
 

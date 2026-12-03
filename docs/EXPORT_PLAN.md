@@ -71,6 +71,12 @@ one stereo file, optionally to a loudness target.
      been quiet (-60 dB) for half a second, 10 s at most. The recordings go into the master with
      their mixer channel's fader and pan (a muted channel is left out) and are deleted after.
      Stopping the tape or Cancel ends it. "Leave the hardware out" keeps it fast.
+   - Loudness target: built 2026-12-03 (the export window's "Loudness" row, for Master and Mix):
+     As mixed, Streaming -14 LUFS, Apple Music -16 LUFS, or an own value (-30..-6). Measured as
+     ITU-R BS.1770-4 (K-weighting, gates at -70 LUFS and -10 LU); a gain to the target, then a
+     look-ahead (3 ms, 100 ms release) true-peak limiter (4x oversampled) at -1 dBTP only where
+     the peaks pass it; what it takes off is made up (at most +3 dB more). "As mixed" only
+     measures. The status line says it: "-14.0 LUFS, peaks -1.0 dBTP, +3.2 dB (limited)".
 
 ## Decided (2026-12-02)
 

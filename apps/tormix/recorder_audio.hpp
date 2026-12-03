@@ -24,7 +24,10 @@ class RecorderAudio : public midi::TapeAudio {
   static constexpr double kPeakRate = 100.0;  // waveform points per second
 
   // ---- the tape (its thread, under its lock) ----
-  void start(const std::vector<std::string>& tracks, double at) override;
+  void start(const std::vector<std::string>& tracks, double at, std::optional<double> caughtFrom) override;
+  std::vector<std::pair<double, double>> armedSound(const std::vector<std::string>& tracks, double since) override {
+    return tape_.armedSound(tracks, since);
+  }
   std::vector<Written> stop() override;
   void clock(bool playing, double position, double now) override { tape_.setClock(playing, position, now); }
 

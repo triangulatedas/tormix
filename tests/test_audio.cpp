@@ -4,6 +4,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <numbers>
 #include <vector>
 
 #include "tormix/audio/output.hpp"
@@ -11,6 +12,7 @@
 #include "tormix/audio/encode.hpp"
 #include "tormix/audio/audio_tape.hpp"
 #include "tormix/audio/offline.hpp"
+#include "tormix/audio/loudness.hpp"
 
 using namespace tormix::audio;
 
@@ -138,6 +140,7 @@ TEST_CASE("plugins: the picture a plug-in ships, the sharpest one") {
 
 #include "tormix/audio/audio_tape.hpp"
 #include "tormix/audio/offline.hpp"
+#include "tormix/audio/loudness.hpp"
 
 TEST_CASE("audio: WAV files, written as float and read back; 16-bit read") {
   const auto dir = std::filesystem::temp_directory_path() / "tormix-test-wav";
@@ -334,6 +337,69 @@ TEST_CASE("audio tape: records inputs to a file, shifted by the latency; plays i
   if (!std::getenv("TORMIX_KEEP_ENCODED")) std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("audio tape: ARMED keeps the last seconds; a recording starts with what it caught") {
+  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-audio-armed";
+  std::filesystem::remove_all(dir);
+  constexpr int rate = 1000, frames = 100, inCh = 2, outCh = 4;
+  AudioTape tape;
+  tape.setStream(rate, 0.0);
+  tape.setFolder(dir);
+  tape.setSources({{.track = "gtr", .name = "Guitar", .inputs = {0}}, {.track = "vox", .name = "Vocal", .inputs = {1}}});
+  tape.setArmed({"gtr"}, 5.0);  // only the marked track
+  const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+  // 0.5 s quiet, then 0.5 s playing (each block's samples count up, to see where the file starts).
+  // The blocks come in real time, as from a stream (a block every 0.1 s).
+  std::vector<float> in(inCh * frames), out(outCh * frames);
+  const auto start = std::chrono::steady_clock::now();
+  const double t0 = now();
+  int block = 0;
+  auto wait = [&] { std::this_thread::sleep_until(start + std::chrono::milliseconds(100 * ++block)); };
+  auto next = [&] {
+    wait();
+    tape.process(in.data(), inCh, out.data(), outCh, frames);
+  };
+  for (int b = 0; b < 10; ++b) {
+    for (int f = 0; f < frames; ++f) in[f * inCh] = in[f * inCh + 1] = b < 5 ? 0.0f : 0.1f * static_cast<float>(b - 4);
+    next();
+  }
+  // Where it sounded: from about the middle on, in the marked track only.
+  const auto spans = tape.armedSound({"gtr", "vox"}, t0 - 1);
+  REQUIRE(spans.size() == 1);
+  CHECK(spans[0].second - spans[0].first == doctest::Approx(0.5).epsilon(0.05));
+  CHECK(tape.armedSound({"vox"}, t0 - 1).empty());
+  CHECK(spans[0].first - t0 == doctest::Approx(0.5).epsilon(0.05));
+  // Record, caught from where it began to sound: the file holds those 0.5 s first.
+  for (int f = 0; f < frames; ++f) in[f * inCh] = 0.9f;
+  wait();
+  tape.setClock(true, 20.0, now());
+  tape.start({"gtr"}, 20.0, spans[0].first);
+  tape.process(in.data(), inCh, out.data(), outCh, frames);
+  const auto written = tape.stop();
+  REQUIRE(written.size() == 1);
+  CHECK(written[0].fileStart == doctest::Approx(19.5).epsilon(0.002));  // 0.5 s before the start
+  for (int b = 0; b < 3; ++b) next();
+  std::vector<std::filesystem::path> done;
+  for (int i = 0; i < 200 && done.empty(); ++i) {
+    done = tape.takeFinished();
+    if (done.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  REQUIRE(done.size() == 1);
+  const auto sound = loadWav(done[0]);
+  REQUIRE(sound);
+  // The caught half second (0.1 .. 0.5), then the recorded block (0.9); not the quiet before.
+  const auto n = sound->frames();
+  CHECK(n == doctest::Approx(600).epsilon(0.03));
+  CHECK(sound->samples[n - 100] == 0.9f);
+  CHECK(sound->samples[n - 101] == 0.5f);
+  CHECK(sound->samples[n - 550] == 0.1f);
+  CHECK(sound->samples[0] <= 0.1f);
+  // Off: nothing kept.
+  tape.setArmed({}, 0);
+  CHECK(tape.armedSound({"gtr"}, t0 - 1).empty());
+  tape.idle();
+  std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("encode: every export format writes a file a player can read") {
   const auto dir = std::filesystem::temp_directory_path() / "tormix-test-encode";
   std::filesystem::remove_all(dir);
@@ -460,4 +526,71 @@ TEST_CASE("offline: messages play at their own sample; the tail runs until silen
   mixInto(mix, s, 0.5f);
   CHECK(mix.samples.size() == s.samples.size());
   CHECK(mix.samples[2 * 101] == doctest::Approx(1.0f));
+}
+
+namespace {
+Sound sine(double hz, double amplitude, double seconds, int channels = 2, unsigned rate = 48000, double phase = 0) {
+  Sound s;
+  s.rate = rate;
+  s.channels = channels;
+  const auto frames = static_cast<std::size_t>(seconds * rate);
+  s.samples.resize(frames * static_cast<std::size_t>(channels));
+  for (std::size_t f = 0; f < frames; ++f)
+    for (int c = 0; c < channels; ++c)
+      s.samples[f * static_cast<std::size_t>(channels) + static_cast<std::size_t>(c)] =
+          static_cast<float>(amplitude * std::sin(2.0 * std::numbers::pi * hz * static_cast<double>(f) / rate + phase));
+  return s;
+}
+}  // namespace
+
+TEST_CASE("loudness: BS.1770 integrated loudness and true peak") {
+  // EBU Tech 3341: a 1 kHz stereo sine at -23 dBFS reads -23 LUFS; at 44.1 kHz too.
+  const auto a = std::pow(10.0, -23.0 / 20.0);
+  REQUIRE(integratedLufs(sine(1000, a, 5)));
+  CHECK(*integratedLufs(sine(1000, a, 5)) == doctest::Approx(-23.0).epsilon(0.004));
+  CHECK(*integratedLufs(sine(1000, a, 5, 2, 44100)) == doctest::Approx(-23.0).epsilon(0.004));
+  // Silence and very short sounds: nothing to measure.
+  CHECK_FALSE(integratedLufs(sine(1000, 0, 5)));
+  CHECK_FALSE(integratedLufs(sine(1000, a, 0.2)));
+  // The gate: a quiet stretch doesn't pull the reading down (ungated it reads -26; the blocks
+  // across the edge count a little).
+  auto gated = sine(1000, a, 5);
+  auto quiet = sine(1000, a / 1000, 5);
+  gated.samples.insert(gated.samples.end(), quiet.samples.begin(), quiet.samples.end());
+  CHECK(*integratedLufs(gated) == doctest::Approx(-23.0).epsilon(0.01));
+  // True peak: a quarter-rate sine sampled between its crests (-3 dB samples) still peaks at 0.
+  const auto tp = sine(12000, 1.0, 1, 2, 48000, std::numbers::pi / 4);
+  float sampled = 0;
+  for (float v : tp.samples) sampled = std::max(sampled, std::fabs(v));
+  CHECK(20 * std::log10(sampled) == doctest::Approx(-3.01).epsilon(0.01));
+  CHECK(truePeakDb(tp) == doctest::Approx(0.0).epsilon(0.2));
+}
+
+TEST_CASE("loudness: to a target, the limiter only where peaks pass -1 dBTP") {
+  // Quiet and clean: a plain gain to -14 LUFS, no limiting.
+  auto s = sine(440, 0.05, 5);
+  auto r = toLoudness(s, -14.0);
+  REQUIRE(r.after);
+  CHECK(*r.after == doctest::Approx(-14.0).epsilon(0.01));
+  CHECK_FALSE(r.limited);
+  CHECK(r.peakDb <= -1.0);
+  // With peaks: a sine with a short burst far above it. The burst is limited, the rest keeps
+  // its gain, the reading reaches the target, nothing passes -1 dBTP.
+  auto p = sine(440, 0.05, 6);
+  for (std::size_t f = 48000 * 3; f < 48000 * 3 + 480; ++f) p.samples[2 * f] = p.samples[2 * f + 1] = 0.9f;
+  r = toLoudness(p, -14.0);
+  CHECK(r.limited);
+  REQUIRE(r.after);
+  CHECK(*r.after == doctest::Approx(-14.0).epsilon(0.01));
+  CHECK(r.peakDb <= -0.99);
+  CHECK(truePeakDb(p) <= -0.99);
+  // Silence stays silence.
+  auto z = sine(440, 0, 2);
+  r = toLoudness(z, -14.0);
+  CHECK_FALSE(r.after);
+  CHECK(std::ranges::all_of(z.samples, [](float v) { return v == 0.0f; }));
+  // Measuring only changes nothing.
+  const auto m = measureLoudness(sine(1000, std::pow(10.0, -23.0 / 20.0), 3));
+  CHECK(m.gainDb == 0);
+  CHECK(*m.after == doctest::Approx(-23.0).epsilon(0.004));
 }
