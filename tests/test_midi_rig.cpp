@@ -813,15 +813,56 @@ TEST_CASE("MIDI learn: what can be a trigger, and what presses and releases it")
   CHECK(heldHit(n, pedal, Message::noteOn(10, 36, 1)) == TriggerHit::None);  // none held with
   CHECK(triggerText(panic, "MPC") == "MPC · ch 1 · note C#3 held + note A5");
 
-  // In the rig file, with the recorder's sound slots.
+  // In the rig file.
   Rig rig;
   rig.triggers = {*t, n, panic};
-  rig.soundSlots[2].sounds = {{"piano", 87, 64, 12, -1}, {"pad", -1, -1, -1, 3}};
   const auto back = rigFromJson(rigToJson(rig));
   REQUIRE(back);
   CHECK(back->triggers == rig.triggers);
-  CHECK(back->soundSlots == rig.soundSlots);
-  CHECK(back->soundSlots[0].sounds.empty());
+}
+
+TEST_CASE("sound slots: 8 per track, saved with the track and with a performance") {
+  Rig rig;
+  Track piano;
+  piano.id = "piano";
+  piano.bankMsb = 87;
+  piano.bankLsb = 64;
+  piano.program = 12;
+  CHECK(piano.sound().stored);
+  piano.slots[2] = piano.sound();
+  CHECK(piano.plays(piano.slots[2]));
+  CHECK_FALSE(piano.plays(piano.slots[0]));  // empty never plays
+  Track pad;
+  pad.id = "pad";
+  CHECK_FALSE(pad.sound().stored);  // no program, no scene: nothing to store
+  pad.scene = 3;
+  pad.slots[7] = pad.sound();
+  rig.tracks = {piano, pad};
+  rig.performances.push_back(rig.capture("Song"));
+  rig.currentPerformance = 0;
+  rig.tracks[0].slots[5] = rig.tracks[0].sound();
+  CHECK(rig.performanceModified());  // a slot is part of the performance
+
+  const auto back = rigFromJson(rigToJson(rig));
+  REQUIRE(back);
+  CHECK(back->tracks == rig.tracks);
+  CHECK(back->performances == rig.performances);
+  CHECK(back->tracks[0].slots[2] == SoundSlot{true, 87, 64, 12, -1});
+  CHECK_FALSE(back->tracks[0].slots[0].stored);
+  CHECK(back->tracks[1].slots[7] == SoundSlot{true, -1, -1, -1, 3});
+}
+
+TEST_CASE("sound slots: an older rig's slots for all tracks go to each track") {
+  const auto rig = rigFromJson(R"({"tracks":[{"id":"piano","program":1},{"id":"pad"}],
+      "performances":[{"name":"Song","tracks":[{"id":"piano"},{"id":"other"}]}],
+      "soundSlots":[{"slot":3,"sounds":[{"track":"piano","bankMsb":87,"bankLsb":64,"program":12,"scene":-1},
+                                        {"track":"pad","program":-1,"scene":3}]}]})");
+  REQUIRE(rig);
+  CHECK(rig->tracks[0].slots[2] == SoundSlot{true, 87, 64, 12, -1});
+  CHECK(rig->tracks[1].slots[2] == SoundSlot{true, -1, -1, -1, 3});
+  CHECK(rig->performances[0].tracks[0].slots[2] == SoundSlot{true, 87, 64, 12, -1});
+  CHECK_FALSE(rig->performances[0].tracks[1].slots[2].stored);
+  CHECK_FALSE(rig->tracks[0].slots[0].stored);
 }
 
 TEST_CASE("rig: where hardware comes back (the master export), saved; set again replaces, empty forgets") {

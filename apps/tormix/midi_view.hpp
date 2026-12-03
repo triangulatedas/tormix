@@ -12,6 +12,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 
 #include "tormix/midi/controllers.hpp"
 #include "tormix/midi/input_help.hpp"
@@ -269,12 +270,12 @@ class MidiView {
   // waits for a push).
   [[nodiscard]] std::vector<int> soundSteps(const midi::Track& t) const;  // patch indexes or scene numbers
  public:
-  // The recorder's sound slots (F1-F8): every track's sound. Store (the same again clears),
-  // recall (all tracks, or only the selected one); each returns a status line.
+  // The recorder's sound slots (F1-F8): the selected track's 8 sounds (a performance stores
+  // them with its tracks). Store (the same again clears), recall; each returns a status line.
   [[nodiscard]] bool soundSlotStored(int slot) const;
-  [[nodiscard]] bool soundSlotPlaying(int slot) const;  // every track has the slot's sound now
+  [[nodiscard]] bool soundSlotPlaying(int slot) const;  // the selected track plays the slot's sound now
   std::string storeSoundSlot(int slot);
-  std::string recallSoundSlot(int slot, bool selectedOnly);
+  std::string recallSoundSlot(int slot);
   // A program's name on a track's instrument (its sound list), else "Prog 13".
   [[nodiscard]] std::string programName(const std::string& track, int bankMsb, int bankLsb, int program) const;
   // Where a recorder track plays, for the master export (docs/EXPORT_PLAN.md, step 3): a
@@ -340,6 +341,8 @@ class MidiView {
   // INTEGRA-7 checks, the SysEx utility).
   std::vector<midi::Engine::Received> frameSysex_;
   std::string selected_;       // id of the track shown in the left panel
+  [[nodiscard]] const midi::Track* slotTrack() const;  // the selected track (its sound slots)
+  [[nodiscard]] midi::Track* slotTrack() { return const_cast<midi::Track*>(std::as_const(*this).slotTrack()); }
   std::set<std::string> sceneMode_;  // tracks switched to "Studio Set" before one is chosen
   std::set<std::string> splitMode_;  // tracks switched to "Split" while still on the whole keyboard
   struct KeyLearn {

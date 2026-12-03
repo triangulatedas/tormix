@@ -47,7 +47,13 @@ Scarlett) keeps only the channel choice. The user's old views were dropped (deci
   nothing, to find a hidden channel.
 - The word "view" goes from the mixer.
 
-## Sound slots per track (decided)
+## Sound slots per track (decided; built 2026-12-03)
+
+Built: `Track::slots` (8 per track, saved with the track in rig.json, so a performance keeps
+them). F1-F8 in the recorder recall the selected track's slot, SHIFT+F stores (the same again
+empties it); OPTION no longer does anything there. Older rigs' slots go to each track they
+named. A slot holds program, bank and scene; a software instrument's sound (its own state)
+does not go in a slot.
 
 - **F1-F8 in the Recorder: 8 sounds for the selected track.** SHIFT+F stores the track's
   sound in that slot; F recalls it on that track only.

@@ -95,6 +95,14 @@ struct PassFilter {
   bool operator==(const PassFilter&) const = default;
 };
 
+// One of a track's 8 sound slots (the recorder's F1-F8 on a control surface): a sound stored
+// to bring back on that track while recording. A performance stores them with its tracks.
+struct SoundSlot {
+  bool stored = false;
+  int bankMsb = -1, bankLsb = -1, program = -1, scene = -1;
+  bool operator==(const SoundSlot&) const = default;
+};
+
 struct Track {
   std::string id;
   std::string name;
@@ -129,6 +137,11 @@ struct Track {
   bool mute = false;
   bool solo = false;
   bool pinned = false;  // plays even when not selected (play mode "Selected")
+  std::array<SoundSlot, 8> slots{};  // F1-F8 in the recorder
+
+  // The track's sound now, as a slot would store it (stored: it has one: a program or scene).
+  [[nodiscard]] SoundSlot sound() const { return {program >= 0 || scene >= 0, bankMsb, bankLsb, program, scene}; }
+  [[nodiscard]] bool plays(const SoundSlot& s) const { return s.stored && s == sound(); }
 
   bool operator==(const Track&) const = default;
 };
@@ -171,18 +184,6 @@ struct Performance {
   int playMode = 0;                   // Rig::PlayMode
   std::vector<std::string> selected;  // track ids
   bool operator==(const Performance&) const = default;
-};
-
-// A sound slot (the recorder's F1-F8 on a control surface): every MIDI track's sound as it
-// was stored, to bring back at once while recording. Empty: nothing stored.
-struct SoundSlot {
-  struct Sound {
-    std::string track;
-    int bankMsb = -1, bankLsb = -1, program = -1, scene = -1;
-    bool operator==(const Sound&) const = default;
-  };
-  std::vector<Sound> sounds;
-  bool operator==(const SoundSlot&) const = default;
 };
 
 // Program change N from this source and channel recalls performance N (0-based), e.g. a
@@ -248,7 +249,6 @@ struct Rig {
   std::vector<PortChannel> portChannels;
   std::vector<SoftInstrument> instruments;  // software instruments, in the order added
   std::vector<MidiTrigger> triggers;        // MIDI learn: messages that run commands
-  std::array<SoundSlot, 8> soundSlots;      // the recorder's sound slots (F1-F8)
   std::vector<DeviceReturn> deviceReturns;  // where hardware comes back (the master export)
   AudioSettings audio;
 

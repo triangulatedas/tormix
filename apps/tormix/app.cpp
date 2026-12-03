@@ -1229,7 +1229,7 @@ void App::applySurface(const surface::SurfaceAction& a) {
     return;
   }
   if (a.kind == K::RecallSlot) {
-    status_ = midi_->recallSoundSlot(a.delta, a.value > 0.5f);
+    status_ = midi_->recallSoundSlot(a.delta);
     return;
   }
   if (a.kind == K::StoreSlot) {

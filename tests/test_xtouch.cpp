@@ -274,7 +274,7 @@ TEST_CASE("xtouch master section: performances, scenes, jog, save, display") {
   CHECK(scene[0].kind == A::RecallScene);
   CHECK(scene[0].delta == 0);
 
-  // The recorder: sound slots; Shift stores, Option recalls the selected track's only.
+  // The recorder: the selected track's sound slots; Shift stores.
   s.view = SurfaceSnapshot::View::Recorder;
   s.fLit = {};
   s.fLit[3] = true;
@@ -287,9 +287,6 @@ TEST_CASE("xtouch master section: performances, scenes, jog, save, display") {
   x.handle(Message::noteOn(1, note::Shift, 127));
   CHECK(x.handle(Message::noteOn(1, note::F1 + 3, 127))[0].kind == A::StoreSlot);
   x.handle(Message::noteOff(1, note::Shift));
-  x.handle(Message::noteOn(1, note::Option, 127));
-  CHECK(x.handle(Message::noteOn(1, note::F1 + 3, 127))[0].value == 1.0f);
-  x.handle(Message::noteOff(1, note::Option));
   s.view = SurfaceSnapshot::View::Midi;
   x.update(s);
 

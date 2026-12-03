@@ -78,6 +78,13 @@ json trackToJson(const Track& t) {
   j["mute"] = t.mute;
   j["solo"] = t.solo;
   if (t.pinned) j["pinned"] = true;
+  json slots = json::array();
+  for (std::size_t i = 0; i < t.slots.size(); ++i) {
+    const auto& s = t.slots[i];
+    if (s.stored)
+      slots.push_back({{"slot", i + 1}, {"bankMsb", s.bankMsb}, {"bankLsb", s.bankLsb}, {"program", s.program}, {"scene", s.scene}});
+  }
+  if (!slots.empty()) j["slots"] = std::move(slots);
   return j;
 }
 
@@ -118,6 +125,12 @@ Track trackFromJson(const json& j) {
   }
   t.lowNote = clamped(j, "lowNote", 0, 0, 127);
   t.highNote = clamped(j, "highNote", 127, 0, 127);
+  for (const auto& s : j.value("slots", json::array())) {
+    const int slot = s.is_object() ? s.value("slot", 0) : 0;
+    if (slot >= 1 && slot <= static_cast<int>(t.slots.size()))
+      t.slots[static_cast<std::size_t>(slot - 1)] = {true, clamped(s, "bankMsb", -1, -1, 127), clamped(s, "bankLsb", -1, -1, 127),
+                                                     clamped(s, "program", -1, -1, 127), clamped(s, "scene", -1, -1, 127)};
+  }
   if (auto p = j.find("pass"); p != j.end() && p->is_object()) {
     t.pass.notes = p->value("notes", t.pass.notes);
     t.pass.cc = p->value("cc", t.pass.cc);
@@ -185,17 +198,6 @@ std::string rigToJson(const Rig& rig) {
     json list = json::array();
     for (const auto& pc : rig.portChannels) list.push_back({{"port", portToJson(pc.port)}, {"channel", pc.channel}});
     root["portChannels"] = std::move(list);
-  }
-  {
-    json slots = json::array();
-    for (std::size_t i = 0; i < rig.soundSlots.size(); ++i) {
-      if (rig.soundSlots[i].sounds.empty()) continue;
-      json sounds = json::array();
-      for (const auto& s : rig.soundSlots[i].sounds)
-        sounds.push_back({{"track", s.track}, {"bankMsb", s.bankMsb}, {"bankLsb", s.bankLsb}, {"program", s.program}, {"scene", s.scene}});
-      slots.push_back({{"slot", i + 1}, {"sounds", std::move(sounds)}});
-    }
-    if (!slots.empty()) root["soundSlots"] = std::move(slots);
   }
   if (!rig.triggers.empty()) {
     json list = json::array();
@@ -267,17 +269,6 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
     if (auto pcs = root.find("portChannels"); pcs != root.end() && pcs->is_array())
       for (const auto& pc : *pcs)
         if (pc.is_object() && pc.contains("port")) rig.setPortChannel(portFromJson(pc.at("port")), pc.value("channel", 0));
-    if (auto ss = root.find("soundSlots"); ss != root.end() && ss->is_array())
-      for (const auto& e : *ss) {
-        if (!e.is_object()) continue;
-        const int slot = e.value("slot", 0);
-        if (slot < 1 || slot > static_cast<int>(rig.soundSlots.size())) continue;
-        auto& out = rig.soundSlots[static_cast<std::size_t>(slot - 1)];
-        for (const auto& s : e.value("sounds", json::array()))
-          if (s.is_object() && !s.value("track", "").empty())
-            out.sounds.push_back({s.value("track", ""), clamped(s, "bankMsb", -1, -1, 127), clamped(s, "bankLsb", -1, -1, 127),
-                                  clamped(s, "program", -1, -1, 127), clamped(s, "scene", -1, -1, 9999)});
-      }
     if (auto ts = root.find("triggers"); ts != root.end() && ts->is_array())
       for (const auto& e : *ts) {
         if (!e.is_object() || !e.contains("port")) continue;
@@ -338,6 +329,26 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
         rig.performances.push_back(std::move(pf));
       }
     }
+    // Older rigs: one set of 8 slots for the whole rig, each holding tracks' sounds. Each
+    // track (in the rig and in every performance) gets its own sounds from them.
+    if (auto ss = root.find("soundSlots"); ss != root.end() && ss->is_array())
+      for (const auto& e : *ss) {
+        if (!e.is_object()) continue;
+        const int slot = e.value("slot", 0);
+        if (slot < 1 || slot > 8) continue;
+        for (const auto& s : e.value("sounds", json::array())) {
+          if (!s.is_object()) continue;
+          const SoundSlot sound{true, clamped(s, "bankMsb", -1, -1, 127), clamped(s, "bankLsb", -1, -1, 127),
+                                clamped(s, "program", -1, -1, 127), clamped(s, "scene", -1, -1, 127)};
+          const auto id = s.value("track", "");
+          auto give = [&](std::vector<Track>& tracks) {
+            for (auto& t : tracks)
+              if (t.id == id && !t.slots[static_cast<std::size_t>(slot - 1)].stored) t.slots[static_cast<std::size_t>(slot - 1)] = sound;
+          };
+          give(rig.tracks);
+          for (auto& pf : rig.performances) give(pf.tracks);
+        }
+      }
     rig.currentPerformance = std::clamp(root.value("currentPerformance", -1), -1, static_cast<int>(rig.performances.size()) - 1);
     if (auto sw = root.find("performanceSwitch"); sw != root.end() && sw->is_object()) {
       rig.performanceSwitch.enabled = sw->value("enabled", false);

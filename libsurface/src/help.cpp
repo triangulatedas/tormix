@@ -153,10 +153,9 @@ std::optional<Said> said(const SurfaceAction& a, const XTouch& unit, const std::
     case K::RecallScene: return Said{std::format("Scene {}", a.delta + 1), std::format("Recalls the interface's scene {}: its mix and the channels it shows.", a.delta + 1)};
     case K::RecallSlot:
       return Said{std::format("Sound slot {}", a.delta + 1),
-                  a.value > 0.5f ? std::format("Puts the sound stored in slot {} on the selected track only.", a.delta + 1)
-                                 : std::format("Puts the sounds stored in slot {} on the tracks.", a.delta + 1)};
+                  std::format("Puts the selected track's sound from slot {} on it. Each track has 8; a performance keeps them.", a.delta + 1)};
     case K::StoreSlot:
-      return Said{std::format("Store in sound slot {}", a.delta + 1), "Stores the tracks' sounds in this slot; the same again empties it."};
+      return Said{std::format("Store in sound slot {}", a.delta + 1), "Stores the selected track's sound in this slot; the same again empties it."};
     case K::SoundBrowse:
       return Said{snap.soundTrack.empty() ? std::string("Sounds") : std::format("Sounds: {}", snap.soundTrack),
                   "Turns through the selected track's sounds; the push loads the one shown."};
@@ -217,7 +216,6 @@ std::optional<Said> ownSaid(int meant, const XTouch& unit) {
     case note::Enter: return Said{"Load the browsed performance", "After turning the jog wheel through the setlist: loads the performance shown."};
     case note::Zoom: return Said{"Zoom (in the recorder)", "In the recorder the jog wheel then zooms instead of moving the playhead."};
     case note::Shift: return Said{"Shift", "Hold it with another button for that button's second meaning (press one now to see it)."};
-    case note::Option: return Said{"Option", "Hold it with F1-F8 in the recorder: a sound slot for the selected track only."};
     default: break;
   }
   if (const auto use = xtouchButtonUse(meant); !use.empty()) {
@@ -344,8 +342,6 @@ std::optional<Meaning> meaningOn(const XTouch& u, const midi::Message& m, const 
       r.other = std::format("{} Shift: {}", shiftNow ? "Without" : "With", other->title);
       r.otherCommand = other->command;
     }
-  if (fKey && view == SurfaceSnapshot::View::Recorder)
-    r.other += std::string(r.other.empty() ? "" : ". ") + "With Option: the selected track only";
   return r;
 }
 

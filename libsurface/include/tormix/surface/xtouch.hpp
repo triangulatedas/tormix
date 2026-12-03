@@ -189,8 +189,8 @@ struct SurfaceAction {
     JogZoom,            // the jog wheel switched to zoom (`value` 1) or back to the playhead (0)
     SoundLoad,
     AuxLevel,           // the aux mix's level: `delta` steps (+ = up)
-    RecallSlot,         // the recorder: sound slot `delta` (0-based); `value` 1 = the selected track only (OPTION)
-    StoreSlot,          // the recorder: store the sounds in slot `delta` (SHIFT); the same again clears it
+    RecallSlot,         // the recorder: the selected track's sound slot `delta` (0-based)
+    StoreSlot,          // the recorder: store the selected track's sound in slot `delta` (SHIFT); the same again clears it
   } kind;
   SurfacePage page = SurfacePage::Inputs;
   std::string strip;
@@ -259,7 +259,7 @@ class XTouch {
   [[nodiscard]] std::size_t pageIndex() const { return page() == SurfacePage::Inputs ? 0 : 1; }
   void moveBank(int by);
   std::string selectedSeen_;  // the selected strip as of the last update: the bank follows a new one
-  void fKey(int i, bool store, bool oneTrack, std::vector<SurfaceAction>& out) const;
+  void fKey(int i, bool store, std::vector<SurfaceAction>& out) const;
 
   SurfaceModel model_ = kSurfaceModels[0];
   SurfacePage page_ = SurfacePage::Inputs;
@@ -267,7 +267,6 @@ class XTouch {
   bool follow_ = true;
   EncoderMode mode_ = EncoderMode::Pan;
   bool shift_ = false;                // SHIFT held
-  bool option_ = false;               // OPTION held
   // Select buttons as F1-F8 (SurfaceModel::selectSlots): on or not, when each was pressed (a
   // long press switches), whether that press switched already, and Save waiting for a slot.
   bool slots_ = false;

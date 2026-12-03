@@ -905,61 +905,58 @@ std::string MidiView::sceneName(const midi::InstrumentProfile& p, int index) con
   return std::format("{} {}", p.scenes.name, index + 1);
 }
 
+const midi::Track* MidiView::slotTrack() const {
+  const auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
+  return it == rig_.tracks.end() ? nullptr : &*it;
+}
+
 bool MidiView::soundSlotStored(int slot) const {
-  return slot >= 0 && slot < static_cast<int>(rig_.soundSlots.size()) && !rig_.soundSlots[static_cast<std::size_t>(slot)].sounds.empty();
+  const auto* t = slotTrack();
+  return t && slot >= 0 && slot < static_cast<int>(t->slots.size()) && t->slots[static_cast<std::size_t>(slot)].stored;
 }
 
 bool MidiView::soundSlotPlaying(int slot) const {
   if (!soundSlotStored(slot)) return false;
-  for (const auto& s : rig_.soundSlots[static_cast<std::size_t>(slot)].sounds) {
-    const auto it = std::ranges::find(rig_.tracks, s.track, &midi::Track::id);
-    if (it == rig_.tracks.end()) continue;  // a track since removed doesn't count
-    if (it->bankMsb != s.bankMsb || it->bankLsb != s.bankLsb || it->program != s.program || it->scene != s.scene) return false;
-  }
-  return true;
+  const auto* t = slotTrack();
+  return t->plays(t->slots[static_cast<std::size_t>(slot)]);
 }
 
 std::string MidiView::storeSoundSlot(int slot) {
-  if (slot < 0 || slot >= static_cast<int>(rig_.soundSlots.size())) return {};
-  midi::SoundSlot now;
-  for (const auto& t : rig_.tracks)
-    if (t.program >= 0 || t.scene >= 0) now.sounds.push_back({t.id, t.bankMsb, t.bankLsb, t.program, t.scene});
-  auto& s = rig_.soundSlots[static_cast<std::size_t>(slot)];
+  auto* t = slotTrack();
+  if (slot < 0 || slot >= 8) return {};
+  if (!t) return std::format("F{}: select a track first", slot + 1);
+  auto& s = t->slots[static_cast<std::size_t>(slot)];
+  const auto now = t->sound();
   std::string status;
-  if (!s.sounds.empty() && s == now) {  // stored again unchanged: clear it
+  if (s.stored && s == now) {  // stored again unchanged: clear it
     s = {};
-    status = std::format("F{}: cleared", slot + 1);
-  } else if (now.sounds.empty()) {
-    return std::format("F{}: no track has a sound chosen to store", slot + 1);
+    status = std::format("F{}: cleared on {}", slot + 1, t->name);
+  } else if (!now.stored) {
+    return std::format("F{}: {} has no sound chosen to store", slot + 1, t->name);
   } else {
-    s = std::move(now);
-    status = std::format("F{}: the sounds of {} track{} stored", slot + 1, s.sounds.size(), s.sounds.size() == 1 ? "" : "s");
+    s = now;
+    status = std::format("F{}: {}'s sound stored ({})", slot + 1, t->name, selectedSound().second);
   }
   changed();
   commit();
   return status;
 }
 
-std::string MidiView::recallSoundSlot(int slot, bool selectedOnly) {
-  if (!soundSlotStored(slot)) return std::format("F{}: empty (Shift + F{} stores the sounds)", slot + 1, slot + 1);
-  int n = 0;
-  for (const auto& s : rig_.soundSlots[static_cast<std::size_t>(slot)].sounds) {
-    if (selectedOnly && s.track != selected_) continue;
-    const auto it = std::ranges::find(rig_.tracks, s.track, &midi::Track::id);
-    if (it == rig_.tracks.end()) continue;
-    it->bankMsb = s.bankMsb;
-    it->bankLsb = s.bankLsb;
-    it->program = s.program;
-    if (it->scene != s.scene) integra_.partsDueAt = ImGui::GetTime() + 1.0;  // a Studio Set: read its parts again
-    it->scene = s.scene;
-    instPending_.erase(it->id);
-    ++n;
-  }
-  if (n == 0) return selectedOnly ? std::format("F{}: holds no sound for the selected track", slot + 1) : std::string{};
+std::string MidiView::recallSoundSlot(int slot) {
+  auto* t = slotTrack();
+  if (slot < 0 || slot >= 8) return {};
+  if (!t) return std::format("F{}: select a track first", slot + 1);
+  const auto& s = t->slots[static_cast<std::size_t>(slot)];
+  if (!s.stored) return std::format("F{}: empty on {} (Shift + F{} stores its sound)", slot + 1, t->name, slot + 1);
+  t->bankMsb = s.bankMsb;
+  t->bankLsb = s.bankLsb;
+  t->program = s.program;
+  if (t->scene != s.scene) integra_.partsDueAt = ImGui::GetTime() + 1.0;  // a Studio Set: read its parts again
+  t->scene = s.scene;
+  instPending_.erase(t->id);
   changed();
   commit();
-  if (selectedOnly) return std::format("F{}: {}'s sound", slot + 1, selectedSound().first);
-  return std::format("F{}: the sounds of {} track{}", slot + 1, n, n == 1 ? "" : "s");
+  return std::format("F{}: {} plays {}", slot + 1, t->name, selectedSound().second);
 }
 
 std::string MidiView::programName(const std::string& track, int bankMsb, int bankLsb, int program) const {

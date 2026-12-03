@@ -31,7 +31,7 @@ std::string_view xtouchButtonUse(int n) {
   if (n >= Mute && n < Mute + 8) return "mute on its strip";
   if (n >= Select && n < Select + 8) return "select on its strip";
   if (n >= EncoderPush && n < EncoderPush + 8) return "its encoder's push";
-  if (n >= F1 && n < F1 + 8) return "mixer: a scene; MIDI: a performance; recorder: a sound slot (Shift stores, Option: one track)";
+  if (n >= F1 && n < F1 + 8) return "mixer: a scene; MIDI: a performance; recorder: a sound slot of the selected track (Shift stores)";
   switch (n) {
     case AssignTrack: case AssignSend: case AssignPan: case AssignPlugin: case AssignEq: case AssignInst: return "what the encoders do";
     case BankLeft: case BankRight: case ChannelLeft: case ChannelRight: return "moving the faders along";
@@ -122,9 +122,9 @@ void XTouch::moveBank(int by) {
   b = std::clamp(b + by, 0, std::max({0, total - mackie::kStrips, lastPage}));
 }
 
-void XTouch::fKey(int i, bool store, bool oneTrack, std::vector<SurfaceAction>& out) const {
+void XTouch::fKey(int i, bool store, std::vector<SurfaceAction>& out) const {
   // F1-F8 do what fits the app's view: the mixer's scenes, the MIDI view's performances (in
-  // setlist order), the recorder's sound slots (store: SHIFT; one track: OPTION).
+  // setlist order), the selected track's sound slots in the recorder (store: SHIFT).
   const SurfacePage pg = page();
   auto act = [&](SurfaceAction::Kind k, float value = 0.0f) {
     out.push_back({k, pg, {}, value});
@@ -137,7 +137,7 @@ void XTouch::fKey(int i, bool store, bool oneTrack, std::vector<SurfaceAction>& 
     case V::Midi:
       if (i < static_cast<int>(last_.performances.size())) act(SurfaceAction::Kind::RecallPerformance);
       break;
-    case V::Recorder: act(store ? SurfaceAction::Kind::StoreSlot : SurfaceAction::Kind::RecallSlot, oneTrack && !store ? 1.0f : 0.0f); break;
+    case V::Recorder: act(store ? SurfaceAction::Kind::StoreSlot : SurfaceAction::Kind::RecallSlot); break;
   }
 }
 
@@ -209,7 +209,6 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
       break;
     case K::Button: {
       if (e->index == note::Shift) shift_ = e->down;
-      if (e->index == note::Option) option_ = e->down;
       // Select buttons as slots: a long press switches (see update()); in slot mode a short
       // one acts when let go (a long one only switches).
       // The KeyLab resets its select buttons' lights by itself (a select press, Live): colour
@@ -227,7 +226,7 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
           if (!wasSlot) break;
           const bool store = now_ < storeUntil_;
           storeUntil_ = 0;
-          fKey(static_cast<int>(i), store, false, out);
+          fKey(static_cast<int>(i), store, out);
           break;
         }
       }
@@ -259,7 +258,7 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
         soundUntil_ = now_ + 1.5;  // show what was loaded
         break;
       }
-      if (n >= note::F1 && n < note::F1 + 8) fKey(n - note::F1, shift_, option_, out);
+      if (n >= note::F1 && n < note::F1 + 8) fKey(n - note::F1, shift_, out);
       // In slot mode, Save asks which slot to store in (the next select button).
       if (model_.selectSlots && slots_ && n == note::Save) {
         storeUntil_ = now_ + 4.0;
