@@ -296,6 +296,7 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
   recorder_.audio.channelMix = [this](const std::string& channel) { return channelMix(channel); };
   recorder_.midiSide.loadOffline = [this](const std::string& instrument, unsigned rate) { return midi_->loadOffline(instrument, rate); };
   recorder_.midiSide.rate = [this] { return midi_->audioRate(); };
+  recorder_.midiSide.instrumentsDb = [this] { return midi_->instrumentsLevelDb(); };
   recorder_.audio.problem = [this](const std::string& track) { return midi_->recorderAudio().problem(track); };
   midi_->openSettings = [this](MidiView::SettingsPage p) {
     openPrefs(p == MidiView::SettingsPage::Midi ? Prefs::Midi : Prefs::Audio);

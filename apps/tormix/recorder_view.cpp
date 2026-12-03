@@ -16,6 +16,7 @@
 #include "tormix/audio/audio_tape.hpp"
 #include "tormix/audio/loudness.hpp"
 #include "tormix/audio/offline.hpp"
+#include "tormix/audio/rack.hpp"
 #include "tormix/midi/dawproject.hpp"
 #include "tormix/midi/midi_clock.hpp"
 #include "tormix/version.hpp"
@@ -1039,6 +1040,7 @@ void RecorderView::exportMaster(const audio::Encoding& encoding, const std::file
   job.target = target;
   job.encoding = encoding;
   job.lufs = exportLufs();
+  job.instrumentsDb = midiSide.instrumentsDb ? midiSide.instrumentsDb() : 0.0;
   std::map<std::string, std::vector<audio::TimedMessage>> parts;  // by instrument
   struct Device {
     std::string port, name;  // the MIDI output's name (the key), as shown
@@ -1305,7 +1307,12 @@ std::string RecorderView::renderMaster(MasterJob job) {
     else job.note += std::format("; {} recorded at {:.0f} dB, fader {:+.1f} dB", c.name, 20.0 * std::log10(peak), c.volumeDb);
   }
   audio::Sound mix = audio::render(tapeClips, job.rate, 0, job.end);
-  for (auto& [inst, events] : job.players) audio::mixInto(mix, audio::renderOffline(*inst, events, job.rate, job.end));
+  for (auto& [inst, events] : job.players) {
+    auto played = audio::renderOffline(*inst, events, job.rate, job.end);
+    if (const float g = audio::Rack::gainOf(job.instrumentsDb); g != 1.0f)  // as they play live
+      for (auto& v : played.samples) v *= g;
+    audio::mixInto(mix, played);
+  }
   const auto level = applyLoudness(mix, job.lufs, job.encoding.format != audio::Format::WavFloat);
   if (auto e = audio::encode(job.target, mix, job.encoding); !e.empty()) return std::format("Export: {}", e);
   reveal(job.target);

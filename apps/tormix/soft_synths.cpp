@@ -98,6 +98,7 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
       status_ = paused ? "A DAW is running: software instruments let go of the audio interface" : "Software instruments play again";
   }
   rack_.idle();
+  rack_.setLevelDb(rig.audio.levelDb);
   // Unload what the rig no longer has.
   for (const auto& id : rack_.ids())
     if (!rig.instrument(id)) {
@@ -508,6 +509,24 @@ bool SoftSynths::drawAudioSettings(midi::Rig& rig, const AudioTarget& target) {
                         : kFrames[i] <= 128 ? "Quick, and safe for most instruments (the default)"
                                             : "Safer for heavy instruments; a little later to sound");
   }
+
+  // Level: the instruments into the interface, to sit with the calibrated hardware.
+  label("Level");
+  float db = static_cast<float>(rig.audio.levelDb);
+  ImGui::SetNextItemWidth(200);
+  if (ImGui::SliderFloat("##level", &db, -24.0f, 0.0f, db >= 0.0f ? "0 dB (as the plug-ins make it)" : "%.0f dB", ImGuiSliderFlags_AlwaysClamp)) {
+    rig.audio.levelDb = std::round(db);
+    changed = true;
+  }
+  if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && rig.audio.levelDb != 0.0) {
+    rig.audio.levelDb = 0.0;
+    changed = true;
+  }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("How loud every software instrument plays into the interface.\n"
+                      "Plug-ins are made to peak near 0 dBFS; hardware calibrated to the rig peaks lower\n"
+                      "(about -10 dBFS): -10 dB here puts them together. Recordings and the master export\n"
+                      "hear it too. A track's volume (CC 7 = 100) still plays the plug-in as it is.  (double-click = 0 dB)");
 
   // What it does now.
   label("Now");

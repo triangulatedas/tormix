@@ -1,6 +1,7 @@
 #include "tormix/audio/rack.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <format>
 #include <thread>
 
@@ -28,10 +29,17 @@ void Rack::close() { output_.close(); }
 void Rack::render(const float* in, int inChannels, float* out, int channels, int frames) {
   if (const auto* s = snapshot_.load(std::memory_order_acquire))
     for (const auto& [inst, pair] : s->list) inst->process(out, channels, frames, pair->load(std::memory_order_relaxed));
+  // The instruments' level: `out` holds only their sum here (the output clears it first).
+  if (const float g = gain_.load(std::memory_order_relaxed); g != 1.0f)
+    for (std::size_t i = 0, n = static_cast<std::size_t>(channels) * static_cast<std::size_t>(frames); i < n; ++i) out[i] *= g;
   // The recorder: it takes the inputs and the instruments' sound, and plays the tape into `out`.
   if (auto* tap = tap_.load(std::memory_order_acquire)) tap->process(in, inChannels, out, channels, frames);
   blocks_.fetch_add(1, std::memory_order_release);
 }
+
+float Rack::gainOf(double db) { return db >= 0.0 ? 1.0f : static_cast<float>(std::pow(10.0, db / 20.0)); }
+
+void Rack::setLevelDb(double db) { gain_.store(gainOf(db), std::memory_order_relaxed); }
 
 void Rack::setTap(AudioTape* tap) {
   if (tap_.exchange(tap, std::memory_order_acq_rel) == tap || !output_.isOpen()) return;

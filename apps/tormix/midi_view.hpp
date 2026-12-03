@@ -91,6 +91,7 @@ class MidiView {
   void setReelFolder(std::filesystem::path folder) { reelFolder_ = std::move(folder); }
   // The recorder's USB tracks of other apps: the loopback each records from (set by the app).
   void setLoopbacks(std::map<std::string, RecorderAudio::Stream::Loopback> l) { loopbacks_ = std::move(l); }
+  [[nodiscard]] double instrumentsLevelDb() const { return rig_.audio.levelDb; }  // Settings > Audio
   // The USB pair Tormix's instruments play into (0-based first channel: 2 = USB 3/4).
   [[nodiscard]] int instrumentsPair() const { return rig_.instruments.empty() ? 2 : rig_.instruments.front().outputPair; }
   [[nodiscard]] std::filesystem::path settingsDir() const { return rigFile_.empty() ? std::filesystem::path{} : rigFile_.parent_path(); }

@@ -76,6 +76,10 @@ std::string instrumentId(std::string_view name, const std::vector<SoftInstrument
 struct AudioSettings {
   std::string device;      // the audio device's name; "" = the interface Tormix shows (the Quantum)
   int bufferFrames = 128;  // 64, 128, 256 or 512: smaller plays sooner, larger is safer
+  // The software instruments' level into the interface (dB, -24..0): plug-ins are made to
+  // peak near 0 dBFS, hardware calibrated to the rig peaks lower; this brings them together.
+  // Recordings and the master export hear it too.
+  double levelDb = 0.0;
   bool operator==(const AudioSettings&) const = default;
 };
 

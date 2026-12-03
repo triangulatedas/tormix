@@ -8,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "tormix/audio/rack.hpp"
 #include "tormix/midi/cubase.hpp"
 #include "tormix/midi/integra.hpp"
 #include "tormix/midi/rig_file.hpp"
@@ -68,6 +69,23 @@ TEST_CASE("rig file: JSON round trip") {
   CHECK(back->groups[0].members == rig.groups[0].members);
   // USB locations survive too (they are not part of == when only one side has one).
   CHECK(back->tracks[0].out.port.location == 0x00123000);
+}
+
+TEST_CASE("rig file: the instruments' level") {
+  Rig rig = sampleRig();
+  CHECK(rig.audio.levelDb == 0.0);
+  CHECK_FALSE(rigToJson(rig).contains("\"level\""));  // 0 dB isn't written
+  rig.audio.levelDb = -10.0;
+  auto back = rigFromJson(rigToJson(rig));
+  REQUIRE(back);
+  CHECK(back->audio.levelDb == -10.0);
+  CHECK(back->audio == rig.audio);
+  // Out of range is clamped.
+  auto loud = rigFromJson(R"({"version": 1, "audio": {"level": 6}})");
+  REQUIRE(loud);
+  CHECK(loud->audio.levelDb == 0.0);
+  CHECK(tormix::audio::Rack::gainOf(-20.0) == doctest::Approx(0.1f));
+  CHECK(tormix::audio::Rack::gainOf(0.0) == 1.0f);
 }
 
 TEST_CASE("rig file: old velocity scale/offset become min/max") {

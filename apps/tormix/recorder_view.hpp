@@ -203,6 +203,7 @@ class RecorderView {
     std::function<std::expected<std::unique_ptr<audio::Instrument>, std::string>(const std::string& instrument, unsigned rate)>
         loadOffline;
     std::function<unsigned()> rate;
+    std::function<double()> instrumentsDb;  // the instruments' level (Settings > Audio), as they play live
     // Where a hardware device comes back into the interface (a mixer channel's id and its
     // hardware label; "" = not set), and setting it (saved in the rig).
     struct Return {
@@ -418,6 +419,7 @@ class RecorderView {
     std::filesystem::path folder, target;
     audio::Encoding encoding;
     std::optional<double> lufs;  // the loudness target; none: as mixed
+    double instrumentsDb = 0;    // the instruments' level, as they play live
   };
   static std::string renderMaster(MasterJob job);
   // The real-time pass: the tape plays from 0:00 while the hardware is recorded.

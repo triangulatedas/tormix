@@ -74,6 +74,11 @@ class Rack {
   // outlive the stream or be cleared first.
   void setTap(AudioTape* tap);
 
+  // The instruments' level (dB) into the output, applied to their sum before the recorder
+  // hears it. Any thread.
+  void setLevelDb(double db);
+  [[nodiscard]] static float gainOf(double db);
+
  private:
   struct Entry {
     std::unique_ptr<Instrument> instrument;
@@ -85,6 +90,7 @@ class Rack {
   };
   void publish();  // main thread: a new snapshot for the audio thread; frees the old one once unused
   void render(const float* in, int inChannels, float* out, int channels, int frames);
+  std::atomic<float> gain_{1.0f};
 
   Output output_;
   std::map<std::string, std::unique_ptr<Entry>> entries_;  // main thread changes it under sendMutex_

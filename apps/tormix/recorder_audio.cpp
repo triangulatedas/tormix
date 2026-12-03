@@ -156,7 +156,7 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
   captureReady_ = true;
   for (const auto& c : capture_) {
     std::string why;
-    auto s = resolve(Track{c.id, c.name, c.input}, stream, why);
+    auto s = resolve(Track{c.id, c.name, c.input, false, 0, 0, {}}, stream, why);
     if (!why.empty()) {
       problems_[c.id] = why;
       captureReady_ = false;
