@@ -104,7 +104,9 @@ class App {
 
   void drawMonitorStrip(float height);  // main out, mute/dim, speakers, phones (device.* params)
 
-  void drawScenesWindow();
+  // A scene: the device's mix (on the device) and the channels shown (in the layout).
+  void recallScene(const DeviceModel& m, surface::DeviceLayout& layout, const std::string& name);
+  void storeScene(const DeviceModel& m, surface::DeviceLayout& layout, const std::string& name);
   // Right-click on a strip header: rename on the device and pick its color.
   // `nameIds` are the name params to edit (two for a stereo pair), `colorIds` get the same color.
   // `extra`: more items at the end of the menu (e.g. the channel's Record mark).
@@ -275,9 +277,8 @@ class App {
   bool layoutDirty_ = false;
   std::chrono::steady_clock::time_point layoutChanged_{};
   bool showChannels_ = false;
-  bool showSavePreset_ = false;
-  bool showRenamePreset_ = false;
-  std::array<char, 64> renameBuf_{};
+  bool showNewScene_ = false;     // "Store as a new scene..." was chosen
+  bool showDeleteScene_ = false;
   bool showAbout_ = false;
   // The main window (drawn beneath everything) and its draw list, for liftFloatingWindows().
   ImDrawList* mainDrawList_ = nullptr;
@@ -286,11 +287,9 @@ class App {
   bool toolbarEmptyHovered_ = false;  // last frame: mouse over the toolbar band, on no control
   bool helpMenu_ = false;  // the ? button was clicked: open its menu
   bool toolsMenu_ = false;  // the Tools button was clicked
-  bool showScenes_ = false;
   bool openRoutes_ = false;  // a strip asked to open the "Aux mixes" checklist
   void showMix(surface::DeviceLayout& layout, const std::string& mixId);  // what the faders control
-  std::string selectedScene_;
-  std::array<char, 64> sceneName_{};
+  std::array<char, 64> sceneName_{};  // a new scene's name
   std::array<std::array<char, 32>, 2> nameEdit_{};  // header menu text fields
   // The controller help (docs/CONTROLLER_HELP_PLAN.md): press a control, see what it does.
   // While it is open, controllers and keys only explain.

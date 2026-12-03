@@ -15,7 +15,7 @@ using json = nlohmann::json;
 constexpr int kVersion = 1;
 }  // namespace
 
-bool DeviceLayout::isVisible(int channel) const {
+bool DeviceLayout::isChosen(int channel) const {
   auto it = channels.find(channel);
   return it == channels.end() || it->second.visible;
 }
@@ -24,8 +24,15 @@ void DeviceLayout::setVisible(int channel, bool visible) {
   auto& c = channels[channel];
   if (c.visible != visible) {
     c.visible = visible;
-    presetModified = true;
+    sceneModified = !activeScene.empty();
   }
+}
+
+std::set<int> DeviceLayout::chosenChannels(const DeviceModel& model) const {
+  std::set<int> out;
+  for (const auto& ch : model.inputs)
+    if (isChosen(ch.number)) out.insert(ch.number);
+  return out;
 }
 
 std::optional<int> DeviceLayout::softPartner(const DeviceModel& model, int channel) const {
@@ -76,58 +83,12 @@ const OtherGear* LayoutStore::gearFor(std::string_view linkFrom) const {
   return nullptr;
 }
 
-std::string presetTitle(std::string_view name) {
-  if (name == kPresetMixing) return "All channels";
-  if (name == kPresetTracking) return "Inputs only";
-  return std::string(name);
-}
-
-bool isBuiltinPreset(std::string_view name) { return name == kPresetMixing || name == kPresetTracking; }
-
-bool DeviceLayout::renamePreset(const std::string& from, const std::string& to) {
-  if (to.empty() || isBuiltinPreset(from) || isBuiltinPreset(to) || presets.contains(to)) return false;
-  auto node = presets.extract(from);
-  if (node.empty()) return false;
-  node.key() = to;
-  presets.insert(std::move(node));
-  if (activePreset == from) activePreset = to;
-  return true;
-}
-
-void DeviceLayout::deletePreset(const std::string& name) {
-  if (isBuiltinPreset(name)) return;
-  presets.erase(name);
-  if (activePreset == name) {
-    activePreset.clear();
-    presetModified = false;
-  }
-}
-
 std::string DeviceLayout::mixLabelFor(const Mix& m) const {
   if (auto it = mixLabels.find(m.id); it != mixLabels.end() && !it->second.empty()) return it->second;
   return m.label;
 }
 
-std::set<int> builtinPreset(std::string_view name, const DeviceModel& model) {
-  std::set<int> out;
-  for (const auto& ch : model.inputs) {
-    const bool hardware = ch.kind == ChannelKind::Analog || ch.kind == ChannelKind::Digital;
-    if (name == kPresetTracking && hardware) out.insert(ch.number);
-    else if (name == kPresetMixing) out.insert(ch.number);
-    else if (name == kPresetMinimal && !ch.userLabel.empty()) out.insert(ch.number);
-  }
-  if (name == kPresetMinimal && out.empty()) {  // nothing labelled yet: fall back to analog inputs
-    for (const auto& ch : model.inputs)
-      if (ch.kind == ChannelKind::Analog) out.insert(ch.number);
-  }
-  return out;
-}
-
 void DeviceLayout::ensureDefaults(const DeviceModel& model) {
-  const bool fresh = presets.empty() && channels.empty();
-  for (auto name : {kPresetTracking, kPresetMixing})
-    if (!presets.contains(std::string(name))) presets[std::string(name)] = builtinPreset(name, model);
-  if (fresh) applyPreset(kPresetMixing);
   // A mix that no longer exists (other device firmware, etc.) falls back to main.
   bool mixExists = false;
   for (const auto& m : model.mixes) mixExists |= m.id == mix;
@@ -140,37 +101,39 @@ void DeviceLayout::ensureDefaults(const DeviceModel& model) {
   });
 }
 
-bool DeviceLayout::applyPreset(std::string_view name) {
-  auto it = presets.find(std::string(name));
-  if (it == presets.end()) return false;
-  for (auto& [n, c] : channels) c.visible = it->second.contains(n);
-  for (int n : it->second) channels[n].visible = true;
-  activePreset = name;
-  presetModified = false;
-  return true;
+void DeviceLayout::sceneRecalled(const std::string& name, const DeviceModel& model) {
+  const auto it = sceneChannels.find(name);
+  for (const auto& ch : model.inputs) channels[ch.number].visible = it == sceneChannels.end() || it->second.contains(ch.number);
+  activeScene = name;
+  sceneModified = false;
 }
 
-void DeviceLayout::saveActivePreset() {
-  if (activePreset.empty()) return;
-  auto& set = presets[activePreset];
-  set.clear();
-  for (const auto& [n, c] : channels)
-    if (c.visible) set.insert(n);
-  presetModified = false;
+void DeviceLayout::sceneStored(const std::string& name, const DeviceModel& model) {
+  sceneChannels[name] = chosenChannels(model);
+  activeScene = name;
+  sceneModified = false;
+}
+
+void DeviceLayout::sceneDeleted(const std::string& name) {
+  sceneChannels.erase(name);
+  if (activeScene == name) {
+    activeScene.clear();
+    sceneModified = false;
+  }
 }
 
 std::string LayoutStore::toJson() const {
   json root{{"version", kVersion}, {"devices", json::object()}};
   for (const auto& [id, d] : devices_) {
     json dev{{"mix", d.mix}, {"page", d.page}, {"mergeStereo", d.mergeStereo}, {"colorStrips", d.colorStrips}, {"lastAux", d.lastAux}, {"activeRoutes", d.activeRoutes}, {"showSends", d.showSends},
-             {"showReturns", d.showReturns}, {"activePreset", d.activePreset},
-             {"channels", json::object()}, {"presets", json::object()}, {"softLinks", d.softLinks}};
+             {"showReturns", d.showReturns}, {"activeScene", d.activeScene}, {"sceneModified", d.sceneModified},
+             {"channels", json::object()}, {"sceneChannels", json::object()}, {"softLinks", d.softLinks}};
     for (const auto& [n, c] : d.channels) {
       json ch{{"visible", c.visible}};
       if (!c.label.empty()) ch["label"] = c.label;
       dev["channels"][std::to_string(n)] = std::move(ch);
     }
-    for (const auto& [name, set] : d.presets) dev["presets"][name] = set;
+    for (const auto& [name, set] : d.sceneChannels) dev["sceneChannels"][name] = set;
     if (!d.mixLabels.empty()) dev["mixLabels"] = d.mixLabels;
     root["devices"][id] = std::move(dev);
   }
@@ -234,7 +197,8 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
       d.activeRoutes = dev.value("activeRoutes", std::set<std::string>{});
       d.showSends = dev.value("showSends", false);
       d.showReturns = dev.value("showReturns", false);
-      d.activePreset = dev.value("activePreset", std::string{});
+      d.activeScene = dev.value("activeScene", std::string{});  // older layouts' views ("presets") are dropped
+      d.sceneModified = dev.value("sceneModified", false);
       d.softLinks = dev.value("softLinks", std::set<int>{});
       for (const auto& [n, ch] : dev.value("channels", json::object()).items()) {
         ChannelLayout c;
@@ -243,8 +207,8 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
         d.channels[std::stoi(n)] = std::move(c);
       }
       d.mixLabels = dev.value("mixLabels", std::map<std::string, std::string>{});
-      for (const auto& [name, list] : dev.value("presets", json::object()).items())
-        d.presets[name] = list.get<std::set<int>>();
+      for (const auto& [name, list] : dev.value("sceneChannels", json::object()).items())
+        d.sceneChannels[name] = list.get<std::set<int>>();
       store.devices_[id] = std::move(d);
     }
     store.shortcuts = root.value("shortcuts", std::map<std::string, std::string>{});

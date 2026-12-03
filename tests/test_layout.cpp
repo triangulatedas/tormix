@@ -24,49 +24,64 @@ DeviceModel model3() {
 
 }  // namespace
 
-TEST_CASE("built-in presets and defaults") {
+TEST_CASE("scenes: a scene shows its channels; hiding one changes the scene") {
   const auto m = model3();
-  CHECK(builtinPreset(kPresetTracking, m) == std::set<int>{1, 2});
-  CHECK(builtinPreset(kPresetMixing, m) == std::set<int>{1, 2, 3});
-  CHECK(builtinPreset(kPresetMinimal, m) == std::set<int>{1});
-
   DeviceLayout l;
   l.ensureDefaults(m);
-  CHECK(l.activePreset == "Mixing");
+  CHECK(l.isVisible(1));
   CHECK(l.isVisible(3));
-  REQUIRE(l.applyPreset(kPresetTracking));
+  CHECK_FALSE(l.sceneModified);  // no scene yet: nothing to change
+  l.setVisible(3, false);
+  CHECK_FALSE(l.sceneModified);
+
+  l.sceneStored("Band", m);
+  CHECK(l.activeScene == "Band");
+  CHECK(l.sceneChannels.at("Band") == std::set<int>{1, 2});
+  l.setVisible(3, true);
+  CHECK(l.sceneModified);
+
+  // A scene with no channels stored (made on the device): every channel.
+  l.setVisible(1, false);
+  l.sceneRecalled("Made on the Quantum", m);
+  CHECK(l.activeScene == "Made on the Quantum");
+  CHECK_FALSE(l.sceneModified);
+  CHECK(l.isVisible(1));
+  CHECK(l.isVisible(3));
+
+  l.sceneRecalled("Band", m);
   CHECK(l.isVisible(1));
   CHECK_FALSE(l.isVisible(3));
-  CHECK_FALSE(l.presetModified);
+  CHECK_FALSE(l.sceneModified);
 
-  l.setVisible(3, true);
-  CHECK(l.presetModified);
-  l.saveActivePreset();
-  CHECK(l.presets["Tracking"] == std::set<int>{1, 2, 3});
-  CHECK_FALSE(l.presetModified);
+  l.sceneDeleted("Band");
+  CHECK(l.activeScene.empty());
+  CHECK_FALSE(l.sceneChannels.contains("Band"));
 }
 
-TEST_CASE("views: built-in titles, the user's own renamed and deleted") {
+TEST_CASE("All channels shows everything for a moment and changes nothing") {
   const auto m = model3();
   DeviceLayout l;
   l.ensureDefaults(m);
-  CHECK_FALSE(l.presets.contains("Minimal"));  // no longer made
-  CHECK(presetTitle(kPresetMixing) == "All channels");
-  CHECK(presetTitle(kPresetTracking) == "Inputs only");
-  CHECK(presetTitle("Minimal") == "Minimal");  // an older layout's: the user's view now
+  l.setVisible(3, false);
+  l.sceneStored("Band", m);
+  l.showAll = true;
+  CHECK(l.isVisible(3));
+  CHECK_FALSE(l.isChosen(3));
+  CHECK_FALSE(l.sceneModified);
+  l.showAll = false;
+  CHECK_FALSE(l.isVisible(3));
+}
 
-  l.presets["Minimal"] = {1};
-  l.applyPreset("Minimal");
-  CHECK(l.renamePreset("Minimal", "My synths"));
-  CHECK(l.activePreset == "My synths");
-  CHECK(l.presets.at("My synths") == std::set<int>{1});
-  CHECK_FALSE(l.renamePreset("My synths", "Mixing"));  // built-in names are taken
-  CHECK_FALSE(l.renamePreset("Mixing", "Everything"));  // built-ins stay
-  l.deletePreset("Mixing");
-  CHECK(l.presets.contains("Mixing"));
-  l.deletePreset("My synths");
-  CHECK_FALSE(l.presets.contains("My synths"));
-  CHECK(l.activePreset.empty());
+TEST_CASE("older layouts: views are dropped, the channels shown stay") {
+  const auto loaded = LayoutStore::fromJson(R"({"devices":{"dev":{"activePreset":"Used channels",
+      "presets":{"Mixing":[1,2,3],"Used channels":[1]},"channels":{"2":{"visible":false}}}}})");
+  REQUIRE(loaded);
+  auto store = *loaded;
+  auto& l = store.forDevice("dev");
+  CHECK(l.sceneChannels.empty());
+  CHECK(l.activeScene.empty());
+  CHECK(l.isVisible(1));
+  CHECK_FALSE(l.isVisible(2));
 }
 
 TEST_CASE("labels: layout override, then device label, then hardware label") {
@@ -102,6 +117,9 @@ TEST_CASE("layout JSON round trip") {
   store.projectsFolder = "/Volumes/Studio/Reels";
   l.channels[2].label = "Room";
   l.setVisible(3, false);
+  l.sceneStored("Band", model3());
+  l.setVisible(1, false);
+  l.showAll = true;
 
   auto loaded = LayoutStore::fromJson(store.toJson());
   REQUIRE(loaded);
@@ -122,8 +140,10 @@ TEST_CASE("layout JSON round trip") {
   CHECK(LayoutStore::fromJson("{}")->projectsFolder.empty());  // the default
   CHECK(r.channels[2].label == "Room");
   CHECK_FALSE(r.isVisible(3));
-  CHECK(r.presets == l.presets);
-  CHECK(r.activePreset == "Mixing");
+  CHECK(r.sceneChannels == l.sceneChannels);
+  CHECK(r.activeScene == "Band");
+  CHECK(r.sceneModified);
+  CHECK_FALSE(r.showAll);  // for a moment only
 
   CHECK_FALSE(LayoutStore::fromJson("not json"));
 }

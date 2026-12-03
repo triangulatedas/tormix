@@ -150,7 +150,7 @@ std::optional<Said> said(const SurfaceAction& a, const XTouch& unit, const std::
       return Said{std::format("Performance {}{}{}", a.delta + 1, name.empty() ? "" : ": ", name),
                   "Loads this performance: its tracks, sounds and levels."};
     }
-    case K::RecallScene: return Said{std::format("Scene {}", a.delta + 1), std::format("Recalls the interface's scene {}.", a.delta + 1)};
+    case K::RecallScene: return Said{std::format("Scene {}", a.delta + 1), std::format("Recalls the interface's scene {}: its mix and the channels it shows.", a.delta + 1)};
     case K::RecallSlot:
       return Said{std::format("Sound slot {}", a.delta + 1),
                   a.value > 0.5f ? std::format("Puts the sound stored in slot {} on the selected track only.", a.delta + 1)

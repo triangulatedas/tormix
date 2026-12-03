@@ -1,6 +1,6 @@
 #pragma once
 // Per-device surface layout: which channels are visible, custom labels,
-// selected mix, and named visibility presets. Shared by the desktop UI, the
+// selected mix, and the channels each of the device's scenes shows. Shared by the desktop UI, the
 // web UI and controller banking. Persisted as JSON (layout.json).
 
 #include <expected>
@@ -16,15 +16,6 @@
 #include "tormix/mixer/types.hpp"
 
 namespace tormix::surface {
-
-inline constexpr std::string_view kPresetTracking = "Tracking";
-inline constexpr std::string_view kPresetMixing = "Mixing";
-inline constexpr std::string_view kPresetMinimal = "Minimal";  // no longer made; older layouts may have it
-
-// What a view is called on screen: the built-in ones by what they show ("All channels",
-// "Inputs only"), the user's by their name.
-[[nodiscard]] std::string presetTitle(std::string_view name);
-[[nodiscard]] bool isBuiltinPreset(std::string_view name);  // made by Tormix (can't be renamed or deleted)
 
 struct ChannelLayout {
   bool visible = true;
@@ -44,10 +35,14 @@ struct DeviceLayout {
   std::set<std::string> activeRoutes;
   bool showSends = false;
   bool showReturns = false;
-  std::string activePreset;
-  bool presetModified = false;
-  std::map<int, ChannelLayout> channels;           // by channel number
-  std::map<std::string, std::set<int>> presets;    // name -> visible channels
+  // A scene is the device's mix (stored on the device) plus the channels shown (here, by the
+  // scene's name). The scene shown now; changed: channels shown or hidden since (unsaved).
+  std::string activeScene;
+  bool sceneModified = false;
+  // "All channels": every channel shown for a moment; changes and recalls nothing. Not saved.
+  bool showAll = false;
+  std::map<int, ChannelLayout> channels;               // by channel number
+  std::map<std::string, std::set<int>> sceneChannels;  // scene name -> channels shown
   // Software-linked pairs, by their first (odd) channel. Levels in every mix
   // (main, aux and phones sends), mute and solo move together; pan and the
   // preamp (gain/48V/pad) stay per channel, so L/R can be placed or swapped
@@ -58,8 +53,11 @@ struct DeviceLayout {
   [[nodiscard]] std::optional<int> softPartner(const DeviceModel& model, int channel) const;
   void setSoftLink(int channel, bool linked);
 
-  [[nodiscard]] bool isVisible(int channel) const;
-  void setVisible(int channel, bool visible);
+  // On screen: chosen, or "All channels" is on.
+  [[nodiscard]] bool isVisible(int channel) const { return showAll || isChosen(channel); }
+  [[nodiscard]] bool isChosen(int channel) const;  // shown by the current scene (or by hand)
+  void setVisible(int channel, bool visible);      // the current scene is changed
+  [[nodiscard]] std::set<int> chosenChannels(const DeviceModel& model) const;
   // Layout label, else device user label, else hardware label.
   [[nodiscard]] std::string labelFor(const Channel& ch) const;
   // Names for a device's outputs (mixes) kept by Tormix, for devices that can't store names
@@ -67,13 +65,13 @@ struct DeviceLayout {
   std::map<std::string, std::string> mixLabels;
   [[nodiscard]] std::string mixLabelFor(const Mix& m) const;
 
-  // Create the built-in presets (if missing) and, for a fresh layout, apply "Mixing".
+  // Repairs a layout for the device's model (a mix that no longer exists, ...).
   void ensureDefaults(const DeviceModel& model);
-  bool applyPreset(std::string_view name);
-  void saveActivePreset();
-  // The user's own views. False when the name is taken or the view is built in.
-  bool renamePreset(const std::string& from, const std::string& to);
-  void deletePreset(const std::string& name);
+  // The scene was recalled: show its channels (every channel when it has none stored yet).
+  void sceneRecalled(const std::string& name, const DeviceModel& model);
+  // The scene was stored: it keeps the channels chosen now.
+  void sceneStored(const std::string& name, const DeviceModel& model);
+  void sceneDeleted(const std::string& name);
 };
 
 // Parameter ids a surface should set when the user changes `paramId`:
@@ -81,9 +79,6 @@ struct DeviceLayout {
 // software-linked pair.
 [[nodiscard]] std::vector<std::string> linkedTargets(const DeviceLayout& layout, const DeviceModel& model,
                                                      std::string_view paramId);
-
-// Built-in preset contents, derived from the device model.
-[[nodiscard]] std::set<int> builtinPreset(std::string_view name, const DeviceModel& model);
 
 // One control surface (an X-Touch, a KeyLab ...): which unit, on which port.
 struct SurfaceSettings {

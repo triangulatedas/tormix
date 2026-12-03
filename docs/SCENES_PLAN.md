@@ -30,7 +30,15 @@ Links, one way only:
   performances and scenes are a live rig that many songs share, so a reel points to them;
   the copy gives it what a .cpr has, a record of how it sounded.
 
-## Scenes take over views (decided)
+## Scenes take over views (decided; built 2026-12-03)
+
+Built: the mixer toolbar's scene dropdown (the device's scenes, F1-F8 marked, each with the
+channels it shows; Store, Store as a new scene, Delete, Choose channels), the eye beside it
+for "All channels", and Opt+[ / Opt+] for the previous / next scene. The Scenes window and its
+toolbar button are gone. Stored in layout.json as `sceneChannels` per device. A scene made on
+the device (no channels stored yet) shows every channel. A device without scenes (the
+Scarlett) keeps only the channel choice. The user's old views were dropped (decided
+2026-12-03); the channels shown at the time stay shown.
 
 - A scene is the mix **and** the visible channels. Recalling it shows its channels;
   storing it keeps the channels shown now.
@@ -92,7 +100,6 @@ scene, make the other scenes from it.
 
 ## Open
 
-1. The user's own views today ("Tracking", "Mixing", own ones): turn each into a scene with
-   the mix of the moment (proposed), or drop them.
+1. ~~The user's own views~~: dropped (decided 2026-12-03).
 2. ~~What a Quantum scene stores~~: trims, faders, channel names (measured 2026-12-03).
    Still unknown: whether a recall can leave parts out (nothing in the protocol suggests so).

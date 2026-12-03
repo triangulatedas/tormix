@@ -27,7 +27,7 @@ enum class Command {
   MainMute,         // the interface's main mute
   Dim,              // the interface's dim
   ClearSolos,       // no channel or track soloed
-  ViewNext,         // the next saved view (Show)
+  ViewNext,         // the mixer's next scene (ids "view.next/prev" kept for saved shortcuts)
   ViewPrev,
   DeviceNext,       // show the next device
   ToggleTrackPanel, // window: the track settings panel (left)
@@ -92,8 +92,8 @@ inline constexpr std::array kCommands{
     CommandInfo{Command::MainMute, "main.mute", "Main mute (the interface's)", "", "Mutes the interface's main outputs; again: on."},
     CommandInfo{Command::Dim, "main.dim", "Dim (the interface's)", "", "Turns the interface's main outputs down (dim); again: back up."},
     CommandInfo{Command::ClearSolos, "solo.clear", "Clear all solos", "Opt+S", "Takes the solo off every channel and track."},
-    CommandInfo{Command::ViewNext, "view.next", "Show the next view", "Opt+RightBracket", "Shows the next saved view of the mixer."},
-    CommandInfo{Command::ViewPrev, "view.prev", "Show the previous view", "Opt+LeftBracket", "Shows the previous saved view of the mixer."},
+    CommandInfo{Command::ViewNext, "view.next", "Recall the next scene", "Opt+RightBracket", "Recalls the interface's next scene: its mix and the channels it shows."},
+    CommandInfo{Command::ViewPrev, "view.prev", "Recall the previous scene", "Opt+LeftBracket", "Recalls the interface's previous scene: its mix and the channels it shows."},
     CommandInfo{Command::DeviceNext, "device.next", "Show the next device", "", "Shows the next audio device in the window."},
     CommandInfo{Command::ToggleTrackPanel, "panel.track", "Track panel (left)", "Cmd+Opt+L", "Shows or hides the track settings panel on the left."},    // Cubase: left zone
     CommandInfo{Command::ToggleRack, "panel.rack", "Instruments rack (right)", "Cmd+Opt+R", "Shows or hides the software instruments on the right."},     // Cubase: right zone

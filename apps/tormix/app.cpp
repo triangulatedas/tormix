@@ -573,10 +573,6 @@ void App::draw() {
       placeWindow(&showChannels_);
       drawChannelWindow(*model, *layout);
     }
-    if (showScenes_) {
-      placeWindow(&showScenes_);
-      drawScenesWindow();
-    }
   }
   liftFloatingWindows();
   // An empty part of the toolbar, under nothing else: dragging there moves the window.
@@ -1248,9 +1244,7 @@ void App::applySurface(const surface::SurfaceAction& a) {
       (void)session().requestScenes();
       status_ = "Reading the mixer's scenes ... press again";
     } else if (a.delta < static_cast<int>(scenes.size())) {
-      const auto& name = scenes[static_cast<std::size_t>(a.delta)];
-      if (auto r = session().recallScene(name); r) status_ = std::format("Scene {}: {}", a.delta + 1, name);
-      else status_ = "Scene recall failed: " + r.error().message;
+      recallScene(*model, *layout, scenes[static_cast<std::size_t>(a.delta)]);
     }
     return;
   }
@@ -1951,51 +1945,58 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
     tb.endGroup();
   }
 
-  // SHOW: which channels are on screen (a saved view, or as set by hand), and the options for it.
+  // SCENE: the device's mix (stored on the device) and the channels shown with it, then the
+  // channel options. Beside it "All channels": everything on screen for a moment, recalls nothing.
   {
+    const bool hasScenes = m.caps.scenes;
     const float w = std::round(ImGui::GetFrameHeight() * 6.5f);
-    beginGroup("", w);
-    const std::string current = layout.activePreset.empty() ? std::string("Your choice")
-                                : surface::presetTitle(layout.activePreset) + (layout.presetModified ? " *" : "");
-    if (ui::dropButton("##showdrop", current, w, {ui::Icon::Eye}))
-      ImGui::OpenPopup("##showlist");
+    beginGroup("", w + 1.0f + ui::iconSegmentWidth());
+    const std::string current = !hasScenes                ? std::string("Channels")
+                                : layout.activeScene.empty() ? std::string("No scene")
+                                                             : layout.activeScene + (layout.sceneModified ? " *" : "");
+    if (ui::dropButton("##scenedrop", current, w, {ui::Icon::Scenes})) {
+      ImGui::OpenPopup("##scenelist");
+      if (hasScenes) (void)session().requestScenes();
+    }
     anchorWindow(&showChannels_);
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip(layout.presetModified ? "Which channels are shown (changed since the view was saved: *)"
-                                              : "Which channels are shown");
+    if (ImGui::IsItemHovered()) {
+      if (!hasScenes) ImGui::SetTooltip("Which channels are shown (the %s has no scenes)", m.info.name.c_str());
+      else if (layout.sceneModified)
+        ImGui::SetTooltip("Scene: the %s's mix and the channels shown\n* channels shown or hidden since it was stored",
+                          m.info.name.c_str());
+      else ImGui::SetTooltip("Scene: the %s's mix and the channels shown", m.info.name.c_str());
+    }
     popupBelowItem();
-    if (ImGui::BeginPopup("##showlist")) {
-      caption("SHOW");
-      // The built-in views first, then the user's own.
-      std::vector<std::string> names;
-      for (auto builtin : {surface::kPresetMixing, surface::kPresetTracking})
-        if (layout.presets.contains(std::string(builtin))) names.emplace_back(builtin);
-      for (const auto& [name, set] : layout.presets)
-        if (!surface::isBuiltinPreset(name)) names.push_back(name);
-      for (const auto& name : names) {
-        const auto& set = layout.presets.at(name);
-        const std::string count = std::format("{} channel{}", set.size(), set.size() == 1 ? "" : "s");
-        if (ui::dropItem(std::format("##view{}", name).c_str(), surface::presetTitle(name), count, name == layout.activePreset)) {
-          layout.applyPreset(name);
-          markLayoutDirty();
-          ImGui::CloseCurrentPopup();
+    if (ImGui::BeginPopup("##scenelist")) {
+      if (hasScenes) {
+        caption("SCENES");
+        const auto& scenes = session().scenes();
+        if (scenes.empty()) ImGui::TextDisabled("No scenes on the %s yet (or it has not answered)", m.info.name.c_str());
+        for (std::size_t i = 0; i < scenes.size(); ++i) {
+          const auto& name = scenes[i];
+          const auto it = layout.sceneChannels.find(name);
+          std::string shown = it == layout.sceneChannels.end()
+                                  ? std::string("all channels")
+                                  : std::format("{} channel{}", it->second.size(), it->second.size() == 1 ? "" : "s");
+          if (i < 8) shown = std::format("F{}  {}", i + 1, shown);
+          if (ui::dropItem(std::format("##scene{}", name).c_str(), name, shown, name == layout.activeScene)) {
+            recallScene(m, layout, name);
+            ImGui::CloseCurrentPopup();
+          }
+          if (ImGui::IsItemHovered()) ImGui::SetTooltip("Recall: the mix on the %s and its channels", m.info.name.c_str());
         }
+        ImGui::Separator();
+        const bool onDevice = std::ranges::find(scenes, layout.activeScene) != scenes.end();
+        if (ImGui::MenuItem(std::format("Store \"{}\"", layout.activeScene).c_str(), nullptr, false, onDevice))
+          storeScene(m, layout, layout.activeScene);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+          ImGui::SetTooltip("Stores the mix as it is now and the channels shown");
+        if (ImGui::MenuItem("Store as a new scene...")) showNewScene_ = true;
+        if (ImGui::MenuItem(std::format("Delete \"{}\"...", layout.activeScene).c_str(), nullptr, false, onDevice))
+          showDeleteScene_ = true;
+        ImGui::Separator();
       }
-      ImGui::Separator();
       if (ImGui::MenuItem("Choose channels...", nullptr, showChannels_)) showChannels_ = !showChannels_;
-      const bool own = !layout.activePreset.empty() && !surface::isBuiltinPreset(layout.activePreset);
-      if (ImGui::MenuItem(std::format("Update \"{}\"", surface::presetTitle(layout.activePreset)).c_str(), nullptr, false,
-                          layout.presetModified && !layout.activePreset.empty())) {
-        layout.saveActivePreset();
-        markLayoutDirty();
-      }
-      if (ImGui::MenuItem("Save as a new view...")) showSavePreset_ = true;
-      if (ImGui::MenuItem(std::format("Rename \"{}\"...", layout.activePreset).c_str(), nullptr, false, own)) showRenamePreset_ = true;
-      if (ImGui::MenuItem(std::format("Delete \"{}\"", layout.activePreset).c_str(), nullptr, false, own)) {
-        layout.deletePreset(layout.activePreset);
-        markLayoutDirty();
-      }
-      ImGui::Separator();
       if (ImGui::MenuItem("Stereo pairs as one strip", nullptr, layout.mergeStereo)) {
         layout.mergeStereo = !layout.mergeStereo;
         markLayoutDirty();
@@ -2006,29 +2007,57 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
       }
       ImGui::EndPopup();
     }
+    ImGui::SameLine(0, 1);
+    if (ui::iconSegment("##allchannels", ui::Icon::Eye, layout.showAll, kNeutralOn, ui::Seg::Only))
+      layout.showAll = !layout.showAll;
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip(layout.showAll ? "All channels: on. Click to show the scene's channels again"
+                                       : "All channels: show every channel for a moment (changes and recalls nothing)");
     ImGui::EndGroup();
   }
 
-  if (showRenamePreset_) {
-    ImGui::OpenPopup("Rename view");
-    showRenamePreset_ = false;
-    renameBuf_.fill('\0');
-    std::copy_n(layout.activePreset.begin(), std::min(layout.activePreset.size(), renameBuf_.size() - 1), renameBuf_.begin());
+  if (showNewScene_) {
+    ImGui::OpenPopup("New scene");
+    showNewScene_ = false;
+    sceneName_.fill('\0');
   }
-  if (ImGui::BeginPopupModal("Rename view", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+  if (ImGui::BeginPopupModal("New scene", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::TextDisabled("Stores the %s's mix as it is now and the channels shown.", m.info.name.c_str());
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-    const bool enter = ImGui::InputText("Name", renameBuf_.data(), renameBuf_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
-    const std::string n = renameBuf_.data();
-    const bool taken = n != layout.activePreset && (layout.presets.contains(n) || surface::isBuiltinPreset(n));
-    if (taken) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "That name is taken");
-    ImGui::BeginDisabled(n.empty() || taken);
-    if (ImGui::Button("Rename") || (enter && !n.empty() && !taken)) {
-      if (n != layout.activePreset && layout.renamePreset(layout.activePreset, n)) markLayoutDirty();
+    const bool enter = ImGui::InputText("Name", sceneName_.data(), sceneName_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
+    const std::string n = sceneName_.data();
+    const bool valid = !n.empty() && n.find('/') == std::string::npos;
+    const bool taken = std::ranges::find(session().scenes(), n) != session().scenes().end();
+    if (taken) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "Replaces the scene of that name");
+    ImGui::BeginDisabled(!valid);
+    if (ImGui::Button(taken ? "Replace" : "Store") || (enter && valid)) {
+      storeScene(m, layout, n);
       ImGui::CloseCurrentPopup();
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+  }
+
+  if (showDeleteScene_) {
+    ImGui::OpenPopup("Delete scene?");
+    showDeleteScene_ = false;
+  }
+  if (ImGui::BeginPopupModal("Delete scene?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::Text("Delete \"%s\" from the %s?", layout.activeScene.c_str(), m.info.name.c_str());
+    if (ImGui::Button("Delete", ImVec2(120, 0))) {
+      if (auto r = session().deleteScene(layout.activeScene); r) {
+        status_ = std::format("Scene deleted: {}", layout.activeScene);
+        layout.sceneDeleted(layout.activeScene);
+        markLayoutDirty();
+      } else {
+        status_ = "Deleting the scene failed: " + r.error().message;
+      }
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
   }
 
@@ -2050,28 +2079,6 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
     ImGui::EndGroup();
   }
 
-  if (showSavePreset_) {
-    ImGui::OpenPopup("Save view");
-    showSavePreset_ = false;
-  }
-  if (ImGui::BeginPopupModal("Save view", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-    static std::array<char, 64> name{};
-    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-    const bool enter = ImGui::InputText("Name", name.data(), name.size(), ImGuiInputTextFlags_EnterReturnsTrue);
-    const std::string n = name.data();
-    ImGui::BeginDisabled(n.empty());
-    if (ImGui::Button("Save") || (enter && !n.empty())) {
-      layout.activePreset = n;
-      layout.saveActivePreset();
-      markLayoutDirty();
-      name.fill('\0');
-      ImGui::CloseCurrentPopup();
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
-    ImGui::EndPopup();
-  }
 }
 
 void App::drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float height) {
@@ -2510,15 +2517,12 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
       break;
     case surface::Command::ViewNext:
     case surface::Command::ViewPrev: {
-      if (!lp || lp->presets.empty()) break;
-      std::vector<std::string> names;
-      for (const auto& [name, set] : lp->presets) names.push_back(name);
-      const auto it = std::ranges::find(names, lp->activePreset);
+      const auto& names = session().scenes();
+      if (!lp || !mp || !mp->caps.scenes || names.empty()) break;
+      const auto it = std::ranges::find(names, lp->activeScene);
       const int n = static_cast<int>(names.size());
-      const int i = it == names.end() ? 0 : static_cast<int>(it - names.begin());
-      lp->applyPreset(names[static_cast<std::size_t>((i + (command == surface::Command::ViewNext ? 1 : n - 1)) % n)]);
-      status_ = std::format("Show: {}", surface::presetTitle(lp->activePreset));
-      markLayoutDirty();
+      const int i = it == names.end() ? (command == surface::Command::ViewNext ? n - 1 : 0) : static_cast<int>(it - names.begin());
+      recallScene(*mp, *lp, names[static_cast<std::size_t>((i + (command == surface::Command::ViewNext ? 1 : n - 1)) % n)]);
       break;
     }
     case surface::Command::DeviceNext:
@@ -3154,74 +3158,25 @@ void App::headerMenu(const char* popupId, ImVec2 hp, float w, const std::string&
   ImGui::EndPopup();
 }
 
-void App::drawScenesWindow() {
-  ImGui::SetNextWindowSize(ImVec2(380, 400), ImGuiCond_FirstUseEver);
-  if (!ImGui::Begin("Scenes", &showScenes_)) {
-    ImGui::End();
+void App::recallScene(const DeviceModel& m, surface::DeviceLayout& layout, const std::string& name) {
+  if (auto r = session().recallScene(name); !r) {
+    status_ = "Scene recall failed: " + r.error().message;
     return;
   }
-  const auto& scenes = session().scenes();
-  if (std::ranges::find(scenes, selectedScene_) == scenes.end()) selectedScene_.clear();
-  ImGui::TextDisabled("Stored on the device. Recall changes the whole mixer.");
-  if (!session().lastScene().empty()) ImGui::Text("Last: %s", session().lastScene().c_str());
+  layout.sceneRecalled(name, m);
+  layout.showAll = false;
+  markLayoutDirty();
+  status_ = std::format("Scene: {}", name);
+}
 
-  const float buttonsH = ImGui::GetFrameHeightWithSpacing() * 3 + ImGui::GetStyle().ItemSpacing.y * 2;
-  if (ImGui::BeginListBox("##scenes", ImVec2(-1, ImGui::GetContentRegionAvail().y - buttonsH))) {
-    for (const auto& s : scenes) {
-      if (ImGui::Selectable(s.c_str(), s == selectedScene_, ImGuiSelectableFlags_AllowDoubleClick)) {
-        selectedScene_ = s;
-        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) ImGui::OpenPopup("Recall scene?");
-      }
-    }
-    if (scenes.empty()) ImGui::TextDisabled("No scenes (or the device has not answered yet).");
-    ImGui::EndListBox();
+void App::storeScene(const DeviceModel& m, surface::DeviceLayout& layout, const std::string& name) {
+  if (auto r = session().storeScene(name); !r) {
+    status_ = "Storing the scene failed: " + r.error().message;
+    return;
   }
-
-  const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-  ImGui::BeginDisabled(selectedScene_.empty());
-  if (ImGui::Button("Recall", ImVec2(half, 0))) ImGui::OpenPopup("Recall scene?");
-  ImGui::SameLine();
-  if (ImGui::Button("Delete", ImVec2(half, 0))) ImGui::OpenPopup("Delete scene?");
-  ImGui::EndDisabled();
-
-  ImGui::SetNextItemWidth(-buttonWidth("Save current") - ImGui::GetStyle().ItemSpacing.x);
-  const bool enter = ImGui::InputTextWithHint("##name", "new scene name", sceneName_.data(), sceneName_.size(),
-                                              ImGuiInputTextFlags_EnterReturnsTrue);
-  ImGui::SameLine();
-  const std::string newName = sceneName_.data();
-  const bool validName = !newName.empty() && newName.find('/') == std::string::npos;
-  ImGui::BeginDisabled(!validName);
-  if ((ImGui::Button("Save current") || enter) && validName) {
-    if (std::ranges::find(scenes, newName) != scenes.end()) {
-      ImGui::OpenPopup("Overwrite scene?");
-    } else {
-      (void)session().storeScene(newName);
-      sceneName_.fill('\0');
-    }
-  }
-  ImGui::EndDisabled();
-  if (ImGui::Button("Refresh", ImVec2(-1, 0))) (void)session().requestScenes();
-
-  auto confirm = [&](const char* title, const std::string& text, const char* ok, auto&& action) {
-    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-    ImGui::TextUnformatted(text.c_str());
-    if (ImGui::Button(ok, ImVec2(120, 0))) {
-      action();
-      ImGui::CloseCurrentPopup();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
-    ImGui::EndPopup();
-  };
-  confirm("Recall scene?", std::format("Recall \"{}\"?\nThis changes every setting on the device.", selectedScene_), "Recall",
-          [&] { (void)session().recallScene(selectedScene_); });
-  confirm("Delete scene?", std::format("Delete \"{}\" from the device?", selectedScene_), "Delete",
-          [&] { (void)session().deleteScene(selectedScene_); });
-  confirm("Overwrite scene?", std::format("\"{}\" exists. Replace it with the current mix?", newName), "Overwrite", [&] {
-    (void)session().storeScene(newName);
-    sceneName_.fill('\0');
-  });
-  ImGui::End();
+  layout.sceneStored(name, m);
+  markLayoutDirty();
+  status_ = std::format("Scene stored: {}", name);
 }
 
 void App::drawChannelWindow(const DeviceModel& m, surface::DeviceLayout& layout) {
@@ -3254,7 +3209,7 @@ void App::drawChannelWindow(const DeviceModel& m, surface::DeviceLayout& layout)
       ImGui::PushID(ch.number);
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
-      bool visible = layout.isVisible(ch.number);
+      bool visible = layout.isChosen(ch.number);
       if (ImGui::Checkbox("##vis", &visible)) {
         layout.setVisible(ch.number, visible);
         markLayoutDirty();
@@ -3815,8 +3770,6 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
   std::vector<Item> items;
   if (m && !midiView()) {
     const std::string name = m->info.name;
-    if (m->caps.scenes)
-      items.push_back({"##scenes", ui::Icon::Scenes, &showScenes_, std::format("Scenes: store and recall the {}'s mixes", name)});
     if (!settingRows(*m).empty())
       items.push_back({"##settings", ui::Icon::Gear, &deviceSettings_, std::format("{} settings (stored in the interface)", name)});
   }
@@ -3837,7 +3790,6 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
         prefsDevice_ = focus_;
         openPrefs(Prefs::Hardware);
       }
-      if (it.flag == &showScenes_ && showScenes_) (void)session().requestScenes();
     }
     if (it.flag == &toolsMenu_) {
       if (std::exchange(toolsMenu_, false)) ImGui::OpenPopup("##toolsmenu");
