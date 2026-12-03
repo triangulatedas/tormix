@@ -633,6 +633,18 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col, ImU32 acc
       dl->AddCircleFilled(pts[3], s * 0.08f, accent, 8);
       break;
     }
+    case Icon::Calibrate: {
+      // Three meter bars of different heights and the target line across them (accent).
+      const float base = c.y + s * 0.36f, w = s * 0.16f;
+      const std::array<float, 3> h{0.42f, 0.66f, 0.52f};
+      for (int i = 0; i < 3; ++i) {
+        const float x = c.x + (static_cast<float>(i) - 1.0f) * s * 0.26f - w * 0.5f;
+        dl->AddRectFilled(ImVec2(x, base - s * h[static_cast<std::size_t>(i)]), ImVec2(x + w, base), col, 1.0f);
+      }
+      const float t = base - s * 0.50f;
+      dl->AddLine(ImVec2(c.x - s * 0.44f, t), ImVec2(c.x + s * 0.44f, t), accent, th * 1.1f);
+      break;
+    }
     case Icon::Bars: {
       // A ruler: a long base, tall bar lines (accent) and short beat ticks between.
       const float l = c.x - s * 0.38f, r = c.x + s * 0.38f, base = c.y + s * 0.22f;

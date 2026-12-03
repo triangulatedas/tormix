@@ -293,6 +293,17 @@ class MidiView {
   std::expected<std::unique_ptr<audio::Instrument>, std::string> loadOffline(const std::string& instrument, unsigned rate);
   [[nodiscard]] unsigned audioRate() const { return soft_.streamRate(); }
   // Where a hardware device (by its MIDI output's name) comes back into the interface.
+  // Levels devices take over MIDI where documented (today the INTEGRA-7's Master Level), for
+  // the calibration: the port, the value once read, and where its sound comes back.
+  struct MidiLevel {
+    std::string port, name;
+    std::optional<int> value;  // nullopt until the device has answered
+    int max = 127;
+    std::string returnChannel;  // "in:<device id>:<n>", "" = not set (Recorder > track > return)
+  };
+  [[nodiscard]] std::vector<MidiLevel> midiLevels() const;
+  void setMidiLevel(const std::string& port, int value);
+  void readMidiLevels();  // ask again (it may have been turned on the device)
   [[nodiscard]] midi::DeviceReturn deviceReturn(const std::string& port) const {
     const auto* r = rig_.deviceReturn(port);
     return r ? *r : midi::DeviceReturn{port, {}, {}};
@@ -362,6 +373,8 @@ class MidiView {
     std::array<std::optional<midi::integra::Part>, 16> parts{};
     double partsDueAt = -1;                            // when to read the parts; -1 = not due
     std::vector<midi::Message> outbox;                 // requests, sent a few ms apart (it drops bursts)
+    std::optional<int> masterLevel;                    // System Master Level, once read
+    bool masterAsked = false;
     double sentAt = 0;
   } integra_;
 };

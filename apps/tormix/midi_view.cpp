@@ -260,7 +260,7 @@ void MidiView::update() {
     for (const auto& r : frameSysex_) {
       const bool ours = r.from == integra_.in &&
                         (midi::integra::isCatalogReply(r.msg) || midi::integra::partReply(r.msg) ||
-                         midi::integra::studioSetCurrentNameReply(r.msg));
+                         midi::integra::studioSetCurrentNameReply(r.msg) || midi::integra::masterLevelReply(r.msg));
       if (!ours) forTool.push_back(r);
     }
     sysex_.capture(forTool, showSysex_);
@@ -416,7 +416,13 @@ void MidiView::runIntegraCheck() {
         integra_.parts[static_cast<std::size_t>(p->number - 1)] = *p;
       } else if (auto c = midi::integra::studioSetCurrentNameReply(r.msg)) {
         integra_.currentSet = *c;
+      } else if (auto l = midi::integra::masterLevelReply(r.msg)) {
+        integra_.masterLevel = *l;
       }
+    }
+    if (!integra_.masterAsked) {
+      integra_.masterAsked = true;
+      integra_.outbox.push_back(midi::integra::masterLevelRequest());
     }
     if (integra_.partsDueAt >= 0 && ImGui::GetTime() >= integra_.partsDueAt) readIntegraParts();
     if (!integra_.outbox.empty() && ImGui::GetTime() - integra_.sentAt > 0.02) {
@@ -3562,6 +3568,27 @@ const midi::MidiTrigger* MidiView::triggerOn(std::string_view port, const midi::
 std::string MidiView::trackName(const std::string& id) const {
   const auto* t = rig_.track(id);
   return t && !t->name.empty() ? t->name : id;
+}
+
+std::vector<MidiView::MidiLevel> MidiView::midiLevels() const {
+  std::vector<MidiLevel> out;
+  if (integra_.state != IntegraCheck::State::Done) return out;
+  const auto* r = rig_.deviceReturn(integra_.out.name);
+  out.push_back({integra_.out.name, "Master Level", integra_.masterLevel, midi::integra::kMasterLevelMax, r ? r->channel : ""});
+  return out;
+}
+
+void MidiView::setMidiLevel(const std::string& port, int value) {
+  if (integra_.state != IntegraCheck::State::Done || port != integra_.out.name) return;
+  // While a knob is dragged: only the newest value waits to go out.
+  std::erase_if(integra_.outbox, [](const midi::Message& m) { return midi::integra::masterLevelReply(m).has_value(); });
+  integra_.outbox.push_back(midi::integra::masterLevelSet(value));
+  integra_.masterLevel = std::clamp(value, 0, midi::integra::kMasterLevelMax);
+}
+
+void MidiView::readMidiLevels() {
+  if (integra_.state != IntegraCheck::State::Done) return;
+  integra_.outbox.push_back(midi::integra::masterLevelRequest());
 }
 
 }  // namespace tormix::desktop

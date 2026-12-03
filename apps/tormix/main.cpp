@@ -71,7 +71,7 @@ struct Options {
   bool exportWindow = false;      // --export [master|mix|stems|midi|cubase]: start with the recorder's export window open
   std::string exportKind;
   std::string projectPage;        // --project [reel|tempo|click]: start with project settings open
-  std::string settings;  // --settings [page]: open Settings (screenshots)
+  std::string settings;  // --settings [page]: open Settings (screenshots; general, devices, midi, audio, calibration, ...)
   bool controllerHelp = false;  // --controller-help: open "What does it do?" (screenshots)
   bool sysex = false;             // --sysex: start with the SysEx utility open
   bool instruments = false;       // --instruments: start with the Instruments page open
@@ -434,7 +434,7 @@ int main(int argc, char** argv) {
       using P = tormix::desktop::App::Prefs;
       const std::string& p = opts->settings;
       app.unfoldRigSections = p == "devices-open";
-      app.openPrefs(p == "devices" || p == "devices-open" ? P::Devices : p == "midi" ? P::Midi : p == "audio" ? P::Audio : p == "controller" ? P::Controller
+      app.openPrefs(p == "devices" || p == "devices-open" ? P::Devices : p == "midi" ? P::Midi : p == "audio" ? P::Audio : p == "calibration" ? P::Calibration : p == "controller" ? P::Controller
                     : p == "daw" ? P::Daw : p == "shortcuts" ? P::Shortcuts : p == "hardware" ? P::Hardware : P::General);
     }
     if (opts->sysex) app.openSysex();

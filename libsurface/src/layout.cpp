@@ -1,5 +1,6 @@
 #include "tormix/surface/layout.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <format>
 #include <fstream>
@@ -197,6 +198,24 @@ std::string LayoutStore::toJson() const {
       root["gear"].push_back({{"id", g.id}, {"name", g.name}, {"outputs", std::move(outs)}});
     }
   }
+  if (!calibrations.empty()) {
+    root["calibrations"] = json::array();
+    for (const auto& c : calibrations) {
+      json ins = json::array(), knobs = json::array();
+      for (const auto& in : c.inputs) {
+        json j{{"number", in.number}, {"name", in.name}, {"target", in.targetDb}};
+        if (!in.values.empty()) j["values"] = in.values;
+        ins.push_back(std::move(j));
+      }
+      for (const auto& k : c.knobs)
+        knobs.push_back({{"device", k.device}, {"knob", k.knob}, {"position", k.position}, {"input", k.input}});
+      json levels = json::array();
+      for (const auto& l : c.levels)
+        levels.push_back({{"port", l.port}, {"name", l.name}, {"value", l.value}, {"max", l.max}, {"input", l.input}});
+      root["calibrations"].push_back({{"name", c.name}, {"device", c.device}, {"stored", c.stored}, {"inputs", std::move(ins)},
+                                      {"knobs", std::move(knobs)}, {"levels", std::move(levels)}});
+    }
+  }
   return root.dump(2);
 }
 
@@ -254,6 +273,25 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
         for (const auto& o : g.value("outputs", json::array()))
           if (o.is_object() && o.value("count", 0) > 0) og.outputs.push_back({o.value("name", std::string{}), o.value("count", 8)});
         if (!og.id.empty()) store.gear.push_back(std::move(og));
+      }
+    if (auto cs = root.find("calibrations"); cs != root.end() && cs->is_array())
+      for (const auto& c : *cs) {
+        if (!c.is_object()) continue;
+        Calibration cal{.name = c.value("name", std::string{}), .device = c.value("device", std::string{"quantum"}),
+                        .stored = c.value("stored", std::string{})};
+        for (const auto& in : c.value("inputs", json::array()))
+          if (in.is_object() && in.value("number", 0) > 0)
+            cal.inputs.push_back({in.value("number", 0), in.value("name", std::string{}),
+                                  in.value("values", std::map<std::string, float>{}), in.value("target", kDefaultTargetDb)});
+        for (const auto& k : c.value("knobs", json::array()))
+          if (k.is_object())
+            cal.knobs.push_back({k.value("device", std::string{}), k.value("knob", std::string{}),
+                                 std::clamp(k.value("position", 0.5f), 0.0f, 1.0f), k.value("input", 0)});
+        for (const auto& l : c.value("levels", json::array()))
+          if (l.is_object() && !l.value("port", std::string{}).empty())
+            cal.levels.push_back({l.value("port", std::string{}), l.value("name", std::string{"Master Level"}),
+                                  l.value("value", 0), l.value("max", 127), l.value("input", 0)});
+        if (!cal.name.empty()) store.calibrations.push_back(std::move(cal));
       }
     if (auto ls = root.find("links"); ls != root.end() && ls->is_array()) {
       for (const auto& l : *ls) {

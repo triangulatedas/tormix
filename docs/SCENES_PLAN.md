@@ -48,6 +48,41 @@ Links, one way only:
   OPTION for one track. That goes.)
 - Switching every track's sound at once is what a performance does.
 
+## Calibration (agreed 2026-12-03, after calibrating the rig by hand)
+
+**Built 2026-12-03:** Settings > Calibration (`libsurface` calibration.hpp, the page in
+`apps/tormix/calibration_page.cpp`, saved in layout.json as `calibrations`). New / store /
+apply now / apply to scenes / rename / delete. One row per instrument (stereo pairs joined):
+what Tormix sets (trim/gain/PAD; the INTEGRA-7's System Master Level over SysEx, the only
+device level documented in vendor-docs), the knobs only hands turn (found from the links, the
+Scarlett's routing and the gear: "Scarlett 3", "Ultragain 1", the instrument's Output), the
+target, a live peak-hold meter, advice, and a fix button where Tormix can turn it itself.
+
+Part of the setup. **Only input levels, never the mix** (no faders, pan, mutes, sends).
+
+- **What Tormix sets:** per input on the Quantum, gain (XLR, preamp active), trim (line
+  inputs) and PAD. Never 48V (phantom power stays manual). Where a device has a documented
+  level over MIDI (the INTEGRA-7's System Master Level), that too.
+- **The target per input:** what its loudest real playing should peak at (about -10 dBFS).
+  The calibration rests on this measured result, not on knob positions: those were never
+  known exactly (turned by ear until the meter was right).
+- **What only hands can set** (the Scarlett's and Behringer's gain knobs, a synth's output
+  knob): the user enters the position on **knobs in the calibration window** that look like
+  the device's own (a Scarlett gain knob, "GR-55: output"), as a note of where they were.
+  No pictures (decided 2026-12-03, held back).
+- **Store** (reads the interface now), **apply now** (gain/trim to the calibration; the mix
+  stays), **apply to scenes** (recall each, apply, store again; ends on the scene it started
+  on), **check** (which inputs differ).
+- **Check calibration mode**, as done by hand on 2026-12-03: pick an input, play the
+  loudest, Tormix measures live and says "-4 dB: turn the Scarlett's gain down a little"
+  or "OK".
+
+Decided (2026-12-03):
+1. **Several named calibrations** (e.g. studio, live).
+2. **Applied only by hand**, never after a scene recall by itself: a scene may want other
+   settings altogether.
+3. **No pictures for now**: the hand-set positions go on knobs in the calibration window.
+
 ## The calibration belongs to the setup
 
 The Quantum's scenes most likely hold the **input gains** too (to check). If so, a scene

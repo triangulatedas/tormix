@@ -54,7 +54,7 @@ class App {
   void openExport(const std::string& kind = {}) { recorder_.openExport(kind); }
   void openProject(const std::string& page) { recorder_.openProject(page); }
   // Settings, in one window (⌘,): its pages.
-  enum class Prefs { General, Devices, Hardware, Midi, Audio, Controller, Daw, Shortcuts };
+  enum class Prefs { General, Devices, Hardware, Midi, Audio, Calibration, Controller, Daw, Shortcuts };
   void openPrefs(Prefs page) {
     showPrefs_ = true;
     prefsPage_ = page;
@@ -176,6 +176,28 @@ class App {
   void drawControllerPrefs();
   void drawDawPrefs();
   void drawShortcutsTable();
+  // Settings > Calibration (calibration_page.cpp): the interface's input levels by name.
+  void drawCalibrationPrefs();
+  void stepCalibrationJob();  // apply to scenes, a step per frame
+  [[nodiscard]] MixerSession* sessionForEdit(std::string_view backend);
+  // The knobs only hands turn on the way into an input: a linked Scarlett's or gear's gain,
+  // the instrument's own output (`instrument` = its name; "" = none).
+  [[nodiscard]] std::vector<surface::HandKnob> suggestedKnobs(const std::string& backend, const DeviceModel& m, const Channel& ch,
+                                                             const std::string& instrument) const;
+  std::size_t calIndex_ = 0;
+  std::map<int, float> calPeak_;
+  double calReadAt_ = -1;  // when the devices' MIDI levels were last asked for  // input number -> held peak (dBFS) while the page is open
+  std::array<char, 48> calName_{};
+  std::set<std::string> calScenes_;  // ticked for "apply to scenes"
+  struct CalibrationJob {
+    std::string calibration, device, returnTo;
+    std::vector<std::string> scenes;
+    std::size_t next = 0;
+    enum class Step { Recall, Settle, Store, Return, Done } step = Step::Recall;
+    std::chrono::steady_clock::time_point at;
+    int changed = 0;
+  };
+  std::optional<CalibrationJob> calJob_;
   bool showPrefs_ = false;
   WindowRequest windowRequest_ = WindowRequest::None;
   bool deviceSettings_ = false;  // the toolbar's gear: the shown device's own settings

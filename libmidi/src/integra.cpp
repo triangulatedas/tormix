@@ -121,6 +121,7 @@ std::uint32_t addressOf(const Message& m) {
 }
 
 constexpr std::uint32_t kStudioSetCommon = 0x18000000;
+constexpr std::uint32_t kMasterLevel = 0x02000005;  // System Common, Master Level
 constexpr std::uint32_t kStudioSetPart1 = 0x18002000;  // part n at + (n-1) * 0x100
 constexpr std::uint32_t kPartBytes = 0x0A;             // receive channel .. part level
 
@@ -173,6 +174,22 @@ Message studioSetCurrentNameRequest() { return rq1(kStudioSetCommon, 16); }
 std::optional<std::string> studioSetCurrentNameReply(const Message& m) {
   if (!isDt1(m) || m.bytes.size() < 11 + 16 + 2 || addressOf(m) != kStudioSetCommon) return std::nullopt;
   return trimmed(m.bytes, 11, 16);
+}
+
+Message masterLevelRequest() { return rq1(kMasterLevel, 1); }
+
+Message masterLevelSet(int level) {
+  const std::vector<std::uint8_t> body{0x02, 0x00, 0x00, 0x05, static_cast<std::uint8_t>(std::clamp(level, 0, kMasterLevelMax))};
+  Message m{0xF0, 0x41, 0x10, kModel[0], kModel[1], kModel[2], 0x12};
+  m.bytes.insert(m.bytes.end(), body.begin(), body.end());
+  m.bytes.push_back(checksum(body));
+  m.bytes.push_back(0xF7);
+  return m;
+}
+
+std::optional<int> masterLevelReply(const Message& m) {
+  if (!isDt1(m) || m.bytes.size() != 14 || addressOf(m) != kMasterLevel) return std::nullopt;
+  return m.bytes[11];
 }
 
 }  // namespace tormix::midi::integra

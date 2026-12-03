@@ -420,6 +420,7 @@ void App::update() {
     status_ = pause ? std::format("{} is running: MIDI routing paused", dawWatch_.running()) : "MIDI routing resumed";
   }
   updateSurface();
+  stepCalibrationJob();
   if (layoutDirty_ && std::chrono::steady_clock::now() - layoutChanged_ > kAutosaveDelay) saveLayout();
 }
 
@@ -1784,7 +1785,7 @@ void App::drawPrefsWindow() {
   const auto* vp = ImGui::GetMainViewport();
   ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_Appearing,
                           ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSize(ImVec2(820, 560), ImGuiCond_Appearing);
+  ImGui::SetNextWindowSize(ImVec2(980, 600), ImGuiCond_Appearing);
   if (!ImGui::Begin("Settings", &showPrefs_, ImGuiWindowFlags_NoCollapse)) {
     ImGui::End();
     return;
@@ -1798,6 +1799,7 @@ void App::drawPrefsWindow() {
                                      Page{Prefs::Devices, ui::Icon::Interface, "Devices"},
                                      Page{Prefs::Midi, ui::Icon::Midi, "MIDI"},
                                      Page{Prefs::Audio, ui::Icon::Wave, "Audio"},
+                                     Page{Prefs::Calibration, ui::Icon::Calibrate, "Calibration"},
                                      Page{Prefs::Controller, ui::Icon::Controller, "Controller"},
                                      Page{Prefs::Daw, ui::Icon::Mixer, "When a DAW runs"},
                                      Page{Prefs::Shortcuts, ui::Icon::Keyboard, "Commands"}};
@@ -1845,6 +1847,7 @@ void App::drawPrefsWindow() {
       caption("SOFTWARE INSTRUMENTS");
       midi_->drawAudioSettings();
       break;
+    case Prefs::Calibration: drawCalibrationPrefs(); break;
     case Prefs::Controller: drawControllerPrefs(); break;
     case Prefs::Daw: drawDawPrefs(); break;
     case Prefs::Shortcuts: drawShortcutsTable(); break;

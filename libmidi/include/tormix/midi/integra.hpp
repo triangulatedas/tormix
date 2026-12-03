@@ -67,6 +67,13 @@ std::optional<Part> partReply(const Message& m);
 Message studioSetCurrentNameRequest();
 std::optional<std::string> studioSetCurrentNameReply(const Message& m);
 
+// System Common > Master Level (address 02 00 00 05, 0..127; MIDI Implementation p. 13:
+// "SYSTEM:SOUND Master Level" on the device). The INTEGRA-7's digital outputs follow it.
+inline constexpr int kMasterLevelMax = 127;
+Message masterLevelRequest();         // RQ1, one byte
+Message masterLevelSet(int level);    // DT1
+std::optional<int> masterLevelReply(const Message& m);
+
 // Roland checksum over address and data bytes.
 std::uint8_t checksum(std::span<const std::uint8_t> bytes);
 

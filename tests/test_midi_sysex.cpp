@@ -91,6 +91,18 @@ TEST_CASE("integra: Tormix's own catalog answers are recognised, loaded or not")
   CHECK_FALSE(integra::isCatalogReply(zeros));
 }
 
+TEST_CASE("integra: System Master Level, read and set") {
+  using namespace tormix::midi;
+  // Address 02 00 00 05, size 1; checksums as the INTEGRA-7 MIDI Implementation computes them.
+  CHECK(integra::masterLevelRequest().bytes ==
+        std::vector<std::uint8_t>{0xF0, 0x41, 0x10, 0x00, 0x00, 0x64, 0x11, 0x02, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x01, 0x78, 0xF7});
+  const auto set = integra::masterLevelSet(90);
+  CHECK(set.bytes == std::vector<std::uint8_t>{0xF0, 0x41, 0x10, 0x00, 0x00, 0x64, 0x12, 0x02, 0x00, 0x00, 0x05, 0x5A, 0x1F, 0xF7});
+  CHECK(integra::masterLevelReply(set) == 90);  // the device answers with the same DT1
+  CHECK(integra::masterLevelSet(300).bytes[11] == 127);
+  CHECK_FALSE(integra::masterLevelReply(integra::studioSetCurrentNameRequest()));
+}
+
 #include <format>
 
 #include "tormix/midi/sound_import.hpp"

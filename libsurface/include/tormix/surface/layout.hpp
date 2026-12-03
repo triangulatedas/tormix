@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 
+#include "tormix/surface/calibration.hpp"
 #include "tormix/mixer/types.hpp"
 
 namespace tormix::surface {
@@ -151,6 +152,8 @@ class LayoutStore {
   std::vector<DeviceLink> links;
   std::vector<OtherGear> gear;
   [[nodiscard]] const OtherGear* gearFor(std::string_view linkFrom) const;  // for "gear:<id>"; else nullptr
+  // The interfaces' input levels, by name ("Studio", "Live"); applied only by hand.
+  std::vector<Calibration> calibrations;
 
   [[nodiscard]] std::string toJson() const;
   static std::expected<LayoutStore, Error> fromJson(std::string_view text);

@@ -4,6 +4,7 @@ add_executable(tormix_tests
   test_quantum_model.cpp
   test_platform.cpp
   test_layout.cpp
+  test_calibration.cpp
   test_taper.cpp
   test_midi_message.cpp
   test_midi_sysex.cpp
