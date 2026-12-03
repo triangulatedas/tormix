@@ -85,13 +85,14 @@ Decided (2026-12-03):
 
 ## The calibration belongs to the setup
 
-The Quantum's scenes most likely hold the **input gains** too (to check). If so, a scene
-stored before the calibration would undo it when recalled. Order: calibrate, store a base
+The Quantum's scenes hold the **input levels** too (measured 2026-12-03: a recall brought
+back a changed trim, a fader and a channel name). A scene stored before the calibration
+undoes it when recalled; Settings > Calibration > apply to scenes fixes those. Order: calibrate, store a base
 scene, make the other scenes from it.
 
 ## Open
 
 1. The user's own views today ("Tracking", "Mixing", own ones): turn each into a scene with
    the mix of the moment (proposed), or drop them.
-2. Check what a Quantum scene stores (gains? routing? names?) and whether a recall can leave
-   parts out.
+2. ~~What a Quantum scene stores~~: trims, faders, channel names (measured 2026-12-03).
+   Still unknown: whether a recall can leave parts out (nothing in the protocol suggests so).
