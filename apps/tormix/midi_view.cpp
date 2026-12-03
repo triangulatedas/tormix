@@ -637,7 +637,8 @@ void MidiView::recallPerformance(std::size_t index) {
 
 void MidiView::requestRecall(std::size_t index) {
   if (index >= rig_.performances.size()) return;
-  if (rig_.performanceModified() && static_cast<int>(index) != rig_.currentPerformance) pendingRecall_ = static_cast<int>(index);
+  // Unsaved changes ask first, also when it is the current one again (that would undo them).
+  if (rig_.performanceModified()) pendingRecall_ = static_cast<int>(index);
   else recallPerformance(index);
 }
 
@@ -756,8 +757,11 @@ void MidiView::drawPerformances(Toolbar& tb) {
     }
     ImGui::EndPopup();
   }
+}
 
-  // Unsaved changes when switching.
+// Unsaved changes when switching (asked in every view: a controller can switch from any).
+void MidiView::drawUnsavedChanges() {
+  const auto& perfs = rig_.performances;
   if (pendingRecall_ >= 0 && !ImGui::IsPopupOpen("Unsaved changes")) ImGui::OpenPopup("Unsaved changes");
   if (ImGui::BeginPopupModal("Unsaved changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
     const std::string curName = rig_.currentPerformance >= 0 ? perfs[static_cast<std::size_t>(rig_.currentPerformance)].name : "";
@@ -1006,7 +1010,7 @@ void MidiView::stepPerformance(int by) {
 }
 
 void MidiView::recallFromSurface(int index) {
-  if (index >= 0 && index < static_cast<int>(rig_.performances.size())) recallPerformance(static_cast<std::size_t>(index));
+  if (index >= 0 && index < static_cast<int>(rig_.performances.size())) requestRecall(static_cast<std::size_t>(index));
 }
 
 void MidiView::stepTrack(int by) {
@@ -2359,6 +2363,7 @@ void MidiView::removeSoftInstrument(const std::string& id) {
 }
 
 void MidiView::drawWindows() {
+  drawUnsavedChanges();
   if (showAddSoft_) {
     if (auto si = soft_.drawAddWindow(&showAddSoft_, rig_, audioTarget_)) {
       const auto id = si->id;

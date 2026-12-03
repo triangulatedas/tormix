@@ -289,6 +289,10 @@ TEST_CASE("xtouch master section: performances, scenes, jog, save, display") {
   x.handle(Message::noteOff(1, note::Shift));
   s.view = SurfaceSnapshot::View::Midi;
   x.update(s);
+  // In the MIDI view SHIFT + F loads nothing (it would replace the tracks by mistake).
+  x.handle(Message::noteOn(1, note::Shift, 127));
+  CHECK(x.handle(Message::noteOn(1, note::F1, 127)).empty());
+  x.handle(Message::noteOff(1, note::Shift));
 
   // << and >> wind the tape; with Shift they step through the performances.
   CHECK(x.handle(Message::noteOn(1, note::Rewind, 127))[0].command == Command::TransportRewind);

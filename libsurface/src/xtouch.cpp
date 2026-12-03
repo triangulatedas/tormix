@@ -135,7 +135,9 @@ void XTouch::fKey(int i, bool store, std::vector<SurfaceAction>& out) const {
     case V::Mixer:
     case V::Aux: act(SurfaceAction::Kind::RecallScene); break;
     case V::Midi:
-      if (i < static_cast<int>(last_.performances.size())) act(SurfaceAction::Kind::RecallPerformance);
+      // Not with SHIFT: that stores a sound slot in the recorder, and a performance loaded by
+      // mistake replaces the tracks.
+      if (!store && i < static_cast<int>(last_.performances.size())) act(SurfaceAction::Kind::RecallPerformance);
       break;
     case V::Recorder: act(store ? SurfaceAction::Kind::StoreSlot : SurfaceAction::Kind::RecallSlot); break;
   }

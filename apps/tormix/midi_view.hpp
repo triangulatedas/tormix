@@ -358,6 +358,7 @@ class MidiView {
   void recallPerformance(std::size_t index);
   void drawPerformanceSwitch();  // in the MIDI ports window
   void drawClockOut();           // in the MIDI ports window
+  void drawUnsavedChanges();
   int pendingRecall_ = -1;       // waiting for "unsaved changes" answer
   enum class NameEdit { None, SaveNew, Rename } nameEditMode_ = NameEdit::None;
   std::array<char, 48> perfName_{};  // the key-range keyboard under the strips
