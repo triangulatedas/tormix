@@ -258,6 +258,9 @@ class XTouch {
 
   // First strip shown on the current page, and how many (for the desktop's bracket).
   [[nodiscard]] int bankStart() const { return bank_[pageIndex()]; }
+  // The first strip shown on each page (inputs, tracks): several controllers bank together.
+  [[nodiscard]] const std::array<int, 2>& banks() const { return bank_; }
+  void setBanks(const std::array<int, 2>& b) { bank_ = b; }
   [[nodiscard]] int shownCount() const;
 
  private:

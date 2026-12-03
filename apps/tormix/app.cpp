@@ -954,7 +954,7 @@ void App::markOnSurface() {
   dl->PushClipRect(wp, ImVec2(wp.x + w, wp.y + 4), false);
   dl->AddRectFilled(wp, ImVec2(wp.x + w, wp.y + theme::kSizeMark), theme::kSurfaceMark);
   dl->PopClipRect();
-  if (ImGui::IsMouseHoveringRect(wp, ImVec2(wp.x + w, wp.y + 6))) ImGui::SetTooltip("On the X-Touch");
+  if (ImGui::IsMouseHoveringRect(wp, ImVec2(wp.x + w, wp.y + 6))) ImGui::SetTooltip("On the controllers' faders");
 }
 
 std::string App::auxMix(const DeviceModel& m, const surface::DeviceLayout& layout) {
@@ -1397,8 +1397,12 @@ void App::updateSurface() {
   const auto appPage = midiView() || recorderView() ? surface::SurfacePage::MidiTracks : surface::SurfacePage::Inputs;
   surfaceRanges_.clear();
   std::vector<std::pair<int, int>> trackRanges;
+  // The controllers bank together (the user's choice, 2026-12-04): the one that moved this
+  // frame leads; else the first connected one.
+  std::optional<std::array<int, 2>> banked, first;
   for (auto& sp : surfaces_) {
     auto& s = *sp;
+    const auto banksBefore = s.unit.banks();
     if (s.link->poll()) {
       s.unit.setGreeting(std::format("TOR  {}", tormix::version()));
       s.unit.reset();
@@ -1434,9 +1438,13 @@ void App::updateSurface() {
     }
     if (!s.link->connected()) continue;
     s.link->send(s.unit.update(surfaceSnapshot(s.unit)));
+    if (s.unit.banks() != banksBefore) banked = s.unit.banks();
+    if (!first) first = s.unit.banks();
     if (s.unit.page() == surface::SurfacePage::Inputs) surfaceRanges_.emplace_back(s.unit.bankStart(), s.unit.shownCount());
     else trackRanges.emplace_back(s.unit.bankStart(), s.unit.shownCount());
   }
+  if (const auto to = banked ? banked : first)
+    for (auto& sp : surfaces_) sp->unit.setBanks(*to);
   midi_->setSurfaceRanges(trackRanges);
 }
 
@@ -2106,7 +2114,7 @@ void App::drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float 
     markStrip_ = false;
     ++shown;
   }
-  if (shown == 0) ImGui::TextDisabled("No channels visible. Pick a view or open Channels.");
+  if (shown == 0) ImGui::TextDisabled("No channels visible. Recall a scene, show all channels (the eye), or choose channels.");
   ImGui::EndChild();
 
   for (const auto* mix : returns) {
