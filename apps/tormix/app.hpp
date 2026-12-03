@@ -18,6 +18,7 @@
 
 #include "tormix/mixer/session.hpp"
 #include "tormix/surface/commands.hpp"
+#include "tormix/surface/help.hpp"
 #include "tormix/surface/layout.hpp"
 #include "tormix/surface/xtouch.hpp"
 #include "controller_screen.hpp"
@@ -269,7 +270,8 @@ class App {
     ui::Icon icon = ui::Icon::Controller;
     std::string device, control;  // "X-Touch", "RECORD"
     std::string title, text;      // what it does
-    std::string other, views;     // with Shift; in the other views
+    std::string other;            // with Shift
+    std::vector<surface::SurfaceHelp::InView> views;  // where it differs by view: each, the open one first
     std::string keys;             // the computer key for the same ("Shift + R")
     std::string source;           // "built-in", "learned", "plays", "free" ...
   };

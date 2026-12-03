@@ -1,5 +1,6 @@
 #include "tormix/surface/help.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <format>
 #include <utility>
@@ -118,11 +119,12 @@ Said encoderSaid(SurfacePage page, EncoderMode mode, const std::string& name) {
 }
 
 // What an action does, in words.
-std::optional<Said> said(const SurfaceAction& a, const XTouch& unit) {
+// `who` names the strip where the snapshot can't (a page the app doesn't show).
+std::optional<Said> said(const SurfaceAction& a, const XTouch& unit, const std::string& whoElse = {}) {
   using K = SurfaceAction::Kind;
   const auto& snap = unit.lastSnapshot();
   const bool tracks = a.page == SurfacePage::MidiTracks;
-  const std::string who = a.strip.empty() ? std::string() : nameOf(snap, a.strip);
+  const std::string who = !whoElse.empty() ? whoElse : a.strip.empty() ? std::string() : nameOf(snap, a.strip);
   switch (a.kind) {
     case K::Command:
       if (const auto* info = commandInfo(a.command)) return Said{std::string(info->label), std::string(info->description), a.command};
@@ -239,59 +241,79 @@ std::vector<SurfaceAction> run(XTouch u, const std::vector<midi::Message>& msgs)
 
 }  // namespace
 
-std::optional<SurfaceHelp> explainSurface(const XTouch& unit, const midi::Message& m) {
-  const auto& model = unit.model();
-  const bool auxEncoder = model.auxEncoder && m.bytes.size() == 3 && m.bytes[0] == 0xB0 && m.bytes[1] == 24;
-  const auto e = mackie::decode(m);
-  if (!e && !auxEncoder) return std::nullopt;
-  using K = mackie::Event::Kind;
-  SurfaceHelp h;
+namespace {
+
+// What one message means on `u` as it stands: the title and text, and with Shift.
+struct Meaning {
+  std::string title, text, other;
+  std::optional<Command> command, otherCommand;
+  bool free = false;
+};
+
+constexpr const char* kFreeText = "Tormix leaves this button alone. A command can be learned onto it in Settings > Commands.";
+
+// A strip control on a page the app doesn't show (another view, GLOBAL VIEW on): no strip
+// names there, so it says which strip.
+std::optional<Said> stripElsewhere(const XTouch& u, const mackie::Event& e, int meant) {
+  if (u.lastSnapshot().page == u.page()) return std::nullopt;
+  using K = SurfaceAction::Kind;
+  using E = mackie::Event::Kind;
+  std::optional<K> kind;
+  int strip = e.index;
+  if (e.kind == E::Fader && e.index < mackie::kStrips) kind = K::Fader;
+  else if (e.kind == E::Touch && e.index < mackie::kStrips) kind = K::FaderTouch;
+  else if (e.kind == E::Encoder) kind = K::Encoder;
+  else if (e.kind == E::Button && meant >= 0 && meant < note::EncoderPush + mackie::kStrips) {
+    strip = meant % mackie::kStrips;
+    kind = meant < note::Solo ? K::Record : meant < note::Mute ? K::Solo : meant < note::Select ? K::Mute : meant < note::EncoderPush ? K::Select : K::EncoderPush;
+  }
+  if (!kind) return std::nullopt;
+  SurfaceAction a{*kind, u.page(), {}};
+  a.mode = u.encoderMode();
+  const bool tracks = u.page() == SurfacePage::MidiTracks;
+  return said(a, u, std::format("the {} on strip {}", tracks ? "MIDI track" : "channel", strip + 1));
+}
+
+std::optional<Meaning> meaningOn(const XTouch& u, const midi::Message& m, const std::optional<mackie::Event>& e, bool auxEncoder) {
+  Meaning r;
   auto fill = [&](const Said& s) {
-    h.title = s.title;
-    h.text = s.text;
-    h.command = s.command;
+    r.title = s.title;
+    r.text = s.text;
+    r.command = s.command;
   };
   if (auxEncoder) {
-    h.control = "Encoder 9";
-    if (auto s = firstSaid(run(unit, {m}), unit)) fill(*s);
+    if (auto s = firstSaid(run(u, {m}), u)) fill(*s);
     else return std::nullopt;
-    return h;
+    return r;
   }
-  if ((e->kind == K::Button || e->kind == K::Touch) && !e->down) return std::nullopt;
-  if (e->kind == K::Touch && !model.touch) return std::nullopt;
-
+  using K = mackie::Event::Kind;
   if (e->kind != K::Button) {
-    const bool master = (e->kind == K::Fader || e->kind == K::Touch) && e->index == mackie::kMaster;
-    h.control = master                ? std::string("Master fader")
-                : e->kind == K::Jog     ? std::string("Jog wheel")
-                : e->kind == K::Encoder ? std::format("Encoder {}", e->index + 1)
-                                        : std::format("Fader {}", e->index + 1);
-    if (auto s = firstSaid(run(unit, {m}), unit)) {
+    if (auto s = firstSaid(run(u, {m}), u)) {
       fill(*s);
-      if (e->kind == K::Jog && unit.lastSnapshot().transport.jogMovesTape) h.other = "ZOOM switches it between the playhead and zooming.";
+      if (e->kind == K::Jog && u.lastSnapshot().transport.jogMovesTape) r.other = "ZOOM switches it between the playhead and zooming.";
+    } else if (auto o = stripElsewhere(u, *e, -1)) {
+      fill(*o);
     } else if (e->kind == K::Jog) {
-      h.title = "Browse the setlist";
-      h.text = "Turns through the performances; ENTER loads the one shown, CANCEL goes back.";
+      r.title = "Browse the setlist";
+      r.text = "Turns through the performances; ENTER loads the one shown, CANCEL goes back.";
     } else if (e->kind == K::Encoder) {
-      fill(encoderSaid(unit.page(), unit.encoderMode(), ""));
-      h.text = "No strip on this encoder on this page. " + h.text;
+      fill(encoderSaid(u.page(), u.encoderMode(), ""));
+      r.text = "No strip on this encoder on this page. " + r.text;
     } else {
-      h.title = "Nothing on this page";
-      h.text = "No channel or track on this fader here: FADER BANK moves the faders along.";
+      r.title = "Nothing on this page";
+      r.text = "No channel or track on this fader here: FADER BANK moves the faders along.";
     }
-    return h;
+    return r;
   }
-
   // A button: pressed and let go on a copy of the surface, with Shift up and with it down.
+  const auto& model = u.model();
   const int sent = e->index;
-  const auto label = model.labelOf(sent);
-  h.control = label.empty() ? mackieButtonName(sent) : std::string(label);
   const auto meant = model.button(sent);
   if (!meant || *meant < 0) {
-    h.free = true;
-    h.title = "Free";
-    h.text = "Tormix leaves this button alone. A command can be learned onto it in Settings > Commands.";
-    return h;
+    r.free = true;
+    r.title = "Free";
+    r.text = kFreeText;
+    return r;
   }
   const std::vector<midi::Message> press{noteMsg(sent, true), noteMsg(sent, false)};
   const auto shiftSent = model.light(note::Shift);
@@ -299,26 +321,91 @@ std::optional<SurfaceHelp> explainSurface(const XTouch& unit, const midi::Messag
     std::vector<midi::Message> msgs;
     if (shiftSent && *meant != note::Shift) msgs.push_back(noteMsg(*shiftSent, down));
     msgs.insert(msgs.end(), press.begin(), press.end());
-    return run(unit, msgs);
+    return run(u, msgs);
   };
-  const bool shiftNow = unit.shiftHeld() && *meant != note::Shift;
-  const auto mine = firstSaid(withShift(shiftNow), unit);
-  if (mine) fill(*mine);
-  else if (auto own = ownSaid(*meant, unit)) fill(*own);
+  const bool fKey = *meant >= note::F1 && *meant < note::F1 + 8;
+  const int f = *meant - note::F1 + 1;
+  const auto view = u.lastSnapshot().view;
+  const bool shiftNow = u.shiftHeld() && *meant != note::Shift;
+  if (const auto mine = firstSaid(withShift(shiftNow), u)) fill(*mine);
+  else if (auto o = stripElsewhere(u, *e, *meant)) fill(*o);
+  else if (fKey && view == SurfaceSnapshot::View::Midi) {
+    r.title = std::format("Performance {}: none yet", f);
+    r.text = std::format("Loads performance {} of the setlist, once there is one.", f);
+  } else if (auto own = ownSaid(*meant, u)) fill(*own);
   else {
-    h.free = true;
-    h.title = "Free";
-    h.text = "Tormix leaves this button alone. A command can be learned onto it in Settings > Commands.";
-    return h;
+    r.free = true;
+    r.title = "Free";
+    r.text = kFreeText;
+    return r;
   }
   if (shiftSent && *meant != note::Shift && *meant != note::Option)
-    if (const auto other = firstSaid(withShift(!shiftNow), unit); other && other->title != h.title) {
-      h.other = std::format("{} Shift: {}", shiftNow ? "Without" : "With", other->title);
-      h.otherCommand = other->command;
+    if (const auto other = firstSaid(withShift(!shiftNow), u); other && other->title != r.title) {
+      r.other = std::format("{} Shift: {}", shiftNow ? "Without" : "With", other->title);
+      r.otherCommand = other->command;
     }
-  if (*meant >= note::F1 && *meant < note::F1 + 8)
-    h.views = std::format("Mixer: scene {0}. MIDI view: performance {0}. Recorder: sound slot {0} (SHIFT stores, OPTION: the selected track only).",
-                          *meant - note::F1 + 1);
+  if (fKey && view == SurfaceSnapshot::View::Recorder)
+    r.other += std::string(r.other.empty() ? "" : ". ") + "With Option: the selected track only";
+  return r;
+}
+
+}  // namespace
+
+std::optional<SurfaceHelp> explainSurface(const XTouch& unit, const midi::Message& m) {
+  const auto& model = unit.model();
+  const bool auxEncoder = model.auxEncoder && m.bytes.size() == 3 && m.bytes[0] == 0xB0 && m.bytes[1] == 24;
+  const auto e = mackie::decode(m);
+  if (!e && !auxEncoder) return std::nullopt;
+  using K = mackie::Event::Kind;
+  SurfaceHelp h;
+  if (auxEncoder) h.control = "Encoder 9";
+  else {
+    if ((e->kind == K::Button || e->kind == K::Touch) && !e->down) return std::nullopt;
+    if (e->kind == K::Touch && !model.touch) return std::nullopt;
+    const bool master = (e->kind == K::Fader || e->kind == K::Touch) && e->index == mackie::kMaster;
+    if (e->kind == K::Button) {
+      const auto label = model.labelOf(e->index);
+      h.control = label.empty() ? mackieButtonName(e->index) : std::string(label);
+    } else
+      h.control = master                ? std::string("Master fader")
+                  : e->kind == K::Jog     ? std::string("Jog wheel")
+                  : e->kind == K::Encoder ? std::format("Encoder {}", e->index + 1)
+                                          : std::format("Fader {}", e->index + 1);
+  }
+  const auto now = meaningOn(unit, m, e, auxEncoder);
+  if (!now) return std::nullopt;
+  h.title = now->title;
+  h.text = now->text;
+  h.other = now->other;
+  h.command = now->command;
+  h.otherCommand = now->otherCommand;
+  h.free = now->free;
+  if (h.free) return h;
+
+  // The other views: the same press on a copy of the unit as if the app showed them. Listed
+  // only where something differs; the open view first.
+  using V = SurfaceSnapshot::View;
+  const V open = unit.lastSnapshot().view == V::Aux ? V::Mixer : unit.lastSnapshot().view;
+  std::vector<SurfaceHelp::InView> views;
+  bool differs = false;
+  const std::pair<V, const char*> all[] = {{V::Mixer, "Mixer"}, {V::Midi, "MIDI"}, {V::Recorder, "Recorder"}};
+  for (const auto& [v, name] : all) {
+    if (v == open) {
+      views.push_back({name, now->title, now->text, now->other, true});
+      continue;
+    }
+    XTouch copy = unit;
+    copy.viewAs(v);
+    const auto there = meaningOn(copy, m, e, auxEncoder);
+    if (!there) continue;
+    if (there->free) views.push_back({name, "Nothing", "Does nothing in this view.", "", false});
+    else views.push_back({name, there->title, there->text, there->other, false});
+    differs = differs || views.back().title != now->title || views.back().other != now->other;
+  }
+  if (differs) {
+    std::ranges::stable_partition(views, &SurfaceHelp::InView::current);
+    h.views = std::move(views);
+  }
   return h;
 }
 

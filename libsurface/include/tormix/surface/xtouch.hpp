@@ -218,6 +218,14 @@ class XTouch {
   [[nodiscard]] bool selectsAreSlots() const { return slots_; }
   [[nodiscard]] bool shiftHeld() const { return shift_; }
   [[nodiscard]] const SurfaceSnapshot& lastSnapshot() const { return last_; }  // as given to update()
+  // For the help, on a copy: the app as if it showed view `v` (its F-keys, the jog wheel, and
+  // with GLOBAL VIEW on, the faders' page).
+  void viewAs(SurfaceSnapshot::View v) {
+    using V = SurfaceSnapshot::View;
+    last_.view = v;
+    last_.transport.jogMovesTape = v == V::Recorder;
+    appPage_ = v == V::Mixer || v == V::Aux ? SurfacePage::Inputs : SurfacePage::MidiTracks;
+  }
   static std::string_view modeName(EncoderMode m);
 
   // A message from the unit. `current` is what the app shows now (the last snapshot is

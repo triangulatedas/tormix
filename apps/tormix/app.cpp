@@ -4372,7 +4372,9 @@ void App::drawControllerHelp() {
       ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(c.source == "free" ? theme::kStateWarning : theme::kTextCaption), "%s", c.source.c_str());
     }
     ImGui::Spacing();
-    // What it does.
+    // What it does (in the open view, when the views differ).
+    for (const auto& v : c.views)
+      if (v.current) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kTextCaption), "In the %s (open now):", v.view.c_str());
     ImGui::SetWindowFontScale(1.25f);
     colored(c.source == "free" ? theme::kTextMuted : theme::kText, c.title);
     ImGui::SetWindowFontScale(1.0f);
@@ -4381,7 +4383,22 @@ void App::drawControllerHelp() {
       ImGui::Spacing();
       colored(theme::kBrandElectric, c.other);
     }
-    if (!c.views.empty()) colored(theme::kTextCaption, c.views);
+    // It does something else in the other views: each of them below, smaller.
+    if (c.views.size() > 1) {
+      ImGui::Spacing();
+      ImGui::Separator();
+      for (const auto& v : c.views) {
+        if (v.current) continue;
+        ImGui::Spacing();
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kTextCaption), "In the %s:", v.view.c_str());
+        ImGui::SameLine(0, 6);
+        ImGui::PushTextWrapPos(wrap + ImGui::GetStyle().WindowPadding.x);
+        ImGui::TextUnformatted(v.title.c_str());
+        ImGui::PopTextWrapPos();
+        if (!v.text.empty()) colored(theme::kTextMuted, v.text);
+        if (!v.other.empty()) colored(theme::kBrandElectric, v.other);
+      }
+    }
     if (!c.keys.empty()) {
       ImGui::Spacing();
       const ImVec2 k = ImGui::GetCursorScreenPos();

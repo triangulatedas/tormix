@@ -5,6 +5,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "tormix/midi/message.hpp"
 #include "tormix/surface/commands.hpp"
@@ -21,9 +22,17 @@ struct SurfaceHelp {
   std::string text;     // a sentence or two
   // Its other meaning with Shift ("With Shift: ARMED"; "Without Shift: ..." while Shift is
   // held), and where the meaning depends on the view, what it does in the others.
-  std::string other, views;
+  std::string other;
   std::optional<Command> command, otherCommand;  // for the computer key that does the same
   bool free = false;  // the surface leaves it alone (a command can be learned onto it)
+  // Where it does something else in another view (F1-F8, the jog wheel, ZOOM; the faders with
+  // GLOBAL VIEW on): what it does in each, the view that's open first (the same as above).
+  struct InView {
+    std::string view;  // "Mixer", "MIDI", "Recorder"
+    std::string title, text, other;
+    bool current = false;
+  };
+  std::vector<InView> views;
 };
 
 // What message `m` from the unit would do, as `unit` stands now (its page, bank, encoder mode,

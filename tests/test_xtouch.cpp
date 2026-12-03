@@ -896,7 +896,29 @@ TEST_CASE("help: a surface's button says what it would do, without doing it") {
   h = explainSurface(x, press(note::F1 + 1));
   REQUIRE(h);
   CHECK(h->title == "Performance 2: Ballad");
-  CHECK_FALSE(h->views.empty());
+  // Every view's meaning, the open one first.
+  REQUIRE(h->views.size() == 3);
+  CHECK(h->views[0].current);
+  CHECK(h->views[0].view == "MIDI");
+  CHECK(h->views[0].title == h->title);
+  CHECK(h->views[1].view == "Mixer");
+  CHECK(h->views[1].title == "Scene 2");
+  CHECK(h->views[2].view == "Recorder");
+  CHECK(h->views[2].title == "Sound slot 2");
+  CHECK(h->views[2].other.contains("Store in sound slot 2"));
+  // The same everywhere: no views. The jog wheel and ZOOM differ in the recorder.
+  h = explainSurface(x, press(note::Record));
+  REQUIRE(h);
+  CHECK(h->views.empty());
+  h = explainSurface(x, press(note::Zoom));
+  REQUIRE(h);
+  REQUIRE(h->views.size() == 3);
+  CHECK(h->views[2].title == "Jog wheel: playhead or zoom");
+  h = explainSurface(x, Message::cc(1, 60, 1));
+  REQUIRE(h);
+  REQUIRE(h->views.size() == 3);
+  CHECK(h->views[0].title == "Browse the setlist");
+  CHECK(h->views[2].title == "Playhead");
   // Every button explains something, or says it is free.
   for (int n = 0; n < 102; ++n) {
     CAPTURE(n);
