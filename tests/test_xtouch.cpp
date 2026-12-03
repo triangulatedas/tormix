@@ -1,9 +1,11 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <format>
 
 #include "tormix/surface/mackie.hpp"
 #include "tormix/surface/xtouch.hpp"
+#include "tormix/surface/help.hpp"
 
 using namespace tormix;
 using namespace tormix::surface;
@@ -834,4 +836,90 @@ TEST_CASE("xtouch: the bank follows a newly selected strip") {
   s.strips[19].selected = true;
   x.update(s);
   CHECK(x.bankStart() == 16);  // its page: 17-20
+}
+
+TEST_CASE("help: every command says what it does") {
+  for (const auto& c : kCommands) {
+    CAPTURE(c.id);
+    CHECK_FALSE(c.description.empty());
+    CHECK(commandInfo(c.command) == &c);
+    CHECK(commandInfo(c.id) == &c);
+  }
+}
+
+TEST_CASE("help: a surface's button says what it would do, without doing it") {
+  XTouch x;
+  auto s = inputs(10);
+  s.strips[0].name = "Vocal";
+  (void)x.update(s);
+  auto press = [](int n) { return Message::noteOn(1, n, 127); };
+  // RECORD: record; with Shift: ARMED.
+  auto h = explainSurface(x, press(note::Record));
+  REQUIRE(h);
+  CHECK(h->control == "RECORD");
+  CHECK(h->command == Command::TransportRecord);
+  CHECK(h->title == commandInfo(Command::TransportRecord)->label);
+  CHECK(h->text == commandInfo(Command::TransportRecord)->description);
+  CHECK(h->other == std::format("With Shift: {}", commandInfo(Command::TransportArmed)->label));
+  CHECK(h->otherCommand == Command::TransportArmed);
+  // Holding Shift: that meaning first.
+  (void)x.handle(press(note::Shift));
+  h = explainSurface(x, press(note::Record));
+  REQUIRE(h);
+  CHECK(h->command == Command::TransportArmed);
+  CHECK(h->other.starts_with("Without Shift:"));
+  (void)x.handle(Message::noteOn(1, note::Shift, 0));
+  // Letting go explains nothing; the surface itself did nothing (no bank move, no mode).
+  CHECK_FALSE(explainSurface(x, Message::noteOn(1, note::Record, 0)));
+  const int bank = x.bankStart();
+  h = explainSurface(x, press(note::BankRight));
+  REQUIRE(h);
+  CHECK(h->title == "Faders: 8 strips right");
+  CHECK(x.bankStart() == bank);
+  h = explainSurface(x, press(note::AssignTrack));
+  REQUIRE(h);
+  CHECK(h->title == "Encoders: Track");
+  CHECK(x.encoderMode() == EncoderMode::Pan);
+  // Strip controls name their channel.
+  h = explainSurface(x, press(note::Mute));
+  REQUIRE(h);
+  CHECK(h->control == "MUTE 1");
+  CHECK(h->title == "Mute: Vocal");
+  h = explainSurface(x, mackie::fader(0, 0.3f));
+  REQUIRE(h);
+  CHECK(h->control == "Fader 1");
+  CHECK(h->title == "Level: Vocal");
+  // F1 in the MIDI view: the performance there, and the other views below.
+  s.view = SurfaceSnapshot::View::Midi;
+  s.performances = {"Opening", "Ballad"};
+  (void)x.update(s);
+  h = explainSurface(x, press(note::F1 + 1));
+  REQUIRE(h);
+  CHECK(h->title == "Performance 2: Ballad");
+  CHECK_FALSE(h->views.empty());
+  // Every button explains something, or says it is free.
+  for (int n = 0; n < 102; ++n) {
+    CAPTURE(n);
+    const auto e = explainSurface(x, press(n));
+    REQUIRE(e);
+    CHECK_FALSE(e->title.empty());
+  }
+}
+
+TEST_CASE("help: the KeyLab's buttons by their own labels; a free one says so") {
+  XTouch x;
+  x.setModel(*surfaceModel("keylab-mk2"));
+  (void)x.update(inputs(4));
+  auto h = explainSurface(x, Message::noteOn(1, 55, 127));
+  REQUIRE(h);
+  CHECK(h->control == "Metro");
+  CHECK(h->command == Command::TransportClick);
+  h = explainSurface(x, Message::noteOn(1, 56, 127));
+  REQUIRE(h);
+  CHECK(h->control == "Undo");
+  CHECK(h->free);
+  // Its 9th encoder: the aux mix's level.
+  h = explainSurface(x, Message::cc(1, 24, 1));
+  REQUIRE(h);
+  CHECK(h->title.starts_with("Aux level"));
 }

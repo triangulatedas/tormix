@@ -49,6 +49,7 @@ class App {
   [[nodiscard]] std::string windowTitle() const;
   void setView(const std::string& view) { layouts_.view = view; }  // "mixer", "midi" or "recorder"
   void openAbout() { showAbout_ = true; }
+  void showControllerHelp() { openControllerHelp(); }
   void openExport(const std::string& kind = {}) { recorder_.openExport(kind); }
   void openProject(const std::string& page) { recorder_.openProject(page); }
   // Settings, in one window (⌘,): its pages.
@@ -262,6 +263,25 @@ class App {
   std::string selectedScene_;
   std::array<char, 64> sceneName_{};
   std::array<std::array<char, 32>, 2> nameEdit_{};  // header menu text fields
+  // The controller help (docs/CONTROLLER_HELP_PLAN.md): press a control, see what it does.
+  // While it is open, controllers and keys only explain.
+  struct HelpCard {
+    ui::Icon icon = ui::Icon::Controller;
+    std::string device, control;  // "X-Touch", "RECORD"
+    std::string title, text;      // what it does
+    std::string other, views;     // with Shift; in the other views
+    std::string keys;             // the computer key for the same ("Shift + R")
+    std::string source;           // "built-in", "learned", "plays", "free" ...
+  };
+  bool helpOpen_ = false, helpOpenNow_ = false;
+  std::vector<HelpCard> helpCards_;  // newest last
+  int helpShown_ = -1;               // the card shown (-1: the newest)
+  void openControllerHelp();
+  void closeControllerHelp();
+  void controllerHelpKeys();  // first thing in a frame while it is open: the keys are its own
+  void drawControllerHelp();
+  void addHelpCard(HelpCard card);
+  [[nodiscard]] std::string keyTextFor(std::optional<surface::Command> c) const;
   std::string capturingCommand_;     // shortcuts window: command waiting for a key
   std::string learningCommand_;      // ... command waiting for a MIDI message (learn)
   std::string status_;

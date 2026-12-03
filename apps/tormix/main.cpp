@@ -72,6 +72,7 @@ struct Options {
   std::string exportKind;
   std::string projectPage;        // --project [reel|tempo|click]: start with project settings open
   std::string settings;  // --settings [page]: open Settings (screenshots)
+  bool controllerHelp = false;  // --controller-help: open "What does it do?" (screenshots)
   bool sysex = false;             // --sysex: start with the SysEx utility open
   bool instruments = false;       // --instruments: start with the Instruments page open
   bool addDevice = false;         // --add-device: ... and its "Add a device" window
@@ -162,6 +163,7 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
     else if (a == "--write-ico" && hasValue) o.icoFile = argv[++i];
     else if (a == "--version") o.version = true;
     else if (a == "--about") o.about = true;
+    else if (a == "--controller-help") o.controllerHelp = true;
     else if (a == "--export") {
       o.exportWindow = true;
       if (hasValue && std::string_view(argv[i + 1]).front() != '-') o.exportKind = argv[++i];
@@ -425,6 +427,7 @@ int main(int argc, char** argv) {
     tormix::desktop::App app(opts->backends, opts->backendOptions, layoutFile, rigFile, opts->midi);
     if (!opts->view.empty()) app.setView(opts->view);
     if (opts->about) app.openAbout();
+    if (opts->controllerHelp) app.showControllerHelp();
     if (opts->exportWindow) app.openExport(opts->exportKind);
     if (!opts->projectPage.empty()) app.openProject(opts->projectPage);
     if (!opts->settings.empty()) {

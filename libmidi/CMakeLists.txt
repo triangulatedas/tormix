@@ -49,6 +49,7 @@ add_library(tormix_midi STATIC
   src/message.cpp
   src/ports.cpp
   src/rig.cpp
+  src/input_help.cpp
   src/rig_file.cpp
   src/cubase.cpp
   src/integra.cpp

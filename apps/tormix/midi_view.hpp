@@ -14,6 +14,7 @@
 #include <string>
 
 #include "tormix/midi/controllers.hpp"
+#include "tormix/midi/input_help.hpp"
 #include "tormix/midi/deck.hpp"
 #include "tormix/midi/engine.hpp"
 #include "add_device.hpp"
@@ -111,6 +112,12 @@ class MidiView {
   void toggleMuteSelected();
   void toggleSoloSelected();
   void transposeSelected(int semitones);
+  // The controller help: while on, the inputs' messages only say what they would do.
+  void setInspecting(bool on) { engine_.setInspecting(on); }
+  std::vector<midi::InputHelp> takeInspected();
+  [[nodiscard]] std::string trackName(const std::string& id) const;
+  // The learned trigger a message from `port` presses (a free surface button's command).
+  [[nodiscard]] const midi::MidiTrigger* triggerOn(std::string_view port, const midi::Message& m) const;
   // MIDI learn for commands (Settings > Commands).
   void startLearn() { engine_.setLearning(true); }
   void stopLearn() { engine_.setLearning(false); }

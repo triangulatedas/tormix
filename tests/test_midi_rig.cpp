@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 
+#include "tormix/midi/input_help.hpp"
+
 #include <algorithm>
 #include <filesystem>
 #include <numeric>
@@ -926,4 +928,64 @@ TEST_CASE("controllers: the MPC's pad banks change what notes the pads play") {
   CHECK(banker.process(pub, Message::noteOn(1, 82, 127), out) == PadBanker::Result::Pass);  // Play
   CHECK(banker.process(keys, Message::noteOn(10, 37, 100), out) == PadBanker::Result::Pass);
   CHECK(banker.process(pub, Message::cc(1, 33, 64), out) == PadBanker::Result::Pass);  // the strip
+}
+
+TEST_CASE("help: what an input's message would do (learned, pad bank, free, the tracks it plays)") {
+  const auto all = builtinControllers();
+  const PortRef pub{"MPC Studio MPC Public", 0, 1}, keys{"KeyLab mkII 88 MIDI", 0, 7};
+  Rig rig;
+  rig.groups.push_back({std::string(kAllInputs), "All MIDI In", {keys, pub}});
+  Track low, high;
+  low.id = "bass", low.name = "Bass", low.highNote = 59, low.out = {{"INTEGRA-7", 0}, Sink::Kind::Port, {}};
+  high.id = "piano", high.name = "Piano", high.lowNote = 60, high.out = low.out;
+  rig.tracks = {low, high};
+  // Stop on the MPC: learned (and Shift + Stop: panic).
+  const auto* mpc = controllerFor(all, pub.name);
+  REQUIRE(mpc);
+  const auto ctl = [&](const std::string& name) { return *std::ranges::find(mpc->controls, name, &ControllerControl::name); };
+  const auto press = [](const ControllerControl& c) {
+    return c.message == MidiTrigger::Kind::Note ? Message::noteOn(c.channel, c.number, 127) : Message::cc(c.channel, c.number, 127);
+  };
+  const auto stopC = ctl("Stop"), shiftC = ctl("Shift");
+  rig.triggers.push_back({"transport.stop", pub, stopC.message, stopC.channel, stopC.number, {}});
+  rig.triggers.push_back({"midi.panic", pub, stopC.message, stopC.channel, stopC.number, MidiTrigger::Held{shiftC.message, shiftC.channel, shiftC.number}});
+  auto h = explainInput(rig, all, pub, press(stopC), press(stopC), false);
+  REQUIRE(h);
+  CHECK(h->device == "MPC");
+  CHECK(h->control == "Stop");
+  CHECK(h->kind == InputHelp::Kind::Command);
+  CHECK(h->command == "transport.stop");
+  CHECK(h->heldCommand == "midi.panic");
+  CHECK(h->heldWith == "Shift");
+  CHECK_FALSE(h->heldFirst);
+  CHECK(explainInput(rig, all, pub, press(stopC), press(stopC), true)->heldFirst);
+  // Let go: nothing to say.
+  CHECK_FALSE(explainInput(rig, all, pub, Message::noteOn(stopC.channel, stopC.number, 0), {}, false));
+  // A pad bank button; a sound knob; a button with nothing on it.
+  h = explainInput(rig, all, pub, press(ctl("Pad Bank B/F")), {}, false);
+  REQUIRE(h);
+  CHECK(h->kind == InputHelp::Kind::Own);
+  CHECK(h->title == "Pad bank B");
+  h = explainInput(rig, all, pub, press(ctl(mpc->soundPush)), {}, false);
+  REQUIRE(h);
+  CHECK(h->title == "Load the sound");
+  h = explainInput(rig, all, pub, press(ctl("Play")), {}, false);
+  REQUIRE(h);
+  CHECK(h->kind == InputHelp::Kind::Free);
+  // Keys: the track whose key range holds the note.
+  h = explainInput(rig, all, keys, Message::noteOn(1, 48, 90), Message::noteOn(1, 48, 90), false);
+  REQUIRE(h);
+  CHECK(h->kind == InputHelp::Kind::Plays);
+  CHECK(h->device == "KeyLab mkII 88 MIDI");
+  CHECK(h->note == 48);
+  CHECK(h->tracks == std::vector<std::string>{"bass"});
+  h = explainInput(rig, all, keys, Message::noteOn(1, 72, 90), Message::noteOn(1, 72, 90), false);
+  CHECK(h->tracks == std::vector<std::string>{"piano"});
+  // A pad plays the note of its bank (what the engine passes as `played`).
+  const auto pad = ctl("Pad 1");
+  h = explainInput(rig, all, pub, press(pad), Message::noteOn(1, 64, 127), false);
+  REQUIRE(h);
+  CHECK(h->control == "Pad 1");
+  CHECK(h->note == 64);
+  CHECK(h->tracks == std::vector<std::string>{"piano"});
 }

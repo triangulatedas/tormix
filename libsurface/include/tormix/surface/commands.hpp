@@ -58,6 +58,7 @@ enum class Command {
   ShowAux,               // the mixer, its faders on the aux mix (the last one shown)
   ShowMidi,              // the MIDI view
   ShowRecorder,          // the recorder
+  ControllerHelp,        // the help: press a control, see what it does
 };
 
 struct CommandInfo {
@@ -67,60 +68,75 @@ struct CommandInfo {
   // Key name (ImGui's: "PageUp", "Period"), after the modifiers it needs: "Cmd+", "Ctrl+",
   // "Opt+", "Shift+" (in that order). Empty = unbound. Cubase's own keys where it has one.
   std::string_view defaultKey;
+  std::string_view description = {};  // one or two sentences: what it does (the controller help)
 };
 
 inline constexpr std::array kCommands{
-    CommandInfo{Command::ToggleMainAux, "faders.toggle", "Faders: Main L/R or the last aux mix", "G"},
-    CommandInfo{Command::ToggleView, "view.toggle", "Mixer or MIDI view", "F3"},  // Cubase: MixConsole
-    CommandInfo{Command::MidiPanic, "midi.panic", "Panic: all notes and sound off", "Cmd+Period"},
+    CommandInfo{Command::ToggleMainAux, "faders.toggle", "Faders: Main L/R or the last aux mix", "G", "The faders switch between the main mix (Main L/R) and the aux mix shown last."},
+    CommandInfo{Command::ToggleView, "view.toggle", "Mixer or MIDI view", "F3", "Switches the window between the mixer and the MIDI view."},  // Cubase: MixConsole
+    CommandInfo{Command::MidiPanic, "midi.panic", "Panic: all notes and sound off", "Cmd+Period", "Stops every note and sound on the MIDI tracks' outputs: for a note that hangs."},
     // Page Up/Down: what page-turner pedals (AirTurn and the like) send.
-    CommandInfo{Command::PerformancePrev, "performance.prev", "Previous performance", "PageUp"},
-    CommandInfo{Command::PerformanceNext, "performance.next", "Next performance", "PageDown"},
-    CommandInfo{Command::PerformanceSave, "performance.save", "Save the changes to the current performance", ""},
-    CommandInfo{Command::TrackPrev, "track.prev", "Select the previous track", "UpArrow"},  // as in Cubase
-    CommandInfo{Command::TrackNext, "track.next", "Select the next track", "DownArrow"},
-    CommandInfo{Command::PlayModeToggle, "playmode.toggle", "Play all tracks, or only the selected one", "P"},
-    CommandInfo{Command::TrackMute, "track.mute", "Mute the selected track", "M"},
-    CommandInfo{Command::TrackSolo, "track.solo", "Solo the selected track", "S"},
-    CommandInfo{Command::TrackOctaveDown, "track.octave.down", "Selected track an octave down", "Minus"},
-    CommandInfo{Command::TrackOctaveUp, "track.octave.up", "Selected track an octave up", "Equal"},
-    CommandInfo{Command::OpenInstrument, "track.instrument", "Open the selected track's instrument window", "E"},
-    CommandInfo{Command::MixNext, "faders.next", "Faders: the next mix", "RightBracket"},
-    CommandInfo{Command::MixPrev, "faders.prev", "Faders: the previous mix", "LeftBracket"},
-    CommandInfo{Command::MainMute, "main.mute", "Main mute (the interface's)", ""},
-    CommandInfo{Command::Dim, "main.dim", "Dim (the interface's)", ""},
-    CommandInfo{Command::ClearSolos, "solo.clear", "Clear all solos", "Opt+S"},
-    CommandInfo{Command::ViewNext, "view.next", "Show the next view", "Opt+RightBracket"},
-    CommandInfo{Command::ViewPrev, "view.prev", "Show the previous view", "Opt+LeftBracket"},
-    CommandInfo{Command::DeviceNext, "device.next", "Show the next device", ""},
-    CommandInfo{Command::ToggleTrackPanel, "panel.track", "Track panel (left)", "Cmd+Opt+L"},    // Cubase: left zone
-    CommandInfo{Command::ToggleRack, "panel.rack", "Instruments rack (right)", "Cmd+Opt+R"},     // Cubase: right zone
-    CommandInfo{Command::ToggleKeyboard, "panel.keyboard", "Keyboard with key ranges", "Cmd+Opt+E"},  // Cubase: lower zone
-    CommandInfo{Command::FullScreen, "window.fullscreen", "Full screen", "Cmd+Ctrl+F"},
-    CommandInfo{Command::CloseWindow, "window.close", "Close the window", "Cmd+W"},
-    CommandInfo{Command::TransportPlay, "transport.play", "Recorder: play / pause", "Space"},
-    CommandInfo{Command::TransportRecord, "transport.record", "Recorder: record", "R"},
-    CommandInfo{Command::TransportArmed, "transport.armed", "Recorder: ARMED (keep the last seconds)", "Shift+R"},
-    CommandInfo{Command::TransportStop, "transport.stop", "Recorder: stop (stopped: back to the start)", ""},
-    CommandInfo{Command::TransportHome, "transport.home", "Recorder: back to the start", "Home"},
-    CommandInfo{Command::TransportRewind, "transport.rewind", "Recorder: wind back", "Comma"},  // Cubase: numpad -
-    CommandInfo{Command::TransportForward, "transport.forward", "Recorder: wind forward", "Period"},
-    CommandInfo{Command::TransportPunch, "transport.punch", "Recorder: punch in / out (a footswitch)", ""},
-    CommandInfo{Command::TransportPunchIn, "transport.punchin", "Recorder: punch in", ""},
-    CommandInfo{Command::TransportPunchOut, "transport.punchout", "Recorder: punch out", ""},
-    CommandInfo{Command::TransportMarkerLeft, "transport.marker.left", "Recorder: left marker here", "I"},
-    CommandInfo{Command::TransportMarkerRight, "transport.marker.right", "Recorder: right marker here", "O"},
-    CommandInfo{Command::TransportLoop, "transport.loop", "Recorder: loop between the markers", "L"},
-    CommandInfo{Command::TransportGotoLeft, "transport.goto.left", "Recorder: to the left marker", "Shift+I"},
-    CommandInfo{Command::TransportGotoRight, "transport.goto.right", "Recorder: to the right marker", "Shift+O"},
-    CommandInfo{Command::TransportClick, "transport.click", "Recorder: click (metronome) on/off", "K"},
-    CommandInfo{Command::TransportTapTempo, "transport.tap", "Recorder: tap tempo", "T"},
-    CommandInfo{Command::TransportUndo, "transport.undo", "Recorder: undo the last take or edit", ""},  // Cmd+Z in the recorder
-    CommandInfo{Command::TransportTimeBase, "transport.timebase", "Recorder: free (seconds) or bars and beats", ""},
-    CommandInfo{Command::ShowMixer, "view.mixer", "Show the mixer (Main L/R)", ""},
-    CommandInfo{Command::ShowAux, "view.aux", "Show the mixer on the aux mix", ""},
-    CommandInfo{Command::ShowMidi, "view.midi", "Show the MIDI view", ""},
-    CommandInfo{Command::ShowRecorder, "view.recorder", "Show the recorder", ""},
+    CommandInfo{Command::PerformancePrev, "performance.prev", "Previous performance", "PageUp", "Loads the performance before this one in the setlist."},
+    CommandInfo{Command::PerformanceNext, "performance.next", "Next performance", "PageDown", "Loads the next performance in the setlist."},
+    CommandInfo{Command::PerformanceSave, "performance.save", "Save the changes to the current performance", "", "Stores what you changed (sounds, levels, splits) in the performance that is loaded."},
+    CommandInfo{Command::TrackPrev, "track.prev", "Select the previous track", "UpArrow", "Selects the MIDI track above the selected one."},  // as in Cubase
+    CommandInfo{Command::TrackNext, "track.next", "Select the next track", "DownArrow", "Selects the MIDI track below the selected one."},
+    CommandInfo{Command::PlayModeToggle, "playmode.toggle", "Play all tracks, or only the selected one", "P", "The keyboard plays every track, or only the selected one."},
+    CommandInfo{Command::TrackMute, "track.mute", "Mute the selected track", "M", "Mutes the selected MIDI track; again: unmutes it."},
+    CommandInfo{Command::TrackSolo, "track.solo", "Solo the selected track", "S", "Only the selected MIDI track plays; again: all of them."},
+    CommandInfo{Command::TrackOctaveDown, "track.octave.down", "Selected track an octave down", "Minus", "Transposes the selected MIDI track an octave down."},
+    CommandInfo{Command::TrackOctaveUp, "track.octave.up", "Selected track an octave up", "Equal", "Transposes the selected MIDI track an octave up."},
+    CommandInfo{Command::OpenInstrument, "track.instrument", "Open the selected track's instrument window", "E", "Opens the window of the selected track's software instrument."},
+    CommandInfo{Command::MixNext, "faders.next", "Faders: the next mix", "RightBracket", "The faders move on to the next mix: Main L/R, then each aux mix in use."},
+    CommandInfo{Command::MixPrev, "faders.prev", "Faders: the previous mix", "LeftBracket", "The faders go back to the previous mix."},
+    CommandInfo{Command::MainMute, "main.mute", "Main mute (the interface's)", "", "Mutes the interface's main outputs; again: on."},
+    CommandInfo{Command::Dim, "main.dim", "Dim (the interface's)", "", "Turns the interface's main outputs down (dim); again: back up."},
+    CommandInfo{Command::ClearSolos, "solo.clear", "Clear all solos", "Opt+S", "Takes the solo off every channel and track."},
+    CommandInfo{Command::ViewNext, "view.next", "Show the next view", "Opt+RightBracket", "Shows the next saved view of the mixer."},
+    CommandInfo{Command::ViewPrev, "view.prev", "Show the previous view", "Opt+LeftBracket", "Shows the previous saved view of the mixer."},
+    CommandInfo{Command::DeviceNext, "device.next", "Show the next device", "", "Shows the next audio device in the window."},
+    CommandInfo{Command::ToggleTrackPanel, "panel.track", "Track panel (left)", "Cmd+Opt+L", "Shows or hides the track settings panel on the left."},    // Cubase: left zone
+    CommandInfo{Command::ToggleRack, "panel.rack", "Instruments rack (right)", "Cmd+Opt+R", "Shows or hides the software instruments on the right."},     // Cubase: right zone
+    CommandInfo{Command::ToggleKeyboard, "panel.keyboard", "Keyboard with key ranges", "Cmd+Opt+E", "Shows or hides the keyboard with the tracks' key ranges at the bottom."},  // Cubase: lower zone
+    CommandInfo{Command::FullScreen, "window.fullscreen", "Full screen", "Cmd+Ctrl+F", "The window fills the screen; again: back."},
+    CommandInfo{Command::CloseWindow, "window.close", "Close the window", "Cmd+W", "Closes the window; Tormix stays in the menu bar."},
+    CommandInfo{Command::TransportPlay, "transport.play", "Recorder: play / pause", "Space", "Plays the recorder from the playhead; while it plays: stops where it is."},
+    CommandInfo{Command::TransportRecord, "transport.record", "Recorder: record", "R", "Records on the tracks marked Record, from the playhead."},
+    CommandInfo{Command::TransportArmed, "transport.armed", "Recorder: ARMED (keep the last seconds)", "Shift+R", "Keeps the last seconds of what you play, so Record can start back in time."},
+    CommandInfo{Command::TransportStop, "transport.stop", "Recorder: stop (stopped: back to the start)", "", "Stops the recorder; when it is stopped already: back to the start."},
+    CommandInfo{Command::TransportHome, "transport.home", "Recorder: back to the start", "Home", "Moves the recorder's playhead to the start."},
+    CommandInfo{Command::TransportRewind, "transport.rewind", "Recorder: wind back", "Comma", "Winds the recorder's playhead back."},  // Cubase: numpad -
+    CommandInfo{Command::TransportForward, "transport.forward", "Recorder: wind forward", "Period", "Winds the recorder's playhead forward."},
+    CommandInfo{Command::TransportPunch, "transport.punch", "Recorder: punch in / out (a footswitch)", "", "Punches in to record while the tape plays; again: punches out."},
+    CommandInfo{Command::TransportPunchIn, "transport.punchin", "Recorder: punch in", "", "Starts recording on the marked tracks while the tape plays."},
+    CommandInfo{Command::TransportPunchOut, "transport.punchout", "Recorder: punch out", "", "Stops recording; the tape plays on."},
+    CommandInfo{Command::TransportMarkerLeft, "transport.marker.left", "Recorder: left marker here", "I", "Puts the left marker where the playhead is."},
+    CommandInfo{Command::TransportMarkerRight, "transport.marker.right", "Recorder: right marker here", "O", "Puts the right marker where the playhead is."},
+    CommandInfo{Command::TransportLoop, "transport.loop", "Recorder: loop between the markers", "L", "The recorder plays (and records) round and round between the markers."},
+    CommandInfo{Command::TransportGotoLeft, "transport.goto.left", "Recorder: to the left marker", "Shift+I", "Moves the playhead to the left marker."},
+    CommandInfo{Command::TransportGotoRight, "transport.goto.right", "Recorder: to the right marker", "Shift+O", "Moves the playhead to the right marker."},
+    CommandInfo{Command::TransportClick, "transport.click", "Recorder: click (metronome) on/off", "K", "Turns the click (metronome) on or off."},
+    CommandInfo{Command::TransportTapTempo, "transport.tap", "Recorder: tap tempo", "T", "Tap it in time: sets the tempo where the playhead is."},
+    CommandInfo{Command::TransportUndo, "transport.undo", "Recorder: undo the last take or edit", "", "Takes back the last recording or edit in the recorder."},  // Cmd+Z in the recorder
+    CommandInfo{Command::TransportTimeBase, "transport.timebase", "Recorder: free (seconds) or bars and beats", "", "The recorder counts in seconds, or in bars and beats."},
+    CommandInfo{Command::ShowMixer, "view.mixer", "Show the mixer (Main L/R)", "", "Shows the mixer, its faders on the main mix (Main L/R)."},
+    CommandInfo{Command::ShowAux, "view.aux", "Show the mixer on the aux mix", "", "Shows the mixer, its faders on the aux mix shown last."},
+    CommandInfo{Command::ShowMidi, "view.midi", "Show the MIDI view", "", "Shows the MIDI view: tracks, sounds and performances."},
+    CommandInfo{Command::ShowRecorder, "view.recorder", "Show the recorder", "", "Shows the recorder."},
+    CommandInfo{Command::ControllerHelp, "help.controls", "What does a button do?", "Cmd+Shift+Slash",
+                "Opens the help: press any button, key or pedal to see what it does."},
 };
+
+// The command's entry; nullptr for an id that isn't one.
+constexpr const CommandInfo* commandInfo(Command c) {
+  for (const auto& i : kCommands)
+    if (i.command == c) return &i;
+  return nullptr;
+}
+constexpr const CommandInfo* commandInfo(std::string_view id) {
+  for (const auto& i : kCommands)
+    if (i.id == id) return &i;
+  return nullptr;
+}
 
 }  // namespace tormix::surface

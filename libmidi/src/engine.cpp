@@ -141,6 +141,25 @@ void Engine::onMessage(const PortRef& from, const Message& received) {
     if (sysex_.size() >= 256) sysex_.erase(sysex_.begin());
     sysex_.push_back({from, received});
   }
+  // The controller help: only kept, to say what it would do.
+  if (inspecting_) {
+    if (received.status() < 0x80 || received.status() >= 0xF0) return;
+    for (const auto& t : rig_.triggers) {
+      const auto h = heldHit(t, from, received);
+      if (h == TriggerHit::None) continue;
+      const auto key = std::format("{}#{}/{}/{}/{}", t.port.name, t.port.index, static_cast<int>(t.with->kind), t.with->channel, t.with->number);
+      if (h == TriggerHit::Press) held_.insert(key);
+      else held_.erase(key);
+    }
+    PadBanker banks = padBanks_;  // a copy: a bank button explains, it doesn't switch
+    Message played;
+    if (banks.process(from, received, played) != PadBanker::Result::Play) played = received;
+    const auto prefix = std::format("{}#{}/", from.name, from.index);
+    const bool held = std::ranges::any_of(held_, [&](const std::string& k) { return k.starts_with(prefix); });
+    if (inspected_.size() >= 64) inspected_.erase(inspected_.begin());
+    inspected_.push_back({from, received, std::move(played), held});
+    return;
+  }
   // MIDI learn, and learned triggers: their messages run commands instead of playing.
   if (learning_)
     if (auto t = triggerFrom(from, received)) {
@@ -365,6 +384,23 @@ void Engine::setPadBanks(std::vector<PadBankInput> inputs) {
 int Engine::padBank(const std::string& port) const {
   std::lock_guard lock(mutex_);
   return padBanks_.bank(port);
+}
+
+void Engine::setInspecting(bool on) {
+  std::lock_guard lock(mutex_);
+  if (on == inspecting_) return;
+  inspecting_ = on;
+  inspected_.clear();
+  if (on) {  // a key held now would never be let go
+    scratch_.clear();
+    router_.releaseAll(scratch_);
+    sendLocked(scratch_);
+  }
+}
+
+std::vector<Engine::Inspected> Engine::takeInspected() {
+  std::lock_guard lock(mutex_);
+  return std::exchange(inspected_, {});
 }
 
 void Engine::setLearning(bool on) {

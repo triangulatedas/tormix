@@ -104,6 +104,18 @@ class Engine {
   // Controllers with pad banks (the MPC): their bank buttons choose what notes the pads play.
   void setPadBanks(std::vector<PadBankInput> inputs);
   [[nodiscard]] int padBank(const std::string& port) const;  // 0 = A .. 7 = H
+  // The controller help (docs/CONTROLLER_HELP_PLAN.md): while inspecting, every channel
+  // message from every input is kept for takeInspected() and does nothing else: not played,
+  // no command, no bank change. Buttons triggers are held with ("Shift") are still followed.
+  // Switching it on lets go of what is held.
+  struct Inspected {
+    PortRef from;
+    Message msg;
+    Message played;     // what it would play: a pad's note in its bank (else msg)
+    bool held = false;  // a button triggers are held with is held on that port
+  };
+  void setInspecting(bool on);
+  std::vector<Inspected> takeInspected();
   [[nodiscard]] bool learning() const;
   std::optional<MidiTrigger> takeLearned();
   std::vector<std::string> takeCommandRequests();
@@ -152,6 +164,8 @@ class Engine {
   std::vector<Received> sysex_;
   std::vector<Received> noteOns_;
   std::vector<int> performanceRequests_;
+  bool inspecting_ = false;
+  std::vector<Inspected> inspected_;
   bool learning_ = false;
   std::optional<MidiTrigger> learned_;
   std::vector<std::string> commandRequests_;

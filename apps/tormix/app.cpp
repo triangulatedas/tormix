@@ -24,6 +24,8 @@
 #include "xtouch_link.hpp"
 #include "tormix/backends/registry.hpp"
 #include "tormix/surface/stereo.hpp"
+#include "tormix/surface/help.hpp"
+#include "tormix/surface/mackie.hpp"
 #include "tormix/version.hpp"
 #include "tormix/platform/paths.hpp"
 #include "ui_common.hpp"
@@ -490,6 +492,7 @@ void App::toggleControl(const std::string& id, const char* label, float width, u
 }
 
 void App::draw() {
+  if (helpOpen_) controllerHelpKeys();
   const ImGuiViewport* vp = ImGui::GetMainViewport();
   ImGui::SetNextWindowPos(vp->WorkPos);
   ImGui::SetNextWindowSize(vp->WorkSize);
@@ -554,6 +557,7 @@ void App::draw() {
     for (const auto& info : surface::kCommands)
       if (info.id == id) run(info.command, model ? &*model : nullptr, layout);
   if (showPrefs_) drawPrefsWindow();
+  drawControllerHelp();
   // ⌘, opens Settings, as everywhere on macOS.
   if (ImGui::GetIO().KeySuper && ImGui::IsKeyPressed(ImGuiKey_Comma, false)) openPrefs(prefsPage_);
   if (showAbout_) {
@@ -1404,8 +1408,32 @@ void App::updateSurface() {
     }
     s.unit.setTime(now);
     s.unit.setAppPage(appPage);
-    for (const auto& msg : s.link->take())
+    for (const auto& msg : s.link->take()) {
+      if (helpOpen_) {  // the help: only what it would do (Shift and Option still count as held)
+        if (auto h = surface::explainSurface(s.unit, msg)) {
+          bool learned = false;
+          if (h->free)  // a free button may have a command learned onto it
+            if (const auto* t = midi_->triggerOn(s.link->portName(), msg))
+              if (const auto* info = surface::commandInfo(t->command)) {
+                h->title = std::string(info->label);
+                h->text = std::string(info->description);
+                h->command = info->command;
+                h->free = false;
+                learned = true;
+              }
+          std::string device(s.unit.model().name);
+          if (const auto cut = device.find(" ("); cut != std::string::npos) device.resize(cut);
+          addHelpCard({ui::Icon::Controller, device, h->control, h->title, h->text, h->other, h->views,
+                       keyTextFor(h->command), h->free ? "free" : learned ? "learned" : "built-in"});
+        }
+        if (const auto e = surface::mackie::decode(msg); e && e->kind == surface::mackie::Event::Kind::Button)
+          if (const auto meant = s.unit.model().button(e->index);
+              meant && (*meant == surface::mackie::note::Shift || *meant == surface::mackie::note::Option))
+            (void)s.unit.handle(msg);
+        continue;
+      }
       for (const auto& act : s.unit.handle(msg)) applySurface(act);
+    }
     if (!s.link->connected()) continue;
     s.link->send(s.unit.update(surfaceSnapshot(s.unit)));
     if (s.unit.page() == surface::SurfacePage::Inputs) surfaceRanges_.emplace_back(s.unit.bankStart(), s.unit.shownCount());
@@ -1568,6 +1596,9 @@ void App::drawControllerPrefs() {
     ImGui::SetNextItemWidth(w);
   };
   caption("CONNECTED CONTROLLERS");
+  ImGui::SameLine();
+  if (ui::iconSegment("##ctlhelp", ui::Icon::Help, false, theme::kControlOn, ui::Seg::Only)) openControllerHelp();
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("What does a button do? Press any control on a controller to see");
   midi_->drawSupportedControllers(connectedSurfaceUnits());
   ImGui::Dummy(ImVec2(0, 10));
   caption("CONTROL SURFACES");
@@ -2388,6 +2419,7 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
       markLayoutDirty();
       break;
     case surface::Command::ShowMidi:
+    case surface::Command::ControllerHelp: openControllerHelp(); break;
     case surface::Command::ShowRecorder:
       layouts_.view = command == surface::Command::ShowMidi ? "midi" : "recorder";
       markLayoutDirty();
@@ -3806,6 +3838,7 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
       anchorWindow(&showAbout_);
       Toolbar::popupBelowItem();
       if (ImGui::BeginPopup("##helpmenu")) {
+        if (ImGui::MenuItem("What does a button do?")) openControllerHelp();
         if (ImGui::MenuItem("Commands and their keys")) openPrefs(Prefs::Shortcuts);
         if (ImGui::MenuItem("About Tormix", nullptr, showAbout_)) showAbout_ = !showAbout_;
         ImGui::EndPopup();
@@ -4182,6 +4215,206 @@ void App::drawRouterView(const DeviceModel& m, float height) {
   ImGui::EndTable();
   ImGui::PopStyleVar();
   matrixHover_ = hover;
+}
+
+// ---------- the controller help (docs/CONTROLLER_HELP_PLAN.md) ----------
+
+void App::openControllerHelp() {
+  if (helpOpen_) return;
+  helpOpen_ = helpOpenNow_ = true;
+  helpShown_ = -1;
+  midi_->setInspecting(true);
+}
+
+void App::closeControllerHelp() {
+  if (!helpOpen_) return;
+  helpOpen_ = false;
+  midi_->setInspecting(false);
+}
+
+std::string App::keyTextFor(std::optional<surface::Command> c) const {
+  if (!c) return {};
+  const auto* info = surface::commandInfo(*c);
+  if (!info) return {};
+  const auto key = keyFor(*info);
+  return key.empty() ? std::string() : keyText(key);
+}
+
+void App::addHelpCard(HelpCard card) {
+  // A fader or knob moving: one card that follows it.
+  if (!helpCards_.empty() && helpCards_.back().device == card.device && helpCards_.back().control == card.control)
+    helpCards_.pop_back();
+  helpCards_.push_back(std::move(card));
+  if (helpCards_.size() > 9) helpCards_.erase(helpCards_.begin());
+  helpShown_ = -1;
+}
+
+void App::controllerHelpKeys() {
+  // The keys are the help's while it is open: each says what it does, and nothing else sees it.
+  const auto& io = ImGui::GetIO();
+  if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+    ImGui::SetKeyOwner(ImGuiKey_Escape, ImGuiKeyOwner_Any, ImGuiInputFlags_LockUntilRelease);
+    closeControllerHelp();
+    return;
+  }
+  for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k) {
+    const auto key = static_cast<ImGuiKey>(k);
+    if (!bindable(key) || !ImGui::IsKeyPressed(key, false)) continue;
+    ImGui::SetKeyOwner(key, ImGuiKeyOwner_Any, ImGuiInputFlags_LockUntilRelease);
+    const std::string chord = std::string(io.KeySuper ? "Cmd+" : "") + (io.KeyCtrl ? "Ctrl+" : "") + (io.KeyAlt ? "Opt+" : "") +
+                              (io.KeyShift ? "Shift+" : "") + ImGui::GetKeyName(key);
+    HelpCard c{ui::Icon::Keyboard, "Computer keyboard", keyText(chord), {}, {}, {}, {}, {}, "key"};
+    const auto it = std::ranges::find_if(surface::kCommands, [&](const surface::CommandInfo& i) { return keyFor(i) == chord; });
+    if (it != surface::kCommands.end()) {
+      c.title = std::string(it->label);
+      c.text = std::string(it->description);
+    } else {
+      c.title = "No command";
+      c.text = "No command has this key here. Settings > Commands gives keys to commands.";
+      c.source = "free";
+    }
+    addHelpCard(std::move(c));
+  }
+  // The MIDI inputs (a surface's own port: the surface explains it).
+  for (auto& h : midi_->takeInspected()) {
+    if (std::ranges::any_of(surfaces_, [&](const auto& sp) { return sp->link->inUse() && sp->link->portName() == h.port; })) continue;
+    HelpCard c;
+    c.icon = h.port == midi::kScreenKeyboard ? ui::Icon::Keyboard : ui::Icon::Midi;
+    c.device = h.device;
+    c.control = h.control;
+    using K = midi::InputHelp::Kind;
+    switch (h.kind) {
+      case K::Command: {
+        const auto* now = surface::commandInfo(h.heldFirst ? h.heldCommand : h.command);
+        const auto* other = surface::commandInfo(h.heldFirst ? h.command : h.heldCommand);
+        if (now) {
+          c.title = std::string(now->label);
+          c.text = std::string(now->description);
+          c.keys = keyText(keyFor(*now));
+        }
+        if (other) c.other = std::format("{} {}: {}", h.heldFirst ? "Without" : "With", h.heldWith, other->label);
+        c.source = "learned";
+        break;
+      }
+      case K::Plays: {
+        std::string names;
+        for (const auto& t : h.tracks) names += (names.empty() ? "" : ", ") + midi_->trackName(t);
+        const std::string what = h.note >= 0 ? std::format("Note {}", midi::noteName(h.note)) : std::string("It");
+        c.title = names.empty() ? std::string("Plays nothing now") : std::format("Plays {}", names);
+        c.text = names.empty() ? std::format("{} reaches no track: none takes it from this input (its key range, channel or input).", what)
+                               : std::format("{} goes to {}, as the tracks take this input now (key ranges, layers, transpose).", what, names);
+        c.source = "plays";
+        break;
+      }
+      case K::Own:
+      case K::Performance:
+        c.title = h.title;
+        c.text = h.text;
+        c.source = h.kind == K::Own ? "the controller's" : "performance switch";
+        break;
+      case K::Free:
+        c.title = h.title;
+        c.text = h.text;
+        c.source = "free";
+        break;
+    }
+    addHelpCard(std::move(c));
+  }
+}
+
+void App::drawControllerHelp() {
+  if (!helpOpen_ && !ImGui::IsPopupOpen("###ctlhelp")) return;
+  if (std::exchange(helpOpenNow_, false)) ImGui::OpenPopup("###ctlhelp");
+  constexpr float kWidth = 560.0f;
+  ImGui::SetNextWindowSizeConstraints(ImVec2(kWidth, 0), ImVec2(kWidth, FLT_MAX));
+  bool open = true;
+  if (!ImGui::BeginPopupModal("What does it do?###ctlhelp", &open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) {
+    closeControllerHelp();
+    return;
+  }
+  if (!open || !helpOpen_) {
+    closeControllerHelp();
+    ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+    return;
+  }
+  auto* dl = ImGui::GetWindowDrawList();
+  const float wrap = kWidth - 2 * ImGui::GetStyle().WindowPadding.x;
+  auto colored = [](ImU32 c, const std::string& t) {
+    ImGui::PushStyleColor(ImGuiCol_Text, c);
+    ImGui::TextWrapped("%s", t.c_str());
+    ImGui::PopStyleColor();
+  };
+  ImGui::Spacing();
+  if (helpCards_.empty()) {
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2(wrap, 56));
+    ui::drawIcon(dl, ui::Icon::Controller, ImVec2(at.x + wrap * 0.5f, at.y + 26), 40, theme::kBrandElectric);
+    colored(theme::kText, "Press a button, pad, key, fader or pedal on any controller, or a key on the computer keyboard.");
+    colored(theme::kTextMuted, "It only shows what it does: nothing plays, records or changes while this is open.");
+  } else {
+    const auto shown = helpShown_ >= 0 && helpShown_ < static_cast<int>(helpCards_.size()) ? static_cast<std::size_t>(helpShown_)
+                                                                                           : helpCards_.size() - 1;
+    const auto& c = helpCards_[shown];
+    // Where: the icon, the controller and the control; where the meaning comes from on the right.
+    const float h = ImGui::GetFrameHeight();
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2(h, h));
+    ui::drawIcon(dl, c.icon, ImVec2(at.x + h * 0.5f, at.y + h * 0.5f), h * 0.8f, theme::kBrandElectric);
+    ImGui::SameLine(0, 6);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kTextMuted), "%s  ·", c.device.c_str());
+    ImGui::SameLine(0, 6);
+    ImGui::TextUnformatted(c.control.c_str());
+    if (!c.source.empty()) {
+      const float tw = ImGui::CalcTextSize(c.source.c_str()).x;
+      ImGui::SameLine(wrap - tw + ImGui::GetStyle().WindowPadding.x);
+      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(c.source == "free" ? theme::kStateWarning : theme::kTextCaption), "%s", c.source.c_str());
+    }
+    ImGui::Spacing();
+    // What it does.
+    ImGui::SetWindowFontScale(1.25f);
+    colored(c.source == "free" ? theme::kTextMuted : theme::kText, c.title);
+    ImGui::SetWindowFontScale(1.0f);
+    if (!c.text.empty()) colored(theme::kTextMuted, c.text);
+    if (!c.other.empty()) {
+      ImGui::Spacing();
+      colored(theme::kBrandElectric, c.other);
+    }
+    if (!c.views.empty()) colored(theme::kTextCaption, c.views);
+    if (!c.keys.empty()) {
+      ImGui::Spacing();
+      const ImVec2 k = ImGui::GetCursorScreenPos();
+      ImGui::Dummy(ImVec2(h, h));
+      ui::drawIcon(dl, ui::Icon::Keyboard, ImVec2(k.x + h * 0.5f, k.y + h * 0.5f), h * 0.7f, theme::kTextMuted);
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("The same on the computer keyboard");
+      ImGui::SameLine(0, 6);
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kTextMuted), "%s", c.keys.c_str());
+    }
+    // Earlier: the presses before, newest first; one clicked shows again.
+    if (helpCards_.size() > 1) {
+      ImGui::Spacing();
+      ImGui::Separator();
+      float x = 0;
+      for (int i = static_cast<int>(helpCards_.size()) - 1; i >= 0; --i) {
+        if (static_cast<std::size_t>(i) == shown) continue;
+        const auto& e = helpCards_[static_cast<std::size_t>(i)];
+        const std::string label = std::format("{} · {}", e.device, e.control);
+        const float w = ImGui::CalcTextSize(label.c_str()).x + 2 * ImGui::GetStyle().FramePadding.x;
+        if (x > 0 && x + w > wrap) x = 0;
+        else if (x > 0) ImGui::SameLine(0, 6);
+        ImGui::PushID(i);
+        if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_None, ImVec2(ImGui::CalcTextSize(label.c_str()).x, 0)))
+          helpShown_ = i;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", e.title.c_str());
+        ImGui::PopID();
+        x += w + 6;
+      }
+    }
+  }
+  ImGui::Spacing();
+  ImGui::EndPopup();
 }
 
 }  // namespace tormix::desktop

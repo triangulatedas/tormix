@@ -3534,4 +3534,28 @@ void MidiView::drawAddStrip(float height) {
   }
 }
 
+std::vector<midi::InputHelp> MidiView::takeInspected() {
+  std::vector<midi::InputHelp> out;
+  const auto rig = engine_.rig();  // the ports as resolved
+  for (const auto& i : engine_.takeInspected())
+    if (auto h = midi::explainInput(rig, controllers_, i.from, i.msg, i.played, i.held)) out.push_back(std::move(*h));
+  return out;
+}
+
+const midi::MidiTrigger* MidiView::triggerOn(std::string_view port, const midi::Message& m) const {
+  for (const auto& t : rig_.triggers) {
+    if (t.port.name != port || t.with || !m.isChannel() || m.channel() != t.channel || m.data1() != t.number) continue;
+    const bool kind = (t.kind == midi::MidiTrigger::Kind::Note && m.type() == midi::Type::NoteOn) ||
+                      (t.kind == midi::MidiTrigger::Kind::Control && m.type() == midi::Type::ControlChange) ||
+                      (t.kind == midi::MidiTrigger::Kind::Program && m.type() == midi::Type::ProgramChange);
+    if (kind) return &t;
+  }
+  return nullptr;
+}
+
+std::string MidiView::trackName(const std::string& id) const {
+  const auto* t = rig_.track(id);
+  return t && !t->name.empty() ? t->name : id;
+}
+
 }  // namespace tormix::desktop

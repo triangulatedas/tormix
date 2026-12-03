@@ -50,6 +50,18 @@ struct SurfaceModel {
     int sent = -1, meant = -1;
   };
   std::array<Remap, 8> remap{};
+  // What is printed on buttons whose label isn't the Mackie name of the note they send
+  // (the help shows it): {sent, label}.
+  struct Label {
+    int sent = -1;
+    std::string_view label;
+  };
+  std::array<Label, 12> labels{};
+  [[nodiscard]] constexpr std::string_view labelOf(int sent) const {
+    for (const auto& l : labels)
+      if (l.sent >= 0 && l.sent == sent) return l.label;
+    return {};
+  }
   [[nodiscard]] constexpr std::optional<int> button(int sent) const {
     for (const auto& r : remap)
       if (r.sent >= 0 && r.sent == sent) return r.meant;
@@ -87,7 +99,10 @@ inline constexpr std::array kSurfaceModels{
                  .selectSlots = true,
                  .arturiaColors = true,
                  .defaultPort = "KeyLab mkII 88 DAW",
-                 .remap = {{{54, 80}, {84, 83}, {55, mackie::note::Click}, {56, -1}, {57, mackie::note::PunchIn}, {87, mackie::note::PunchOut}}}},
+                 .remap = {{{54, 80}, {84, 83}, {55, mackie::note::Click}, {56, -1}, {57, mackie::note::PunchIn}, {87, mackie::note::PunchOut}}},
+                 .labels = {{{54, "Save"}, {55, "Metro"}, {56, "Undo"}, {57, "Punch In"}, {87, "Punch Out"},
+                             {84, "Jog wheel push"}, {98, "< (below the display)"}, {99, "> (below the display)"},
+                             {48, "Prev"}, {49, "Next"}, {46, "Prev (Live lit)"}, {47, "Next (Live lit)"}}}},
 };
 // The model saved as `id`; nullptr for "" or unknown.
 const SurfaceModel* surfaceModel(std::string_view id);
@@ -201,6 +216,8 @@ class XTouch {
   [[nodiscard]] EncoderMode encoderMode() const { return mode_; }
   [[nodiscard]] bool showsNames() const { return names_; }  // NAME/VALUE
   [[nodiscard]] bool selectsAreSlots() const { return slots_; }
+  [[nodiscard]] bool shiftHeld() const { return shift_; }
+  [[nodiscard]] const SurfaceSnapshot& lastSnapshot() const { return last_; }  // as given to update()
   static std::string_view modeName(EncoderMode m);
 
   // A message from the unit. `current` is what the app shows now (the last snapshot is
