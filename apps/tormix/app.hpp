@@ -16,6 +16,7 @@
 #include <string_view>
 #include <string>
 
+#include "tormix/midi/rig_file.hpp"
 #include "tormix/mixer/session.hpp"
 #include "tormix/surface/commands.hpp"
 #include "tormix/surface/help.hpp"
@@ -238,6 +239,24 @@ class App {
   [[nodiscard]] MixerSession& session() { return *devices_[focus_].session; }
   [[nodiscard]] const MixerSession& session() const { return *devices_[focus_].session; }
   [[nodiscard]] const MixerSession* sessionFor(std::string_view backend) const;
+  // The session of the device with this model id; the first one with scenes (links).
+  [[nodiscard]] MixerSession* sessionOf(const std::string& modelId);
+  [[nodiscard]] MixerSession* sceneSession();
+  // Links (docs/SCENES_PLAN.md): a reel notes what it is recorded with; opening it loads the
+  // performance and, when something changed since, asks: as recorded, or as now.
+  void noteRecordedWith(const std::filesystem::path& reelDir);
+  void openedReel(const std::filesystem::path& reelDir);
+  void drawReelLink();
+  [[nodiscard]] std::vector<std::string> reelChanges(const midi::RecordedWith& w);
+  void applyRecorded(const std::filesystem::path& reelDir, const midi::RecordedWith& w);
+  struct ReelLink {
+    std::filesystem::path dir;
+    midi::RecordedWith with;
+    double checkAt = 0;  // ImGui time: compare then (the performance and its scene have loaded)
+    std::vector<std::string> changes;
+    bool ask = false;
+  };
+  std::optional<ReelLink> reelLink_;
   [[nodiscard]] std::string deviceName(const Device& d) const;  // model name, else the backend's short name
   void syncDevices();  // sessions for layouts_.devices
   // The recorder's USB tracks of other apps: each sent to a free loopback of its interface

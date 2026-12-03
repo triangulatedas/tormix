@@ -642,10 +642,40 @@ void MidiView::drawToolbar(Toolbar& tb) {
 void MidiView::recallPerformance(std::size_t index) {
   if (index >= rig_.performances.size()) return;
   rig_.recall(index);
+  if (const auto& scene = rig_.performances[index].scene; !scene.empty() && mixerScenes.recall) mixerScenes.recall(scene);
   learn_ = {};
   selected_ = rig_.selected.empty() ? std::string{} : rig_.selected.front();
   status_ = std::format("Performance {}: {}", index + 1, rig_.performances[index].name);
   changed();
+}
+
+bool MidiView::recallByName(const std::string& name) {
+  const auto it = std::ranges::find(rig_.performances, name, &midi::Performance::name);
+  if (it == rig_.performances.end()) return false;
+  const auto index = static_cast<std::size_t>(it - rig_.performances.begin());
+  if (static_cast<int>(index) != rig_.currentPerformance || rig_.performanceModified()) requestRecall(index);
+  return true;
+}
+
+void MidiView::applyTracks(std::vector<midi::Track> tracks) {
+  rig_.tracks = std::move(tracks);
+  if (std::ranges::find(rig_.tracks, selected_, &midi::Track::id) == rig_.tracks.end())
+    selected_ = rig_.tracks.empty() ? std::string{} : rig_.tracks.front().id;
+  instPending_.clear();
+  slotSound_.clear();
+  integra_.partsDueAt = ImGui::GetTime() + 1.0;
+  changed();
+  commit();
+}
+
+std::expected<void, std::string> MidiView::loadInstrumentSound(const std::string& id, const std::filesystem::path& file) {
+  auto r = soft_.loadSound(id, file);
+  if (r) {
+    slotSound_.clear();
+    dirty_ = true;  // its sound is saved with the rig
+    changedAt_ = std::chrono::steady_clock::now();
+  }
+  return r;
 }
 
 void MidiView::requestRecall(std::size_t index) {
@@ -712,6 +742,29 @@ void MidiView::drawPerformances(Toolbar& tb) {
         nameEditMode_ = NameEdit::Rename;
         perfName_.fill('\0');
         std::copy_n(curName.begin(), std::min(curName.size(), perfName_.size() - 1), perfName_.begin());
+      }
+      // The mixer scene it recalls too (links).
+      const auto scenes = mixerScenes.names ? mixerScenes.names() : std::vector<std::string>{};
+      if (cur >= 0) {
+        auto& scene = perfs[static_cast<std::size_t>(cur)].scene;
+        if (ImGui::BeginMenu(std::format("Mixer scene: {}", scene.empty() ? std::string("none") : scene).c_str(),
+                             !scenes.empty() || !scene.empty())) {
+          ImGui::TextDisabled("Loading \"%s\" recalls this scene too", curName.c_str());
+          ImGui::Separator();
+          if (ImGui::MenuItem("None: the mixer stays as it is", nullptr, scene.empty())) {
+            scene.clear();
+            changed();
+          }
+          for (const auto& sc : scenes)
+            if (ImGui::MenuItem(sc.c_str(), nullptr, sc == scene)) {
+              scene = sc;
+              changed();
+            }
+          if (!scene.empty() && std::ranges::find(scenes, scene) == scenes.end())
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "\"%s\" is not on the mixer now", scene.c_str());
+          ImGui::EndMenu();
+        }
+        if (ImGui::IsItemHovered() && scenes.empty() && scene.empty()) ImGui::SetTooltip("The mixer has no scenes (or hasn't answered yet)");
       }
       if (ImGui::MenuItem("Move earlier in the list", nullptr, false, cur > 0)) {
         std::swap(perfs[static_cast<std::size_t>(cur)], perfs[static_cast<std::size_t>(cur - 1)]);

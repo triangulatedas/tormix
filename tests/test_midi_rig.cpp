@@ -1065,3 +1065,43 @@ TEST_CASE("help: what an input's message would do (learned, pad bank, free, the 
   CHECK(h->note == 64);
   CHECK(h->tracks == std::vector<std::string>{"piano"});
 }
+
+TEST_CASE("links: a performance names a mixer scene; Update keeps it") {
+  Rig rig;
+  Track piano;
+  piano.id = "piano";
+  rig.tracks = {piano};
+  rig.performances.push_back(rig.capture("Song"));
+  rig.performances[0].scene = "Band";
+  rig.currentPerformance = 0;
+  rig.tracks[0].volume = 90;
+  rig.updatePerformance();
+  CHECK(rig.performances[0].scene == "Band");
+  CHECK(rig.performances[0].tracks[0].volume == 90);
+  const auto back = rigFromJson(rigToJson(rig));
+  REQUIRE(back);
+  CHECK(back->performances[0].scene == "Band");
+  CHECK(rigFromJson(R"({"performances":[{"name":"Old"}]})")->performances[0].scene.empty());
+}
+
+TEST_CASE("links: what a reel was recorded with, in its folder") {
+  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-recorded";
+  std::filesystem::remove_all(dir);
+  CHECK_FALSE(loadRecordedWith(dir));  // none yet
+  RecordedWith w;
+  w.performance = "Song";
+  w.scene = "Band";
+  Track piano;
+  piano.id = "piano";
+  piano.name = "Piano";
+  piano.program = 4;
+  w.tracks = {piano};
+  w.mixDevice = "quantum-1";
+  w.mix = {{"mix.main.input.1.level", 0.5f}, {"mix.main.input.1.mute", 1.0f}};
+  w.sounds = {{"phoscyon-2", "Sounds/phoscyon-2.vstpreset"}};
+  REQUIRE(saveRecordedWith(w, dir));
+  const auto back = loadRecordedWith(dir);
+  REQUIRE(back);
+  CHECK(*back == w);
+  std::filesystem::remove_all(dir);
+}

@@ -170,7 +170,9 @@ bool Rig::performanceModified() const {
 void Rig::updatePerformance() {
   if (currentPerformance < 0 || currentPerformance >= static_cast<int>(performances.size())) return;
   auto& p = performances[static_cast<std::size_t>(currentPerformance)];
+  auto scene = std::move(p.scene);
   p = capture(std::move(p.name));
+  p.scene = std::move(scene);
 }
 
 bool Rig::isPerformanceSwitch(const PortRef& from, const Message& m) const {

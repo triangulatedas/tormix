@@ -170,6 +170,7 @@ std::string rigToJson(const Rig& rig) {
                      {"tracks", tracks},
                      {"playMode", pf.playMode == static_cast<int>(Rig::PlayMode::Selected) ? "selected" : "all"},
                      {"selected", pf.selected}});
+    if (!pf.scene.empty()) perfs.back()["scene"] = pf.scene;
   }
   root["performances"] = std::move(perfs);
   root["currentPerformance"] = rig.currentPerformance;
@@ -323,6 +324,7 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
         if (!pj.is_object()) continue;
         Performance pf;
         pf.name = pj.value("name", std::format("Performance {}", rig.performances.size() + 1));
+        pf.scene = pj.value("scene", std::string{});
         if (auto ts = pj.find("tracks"); ts != pj.end() && ts->is_array())
           for (const auto& tj : *ts) pf.tracks.push_back(trackFromJson(tj));
         pf.playMode = static_cast<int>(pj.value("playMode", "all") == "selected" ? Rig::PlayMode::Selected : Rig::PlayMode::All);
@@ -393,6 +395,44 @@ std::expected<Rig, std::string> loadRig(const std::filesystem::path& file) {
   auto rig = rigFromJson(ss.str());
   if (!rig) return std::unexpected(std::format("{}: {}", file.string(), rig.error()));
   return rig;
+}
+
+std::expected<void, std::string> saveRecordedWith(const RecordedWith& r, const std::filesystem::path& reelDir) {
+  json root{{"version", 1}, {"performance", r.performance}, {"scene", r.scene}, {"tracks", json::array()},
+            {"mixDevice", r.mixDevice}, {"mix", r.mix}, {"sounds", r.sounds}};
+  for (const auto& t : r.tracks) root["tracks"].push_back(trackToJson(t));
+  std::error_code ec;
+  std::filesystem::create_directories(reelDir, ec);
+  const auto file = reelDir / kRecordedFile;
+  const auto tmp = std::filesystem::path(file).concat(".tmp");
+  {
+    std::ofstream f(tmp, std::ios::trunc);
+    f << root.dump(1) << '\n';
+    if (!f) return std::unexpected(std::format("cannot write {}", tmp.string()));
+  }
+  std::filesystem::rename(tmp, file, ec);
+  if (ec) return std::unexpected(std::format("{}: {}", file.string(), ec.message()));
+  return {};
+}
+
+std::optional<RecordedWith> loadRecordedWith(const std::filesystem::path& reelDir) {
+  std::ifstream f(reelDir / kRecordedFile);
+  if (!f) return std::nullopt;
+  const auto root = json::parse(f, nullptr, false);
+  if (root.is_discarded() || !root.is_object()) return std::nullopt;
+  RecordedWith r;
+  try {
+    r.performance = root.value("performance", std::string{});
+    r.scene = root.value("scene", std::string{});
+    for (const auto& tj : root.value("tracks", json::array()))
+      if (tj.is_object()) r.tracks.push_back(trackFromJson(tj));
+    r.mixDevice = root.value("mixDevice", std::string{});
+    r.mix = root.value("mix", std::map<std::string, float>{});
+    r.sounds = root.value("sounds", std::map<std::string, std::string>{});
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+  return r;
 }
 
 }  // namespace tormix::midi

@@ -214,7 +214,14 @@ class RecorderView {
   } midiSide;
   void setMasterDb(double db);
   [[nodiscard]] double masterDb() const { return masterDb_; }
+  // Links (docs/SCENES_PLAN.md), set by the app: recording started on the reel in `dir` (note
+  // what it is recorded with); the user opened the reel in `dir` (load what it was recorded with).
+  struct Links {
+    std::function<void(const std::filesystem::path& dir)> recordingStarted;
+    std::function<void(const std::filesystem::path& dir)> opened;
+  } links;
  private:
+  bool wasRecording_ = false;
   struct Note {
     double start = 0, length = 0;
     int pitch = 60, velocity = 100;

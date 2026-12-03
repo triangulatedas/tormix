@@ -26,6 +26,16 @@ Links, one way only:
   Quantum when recording starts. Opening the reel loads the performance; when it or the scene
   has changed since, Tormix says so and offers "as recorded" or "as now". (Decided
   2026-12-03. The recording's own settings never go on F-buttons.)
+- **Built 2026-12-04.** A performance's menu has "Mixer scene: ..." (rig.json `scene`); loading
+  the performance (toolbar, controllers, pedal) recalls it. When recording starts, the reel
+  gets `recorded.json`: the performance's name, the mixer scene shown, a copy of the rig's
+  tracks, the mixer's `mix.*` values, and each played software instrument's sound in
+  `Sounds/`. Opening a reel from the reel menu loads its performance (with its scene); about
+  1.5 s later Tormix compares (track sounds, volume, pan, transpose, output, key range; added
+  or missing tracks; the scene; mixer values) and, if anything differs, asks "As recorded"
+  (the copied tracks, the sounds, the mixer values; the performance shows *) or "As now".
+  Software instruments' sounds can't be compared, only restored. The reel opened at start-up
+  loads nothing.
 - Why both: unlike a Cubase project (everything copied in, one world per song), Tormix's
   performances and scenes are a live rig that many songs share, so a reel points to them;
   the copy gives it what a .cpr has, a record of how it sounded.

@@ -5,6 +5,7 @@
 
 #include <array>
 #include <chrono>
+#include <expected>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -46,6 +47,12 @@ class MidiView {
   // The Settings window's sections this view draws (no window of their own).
   enum class SettingsPage { Midi, Audio };
   std::function<void(SettingsPage)> openSettings;  // set by the app: opens Settings at a page
+  // The mixer's scenes, set by the app (links: a performance can name one to recall with it):
+  // their names (empty: the mixer has none) and recalling one.
+  struct MixerScenes {
+    std::function<std::vector<std::string>()> names;
+    std::function<void(const std::string&)> recall;
+  } mixerScenes;
   void drawMidiSettings();        // All MIDI In, port names (and Cubase), performance switch
   void drawAudioSettings();       // software instruments: device, buffer, how it's doing
   void drawControllerOptions();   // its X-Touch options (INST encoder)
@@ -101,6 +108,18 @@ class MidiView {
   [[nodiscard]] int currentPerformance() const { return rig_.currentPerformance; }
   [[nodiscard]] bool performanceModified() const { return rig_.performanceModified(); }
   void stepPerformance(int by);              // asks first when there are unsaved changes
+  // For a reel's links (docs/SCENES_PLAN.md): the rig as it is, loading a performance by name
+  // (false: there is none; asks first about unsaved changes), and putting a reel's copy of
+  // the tracks back (the performance shows as changed), with its instruments' sounds.
+  [[nodiscard]] const midi::Rig& rig() const { return rig_; }
+  bool recallByName(const std::string& name);
+  [[nodiscard]] bool recallPending() const { return pendingRecall_ >= 0; }  // waiting for "unsaved changes"
+  void applyTracks(std::vector<midi::Track> tracks);
+  std::expected<void, std::string> saveInstrumentSound(const std::string& id, const std::filesystem::path& file) {
+    return soft_.saveSound(id, file);
+  }
+  std::expected<void, std::string> loadInstrumentSound(const std::string& id, const std::filesystem::path& file);
+  [[nodiscard]] bool instrumentLoaded(const std::string& id) const { return soft_.loaded(id); }
   void recallFromSurface(int index);
   // The selected track's sound, for a controller's jog wheel: its name and the sound (">"
   // first while browsing); browse by `delta` steps, then load what was browsed to.

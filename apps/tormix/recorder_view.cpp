@@ -2559,6 +2559,9 @@ void RecorderView::update(double) {
     loadLatestReel();
   }
   sync();
+  if (recording_ && !wasRecording_ && livePass_.phase == LivePass::Phase::None && links.recordingStarted)
+    links.recordingStarted(reelFolder());
+  wasRecording_ = recording_;
   if (preRollBars_ > 0 && std::abs(preRoll_ - preRollBars_ * tempo_.barSeconds(std::max(0.0, playhead_))) > 1e-6) {  // a reel with another tempo
     preRoll_ = preRollBars_ * tempo_.barSeconds(std::max(0.0, playhead_));
     saveSettings();
@@ -2603,7 +2606,10 @@ void RecorderView::drawReelMenu() {
       ImGui::TextDisabled("Open");
       for (const auto& r : reels) {
         const auto name = r.filename().string();
-        if (ImGui::MenuItem(name.c_str(), nullptr, name == reelName_) && name != reelName_) openReel(r);
+        if (ImGui::MenuItem(name.c_str(), nullptr, name == reelName_) && name != reelName_) {
+          openReel(r);
+          if (links.opened && reelName_ == name) links.opened(r);
+        }
       }
     }
     ImGui::EndPopup();

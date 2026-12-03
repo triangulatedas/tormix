@@ -188,6 +188,9 @@ struct Performance {
   std::vector<Track> tracks;
   int playMode = 0;                   // Rig::PlayMode
   std::vector<std::string> selected;  // track ids
+  // The mixer scene loading it recalls too ("" = the mixer stays as it is). A scene on the
+  // audio interface, by its name (docs/SCENES_PLAN.md: links).
+  std::string scene;
   bool operator==(const Performance&) const = default;
 };
 
