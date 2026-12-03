@@ -791,44 +791,55 @@ void RecorderView::drawExportWindow() {
   }
   // Loudness (one stereo file): as mixed, or to a target with a true-peak limit.
   if (exportKind_ == ExportKind::Mix || exportKind_ == ExportKind::Master) {
+    // One row of segments (no list to open): as mixed, the two common targets, own; own
+    // shows its value beside them (drag or scroll).
     struct Choice {
       Loudness which;
-      const char* name;
-      const char* caption;
+      const char* label;
+      const char* tip;
     };
     static constexpr Choice kLoud[] = {
-        {Loudness::AsMixed, "As mixed", "no change; the status line says how loud"},
-        {Loudness::Streaming, "Streaming  -14 LUFS", "Spotify, YouTube, Tidal"},
-        {Loudness::AppleMusic, "Apple Music  -16 LUFS", "Apple Music, podcasts"},
-        {Loudness::Own, "Own value", "set below"},
+        {Loudness::AsMixed, "As mixed##loud", "As mixed: left as it is (the status line says how loud it is)"},
+        {Loudness::Streaming, "-14##loud", "-14 LUFS: Spotify, YouTube, Tidal"},
+        {Loudness::AppleMusic, "-16##loud", "-16 LUFS: Apple Music, podcasts"},
+        {Loudness::Own, "Own##loud", "A target of your own (set beside it)"},
     };
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Loudness");
     ImGui::SameLine(labelW);
-    const std::string shown = loudness_ == Loudness::Own ? std::format("Own  {:.0f} LUFS", ownLufs_)
-                                                         : std::ranges::find(kLoud, loudness_, &Choice::which)->name;
-    if (ui::dropButton("##loud", shown, fieldW)) ImGui::OpenPopup("##loudlist");
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("To a loudness target: the whole file is turned up or down to it, and a\n"
-                        "limiter keeps peaks under -1 dBTP only where they would go over.\n"
-                        "As mixed: left as it is.");
-    if (ImGui::BeginPopup("##loudlist")) {
-      for (std::size_t i = 0; i < std::size(kLoud); ++i)
-        if (ui::dropItem(std::format("##l{}", i).c_str(), kLoud[i].name, kLoud[i].caption, loudness_ == kLoud[i].which)) {
-          loudness_ = kLoud[i].which;
-          saveSettings();
-          if (loudness_ != Loudness::Own) ImGui::CloseCurrentPopup();
-        }
-      ImGui::Separator();
+    ImGui::BeginGroup();
+    for (std::size_t i = 0; i < std::size(kLoud); ++i) {
+      if (i) ImGui::SameLine(0, 1);
+      if (ui::segment(kLoud[i].label, loudness_ == kLoud[i].which, theme::kControlOn, segPos(i, std::size(kLoud))) &&
+          loudness_ != kLoud[i].which) {
+        loudness_ = kLoud[i].which;
+        saveSettings();
+      }
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s%s", kLoud[i].tip,
+                          kLoud[i].which == Loudness::AsMixed ? ""
+                                                              : "\nThe whole file is turned up or down to it; a limiter keeps\n"
+                                                                "peaks under -1 dBTP only where they would go over.");
+    }
+    if (loudness_ == Loudness::Own) {
+      ImGui::SameLine();
       float own = static_cast<float>(ownLufs_);
-      ImGui::SetNextItemWidth(fieldW - 16.0f);
-      if (ImGui::SliderFloat("##own", &own, -30.0f, -6.0f, "Own value  %.0f LUFS")) {
-        ownLufs_ = std::round(own);
-        loudness_ = Loudness::Own;
+      ImGui::SetNextItemWidth(96.0f);
+      if (ImGui::DragFloat("##ownlufs", &own, 0.1f, -30.0f, -6.0f, "%.0f LUFS")) ownLufs_ = std::round(own);
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Your target, -30 to -6 LUFS: drag or scroll");
+        if (const float w = ImGui::GetIO().MouseWheel; w != 0.0f) {
+          ownLufs_ = std::clamp(std::round(ownLufs_ + w), -30.0, -6.0);
+          saveSettings();
+        }
       }
       if (ImGui::IsItemDeactivatedAfterEdit()) saveSettings();
-      ImGui::EndPopup();
+    } else if (loudness_ != Loudness::AsMixed) {
+      ImGui::SameLine();
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextDisabled("LUFS, peaks under -1 dBTP");
     }
+    ImGui::EndGroup();
   }
   // Where.
   const auto target = exportTarget();
