@@ -1057,3 +1057,53 @@ TEST_CASE("tape: play stops just past the end, unless told to run on (the master
   CHECK(tape.playing());
   CHECK(tape.position(305.0) == doctest::Approx(5.0));
 }
+
+TEST_CASE("tempo change: MIDI takes keep their place in the bars; audio, undo and markers follow") {
+  Tape tape;
+  TapeTempo t80;
+  t80.bpm = 80;  // a quarter: 0.75 s
+  tape.setTempo(t80);
+  tape.ensure("piano").record = true;
+  std::vector<TapeOut> out;
+  tape.record(0.0, out);
+  tape.input("piano", Message::noteOn(1, 60, 100), 3.0);   // bar 2 (4 quarters = 3 s)
+  tape.input("piano", Message::noteOff(1, 60), 3.75);      // a quarter later
+  tape.pause(4.0, out);
+  tape.setLeft(3.0);
+  REQUIRE(tape.track("piano")->events.size() == 2);
+  const auto before = tape.track("piano")->events;
+
+  // 80 -> 120: a quarter is 0.5 s, bar 2 at 2 s.
+  auto t120 = t80;
+  t120.bpm = 120;
+  tape.changeTempo(t120);
+  CHECK(tape.tempo().bpm == 120);
+  const auto& ev = tape.track("piano")->events;
+  REQUIRE(ev.size() == 2);
+  CHECK(ev[0].time == doctest::Approx(2.0));
+  CHECK(ev[1].time == doctest::Approx(2.5));
+  CHECK(tape.track("piano")->takes[0].begin == doctest::Approx(0.0));
+  CHECK(tape.track("piano")->takes[0].end == doctest::Approx(4.0 * 80.0 / 120.0));
+  CHECK(tape.markers().left == doctest::Approx(2.0));
+
+  // The click alone (same grid): nothing moves.
+  auto click = t120;
+  click.click = true;
+  tape.changeTempo(click);
+  CHECK(tape.track("piano")->events[0].time == doctest::Approx(2.0));
+
+  // Undo the take: the tape before it, in the new tempo; redo brings the take back, moved.
+  CHECK(tape.undo(10.0, out));
+  CHECK(tape.track("piano")->events.empty());
+  CHECK(tape.redo(10.0, out));
+  CHECK(tape.track("piano")->events[0].time == doctest::Approx(2.0));
+
+  // And back to 80: where it was.
+  tape.changeTempo(t80);
+  CHECK(tape.track("piano")->events[0].time == doctest::Approx(before[0].time));
+  CHECK(tape.track("piano")->events[1].time == doctest::Approx(before[1].time));
+
+  // A loaded reel's tempo moves nothing.
+  tape.setTempo(t120);
+  CHECK(tape.track("piano")->events[0].time == doctest::Approx(before[0].time));
+}

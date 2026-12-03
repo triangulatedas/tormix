@@ -1358,7 +1358,7 @@ void RecorderView::exportProject(const std::filesystem::path& file) {
 void RecorderView::setTempo(const midi::TapeTempo& t) {
   if (!deck_) return;
   deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
-    tape.setTempo(t);
+    tape.changeTempo(t);  // MIDI takes follow; audio stays in seconds
     tempo_ = tape.tempo();
   });
   if (preRollBars_ > 0) {  // a count-in in bars follows the tempo
@@ -1425,7 +1425,7 @@ void RecorderView::drawTempo(Toolbar& tb) {
               value.c_str());
   if (ImGui::IsItemHovered()) {
     ImGui::SetTooltip("%s", std::format("The tempo and time signature here{}: a guide for the click, the bars on the ruler,\n"
-                                        "MIDI clock and exports. Recordings never move.\n"
+                                        "MIDI clock and exports. MIDI recordings follow it; audio stays in seconds.\n"
                                         "Click: project settings   Scroll: this tempo (Shift: by 0.1)   T: tap tempo",
                                         here.bar > 1 ? std::format(" (from bar {})", here.bar) : std::string())
                                 .c_str());

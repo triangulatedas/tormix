@@ -613,6 +613,42 @@ void Tape::finishTake(double now, std::optional<double> endAt) {
   ++version_;
 }
 
+void Tape::changeTempo(const TapeTempo& t) {
+  const TapeTempo from = tempo_;
+  const TapeTempo to = tidy(t);
+  tempo_ = to;
+  ++version_;
+  if (from.sameGrid(to)) return;
+  const auto move = [&](double x) { return to.timeOfQuarter(from.quarterAt(x)); };
+  const auto moveTracks = [&](std::vector<TapeTrack>& tracks) {
+    for (auto& tr : tracks) {
+      if (tr.audio) continue;
+      for (auto& tk : tr.takes) {
+        if (!tk.file.empty()) continue;
+        tk.begin = move(tk.begin);
+        tk.end = move(tk.end);
+        tk.pre = move(tk.pre);
+        for (auto& e : tk.events) e.time = move(e.time);
+      }
+      flatten(tr);
+    }
+  };
+  moveTracks(tracks_);
+  for (auto& u : undo_) moveTracks(u);
+  for (auto& r : redo_) moveTracks(r);
+  if (beforeTake_) moveTracks(*beforeTake_);
+  for (auto& [track, events] : take_)
+    for (auto& e : events) e.time = move(e.time);
+  if (recording_) {
+    takeStart_ = move(takeStart_);
+    takePre_ = move(takePre_);
+  }
+  if (markers_.range() || markers_.left > 0 || markers_.right > 0) {
+    markers_.left = move(markers_.left);
+    markers_.right = move(markers_.right);
+  }
+}
+
 void Tape::saveUndo(std::vector<TapeTrack> before) {
   undo_.push_back(std::move(before));
   if (undo_.size() > 100) undo_.erase(undo_.begin());

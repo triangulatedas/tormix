@@ -34,7 +34,10 @@ Stays in the app's Settings (it belongs to the rig, not the song): MIDI clock ou
   changes (ramps) for now.
 - **The toolbar shows the tempo and time signature at the playhead.** Clicking it opens
   project settings at Tempo. Scrolling over it changes the tempo of the marker in force there.
-- **Recordings never move** (still in seconds). The grid follows the markers.
+- **MIDI recordings follow the tempo** (changed 2026-12-04, the user: MIDI recorded at 80
+  BPM drifted off the grid when the tempo went to 110). A tempo or time-signature change keeps
+  every MIDI take at its place in quarter notes, as in a DAW; the markers move with it, and undo
+  and redo too. **Audio stays in seconds** (no time stretching). A loaded reel moves nothing.
 - Follows the markers: the ruler's bars, snap, the click, the count-in, MIDI clock out, and
   exports. In the MIDI file these are tempo and time signature events. In DAWproject they are
   tempo and time signature automation, so Cubase gets the same tempo map.

@@ -131,9 +131,10 @@ struct TempoMark {
   bool operator==(const TempoMark&) const = default;
 };
 
-// The reel's tempo map (docs/PROJECT_PLAN.md): a guide only. Recordings stay in seconds; the
-// map places the grid (bars on the ruler, the click, MIDI clock, exports). Bar 1 is at 0:00;
-// markers sit at the start of a bar and stay at their bar when an earlier tempo changes.
+// The reel's tempo map (docs/PROJECT_PLAN.md): places the grid (bars on the ruler, the click,
+// MIDI clock, exports). Bar 1 is at 0:00; markers sit at the start of a bar and stay at their
+// bar when an earlier tempo changes. MIDI takes follow a tempo change (Tape::changeTempo:
+// they keep their place in quarter notes, as in a DAW); audio takes stay in seconds.
 struct TapeTempo {
   double bpm = 120;
   int beats = 4, unit = 4;           // from bar 1
@@ -177,6 +178,8 @@ struct TapeTempo {
   // Markers: set the tempo/time signature from a bar on (bar 1: the start), remove one.
   void set(const TempoMark& m);
   void remove(int bar);
+  // The same grid: tempos and time signatures (not the click or the bars/free choice).
+  [[nodiscard]] bool sameGrid(const TapeTempo& o) const { return bpm == o.bpm && beats == o.beats && unit == o.unit && changes == o.changes; }
   bool operator==(const TapeTempo&) const = default;
 };
 
@@ -245,10 +248,15 @@ class Tape {
   // Listening to the click with the tape stopped (the tempo window's speaker). Not saved.
   [[nodiscard]] bool clickPreview() const { return clickPreview_; }
   void setClickPreview(bool on) { clickPreview_ = on; }
+  // A loaded reel's tempo (nothing moves).
   void setTempo(const TapeTempo& t) {
     tempo_ = tidy(t);
     ++version_;
   }
+  // The user changes the tempo: when the grid changes, MIDI takes (in undo and redo too, and
+  // a take being recorded) and the markers keep their place in quarter notes; audio takes stay
+  // in seconds. The playhead stays where it is in seconds.
+  void changeTempo(const TapeTempo& t);
   [[nodiscard]] double position(double now) const;
   [[nodiscard]] double length() const;  // the end of the last event
   void play(double now);

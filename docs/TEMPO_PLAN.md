@@ -13,7 +13,8 @@ can follow."
 - Every reel has a **tempo** (BPM, 20-300, one decimal) and a **time signature** (2/4 .. 12/8),
   default 120 BPM 4/4, and a **bar offset**: the tape time of bar 1 (default 0:00). Saved in
   reel.json. One tempo for the whole reel (no tempo changes).
-- **Recordings stay in seconds.** Changing the tempo moves the grid, never the notes or audio.
+- ~~Recordings stay in seconds~~: since 2026-12-04 MIDI takes follow a tempo change (see
+  PROJECT_PLAN.md); audio stays in seconds.
 - Nothing is quantized.
 
 ## What uses it
