@@ -826,6 +826,12 @@ void MidiView::drawClockOut() {
   if (label.empty()) label = "Off";
   ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
   if (ImGui::BeginCombo("##clockout", label.c_str(), ImGuiComboFlags_HeightLarge)) {
+    // Off: no clock anywhere. The ports below switch on and off one by one.
+    if (ImGui::Selectable("Off", outs.empty()) && !outs.empty()) {
+      outs.clear();
+      changed();
+    }
+    ImGui::Separator();
     for (const auto& p : engine_.outputs()) {
       const auto it = std::find(outs.begin(), outs.end(), p.ref);
       if (ImGui::Selectable(rig_.displayName(midi::Direction::Out, p.ref).c_str(), it != outs.end(),

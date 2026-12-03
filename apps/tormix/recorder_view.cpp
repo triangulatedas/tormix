@@ -1215,6 +1215,12 @@ void RecorderView::updateLivePass() {
       livePass_.stoppedAt = tape.position(now);
       if (tape.playing()) tape.pause(now, out);
       livePass_.written = audio.stopCapture();
+      // An input that recorded nothing at all: say so rather than export silence.
+      for (const auto& d : livePass_.devices)
+        if (std::ranges::none_of(livePass_.written, [&](const auto& w) { return w.id == d.id; })) {
+          livePass_.cancelled = true;
+          livePass_.why = std::format("Export: nothing was recorded from {} ({}): try again", d.name, d.channel);
+        }
       tape.setLoop(livePass_.loop);
       tape.setStopAtEnd(true);
       if (livePass_.click) {

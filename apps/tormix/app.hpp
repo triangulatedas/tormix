@@ -84,6 +84,12 @@ class App {
                            float height);
   // `partner`: the other channel of a hardware-linked pair shown in the same strip.
   void drawPreamp(const Channel& ch, float width, const Channel* partner = nullptr);
+  // An analog input with a working preamp (gain, 48V, pad). The Quantum's line inputs have a
+  // preamp value that does nothing (preampactive off): they get the trim, as in Universal Control.
+  [[nodiscard]] bool hasPreamp(int number, ChannelKind kind);
+  // A trim that works: the Quantum reports one on its ADAT inputs too, but there it does
+  // nothing (greyed out in Universal Control); only its analog inputs have one.
+  [[nodiscard]] bool hasTrim(int number, ChannelKind kind);
   // Channels fed by another device's outputs (a DeviceLink): that output's level and source.
   void drawLinkMeters(const Channel& ch, const Channel* partner, float width);
   void drawPan(const Channel& ch, float width, bool enabled);

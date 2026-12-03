@@ -52,7 +52,12 @@ class RecorderAudio : public midi::TapeAudio {
   struct Capture {
     std::string id, name, input;  // input: the mixer channel's hardware label ("In 5/6")
   };
-  void setCapture(std::vector<Capture> capture) { capture_ = std::move(capture); }
+  // Not ready until the next update() has made each one a source (the answer from before
+  // would let the tape start with nothing recording).
+  void setCapture(std::vector<Capture> capture) {
+    capture_ = std::move(capture);
+    captureReady_ = false;
+  }
   // Every capture is a source now (after an update() that resolved them all).
   [[nodiscard]] bool captureReady() const { return captureReady_; }
   // Under the tape's lock (in Deck::edit), right after the tape starts; and after it stops.

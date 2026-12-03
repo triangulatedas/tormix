@@ -1122,10 +1122,10 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
       }
       case surface::EncoderMode::Track: {
         const std::string in = std::format("input.{}", n);
-        if (const auto* gp = session().param(in + ".gain"); gp && ch->kind == ChannelKind::Analog) {
+        if (const auto* gp = session().param(in + ".gain"); gp && hasPreamp(n, ch->kind)) {
           s.knob = session().getFloat(in + ".gain");
           s.knobText = formatValue(*gp);
-        } else if (const auto* tp = session().param(in + ".trim")) {
+        } else if (const auto* tp = session().param(in + ".trim"); tp && hasTrim(n, ch->kind)) {
           s.knob = session().getFloat(in + ".trim");
           s.knobCentred = true;
           s.knobText = formatValue(*tp);
@@ -1327,10 +1327,10 @@ void App::applySurface(const surface::SurfaceAction& a) {
         }
         case surface::EncoderMode::Track: {
           const std::string in = std::format("input.{}", ch);
-          if (channel->kind == ChannelKind::Analog && session().param(in + ".gain")) {
+          if (hasPreamp(ch, channel->kind)) {
             if (!push) (void)session().set(in + ".gain", std::clamp(session().getFloat(in + ".gain").value_or(0.0f) +
                                                                        static_cast<float>(a.delta) / 150.0f, 0.0f, 1.0f));
-          } else {
+          } else if (hasTrim(ch, channel->kind)) {
             nudge(in + ".trim", 1.0f / 96.0f, 0.5f);  // trim: push = 0 dB
           }
           break;
@@ -2571,13 +2571,23 @@ std::vector<ui::MeterView> App::meterViews(std::initializer_list<std::string> id
   return out;
 }
 
+bool App::hasPreamp(int number, ChannelKind kind) {
+  if (kind != ChannelKind::Analog || !session().param(std::format("input.{}.gain", number))) return false;
+  const auto id = std::format("input.{}.x.preampactive", number);
+  return !session().param(id) || session().getFloat(id).value_or(1.0f) > 0.5f;
+}
+
+bool App::hasTrim(int number, ChannelKind kind) {
+  return kind == ChannelKind::Analog && session().param(std::format("input.{}.trim", number));
+}
+
 void App::drawPreamp(const Channel& ch, float w, const Channel* partner) {
   const std::string in = std::format("input.{}", ch.number);
   const float d = std::min(w, 46.0f);
   if (const auto& m = session().model(); m && !m->caps.preamps && !session().param(in + ".trim")) return;  // nothing to show
   ImGui::BeginGroup();
   ImGui::PushID(ch.number);
-  if (ch.kind == ChannelKind::Analog && session().param(in + ".gain")) {
+  if (hasPreamp(ch.number, ch.kind)) {
     float g = session().getFloat(in + ".gain").value_or(0.0f);
     const auto text = formatValue(*session().param(in + ".gain"));
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (w - d) * 0.5f);
@@ -2588,8 +2598,8 @@ void App::drawPreamp(const Channel& ch, float w, const Channel* partner) {
     toggleControl(in + ".phantom", "48V", half, kPhantomColor);
     ImGui::SameLine();
     toggleControl(in + ".pad", "PAD", half, kPadColor);
-  } else if (const auto* tp = session().param(in + ".trim")) {
-    // Digital/playback channels: trim, -12..+12 dB around 0 dB.
+  } else if (const auto* tp = session().param(in + ".trim"); tp && hasTrim(ch.number, ch.kind)) {
+    // Line inputs without a preamp: trim, -12..+12 dB around 0 dB.
     float t = session().getFloat(in + ".trim").value_or(0.5f);
     const auto text = formatValue(*tp);
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (w - d) * 0.5f);
@@ -2602,7 +2612,10 @@ void App::drawPreamp(const Channel& ch, float w, const Channel* partner) {
     floatControl(in + ".trim", changed, t);
     drawLinkMeters(ch, partner, w);
   } else {
-    ImGui::Dummy(ImVec2(w, d + ImGui::GetTextLineHeight() + ImGui::GetFrameHeightWithSpacing()));  // line up with preamps
+    // No working trim (digital inputs): the knob's room, then the meters of the device that
+    // feeds it (the Scarlett behind ADAT), lined up with the preamps.
+    ImGui::Dummy(ImVec2(w, d + ImGui::GetTextLineHeight()));
+    drawLinkMeters(ch, partner, w);
   }
   ImGui::PopID();
   ImGui::EndGroup();
