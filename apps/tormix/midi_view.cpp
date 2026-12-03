@@ -328,7 +328,10 @@ void MidiView::update() {
           si.preset = p.string();
           changed();
         }
-    if (soft_.takeStatesChanged()) dirty_ = true;  // an editor closed or a preset loaded: save their sounds
+    if (soft_.takeStatesChanged()) {  // an editor closed or a preset loaded: save their sounds
+      dirty_ = true;
+      slotSound_.clear();  // a snapshot loaded before may no longer be what plays
+    }
     if (!soft_.status().empty() && soft_.status() != lastSoftStatus_) status_ = lastSoftStatus_ = soft_.status();
   }
   if (started_) {
@@ -498,6 +501,16 @@ void MidiView::save() {
   if (rigFile_.empty()) return;
   if (soft_.saveStates(rig_)) engine_.setRig(rig_);  // where their sounds are now
   if (auto r = midi::saveRig(rig_, rigFile_); !r) status_ = r.error();
+  // Slot snapshots no track and no performance uses any more.
+  const auto used = rig_.slotStates();
+  std::error_code ec;
+  const auto folder = settingsDir() / midi::kSlotStateFolder;
+  std::vector<std::filesystem::path> unused;
+  for (auto it = std::filesystem::directory_iterator(folder, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec))
+    if (it->path().extension() == ".vstpreset" &&
+        !used.contains(std::format("{}/{}", midi::kSlotStateFolder, it->path().filename().string())))
+      unused.push_back(it->path());
+  for (const auto& f : unused) std::filesystem::remove(f, ec);
 }
 
 void MidiView::commit() {
@@ -922,24 +935,47 @@ bool MidiView::soundSlotStored(int slot) const {
 bool MidiView::soundSlotPlaying(int slot) const {
   if (!soundSlotStored(slot)) return false;
   const auto* t = slotTrack();
-  return t->plays(t->slots[static_cast<std::size_t>(slot)]);
+  const auto& s = t->slots[static_cast<std::size_t>(slot)];
+  if (s.state.empty()) return t->plays(s);
+  const auto it = slotSound_.find(t->id);  // a snapshot: the one loaded last, until the sound changes
+  return it != slotSound_.end() && it->second == s.state;
 }
 
 std::string MidiView::storeSoundSlot(int slot) {
   auto* t = slotTrack();
   if (slot < 0 || slot >= 8) return {};
-  if (!t) return std::format("F{}: select a track first", slot + 1);
+  if (!t) return std::format("Slot {}: select a track first", slot + 1);
   auto& s = t->slots[static_cast<std::size_t>(slot)];
-  const auto now = t->sound();
   std::string status;
-  if (s.stored && s == now) {  // stored again unchanged: clear it
-    s = {};
-    status = std::format("F{}: cleared on {}", slot + 1, t->name);
-  } else if (!now.stored) {
-    return std::format("F{}: {} has no sound chosen to store", slot + 1, t->name);
+  if (!t->out.isPort()) {
+    // A software instrument: a snapshot of its whole sound, a file of its own (a new name each
+    // time: a performance may still use the old one; unused ones go when the rig is saved).
+    const auto playing = slotSound_.find(t->id);
+    if (s.stored && !s.state.empty() && playing != slotSound_.end() && playing->second == s.state) {
+      s = {};
+      slotSound_.erase(t->id);
+      status = std::format("Slot {}: cleared on {}", slot + 1, t->name);
+    } else {
+      if (settingsDir().empty()) return "No rig folder to keep the sound in";
+      const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+      const std::string rel = std::format("{}/{}-{}-{}.vstpreset", midi::kSlotStateFolder, t->id, slot + 1, stamp);
+      if (auto r = soft_.saveSound(t->out.instrument, settingsDir() / rel); !r)
+        return std::format("Slot {}: {}'s sound not saved: {}", slot + 1, t->name, r.error());
+      s = {.stored = true, .state = rel};
+      slotSound_[t->id] = rel;
+      status = std::format("Slot {}: {}'s sound stored", slot + 1, t->name);
+    }
   } else {
-    s = now;
-    status = std::format("F{}: {}'s sound stored ({})", slot + 1, t->name, selectedSound().second);
+    const auto now = t->sound();
+    if (s.stored && s == now) {  // stored again unchanged: clear it
+      s = {};
+      status = std::format("Slot {}: cleared on {}", slot + 1, t->name);
+    } else if (!now.stored) {
+      return std::format("Slot {}: {} has no sound chosen to store", slot + 1, t->name);
+    } else {
+      s = now;
+      status = std::format("Slot {}: {}'s sound stored ({})", slot + 1, t->name, selectedSound().second);
+    }
   }
   changed();
   commit();
@@ -949,9 +985,18 @@ std::string MidiView::storeSoundSlot(int slot) {
 std::string MidiView::recallSoundSlot(int slot) {
   auto* t = slotTrack();
   if (slot < 0 || slot >= 8) return {};
-  if (!t) return std::format("F{}: select a track first", slot + 1);
-  const auto& s = t->slots[static_cast<std::size_t>(slot)];
-  if (!s.stored) return std::format("F{}: empty on {} (Shift + F{} stores its sound)", slot + 1, t->name, slot + 1);
+  if (!t) return std::format("Slot {}: select a track first", slot + 1);
+  const auto s = t->slots[static_cast<std::size_t>(slot)];
+  if (!s.stored) return std::format("Slot {}: empty on {} (Save, then the slot, stores its sound)", slot + 1, t->name);
+  if (!s.state.empty()) {
+    if (t->out.isPort()) return std::format("Slot {}: holds a software instrument's sound; {} plays hardware now", slot + 1, t->name);
+    if (auto r = soft_.loadSound(t->out.instrument, settingsDir() / s.state); !r)
+      return std::format("Slot {}: {}", slot + 1, r.error());
+    slotSound_[t->id] = s.state;
+    dirty_ = true;  // its sound is saved with the rig
+    changedAt_ = std::chrono::steady_clock::now();
+    return std::format("Slot {}: {}'s sound", slot + 1, t->name);
+  }
   t->bankMsb = s.bankMsb;
   t->bankLsb = s.bankLsb;
   t->program = s.program;
@@ -960,7 +1005,7 @@ std::string MidiView::recallSoundSlot(int slot) {
   instPending_.erase(t->id);
   changed();
   commit();
-  return std::format("F{}: {} plays {}", slot + 1, t->name, selectedSound().second);
+  return std::format("Slot {}: {} plays {}", slot + 1, t->name, selectedSound().second);
 }
 
 std::string MidiView::programName(const std::string& track, int bankMsb, int bankLsb, int program) const {

@@ -852,6 +852,23 @@ TEST_CASE("sound slots: 8 per track, saved with the track and with a performance
   CHECK(back->tracks[1].slots[7] == SoundSlot{true, -1, -1, -1, 3});
 }
 
+TEST_CASE("sound slots: a software instrument's are snapshots; the files in use are known") {
+  Rig rig;
+  Track synth;
+  synth.id = "synth";
+  synth.out = Sink::toInstrument("phoscyon-2");
+  synth.slots[0] = {.stored = true, .state = "Plugins/Slots/synth-1-100.vstpreset"};
+  CHECK_FALSE(synth.plays(synth.slots[0]));  // a snapshot: the app knows what plays
+  rig.tracks = {synth};
+  rig.performances.push_back(rig.capture("Song"));
+  rig.tracks[0].slots[0].state = "Plugins/Slots/synth-1-200.vstpreset";  // stored again: a new file
+  CHECK(rig.slotStates() == std::set<std::string>{"Plugins/Slots/synth-1-100.vstpreset", "Plugins/Slots/synth-1-200.vstpreset"});
+  const auto back = rigFromJson(rigToJson(rig));
+  REQUIRE(back);
+  CHECK(back->tracks[0].slots[0] == rig.tracks[0].slots[0]);
+  CHECK(back->performances[0].tracks[0].slots[0].state == "Plugins/Slots/synth-1-100.vstpreset");
+}
+
 TEST_CASE("sound slots: an older rig's slots for all tracks go to each track") {
   const auto rig = rigFromJson(R"({"tracks":[{"id":"piano","program":1},{"id":"pad"}],
       "performances":[{"name":"Song","tracks":[{"id":"piano"},{"id":"other"}]}],

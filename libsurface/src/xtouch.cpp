@@ -31,7 +31,7 @@ std::string_view xtouchButtonUse(int n) {
   if (n >= Mute && n < Mute + 8) return "mute on its strip";
   if (n >= Select && n < Select + 8) return "select on its strip";
   if (n >= EncoderPush && n < EncoderPush + 8) return "its encoder's push";
-  if (n >= F1 && n < F1 + 8) return "mixer: a scene; MIDI: a performance; recorder: a sound slot of the selected track (Shift stores)";
+  if (n >= F1 && n < F1 + 8) return "mixer: a scene; MIDI: a performance; recorder: nothing";
   switch (n) {
     case AssignTrack: case AssignSend: case AssignPan: case AssignPlugin: case AssignEq: case AssignInst: return "what the encoders do";
     case BankLeft: case BankRight: case ChannelLeft: case ChannelRight: return "moving the faders along";
@@ -122,9 +122,19 @@ void XTouch::moveBank(int by) {
   b = std::clamp(b + by, 0, std::max({0, total - mackie::kStrips, lastPage}));
 }
 
+bool* XTouch::slotModeHere() {
+  using V = SurfaceSnapshot::View;
+  return last_.view == V::Midi ? &slotMode_[0] : last_.view == V::Recorder ? &slotMode_[1] : nullptr;
+}
+
+bool XTouch::selectsAreSlots() const {
+  using V = SurfaceSnapshot::View;
+  return model_.selectSlots && (last_.view == V::Midi ? slotMode_[0] : last_.view == V::Recorder && slotMode_[1]);
+}
+
 void XTouch::fKey(int i, bool store, std::vector<SurfaceAction>& out) const {
   // F1-F8 do what fits the app's view: the mixer's scenes, the MIDI view's performances (in
-  // setlist order), the selected track's sound slots in the recorder (store: SHIFT).
+  // setlist order); nothing in the recorder. (The sound slots are a KeyLab's select buttons.)
   const SurfacePage pg = page();
   auto act = [&](SurfaceAction::Kind k, float value = 0.0f) {
     out.push_back({k, pg, {}, value});
@@ -139,7 +149,7 @@ void XTouch::fKey(int i, bool store, std::vector<SurfaceAction>& out) const {
       // mistake replaces the tracks.
       if (!store && i < static_cast<int>(last_.performances.size())) act(SurfaceAction::Kind::RecallPerformance);
       break;
-    case V::Recorder: act(store ? SurfaceAction::Kind::StoreSlot : SurfaceAction::Kind::RecallSlot); break;
+    case V::Recorder: break;
   }
 }
 
@@ -221,14 +231,15 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
         if (e->down) {
           selectDown_[i] = now_;
           selectSwitched_[i] = false;
-          if (slots_) break;  // waits for the release
+          if (selectsAreSlots()) break;  // waits for the release
         } else {
-          const bool wasSlot = slots_ && !selectSwitched_[i] && selectDown_[i] >= 0;
+          const bool wasSlot = selectsAreSlots() && !selectSwitched_[i] && selectDown_[i] >= 0;
           selectDown_[i] = -1;
           if (!wasSlot) break;
           const bool store = now_ < storeUntil_;
           storeUntil_ = 0;
-          fKey(static_cast<int>(i), store, out);
+          out.push_back({store ? SurfaceAction::Kind::StoreSlot : SurfaceAction::Kind::RecallSlot, page(), {}});
+          out.back().delta = static_cast<int>(i);
           break;
         }
       }
@@ -262,7 +273,7 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
       }
       if (n >= note::F1 && n < note::F1 + 8) fKey(n - note::F1, shift_, out);
       // In slot mode, Save asks which slot to store in (the next select button).
-      if (model_.selectSlots && slots_ && n == note::Save) {
+      if (model_.selectSlots && selectsAreSlots() && n == note::Save) {
         storeUntil_ = now_ + 4.0;
         break;
       }
@@ -433,7 +444,9 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     for (std::size_t i = 0; i < selectDown_.size(); ++i)
       if (selectDown_[i] >= 0 && !selectSwitched_[i] && now_ - selectDown_[i] >= kLongPress) {
         selectSwitched_[i] = true;
-        slots_ = !slots_;
+        bool* mode = slotModeHere();
+        if (!mode) continue;  // the mixer: channel select only
+        *mode = !*mode;
         storeUntil_ = 0;
         slotsUntil_ = now_ + 1.5;
       }
@@ -489,7 +502,7 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     led(note::Mute + i, st && st->mute);
     led(note::Solo + i, st && st->solo);
     // With Arturia's colours, only those: the unit's own on/off would undo them.
-    if (!model_.arturiaColors) led(note::Select + i, slots_ ? s.fLit[static_cast<std::size_t>(i)] : st && st->selected);
+    if (!model_.arturiaColors) led(note::Select + i, selectsAreSlots() ? s.slotLit[static_cast<std::size_t>(i)] : st && st->selected);
     text(i, false, st ? st->name : std::string{});
     // Bottom line: the encoder's value, or the level while the fader moves.
     std::string bottom;
@@ -562,10 +575,10 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
       const SurfaceStrip* st = idx < last_.strips.size() ? &last_.strips[idx] : nullptr;
       // Pure colours: the KeyLab mixes red, green and blue coarsely (orange or a pale blue
       // come out near white). Tracks: blue selected, else red armed to record, else yellow
-      // muted, else green; no track there: off. Slots: blue in use, yellow holding sounds,
+      // muted, else green; no track there: off. Slots: blue in use, yellow holding a sound,
       // empty off.
       std::uint32_t c = 0;
-      if (slots_) c = s.fCurrent[i] ? kSelectedColor : s.fLit[i] ? kSlotColor : 0u;
+      if (selectsAreSlots()) c = s.slotCurrent[i] ? kSelectedColor : s.slotLit[i] ? kSlotColor : 0u;
       else if (st) c = st->selected ? kSelectedColor : st->record ? kRecordColor : st->mute ? kMutedColor : kTrackColor;
       if (shown_.selectColor[i] == c) continue;
       shown_.selectColor[i] = c;
@@ -588,7 +601,7 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     std::pair<std::string, std::string> lines;
     if (now_ < greetUntil_) lines = {"Tormix", greeting_};
     else if (now_ < storeUntil_) lines = {"Store in which", "slot? Press 1-8"};
-    else if (now_ < slotsUntil_) lines = {"Select buttons:", slots_ ? "slots (F1-F8)" : "tracks"};
+    else if (now_ < slotsUntil_) lines = {"Select buttons:", selectsAreSlots() ? "sound slots" : "tracks"};
     else if (now_ < auxUntil_) lines = {s.auxName.empty() ? std::string("No aux mix") : s.auxName, s.auxValue};
     else if (now_ < modeUntil_) lines = {"Encoders", std::string(modeName(mode_))};
     else if (now_ < soundUntil_) lines = {s.soundTrack.empty() ? std::string("No track") : s.soundTrack, s.soundText.empty() ? std::string("no sounds") : s.soundText};

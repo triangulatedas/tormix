@@ -95,13 +95,17 @@ struct PassFilter {
   bool operator==(const PassFilter&) const = default;
 };
 
-// One of a track's 8 sound slots (the recorder's F1-F8 on a control surface): a sound stored
-// to bring back on that track while recording. A performance stores them with its tracks.
+// One of a track's 8 sound slots (a KeyLab's select buttons in slot mode, in the MIDI view and
+// the recorder): a sound stored to bring back on that track while playing. A performance
+// stores them with its tracks. A hardware sound is its program, bank and scene; a software
+// instrument's is a snapshot of its whole sound (`state`, a .vstpreset in the rig's folder).
 struct SoundSlot {
   bool stored = false;
   int bankMsb = -1, bankLsb = -1, program = -1, scene = -1;
+  std::string state;  // rig-relative ("Plugins/Slots/....vstpreset"); "" = a hardware sound
   bool operator==(const SoundSlot&) const = default;
 };
+inline constexpr std::string_view kSlotStateFolder = "Plugins/Slots";
 
 struct Track {
   std::string id;
@@ -139,9 +143,10 @@ struct Track {
   bool pinned = false;  // plays even when not selected (play mode "Selected")
   std::array<SoundSlot, 8> slots{};  // F1-F8 in the recorder
 
-  // The track's sound now, as a slot would store it (stored: it has one: a program or scene).
-  [[nodiscard]] SoundSlot sound() const { return {program >= 0 || scene >= 0, bankMsb, bankLsb, program, scene}; }
-  [[nodiscard]] bool plays(const SoundSlot& s) const { return s.stored && s == sound(); }
+  // The track's hardware sound now, as a slot would store it (stored: it has one: a program
+  // or scene). A software instrument's sound is not here (see SoundSlot::state).
+  [[nodiscard]] SoundSlot sound() const { return {program >= 0 || scene >= 0, bankMsb, bankLsb, program, scene, {}}; }
+  [[nodiscard]] bool plays(const SoundSlot& s) const { return s.stored && s.state.empty() && s == sound(); }
 
   bool operator==(const Track&) const = default;
 };
@@ -300,6 +305,8 @@ struct Rig {
 
   // Performances.
   [[nodiscard]] Performance capture(std::string name) const;  // the current setup
+  // The slot snapshots (rig-relative paths) that tracks or performances still use.
+  [[nodiscard]] std::set<std::string> slotStates() const;
   void recall(std::size_t index);                            // replaces tracks, mode, selection
   // The current setup differs from the current performance (the selection doesn't count:
   // in play mode Selected, clicking strips would mark it changed all the time).

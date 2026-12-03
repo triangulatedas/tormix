@@ -149,6 +149,18 @@ void Rig::recall(std::size_t index) {
   currentPerformance = static_cast<int>(index);
 }
 
+std::set<std::string> Rig::slotStates() const {
+  std::set<std::string> out;
+  auto add = [&](const std::vector<Track>& ts) {
+    for (const auto& t : ts)
+      for (const auto& s : t.slots)
+        if (s.stored && !s.state.empty()) out.insert(s.state);
+  };
+  add(tracks);
+  for (const auto& p : performances) add(p.tracks);
+  return out;
+}
+
 bool Rig::performanceModified() const {
   if (currentPerformance < 0 || currentPerformance >= static_cast<int>(performances.size())) return false;
   const auto& p = performances[static_cast<std::size_t>(currentPerformance)];

@@ -570,6 +570,12 @@ bool SoftSynths::drawAudioSettings(midi::Rig& rig, const AudioTarget& target) {
   return changed;
 }
 
+std::expected<void, std::string> SoftSynths::loadSound(const std::string& id, const std::filesystem::path& file) {
+  auto* inst = rack_.instrument(id);
+  if (!inst) return std::unexpected(std::format("{} is not loaded", id));
+  return inst->loadPreset(file);
+}
+
 bool SoftSynths::presetItems(midi::SoftInstrument& si) {
   auto* inst = rack_.instrument(si.id);
   const auto presets = inst ? inst->presets() : std::vector<std::filesystem::path>{};

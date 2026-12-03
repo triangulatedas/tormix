@@ -81,8 +81,10 @@ json trackToJson(const Track& t) {
   json slots = json::array();
   for (std::size_t i = 0; i < t.slots.size(); ++i) {
     const auto& s = t.slots[i];
-    if (s.stored)
-      slots.push_back({{"slot", i + 1}, {"bankMsb", s.bankMsb}, {"bankLsb", s.bankLsb}, {"program", s.program}, {"scene", s.scene}});
+    if (!s.stored) continue;
+    json e{{"slot", i + 1}, {"bankMsb", s.bankMsb}, {"bankLsb", s.bankLsb}, {"program", s.program}, {"scene", s.scene}};
+    if (!s.state.empty()) e["state"] = s.state;
+    slots.push_back(std::move(e));
   }
   if (!slots.empty()) j["slots"] = std::move(slots);
   return j;
@@ -129,7 +131,8 @@ Track trackFromJson(const json& j) {
     const int slot = s.is_object() ? s.value("slot", 0) : 0;
     if (slot >= 1 && slot <= static_cast<int>(t.slots.size()))
       t.slots[static_cast<std::size_t>(slot - 1)] = {true, clamped(s, "bankMsb", -1, -1, 127), clamped(s, "bankLsb", -1, -1, 127),
-                                                     clamped(s, "program", -1, -1, 127), clamped(s, "scene", -1, -1, 127)};
+                                                     clamped(s, "program", -1, -1, 127), clamped(s, "scene", -1, -1, 127),
+                                                     s.value("state", std::string{})};
   }
   if (auto p = j.find("pass"); p != j.end() && p->is_object()) {
     t.pass.notes = p->value("notes", t.pass.notes);
@@ -339,7 +342,7 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
         for (const auto& s : e.value("sounds", json::array())) {
           if (!s.is_object()) continue;
           const SoundSlot sound{true, clamped(s, "bankMsb", -1, -1, 127), clamped(s, "bankLsb", -1, -1, 127),
-                                clamped(s, "program", -1, -1, 127), clamped(s, "scene", -1, -1, 127)};
+                                clamped(s, "program", -1, -1, 127), clamped(s, "scene", -1, -1, 127), {}};
           const auto id = s.value("track", "");
           auto give = [&](std::vector<Track>& tracks) {
             for (auto& t : tracks)

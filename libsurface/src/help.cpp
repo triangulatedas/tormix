@@ -330,8 +330,8 @@ std::optional<Meaning> meaningOn(const XTouch& u, const midi::Message& m, const 
   else if (fKey && view == SurfaceSnapshot::View::Midi) {
     r.title = std::format("Performance {}: none yet", f);
     r.text = std::format("Loads performance {} of the setlist, once there is one.", f);
-  } else if (auto own = ownSaid(*meant, u)) fill(*own);
-  else {
+  } else if (auto own = !(fKey && view == SurfaceSnapshot::View::Recorder) ? ownSaid(*meant, u) : std::nullopt) fill(*own);
+  else {  // F1-F8 in the recorder: nothing (the sound slots are a KeyLab's select buttons)
     r.free = true;
     r.title = "Free";
     r.text = kFreeText;

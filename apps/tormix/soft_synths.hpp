@@ -54,6 +54,12 @@ class SoftSynths {
   // Saves every loaded instrument's sound into Plugins/<id>.vstpreset and points the rig at
   // it. Returns true when the rig changed.
   bool saveStates(midi::Rig& rig);
+  // A sound slot's snapshot of an instrument: its whole sound saved to `file`, or loaded
+  // back from it. Main thread.
+  std::expected<void, std::string> saveSound(const std::string& id, const std::filesystem::path& file) {
+    return rack_.saveState(id, file);
+  }
+  std::expected<void, std::string> loadSound(const std::string& id, const std::filesystem::path& file);
   // An editor was closed since the last call (its sound may have changed: save).
   bool takeStatesChanged() { return std::exchange(statesChanged_, false); }
   void panic() { rack_.panic(); }

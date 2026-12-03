@@ -140,9 +140,12 @@ struct SurfaceSnapshot {
   SurfacePage page = SurfacePage::Inputs;
   // What the app shows: lights the view buttons (INPUTS, AUX, MIDI TRACKS, AUDIO TRACKS).
   enum class View : std::uint8_t { Mixer, Aux, Midi, Recorder } view = View::Mixer;
-  // F1-F8, as the app says for its view: something there (a scene, a performance, a sound
-  // slot stored), and the one in use (the current performance; the slot whose sounds play).
+  // F1-F8, as the app says for its view: something there (a scene, a performance), and the
+  // one in use (the current performance). Nothing in the recorder.
   std::array<bool, 8> fLit{}, fCurrent{};
+  // The selected MIDI track's 8 sound slots (a KeyLab's select buttons in slot mode, in the
+  // MIDI view and the recorder): holding a sound, and the one it plays now.
+  std::array<bool, 8> slotLit{}, slotCurrent{};
   std::vector<SurfaceStrip> strips;  // all of them; the surface shows 8 from its bank
   std::optional<float> master;       // master fader 0..1
   // The setlist (MIDI performances): names in order, which one is loaded, unsaved changes.
@@ -189,8 +192,8 @@ struct SurfaceAction {
     JogZoom,            // the jog wheel switched to zoom (`value` 1) or back to the playhead (0)
     SoundLoad,
     AuxLevel,           // the aux mix's level: `delta` steps (+ = up)
-    RecallSlot,         // the recorder: the selected track's sound slot `delta` (0-based)
-    StoreSlot,          // the recorder: store the selected track's sound in slot `delta` (SHIFT); the same again clears it
+    RecallSlot,         // the selected track's sound slot `delta` (0-based): a KeyLab's select button in slot mode
+    StoreSlot,          // store the selected track's sound in slot `delta` (Save, then the button); the same again clears it
   } kind;
   SurfacePage page = SurfacePage::Inputs;
   std::string strip;
@@ -215,7 +218,9 @@ class XTouch {
   [[nodiscard]] bool followsApp() const { return follow_; }
   [[nodiscard]] EncoderMode encoderMode() const { return mode_; }
   [[nodiscard]] bool showsNames() const { return names_; }  // NAME/VALUE
-  [[nodiscard]] bool selectsAreSlots() const { return slots_; }
+  // The select buttons are the selected track's sound slots (a long press switches; in the
+  // MIDI view and the recorder only, each remembering its own).
+  [[nodiscard]] bool selectsAreSlots() const;
   [[nodiscard]] bool shiftHeld() const { return shift_; }
   [[nodiscard]] const SurfaceSnapshot& lastSnapshot() const { return last_; }  // as given to update()
   // For the help, on a copy: the app as if it showed view `v` (its F-keys, the jog wheel, and
@@ -267,9 +272,11 @@ class XTouch {
   bool follow_ = true;
   EncoderMode mode_ = EncoderMode::Pan;
   bool shift_ = false;                // SHIFT held
-  // Select buttons as F1-F8 (SurfaceModel::selectSlots): on or not, when each was pressed (a
-  // long press switches), whether that press switched already, and Save waiting for a slot.
-  bool slots_ = false;
+  // Select buttons as sound slots (SurfaceModel::selectSlots): on or not in the MIDI view and
+  // in the recorder, when each was pressed (a long press switches), whether that press
+  // switched already, and Save waiting for a slot.
+  std::array<bool, 2> slotMode_{};  // [0] MIDI, [1] recorder
+  [[nodiscard]] bool* slotModeHere();  // nullptr in the mixer (no slots there)
   std::array<double, 8> selectDown_{-1, -1, -1, -1, -1, -1, -1, -1};
   std::array<bool, 8> selectSwitched_{};
   double storeUntil_ = 0;

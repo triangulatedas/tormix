@@ -270,8 +270,10 @@ class MidiView {
   // waits for a push).
   [[nodiscard]] std::vector<int> soundSteps(const midi::Track& t) const;  // patch indexes or scene numbers
  public:
-  // The recorder's sound slots (F1-F8): the selected track's 8 sounds (a performance stores
-  // them with its tracks). Store (the same again clears), recall; each returns a status line.
+  // Sound slots (the KeyLab's select buttons in slot mode, in the MIDI view and the
+  // recorder): the selected track's 8 sounds (a performance stores them with its tracks);
+  // a software instrument's as a snapshot of its sound. Store (the same again clears),
+  // recall; each returns a status line.
   [[nodiscard]] bool soundSlotStored(int slot) const;
   [[nodiscard]] bool soundSlotPlaying(int slot) const;  // the selected track plays the slot's sound now
   std::string storeSoundSlot(int slot);
@@ -359,6 +361,7 @@ class MidiView {
   void drawPerformanceSwitch();  // in the MIDI ports window
   void drawClockOut();           // in the MIDI ports window
   void drawUnsavedChanges();
+  std::map<std::string, std::string> slotSound_;  // track id -> the slot snapshot it plays (until its sound changes)
   int pendingRecall_ = -1;       // waiting for "unsaved changes" answer
   enum class NameEdit { None, SaveNew, Rename } nameEditMode_ = NameEdit::None;
   std::array<char, 48> perfName_{};  // the key-range keyboard under the strips

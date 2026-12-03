@@ -47,19 +47,20 @@ Scarlett) keeps only the channel choice. The user's old views were dropped (deci
   nothing, to find a hidden channel.
 - The word "view" goes from the mixer.
 
-## Sound slots per track (decided; built 2026-12-03)
+## Sound slots per track (decided; built 2026-12-03, controls changed 2026-12-04)
 
-Built: `Track::slots` (8 per track, saved with the track in rig.json, so a performance keeps
-them). F1-F8 in the recorder recall the selected track's slot, SHIFT+F stores (the same again
-empties it); OPTION no longer does anything there. Older rigs' slots go to each track they
-named. A slot holds program, bank and scene; a software instrument's sound (its own state)
-does not go in a slot.
-
-- **F1-F8 in the Recorder: 8 sounds for the selected track.** SHIFT+F stores the track's
-  sound in that slot; F recalls it on that track only.
-- The slots belong to the **track**, so a performance stores them: every song has its own 8
-  sounds per track. (Today: one set of 8 for the whole rig, each holding every track's sound,
-  OPTION for one track. That goes.)
+- **8 sound slots per track**, saved with the track (rig.json `slots`), so a performance keeps
+  them. A hardware sound is program, bank and scene; a **software instrument's is a snapshot
+  of its whole sound** (a .vstpreset in `Plugins/Slots/`, a new file on every store; files
+  no track or performance uses are deleted when the rig is saved).
+- **The KeyLab plays them** (decided 2026-12-04: the keyboard is where the hands are): in the
+  MIDI view and the recorder a select button held a second switches the select buttons
+  between tracks and the selected track's 8 slots, and back. Each view keeps its own mode;
+  the mixer has no slot mode (channel select with banking). In slot mode a button recalls,
+  Save then a button stores (the same again empties it).
+- **X-Touch F1-F8:** mixer scenes, MIDI view performances, recorder nothing. SHIFT+F does
+  nothing in the MIDI view (it loaded a performance by mistake and replaced the tracks).
+- Older rigs' rig-wide slots go to each track they named.
 - Switching every track's sound at once is what a performance does.
 
 ## Calibration (agreed 2026-12-03, after calibrating the rig by hand)

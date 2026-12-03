@@ -274,19 +274,18 @@ TEST_CASE("xtouch master section: performances, scenes, jog, save, display") {
   CHECK(scene[0].kind == A::RecallScene);
   CHECK(scene[0].delta == 0);
 
-  // The recorder: the selected track's sound slots; Shift stores.
+  // The recorder: F1-F8 do nothing (the sound slots are a KeyLab's select buttons).
   s.view = SurfaceSnapshot::View::Recorder;
-  s.fLit = {};
-  s.fLit[3] = true;
-  CHECK(contains(x.update(s), mackie::led(note::F1 + 3, true)));
-  auto slot = x.handle(Message::noteOn(1, note::F1 + 3, 127));
-  REQUIRE(slot.size() == 1);
-  CHECK(slot[0].kind == A::RecallSlot);
-  CHECK(slot[0].delta == 3);
-  CHECK(slot[0].value == 0.0f);
+  x.update(s);
+  CHECK(x.handle(Message::noteOn(1, note::F1 + 3, 127)).empty());
   x.handle(Message::noteOn(1, note::Shift, 127));
-  CHECK(x.handle(Message::noteOn(1, note::F1 + 3, 127))[0].kind == A::StoreSlot);
+  CHECK(x.handle(Message::noteOn(1, note::F1 + 3, 127)).empty());
   x.handle(Message::noteOff(1, note::Shift));
+  x.handle(Message::noteOn(1, note::Select + 1, 127));  // a long press: no slot mode on the X-Touch
+  x.setTime(60.0);
+  x.update(s);
+  CHECK_FALSE(x.selectsAreSlots());
+  x.handle(Message::noteOff(1, note::Select + 1));
   s.view = SurfaceSnapshot::View::Midi;
   x.update(s);
   // In the MIDI view SHIFT + F loads nothing (it would replace the tracks by mistake).
@@ -712,8 +711,8 @@ TEST_CASE("keylab: a long press on a select button makes them slots") {
   s.strips[1].selected = true;
   s.strips[2].record = true;
   s.strips[3].mute = true;
-  s.fLit[2] = true;  // slot 3 holds sounds
-  s.fLit[6] = s.fCurrent[6] = true;  // slot 7 holds the sounds playing now
+  s.slotLit[2] = true;  // slot 3 holds a sound
+  s.slotLit[6] = s.slotCurrent[6] = true;  // slot 7 holds the sound playing now
   auto out = k.update(s);
   const auto color = [](int button, std::uint32_t rgb) {
     return midi::Message{{0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42, 0x02, 0x00, 0x16, static_cast<std::uint8_t>(button),
@@ -771,11 +770,34 @@ TEST_CASE("keylab: a long press on a select button makes them slots") {
   CHECK(contains(out, color(0x24, XTouch::kSlotColor)));      // holds sounds: yellow
   CHECK(contains(out, color(0x28, XTouch::kSelectedColor)));  // the one playing: blue
   CHECK(contains(out, color(0x23, 0)));                       // empty: off  // (0x22 went with the update that switched)
-  // In the mixer the slots are its scenes, as the X-Touch's F keys.
+  // The mixer: channel select only, and a long press switches nothing.
   s.view = SurfaceSnapshot::View::Mixer;
   k.update(s);
-  k.handle(press(note::Select));
-  CHECK(k.handle(release(note::Select))[0].kind == A::RecallScene);
+  CHECK_FALSE(k.selectsAreSlots());
+  REQUIRE(k.handle(press(note::Select)).size() == 1);
+  k.setTime(10.0);
+  k.update(s);
+  CHECK_FALSE(k.selectsAreSlots());
+  CHECK(k.handle(release(note::Select)).empty());
+  // The MIDI view has its own mode (tracks so far); slot mode there is sound slots too.
+  s.view = SurfaceSnapshot::View::Midi;
+  k.update(s);
+  CHECK_FALSE(k.selectsAreSlots());
+  k.setTime(11.0);
+  k.handle(press(note::Select + 1));
+  k.setTime(12.1);
+  k.update(s);
+  CHECK(k.selectsAreSlots());
+  k.handle(release(note::Select + 1));
+  k.handle(press(note::Select + 3));
+  auto midiSlot = k.handle(release(note::Select + 3));
+  REQUIRE(midiSlot.size() == 1);
+  CHECK(midiSlot[0].kind == A::RecallSlot);
+  CHECK(midiSlot[0].delta == 3);
+  // Back in the recorder: still slots, as it was left.
+  s.view = SurfaceSnapshot::View::Recorder;
+  k.update(s);
+  CHECK(k.selectsAreSlots());
   // A strip's light (record off) makes the unit reset its select buttons: all coloured again.
   k.setTime(20.0);
   k.handle(press(note::Select + 7));
@@ -905,8 +927,7 @@ TEST_CASE("help: a surface's button says what it would do, without doing it") {
   CHECK(h->views[1].view == "Mixer");
   CHECK(h->views[1].title == "Scene 2");
   CHECK(h->views[2].view == "Recorder");
-  CHECK(h->views[2].title == "Sound slot 2");
-  CHECK(h->views[2].other.contains("Store in sound slot 2"));
+  CHECK(h->views[2].title == "Nothing");
   // The same everywhere: no views. The jog wheel and ZOOM differ in the recorder.
   h = explainSurface(x, press(note::Record));
   REQUIRE(h);

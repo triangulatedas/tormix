@@ -984,9 +984,11 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
   for (std::size_t i = 0; i < snap.fLit.size(); ++i) {
     const int n = static_cast<int>(i);
     snap.fLit[i] = snap.view == V::Midi       ? n < static_cast<int>(snap.performances.size())
-                   : snap.view == V::Recorder ? midi_->soundSlotStored(n)
+                   : snap.view == V::Recorder ? false
                                               : n < static_cast<int>(session().scenes().size());
-    snap.fCurrent[i] = snap.view == V::Midi ? snap.currentPerformance == n : snap.view == V::Recorder && midi_->soundSlotPlaying(n);
+    snap.fCurrent[i] = snap.view == V::Midi && snap.currentPerformance == n;
+    snap.slotLit[i] = midi_->soundSlotStored(n);
+    snap.slotCurrent[i] = midi_->soundSlotPlaying(n);
   }
   snap.performanceModified = midi_->performanceModified();
   std::tie(snap.soundTrack, snap.soundText) = midi_->selectedSound();
@@ -1548,6 +1550,8 @@ namespace {
 using Row = std::pair<const char*, const char*>;
 constexpr auto kKeyLab = std::to_array<Row>({
     {"Faders 1-8, select buttons, Solo, Mute", "the strips"},
+    {"Select button held a second", "MIDI and recorder: the select buttons become the track's 8 sound slots, and back"},
+    {"Save, then a slot", "store the track's sound in that slot (the same again empties it)"},
     {"Encoders 1-8", "the strips"},
     {"< > below the display", "what the encoders do: Pan, Track, Send, Plug-in, EQ"},
     {"Part 1 / Part 2", "move the faders along"},
@@ -1556,7 +1560,7 @@ constexpr auto kKeyLab = std::to_array<Row>({
     {"Stop, Play, Record", "the recorder: stop, play / pause, record"},
     {"Loop", "loop between the markers"},
     {"Punch In / Punch Out", "punch in / out"},
-    {"Save", "save the performance"},
+    {"Save", "save the performance (in slot mode: store a sound)"},
     {"Fader 9", "the level of the mix the faders control"},
     {"Encoder 9", "the aux mix's level"},
     {"Display", "what you move; else the performance and track"},
@@ -1567,7 +1571,7 @@ constexpr auto kMap = std::to_array<Row>({
     {"Bank / Channel", "move the faders along"},
     {"Pan, Track, Send, Inst, Plug-in, EQ", "what the encoders do"},
     {"Inputs, MIDI Tracks, Global View", "what the faders show"},
-    {"F1 - F8", "recall performances 1-8 (with Shift: scenes)"},
+    {"F1 - F8", "mixer: scenes 1-8; MIDI: performances 1-8; recorder: nothing"},
     {"Rewind / Forward", "wind back / forward (with Shift: previous / next performance)"},
     {"Stop, Play, Record", "the recorder (Shift+Stop: panic, Shift+Record: ARMED)"},
     {"Marker", "the left marker (with Shift: the right one)"},
@@ -1575,7 +1579,7 @@ constexpr auto kMap = std::to_array<Row>({
     {"Drop", "punch in / out"},
     {"Jog wheel, Enter, Cancel", "browse the setlist; in the recorder the playhead (Zoom: zoom)"},
     {"Flip", "faders: Main L/R or the last aux mix"},
-    {"Save", "save the performance"},
+    {"Save", "save the performance (in slot mode: store a sound)"},
     {"Name/Value", "what the scribble strips show"},
     {"Master fader", "the level of the mix the faders control"},
 });
