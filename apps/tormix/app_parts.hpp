@@ -1,0 +1,103 @@
+#pragma once
+// What the App's source files (app*.cpp) share: how a mixer strip is named and coloured, a
+// toggle parameter's state, a device's page and its settings rows.
+
+#include <format>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <imgui.h>
+
+#include "tormix/mixer/session.hpp"
+#include "tormix/surface/layout.hpp"
+#include "ui_common.hpp"
+
+namespace tormix::desktop {
+
+// A strip's colour by channel kind, when the device sets none.
+inline ImU32 kindColor(ChannelKind kind) {
+  switch (kind) {
+    case ChannelKind::Analog: return theme::kKindAnalog;
+    case ChannelKind::Digital: return theme::kKindDigital;
+    case ChannelKind::Playback: return theme::kKindPlayback;
+    case ChannelKind::Other: break;
+  }
+  return theme::kKindOther;
+}
+
+// "Guitar L" + "Guitar R" -> "Guitar"; otherwise "A / B".
+inline std::string pairLabel(const std::string& a, const std::string& b) {
+  if (a.size() == b.size() && a.size() > 2 && a.ends_with(" L") && b.ends_with(" R") &&
+      a.substr(0, a.size() - 2) == b.substr(0, b.size() - 2))
+    return a.substr(0, a.size() - 2);
+  return a == b ? a : std::format("{} / {}", a, b);
+}
+
+// "ADAT 3" + "ADAT 4" -> "ADAT 3/4"; "In 1" + "In 2" -> "In 1/2".
+inline std::string pairHardwareLabel(const std::string& a, const std::string& b) {
+  const auto space = b.find_last_of(' ');
+  const auto prefixLen = a.find_last_of(' ');
+  if (space != std::string::npos && prefixLen != std::string::npos && a.compare(0, prefixLen, b, 0, space) == 0)
+    return a + "/" + b.substr(space + 1);
+  return a + " + " + b;
+}
+
+// The channel sharing `ch`'s strip: its software-linked partner, else its stereo partner when
+// pairs are merged and that one is shown; nullptr: a strip of its own.
+inline const Channel* stripPartner(const DeviceModel& m, const surface::DeviceLayout& layout, const Channel& ch) {
+  if (auto soft = layout.softPartner(m, ch.number)) return m.input(*soft);
+  if (layout.mergeStereo && ch.stereoPartner && layout.isVisible(*ch.stereoPartner)) return m.input(*ch.stereoPartner);
+  return nullptr;
+}
+// A strip's name and its source (the hardware inputs), both channels' for a pair.
+inline std::string stripName(const surface::DeviceLayout& layout, const Channel& ch, const Channel* partner) {
+  return partner ? pairLabel(layout.labelFor(ch), layout.labelFor(*partner)) : layout.labelFor(ch);
+}
+inline std::string stripSource(const Channel& ch, const Channel* partner) {
+  return partner ? pairHardwareLabel(ch.hardwareLabel, partner->hardwareLabel) : ch.hardwareLabel;
+}
+
+inline constexpr ImU32 kControllerOn = theme::kStateOn;  // a controller connected / switched on
+
+// The level bars beside a strip's link mark and in the routing view: a rounded well, a thin peak
+// line, no clip colour.
+inline constexpr ui::MeterStyle kRouteMeter{.rounding = 1.5f, .peakThickness = 1.5f, .clipColor = false};
+inline void hMeter(ImDrawList* dl, ImVec2 a, ImVec2 b, const ui::MeterView& v) { ui::meterBar(dl, a, b, v, false, kRouteMeter); }
+
+// A toggle parameter is on.
+inline bool on(const MixerSession& s, const std::string& id) { return s.getFloat(id).value_or(0.0f) >= 0.5f; }
+
+// What a device's view shows: routing (the matrix) or mixer (strips), never Default. Without
+// a mixer always routing; with both, the layout's choice, else routing for an interface
+// without preamps (an expander like the Scarlett 2nd gen) and mixer for the rest.
+inline surface::DevicePage pageOf(const DeviceModel& m, const surface::DeviceLayout& l) {
+  using P = surface::DevicePage;
+  if (m.mixes.empty()) return P::Routing;
+  if (!m.caps.routing) return P::Mixer;
+  if (l.page != P::Default) return l.page;
+  return m.caps.preamps ? P::Mixer : P::Routing;
+}
+
+// Settings shown in the device settings window: known ones first, then any parameter the
+// backend files under "Device" with a label. {param id, label}
+inline std::vector<std::pair<std::string, std::string>> settingRows(const DeviceModel& m) {
+  static constexpr std::pair<const char*, const char*> kKnown[] = {
+      {"device.mixerMode", "Mixer mode"},
+      {"device.spdifSource", "S/PDIF output plays"},
+      {"device.mainOutVolumeLink", "Main Out knob controls"},
+      {"device.adatEnable", "ADAT"},
+      {"device.dimLevel", "Dim level"},
+      {"device.muteButtonMode", "Mute button mode"},
+      {"device.speakerSelectMode", "Speaker select mode"},
+      {"device.ledBrightness", "LED brightness"},
+  };
+  std::vector<std::pair<std::string, std::string>> rows;
+  for (const auto& [id, label] : kKnown)
+    if (m.find(id)) rows.emplace_back(id, label);
+  for (const auto& [id, p] : m.params)
+    if (p.info.group == "Device" && !p.info.label.empty()) rows.emplace_back(id, p.info.label);
+  return rows;
+}
+
+}  // namespace tormix::desktop

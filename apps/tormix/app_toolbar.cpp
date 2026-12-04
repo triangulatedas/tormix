@@ -1,0 +1,213 @@
+// App: the toolbar (views, the device's page, controllers, tools and help) and the status bar.
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cfloat>
+#include <cmath>
+#include <format>
+#include <optional>
+#include <span>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include "tormix/audio/devices.hpp"
+#include "tormix/backends/registry.hpp"
+#include "tormix/mixer/taper.hpp"
+#include "tormix/platform/clock.hpp"
+#include "tormix/platform/levels.hpp"
+#include "tormix/platform/paths.hpp"
+#include "tormix/platform/text.hpp"
+#include "tormix/surface/help.hpp"
+#include "tormix/surface/mackie.hpp"
+#include "tormix/surface/stereo.hpp"
+#include "app.hpp"
+#include "app_parts.hpp"
+#include "midi_view.hpp"
+#include "ui_common.hpp"
+#include "widgets.hpp"
+
+namespace tormix::desktop {
+
+bool App::dawHolds() const { return !dawWatch_.running().empty() && dawOverride_ != dawWatch_.running(); }
+
+float App::controllerButtonsWidth() const {
+  float w = ui::iconSegmentWidth();  // the controller
+  if (const auto p = devices_.problems(layouts_); !p.empty())
+    w += ImGui::CalcTextSize(p.front().c_str()).x + ImGui::GetStyle().ItemSpacing.x;
+  const auto& cs = layouts_.controller;
+  const bool anyOn = std::ranges::any_of(cs.surfaces, &surface::SurfaceSettings::enabled);
+  if (dawHolds() && ((anyOn && cs.releaseForDaw) || cs.pauseMidiForDaw))
+    w += ImGui::CalcTextSize(std::format("Paused for {}", dawWatch_.running()).c_str()).x +
+         ImGui::CalcTextSize("Take over").x + ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetStyle().ItemSpacing.x * 2;
+  return w;
+}
+
+void App::drawControllerButtons() {
+  const auto& cs = layouts_.controller;
+  const bool anyOn = std::ranges::any_of(cs.surfaces, &surface::SurfaceSettings::enabled);
+  if (dawHolds() && ((anyOn && cs.releaseForDaw) || cs.pauseMidiForDaw)) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "Paused for %s", dawWatch_.running().c_str());
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("%s is running and uses the same devices, so this app has let go of%s%s.\nIt takes over again when %s quits.",
+                        dawWatch_.running().c_str(), anyOn && cs.releaseForDaw ? " the controller" : "",
+                        cs.pauseMidiForDaw ? (anyOn && cs.releaseForDaw ? " and paused its MIDI routing" : " (paused its MIDI routing)") : "",
+                        dawWatch_.running().c_str());
+    ImGui::SameLine();
+    if (ImGui::Button("Take over")) dawOverride_ = dawWatch_.running();
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("Use the controller and MIDI routing anyway, while %s runs.\nNotes may then sound twice (from both programs).",
+                        dawWatch_.running().c_str());
+    ImGui::SameLine();
+  }
+  if (const auto problems = devices_.problems(layouts_); !problems.empty()) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", problems.front().c_str());
+    if (ImGui::IsItemHovered()) {
+      std::string all;
+      for (const auto& p : problems) all += (all.empty() ? "" : "\n") + p;
+      ImGui::SetTooltip("%s", all.c_str());
+    }
+    ImGui::SameLine();
+  }
+  const bool active = surfaces_.anyConnected();
+  if (ui::iconSegment("##controller", ui::Icon::Controller, false, active ? kControllerOn : kNeutralOn, ui::Seg::Only))
+    openPrefs(Prefs::Controller);
+  if (ImGui::IsItemHovered()) {
+    std::string text;
+    for (std::size_t i = 0; i < cs.surfaces.size(); ++i) {
+      const auto* m = surface::surfaceModel(cs.surfaces[i].unit);
+      const bool on = surfaces_.connected(i);
+      const char* state = !cs.surfaces[i].enabled              ? "off"
+                          : on                                 ? "connected"
+                          : dawHolds() && cs.releaseForDaw     ? "paused while a DAW runs"
+                                                               : "not found";
+      text += std::format("\n{}: {}", m ? m->name : "?", state);
+    }
+    ImGui::SetTooltip("Control surfaces%s", text.empty() ? ": none (click to add one)" : text.c_str());
+  }
+}
+
+void App::drawViewSwitch(Toolbar& tb) {
+  tb.beginGroup("PAGE", ui::iconSegmentWidth() * 3 + 2);
+  using V = surface::AppView;
+  const std::array items{std::tuple{"##mixer", V::Mixer, ui::Icon::Mixer}, std::tuple{"##midi", V::Midi, ui::Icon::Midi},
+                         std::tuple{"##recorder", V::Recorder, ui::Icon::Tape}};
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    auto [label, id, icon] = items[i];
+    if (i) ImGui::SameLine(0, 1);
+    if (ui::iconSegment(label, icon, layouts_.view == id, kNeutralOn, segPos(i, items.size())) && layouts_.view != id) {
+      layouts_.view = id;
+      markLayoutDirty();
+    }
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("%s", i == 0   ? "Mixer\nYour devices: mixer, routing, levels (V switches)"
+                              : i == 1 ? "MIDI\nMIDI tracks: keyboards to sound modules (V switches)"
+                                       : "Recorder\nA tape machine for your MIDI tracks and audio inputs");
+  }
+  tb.endGroup();
+}
+
+void App::drawPageSwitch(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& layout) {
+  const std::array pages{std::pair{surface::DevicePage::Mixer, "Mixer"}, std::pair{surface::DevicePage::Routing, "Routing"}};
+  std::vector<std::string> labels{"Mixer", "Routing"};
+  tb.beginGroup("", segmentsWidth(labels));
+  const auto current = pageOf(m, layout);
+  for (std::size_t i = 0; i < pages.size(); ++i) {
+    if (i) ImGui::SameLine(0, 1);
+    const auto [id, label] = pages[i];
+    if (ui::segment(std::format("{}##page", label).c_str(), current == id, kNeutralOn, segPos(i, pages.size())) &&
+        current != id) {
+      layout.page = id;
+      markLayoutDirty();
+    }
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip(i == 0 ? "Mixer: the %s's channel strips and mixes" : "Routing: what feeds each output of the %s",
+                        m.info.name.c_str());
+  }
+  tb.endGroup();
+}
+
+void App::drawStatusBar() {
+  const auto& log = session().log();
+  std::string text = status_;
+  if (midiView()) text = midi_->status();
+  if (recorderView()) {
+    text = recorder_.info();
+    if (!recorder_.status().empty()) text += (text.empty() ? "" : "     ") + recorder_.status();
+  } else if (text.empty() && !log.empty()) {
+    text = log.back().text;
+  }
+  ImGui::TextDisabled("%s", text.c_str());
+  auto hint = std::string("Shift = fine  |  wheel adjusts");
+  if (const auto audio = midi_->audioStatus(); !audio.empty()) hint += "  |  " + audio;
+  if (layouts_.showFps) hint += std::format("  |  {:.0f} fps", ImGui::GetIO().Framerate);
+  ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - ImGui::CalcTextSize(hint.c_str()).x);
+  ImGui::TextDisabled("%s", hint.c_str());
+}
+
+void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
+  struct Item {
+    const char* id;
+    ui::Icon icon;
+    bool* flag;
+    std::string tip;
+  };
+  std::vector<Item> items;
+  if (m && !midiView()) {
+    const std::string name = m->info.name;
+    if (!settingRows(*m).empty())
+      items.push_back({"##settings", ui::Icon::Gear, &deviceSettings_, std::format("{} settings (stored in the interface)", name)});
+  }
+  items.push_back({"##tools", ui::Icon::Tools, &toolsMenu_, "Tools: settings, instruments per device, SysEx (backups, firmware)"});
+  items.push_back({"##help", ui::Icon::Help, &helpMenu_, "Help: keyboard shortcuts, about Tormix"});
+  tb.beginRightGroup(controllerButtonsWidth() + ImGui::GetStyle().ItemSpacing.x +
+                     ui::iconSegmentWidth() * static_cast<float>(items.size()) + static_cast<float>(items.size() - 1));
+  drawControllerButtons();
+  ImGui::SameLine();
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    auto& it = items[i];
+    if (i) ImGui::SameLine(0, 1);
+    const bool lit = it.flag == &helpMenu_ ? showAbout_ : it.flag == &toolsMenu_ ? false : *it.flag;
+    if (ui::iconSegment(it.id, it.icon, lit, kNeutralOn, segPos(i, items.size()))) {
+      *it.flag = !*it.flag;
+      anchorWindow(it.flag);
+      if (std::exchange(deviceSettings_, false)) {  // the shown device's own settings
+        prefsDevice_ = devices_.focused().backend;
+        openPrefs(Prefs::Hardware);
+      }
+    }
+    if (it.flag == &toolsMenu_) {
+      if (std::exchange(toolsMenu_, false)) ImGui::OpenPopup("##toolsmenu");
+      Toolbar::popupBelowItem();
+      if (ImGui::BeginPopup("##toolsmenu")) {
+        if (ImGui::MenuItem("Settings...", "Cmd+,")) openPrefs(Prefs::General);
+        ImGui::Separator();
+        if (ImGui::MenuItem("Instruments: sound lists per device...")) midi_->showInstruments();
+        if (ImGui::MenuItem("SysEx: back up, restore, update firmware...")) midi_->showSysex();
+        ImGui::EndPopup();
+      }
+    }
+    if (it.flag == &helpMenu_) {
+      if (std::exchange(helpMenu_, false)) ImGui::OpenPopup("##helpmenu");
+      anchorWindow(&showAbout_);
+      Toolbar::popupBelowItem();
+      if (ImGui::BeginPopup("##helpmenu")) {
+        if (ImGui::MenuItem("What does a button do?")) help_.open();
+        if (ImGui::MenuItem("Commands and their keys")) openPrefs(Prefs::Shortcuts);
+        if (ImGui::MenuItem("About Tormix", nullptr, showAbout_)) showAbout_ = !showAbout_;
+        ImGui::EndPopup();
+      }
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", it.tip.c_str());
+  }
+  tb.endGroup();
+}
+
+}  // namespace tormix::desktop

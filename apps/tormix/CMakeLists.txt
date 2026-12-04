@@ -39,6 +39,13 @@ endforeach()
 add_executable(tormix MACOSX_BUNDLE
   main.cpp
   app.cpp
+  app_commands.cpp
+  app_devices_page.cpp
+  app_mixer_page.cpp
+  app_recorder.cpp
+  app_settings.cpp
+  app_surface.cpp
+  app_toolbar.cpp
   widgets.cpp
   ui_common.cpp
   file_dialog.cpp
