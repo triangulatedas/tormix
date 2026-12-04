@@ -1254,9 +1254,7 @@ void MidiView::saveControlName() {
   auto own = std::ranges::find_if(controllers_, [&](const midi::ControllerProfile& p) { return !p.builtIn && std::ranges::contains(p.ports, port); });
   if (own == controllers_.end()) {
     midi::ControllerProfile p;
-    std::string id = "user-";
-    for (const char c : port) id += std::isalnum(static_cast<unsigned char>(c)) ? static_cast<char>(std::tolower(static_cast<unsigned char>(c))) : '-';
-    p.id = id;
+    p.id = "user-" + platform::slug(port);
     const auto* builtin = midi::controllerFor(controllers_, port);
     p.name = builtin ? builtin->name : port;
     p.shortName = builtin ? builtin->shortName : rig_.displayName(midi::Direction::In, namingPort_);

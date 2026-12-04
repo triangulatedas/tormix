@@ -18,6 +18,10 @@ namespace tormix::platform {
 // Whether `a` and `b` are equal, ignoring ASCII case.
 [[nodiscard]] bool equalsNoCase(std::string_view a, std::string_view b);
 
+// An id made from a name: ASCII letters and digits lower-cased, every other byte '-'
+// ("MIDI Port 1" -> "midi-port-1").
+[[nodiscard]] std::string slug(std::string_view name);
+
 // `name` usable as a file name on every system: / \ : * ? " < > | become '-', trailing
 // spaces and dots go (Windows drops them); `fallback` when nothing is left.
 [[nodiscard]] std::string safeFileName(std::string name, std::string_view fallback = "Track");

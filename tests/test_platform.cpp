@@ -155,6 +155,9 @@ TEST_CASE("platform: text helpers") {
   CHECK_FALSE(containsNoCase("Quantum", "scarlett"));
   CHECK(equalsNoCase("Cubase", "CUBASE"));
   CHECK_FALSE(equalsNoCase("Cubase", "Cubase 15"));
+  CHECK(slug("KeyLab mkII 61") == "keylab-mkii-61");
+  CHECK(slug("A/B: \xC3\x84") == "a-b----");
+  CHECK(slug("").empty());
 }
 
 TEST_CASE("platform: tildePath shortens the home folder only at a path boundary") {

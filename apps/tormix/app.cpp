@@ -4089,8 +4089,7 @@ void App::drawAddGear() {
     const std::string name = gearName_.data();
     ImGui::BeginDisabled(name.empty());
     if (ImGui::Button("Add", ImVec2(120, 0))) {
-      std::string id;
-      for (const char c : name) id += std::isalnum(static_cast<unsigned char>(c)) ? static_cast<char>(std::tolower(static_cast<unsigned char>(c))) : '-';
+      std::string id = platform::slug(name);
       for (int n = 2; std::ranges::any_of(layouts_.gear, [&](const auto& g) { return g.id == id; }); ++n) id += std::to_string(n);
       layouts_.gear.push_back({id, name, {{kOuts[static_cast<std::size_t>(gearOutput_)].first, gearCount_}}});
       markLayoutDirty();
