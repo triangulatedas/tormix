@@ -33,19 +33,19 @@ class Scarlett2Backend final : public IMixerBackend {
   std::expected<void, Error> start() override {
     std::lock_guard lock(m_);
     if (thread_.joinable()) return {};
-    stop_ = false;
-    thread_ = std::thread([this] { run(); });
+    thread_ = std::jthread([this](std::stop_token stop) { run(stop); });
     return {};
   }
 
   void stop() override {
+    std::jthread t;
     {
       std::lock_guard lock(m_);
-      if (!thread_.joinable()) return;
-      stop_ = true;
+      t = std::move(thread_);
     }
-    cv_.notify_all();
-    thread_.join();
+    if (!t.joinable()) return;
+    t.request_stop();  // wakes sleepFor
+    t.join();
   }
 
   std::expected<void, Error> set(std::string_view deviceId, std::string_view paramId, ParamValue value) override {
@@ -65,10 +65,10 @@ class Scarlett2Backend final : public IMixerBackend {
   void log(LogEvent::Level level, std::string msg) { events_.push(LogEvent{level, std::move(msg)}); }
 
   // false when stopping; wakes early for a queued change.
-  bool sleepFor(std::chrono::milliseconds d) {
+  bool sleepFor(std::stop_token stop, std::chrono::milliseconds d) {
     std::unique_lock lock(m_);
-    cv_.wait_for(lock, d, [&] { return stop_ || !pending_.empty(); });
-    return !stop_;
+    cv_.wait_for(lock, stop, d, [&] { return !pending_.empty(); });
+    return !stop.stop_requested();
   }
 
   std::string holder() const {
@@ -78,23 +78,22 @@ class Scarlett2Backend final : public IMixerBackend {
     return {};
   }
 
-  void run();
+  void run(std::stop_token stop);
 
   std::vector<platform::ProcessRule> conflicting_;
   UsbOpener open_;
   EventQueue<BackendEvent> events_;
 
   std::mutex m_;
-  std::condition_variable cv_;
-  bool stop_ = false;
-  std::thread thread_;
+  std::condition_variable_any cv_;
+  std::jthread thread_;
   // Shared with set(): the connected device and changes waiting to be sent.
   const Model* model_ = nullptr;
   std::string deviceId_;
   std::vector<std::pair<std::string, Change>> pending_;
 };
 
-void Scarlett2Backend::run() {
+void Scarlett2Backend::run(std::stop_token stop) {
   std::optional<UsbDevice> dev;
   std::unique_ptr<Client> client;
   DeviceState state;
@@ -180,10 +179,7 @@ void Scarlett2Backend::run() {
   auto lastSlow = std::chrono::steady_clock::time_point{};
   std::optional<std::chrono::steady_clock::time_point> saveAt;  // settings save due
   while (true) {
-    {
-      std::lock_guard lock(m_);
-      if (stop_) break;
-    }
+    if (stop.stop_requested()) break;
     const auto now = std::chrono::steady_clock::now();
     const bool slow = now - lastSlow >= 2s;
 
@@ -192,7 +188,7 @@ void Scarlett2Backend::run() {
         if (client) close(std::format("{} is running; Tormix lets go of the Scarlett until it quits", h));
         problem(std::format("{} is running: the Scarlett is left to it", h));
         lastSlow = now;
-        if (!sleepFor(2s)) break;
+        if (!sleepFor(stop, 2s)) break;
         continue;
       }
     }
@@ -202,7 +198,7 @@ void Scarlett2Backend::run() {
       if (!opened) {
         problem(opened.error());
         lastSlow = now;
-        if (!sleepFor(2s)) break;
+        if (!sleepFor(stop, 2s)) break;
         continue;
       }
       dev = std::move(*opened);
@@ -214,7 +210,7 @@ void Scarlett2Backend::run() {
         dev.reset();
         problem("Scarlett: " + ok.error());
         lastSlow = now;
-        if (!sleepFor(2s)) break;
+        if (!sleepFor(stop, 2s)) break;
         continue;
       }
       id = deviceIdFor(dev->serial);
@@ -299,10 +295,10 @@ void Scarlett2Backend::run() {
       log(LogEvent::Level::Warn, "Scarlett lost: " + error);
       saveAt.reset();  // a save due was for the device as it was; whatever comes next reads afresh
       close(error);
-      if (!sleepFor(2s)) break;
+      if (!sleepFor(stop, 2s)) break;
       continue;
     }
-    if (!sleepFor(50ms)) break;
+    if (!sleepFor(stop, 50ms)) break;
   }
   if (client && saveAt) {  // quitting within 2 s of a change: it is kept over power-off all the same
     client->allowWrites(true);

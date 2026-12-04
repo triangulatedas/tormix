@@ -11,13 +11,13 @@ Deck::Deck(Engine& engine) : engine_(engine) {
     std::lock_guard lock(mutex_);
     tape_.input(track, m, now());
   });
-  thread_ = std::thread([this] { run(); });
+  thread_ = std::jthread([this](std::stop_token stop) { run(stop); });
 }
 
 Deck::~Deck() {
   engine_.setTrackTap({});
-  stop_ = true;
-  if (thread_.joinable()) thread_.join();
+  thread_.request_stop();
+  thread_.join();
   std::vector<TapeOut> out;  // let go of what the tape was playing
   {
     std::lock_guard lock(mutex_);
@@ -31,11 +31,11 @@ void Deck::setClockOutputs(std::vector<PortRef> outputs) {
   clockOutputs_ = std::move(outputs);
 }
 
-void Deck::run() {
+void Deck::run(std::stop_token stop) {
   std::vector<TapeOut> out;
   std::vector<Message> clock;
   std::vector<PortRef> to;
-  while (!stop_) {
+  while (!stop.stop_requested()) {
     out.clear();
     clock.clear();
     {

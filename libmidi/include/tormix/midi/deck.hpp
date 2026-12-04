@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <mutex>
+#include <stop_token>
 #include <thread>
 #include <vector>
 
@@ -50,7 +51,7 @@ class Deck {
   }
 
  private:
-  void run();
+  void run(std::stop_token stop);
   void send(const std::vector<TapeOut>& out);
   Engine& engine_;
   std::mutex mutex_;
@@ -61,8 +62,7 @@ class Deck {
   MidiClick click_;  // the deck thread's
   bool previewing_ = false;
   double previewStart_ = 0;
-  std::atomic<bool> stop_{false};
-  std::thread thread_;
+  std::jthread thread_;  // last: stopped and joined before the rest goes
 };
 
 }  // namespace tormix::midi

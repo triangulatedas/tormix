@@ -15,6 +15,7 @@
 #include <array>
 #include <atomic>
 #include <condition_variable>
+#include <stop_token>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -217,7 +218,7 @@ class AudioTape {
     std::uint64_t after;  // freed once the audio thread finished this many blocks ...
     double until;         // ... or by this steady-clock time (the stream has stopped)
   };
-  void writerLoop();
+  void writerLoop(std::stop_token stop);
   bool serviceWriter(Writer& w, std::vector<float>& chunk, bool leaving);
   void finish(std::unique_ptr<Recording> rec, std::vector<Written>& out);
   template <class T>
@@ -248,9 +249,8 @@ class AudioTape {
   mutable std::mutex mutex_;        // writers_, finished_, sourceList_, folder_
   std::vector<std::unique_ptr<Writer>> writers_;
   std::vector<Finished> finished_;
-  std::condition_variable wake_;
-  bool stop_ = false;
-  std::thread thread_;
+  std::condition_variable_any wake_;
+  std::jthread thread_;  // last: everything it uses exists before it starts
 };
 
 // Plays clips offline, as fast as it can (for export): tape time `from` to `to` at `rate`, into

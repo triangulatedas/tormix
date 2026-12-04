@@ -224,15 +224,11 @@ struct AudioTape::Writer {
   explicit Writer(std::size_t ringSize) : ring(ringSize) {}
 };
 
-AudioTape::AudioTape() : thread_([this] { writerLoop(); }) {}
+AudioTape::AudioTape() : thread_([this](std::stop_token stop) { writerLoop(stop); }) {}
 
 AudioTape::~AudioTape() {
   stop();
-  {
-    std::lock_guard lock(mutex_);
-    stop_ = true;
-  }
-  wake_.notify_all();
+  thread_.request_stop();  // wakes its wait
   thread_.join();
   delete sources_.exchange(nullptr);
   delete clickMap_.exchange(nullptr);
@@ -545,13 +541,12 @@ bool AudioTape::serviceWriter(Writer& w, std::vector<float>& chunk, bool leaving
   return true;
 }
 
-void AudioTape::writerLoop() {
+void AudioTape::writerLoop(std::stop_token stop) {
   std::vector<float> chunk(1 << 14);
   std::unique_lock lock(mutex_);
   for (bool leaving = false;;) {
-    leaving = stop_;
-    if (!leaving) wake_.wait_for(lock, std::chrono::milliseconds(20));
-    leaving = stop_;
+    if (!stop.stop_requested()) wake_.wait_for(lock, stop, std::chrono::milliseconds(20), [] { return false; });
+    leaving = stop.stop_requested();
     // The files are written without the lock (start() and stop() don't wait on the disk);
     // a writer is only freed (idle()) once this thread has marked it done.
     std::vector<Writer*> open;
