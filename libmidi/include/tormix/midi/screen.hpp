@@ -16,7 +16,7 @@
 
 #include "tormix/midi/message.hpp"
 
-namespace tormix::midi {
+namespace tormix::midi::screen {
 
 struct Bitmap {
   int width = 0, height = 0;
@@ -53,4 +53,4 @@ std::optional<Message> tileMessage(const Bitmap& frame, const Tile& tile);
 std::vector<Message> frameMessages(const Bitmap& frame, const Bitmap* shown = nullptr);
 }  // namespace mpc
 
-}  // namespace tormix::midi
+}  // namespace tormix::midi::screen

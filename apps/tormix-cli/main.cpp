@@ -1015,6 +1015,7 @@ int cmdMidiSend(const Options& o) {
 // colour per tile (red, green / blue, yellow / white, magenta, top / bottom), or black.
 int cmdMidiMpcScreen(const Options& o) {
   using namespace tormix::midi;
+  using namespace tormix::midi::screen;
   if (o.midiOut.empty()) return usage(), 2;
   const bool clear = o.args.size() > 1 && o.args[1] == "clear";
   Bitmap frame(mpc::kWidth, mpc::kHeight, 0);

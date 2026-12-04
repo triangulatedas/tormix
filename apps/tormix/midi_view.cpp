@@ -1474,7 +1474,7 @@ void MidiView::updateScreens() {
     return;
   }
   std::set<std::string> present;
-  std::optional<midi::Bitmap> frame;  // the same picture for every screen
+  std::optional<midi::screen::Bitmap> frame;  // the same picture for every screen
   const auto now = std::chrono::steady_clock::now();
   for (const auto& o : engine_.outputs()) {
     const auto* p = midi::controllerFor(controllers_, o.ref.name);
@@ -1483,7 +1483,7 @@ void MidiView::updateScreens() {
     auto& s = screens_[o.ref.name];
     if (s.out != o.ref) s = {o.ref, {}, {}};
     if (now < s.nextAt) continue;
-    if (!frame && screenOverride_) frame = drawNowPlaying(*screenOverride_, midi::mpc::kWidth, midi::mpc::kHeight);
+    if (!frame && screenOverride_) frame = drawNowPlaying(*screenOverride_, midi::screen::mpc::kWidth, midi::screen::mpc::kHeight);
     if (!frame) {
       NowPlaying n;
       const int cur = rig_.currentPerformance;
@@ -1492,9 +1492,9 @@ void MidiView::updateScreens() {
                                     rig_.performanceModified() ? "*" : "");
       std::tie(n.track, n.sound) = selectedSound();
       n.hasSounds = !n.sound.empty();
-      frame = drawNowPlaying(n, midi::mpc::kWidth, midi::mpc::kHeight);
+      frame = drawNowPlaying(n, midi::screen::mpc::kWidth, midi::screen::mpc::kHeight);
     }
-    const auto msgs = midi::mpc::frameMessages(*frame, s.shown.width ? &s.shown : nullptr);
+    const auto msgs = midi::screen::mpc::frameMessages(*frame, s.shown.width ? &s.shown : nullptr);
     if (msgs.empty()) continue;
     bool sent = true;
     for (const auto& m : msgs) sent = engine_.sendTo(o.ref, m) && sent;
@@ -1505,9 +1505,9 @@ void MidiView::updateScreens() {
 }
 
 void MidiView::screensOff() {
-  const midi::Bitmap black(midi::mpc::kWidth, midi::mpc::kHeight, 0);
+  const midi::screen::Bitmap black(midi::screen::mpc::kWidth, midi::screen::mpc::kHeight, 0);
   for (const auto& [name, s] : screens_)
-    for (const auto& m : midi::mpc::frameMessages(black, s.shown.width ? &s.shown : nullptr)) engine_.sendTo(s.out, m);
+    for (const auto& m : midi::screen::mpc::frameMessages(black, s.shown.width ? &s.shown : nullptr)) engine_.sendTo(s.out, m);
   screens_.clear();
 }
 

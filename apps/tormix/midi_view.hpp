@@ -281,7 +281,7 @@ class MidiView {
   // at most every kScreenInterval; forgotten while a DAW has the devices.
   struct ControllerScreen {
     midi::PortRef out;
-    midi::Bitmap shown;
+    midi::screen::Bitmap shown;
     std::chrono::steady_clock::time_point nextAt{};
   };
   static constexpr auto kScreenInterval = std::chrono::milliseconds(100);

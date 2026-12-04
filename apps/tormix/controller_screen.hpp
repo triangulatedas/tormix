@@ -20,6 +20,6 @@ struct NowPlaying {
 // 160 x 80: the performance (small, orange), the track (large, white), its sound (blue;
 // orange while browsing). Long names shrink, then end in "...". The mixer view fills the
 // same lines with the mix, the selected channel and its level.
-midi::Bitmap drawNowPlaying(const NowPlaying& n, int width, int height);
+midi::screen::Bitmap drawNowPlaying(const NowPlaying& n, int width, int height);
 
 }  // namespace tormix::desktop

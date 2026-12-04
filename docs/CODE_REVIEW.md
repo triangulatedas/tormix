@@ -158,7 +158,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 
 - [ ] Y1 Error convention: `expected<…, string>` vs `expected<…, Error>` vs bool/optional; `saveWav` bool; ~100 `(void)session().set(...)`. Write it down, apply. — *Written in docs/CODING_STYLE.md; `saveWav` done; the app's `(void)set` calls after D11.*
 - [x] Y2 JSON: `ordered_json` everywhere, one indent.
-- [ ] Y3 Namespaces for cubase/controllers/screen.
+- [x] Y3 Namespaces for cubase/controllers/screen. — *screen.hpp in `midi::screen` (generic names: Bitmap, pack7, Tile); cubase and controllers keep `tormix::midi`, their names already carry the prefix like the rest of libmidi.*
 - [ ] Y4 Comment fixes: xtouch.hpp 236/257/313/188; engine.hpp 90; AudioSettings range; soft_mixer.cpp 81/128; recorder stale comments; duplicated comments (soft_synths.hpp 88, recorder_view.hpp 282/403, app.hpp 192).
 - [ ] Y5 Small: `midi_view.hpp` public/private mix and public `supportedSearch_`; dead `hp`; indentation 3439; empty namespace sysex_tool 317; `(void)engine`; `latencyText` namespace; `kPi`; shadowing `row`/`note`; `const_cast` in `exportTarget`; `atoi`; `std::get` vs `get_if`; view strings → enum; `Inset` RAII; `EndGroup` vs `tb.endGroup`; `markLayoutDirty` on mix change; include order in CLI and soft_synths; `hasEditor()` unused.
 

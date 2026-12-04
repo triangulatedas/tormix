@@ -5,7 +5,7 @@
 
 #include <zlib.h>
 
-namespace tormix::midi {
+namespace tormix::midi::screen {
 
 Bitmap::Bitmap(int w, int h, std::uint32_t fill) : width(w), height(h), rgb(static_cast<std::size_t>(w * h * 3)) {
   fillRect(0, 0, w, h, fill);
@@ -122,4 +122,4 @@ std::vector<Message> frameMessages(const Bitmap& frame, const Bitmap* shown) {
 }
 
 }  // namespace mpc
-}  // namespace tormix::midi
+}  // namespace tormix::midi::screen

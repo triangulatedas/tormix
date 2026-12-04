@@ -55,7 +55,7 @@ class Font {
   }
 
   // Draws `text` with its top at `top`, blended over what is there.
-  void draw(midi::Bitmap& b, const std::vector<char32_t>& text, float px, int left, int top, std::uint32_t colour) const {
+  void draw(midi::screen::Bitmap& b, const std::vector<char32_t>& text, float px, int left, int top, std::uint32_t colour) const {
     const float scale = stbtt_ScaleForPixelHeight(&info_, px);
     int ascent = 0, descent = 0, gap = 0;
     stbtt_GetFontVMetrics(&info_, &ascent, &descent, &gap);
@@ -93,7 +93,7 @@ class Font {
 
   // One line in `maxWidth`: the largest size from `px` down to `minPx` it fits at, else
   // `minPx` with the end cut off and "..." added.
-  void line(midi::Bitmap& b, const std::string& s, float px, float minPx, int left, int top, int maxWidth, std::uint32_t colour) const {
+  void line(midi::screen::Bitmap& b, const std::string& s, float px, float minPx, int left, int top, int maxWidth, std::uint32_t colour) const {
     auto text = decodeUtf8(s);
     const auto limit = static_cast<float>(maxWidth);
     float size = px;
@@ -127,8 +127,8 @@ const Font& font() {
 
 }  // namespace
 
-midi::Bitmap drawNowPlaying(const NowPlaying& n, int width, int height) {
-  midi::Bitmap b(width, height, 0x000000);  // black: the screen's own background
+midi::screen::Bitmap drawNowPlaying(const NowPlaying& n, int width, int height) {
+  midi::screen::Bitmap b(width, height, 0x000000);  // black: the screen's own background
   const auto& f = font();
   if (!f.ok()) return b;
   constexpr int pad = 4;

@@ -5,6 +5,7 @@
 #include "tormix/midi/screen.hpp"
 
 using namespace tormix::midi;
+using namespace tormix::midi::screen;
 
 namespace {
 std::uint32_t get32(const std::vector<std::uint8_t>& v, std::size_t at) {
