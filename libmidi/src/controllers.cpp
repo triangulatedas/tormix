@@ -20,7 +20,7 @@ struct EmbeddedController {
 std::span<const EmbeddedController> embeddedControllers();  // generated (libmidi/CMakeLists.txt)
 }  // namespace detail
 
-using nlohmann::json;
+using json = nlohmann::ordered_json;  // the file keeps its fields in order
 
 namespace {
 
@@ -73,7 +73,7 @@ std::string controllerToJson(const ControllerProfile& p) {
   if (!p.soundTurn.empty()) j["soundKnob"] = {{"turn", p.soundTurn}, {"push", p.soundPush}};
   if (p.padBanks)
     j["padBanks"] = {{"pads", p.padBanks->pads}, {"buttons", p.padBanks->buttons}, {"shift", p.padBanks->shift}, {"notes", p.padBanks->notes}};
-  return j.dump(1);
+  return j.dump(2) + "\n";
 }
 
 namespace {

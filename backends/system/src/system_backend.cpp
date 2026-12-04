@@ -26,7 +26,7 @@
 
 namespace tormix::system {
 
-using json = nlohmann::json;
+using json = nlohmann::ordered_json;  // the state file keeps its fields in order
 using Clock = std::chrono::steady_clock;
 
 namespace {

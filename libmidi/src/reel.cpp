@@ -17,7 +17,7 @@
 namespace tormix::midi {
 
 namespace fs = std::filesystem;
-using json = nlohmann::json;
+using json = nlohmann::ordered_json;  // the file keeps its fields in order
 
 namespace {
 
@@ -284,7 +284,7 @@ std::expected<void, std::string> saveReel(const fs::path& dir, const std::vector
                      {"clickVelocity", tempo.clickVelocity}};
   }
   if (markers != TapeMarkers{}) root["markers"] = {{"left", markers.left}, {"right", markers.right}, {"loop", markers.loop}};
-  if (auto r = platform::writeFileAtomic(dir / "reel.json", root.dump(1) + '\n'); !r) return r;
+  if (auto r = platform::writeFileAtomic(dir / "reel.json", root.dump(2) + '\n'); !r) return r;
   // MIDI files of tracks that no longer hold anything (or were renamed) go, once the reel
   // that no longer names them is safely written.
   for (const auto& e : fs::directory_iterator(dir, ec))

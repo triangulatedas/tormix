@@ -11,7 +11,7 @@
 namespace tormix::surface {
 
 namespace {
-using json = nlohmann::json;
+using json = nlohmann::ordered_json;  // the file keeps its fields in order
 constexpr int kVersion = 1;
 }  // namespace
 
@@ -142,7 +142,7 @@ std::string LayoutStore::toJson() const {
   root["showFps"] = showFps;
   root["keepRunning"] = keepRunning;
   if (!projectsFolder.empty()) root["projectsFolder"] = projectsFolder;
-  nlohmann::json surfaces = nlohmann::json::array();
+  json surfaces = json::array();
   for (const auto& s : controller.surfaces) surfaces.push_back({{"unit", s.unit}, {"port", s.port}, {"enabled", s.enabled}});
   root["controller"] = {{"surfaces", std::move(surfaces)},
                         {"releaseForDaw", controller.releaseForDaw},
@@ -179,7 +179,7 @@ std::string LayoutStore::toJson() const {
                                       {"knobs", std::move(knobs)}, {"levels", std::move(levels)}});
     }
   }
-  return root.dump(2);
+  return root.dump(2) + "\n";
 }
 
 std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {

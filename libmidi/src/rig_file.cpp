@@ -415,7 +415,7 @@ std::expected<void, std::string> saveRecordedWith(const RecordedWith& r, const s
   json root{{"version", 1}, {"performance", r.performance}, {"scene", r.scene}, {"tracks", json::array()},
             {"mixDevice", r.mixDevice}, {"mix", r.mix}, {"sounds", r.sounds}};
   for (const auto& t : r.tracks) root["tracks"].push_back(trackToJson(t));
-  return platform::writeFileAtomic(reelDir / kRecordedFile, root.dump(1) + '\n');
+  return platform::writeFileAtomic(reelDir / kRecordedFile, root.dump(2) + '\n');
 }
 
 std::optional<RecordedWith> loadRecordedWith(const std::filesystem::path& reelDir) {

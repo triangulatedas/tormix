@@ -142,7 +142,7 @@ std::string profileToJson(const InstrumentProfile& p) {
   };
   if (!p.drumNotes.empty()) root["drumNotes"] = names(p.drumNotes);
   if (!p.ccNames.empty()) root["ccNames"] = names(p.ccNames);
-  return root.dump(1) + "\n";
+  return root.dump(2) + "\n";
 }
 
 std::expected<InstrumentProfile, std::string> loadProfile(const std::filesystem::path& file) {

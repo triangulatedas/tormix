@@ -11,7 +11,7 @@
 
 namespace tormix::audio::plugins {
 
-using nlohmann::json;
+using json = nlohmann::ordered_json;  // the file keeps its fields in order
 
 bool Plugin::instrument() const {
   // Sub-categories are '|'-separated: "Instrument", "Instrument|Synth", "Fx|Instrument" ...
@@ -70,7 +70,7 @@ std::string toJson(const Cache& cache) {
     if (!f.error.empty()) e["error"] = f.error;
     files.push_back(std::move(e));
   }
-  return json{{"version", 1}, {"files", std::move(files)}}.dump(1);
+  return json{{"version", 1}, {"files", std::move(files)}}.dump(2) + "\n";
 }
 
 std::expected<Cache, std::string> cacheFromJson(std::string_view text) {
