@@ -387,7 +387,9 @@ void App::syncDevices() {
   layouts_.focus = devices_[focus_].backend;
 }
 
-void App::focusDevice(std::size_t i) {
+void App::focusDevice(std::size_t i) { focusRequest_ = i; }
+
+void App::applyFocus(std::size_t i) {
   if (i >= devices_.size() || i == focus_) return;
   focus_ = i;
   layouts_.focus = devices_[i].backend;
@@ -412,6 +414,13 @@ std::string App::windowTitle() const {
 }
 
 void App::update() {
+  if (devicesChanged_) {
+    devicesChanged_ = false;
+    syncDevices();
+  }
+  // Between frames: nothing holds the old device's model now.
+  if (const auto req = std::exchange(focusRequest_, std::nullopt); req && !devices_.empty())
+    applyFocus(*req == kNextDevice ? (focus_ + 1) % devices_.size() : *req);
   for (auto& d : devices_) {
     d.session->update();
     if (const auto& m = d.session->model()) {
@@ -838,12 +847,15 @@ std::filesystem::path App::projectsFolder() const {
 }
 
 std::optional<RecorderView::AudioSide::ChannelMix> App::channelMix(const std::string& channel) {
-  const auto& model = session().model();
-  if (!model) return std::nullopt;
-  const auto& m = *model;
-  const auto prefix = std::format("in:{}:", m.info.id);
-  if (!channel.starts_with(prefix)) return std::nullopt;
-  const int n = std::atoi(channel.c_str() + prefix.size());
+  // "in:<device>:<n>": the device it was recorded from, focused or not.
+  const auto colon = channel.rfind(':');
+  if (!channel.starts_with("in:") || colon == std::string::npos || colon < 3) return std::nullopt;
+  auto* s = sessionOf(channel.substr(3, colon - 3));
+  if (!s || !s->model()) return std::nullopt;
+  MixerSession& session = *s;
+  const auto& m = *session.model();
+  int n = 0;
+  if (std::from_chars(channel.data() + colon + 1, channel.data() + channel.size(), n).ec != std::errc{}) return std::nullopt;
   const auto* ch = m.input(n);
   if (!ch) return std::nullopt;
   const auto& layout = layouts_.forDevice(m.info.id);
@@ -851,11 +863,11 @@ std::optional<RecorderView::AudioSide::ChannelMix> App::channelMix(const std::st
   if (auto soft = layout.softPartner(m, n)) partner = m.input(*soft);
   else if (layout.mergeStereo && ch->stereoPartner && layout.isVisible(*ch->stereoPartner)) partner = m.input(*ch->stereoPartner);
   RecorderView::AudioSide::ChannelMix mix;
-  const auto level = session().getFloat(std::format("mix.main.input.{}.level", n));
+  const auto level = session.getFloat(std::format("mix.main.input.{}.level", n));
   if (level) mix.db = *level <= 0.0f ? -60.0 : std::max(-60.0, faderToDb(*level));
-  mix.mute = on(session(), std::format("mix.main.input.{}.mute", n));
+  mix.mute = on(session, std::format("mix.main.input.{}.mute", n));
   // Pan 0..1 on the device; a pair's balance is where its two pans sit together.
-  auto pan = [&](int c) { return 2.0 * session().getFloat(std::format("mix.main.input.{}.pan", c)).value_or(0.5f) - 1.0; };
+  auto pan = [&](int c) { return 2.0 * session.getFloat(std::format("mix.main.input.{}.pan", c)).value_or(0.5f) - 1.0; };
   if (partner) {
     const bool first = n < partner->number;
     mix.pan = std::clamp((pan(first ? n : partner->number) + 1.0) + (pan(first ? partner->number : n) - 1.0), -1.0, 1.0) / 2.0;
@@ -1437,12 +1449,7 @@ std::size_t App::controllerDevice() {
 
 void App::updateSurface() {
   // Everything below works on session(): point it at the controller's device meanwhile.
-  struct Restore {
-    std::size_t& focus;
-    std::size_t screen;
-    ~Restore() { focus = screen; }
-  } restore{focus_, focus_};
-  focus_ = controllerDevice();
+  const FocusOn focusOn(focus_, controllerDevice());
   // While a firmware update is sent (it may be the X-Touch's own), send it nothing.
   if (midi_ && midi_->updatingFirmware()) return;
   const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -2591,7 +2598,7 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
       break;
     }
     case surface::Command::DeviceNext:
-      if (devices_.size() > 1) focusDevice((focus_ + 1) % devices_.size());
+      focusDevice(kNextDevice);  // after the screen's focus is back (focus_ is the controller's device here)
       break;
     case surface::Command::ToggleTrackPanel: midi_->toggleTrackPanel(); break;
     case surface::Command::ToggleRack: midi_->toggleRack(); break;
@@ -3180,12 +3187,11 @@ void App::drawMonitorStrip(float height) {
 void App::drawHardwarePrefs(std::size_t device) {
   if (device >= devices_.size()) return;
   // The controls below work on the focused device's session: point it at this one meanwhile.
-  const auto shown = std::exchange(focus_, device);
+  const FocusOn focusOn(focus_, device);
   const auto& model = session().model();
   if (!model) {
     caption(deviceName(devices_[device]).c_str());
     ImGui::TextDisabled("Not connected");
-    focus_ = shown;
     return;
   }
   std::string title = std::format("{} settings", model->info.name);
@@ -3227,7 +3233,6 @@ void App::drawHardwarePrefs(std::size_t device) {
     }
     ImGui::EndTable();
   }
-  focus_ = shown;
 }
 
 void App::headerMenu(const char* popupId, ImVec2 hp, float w, const std::string& title,
@@ -3324,7 +3329,7 @@ void App::openedReel(const std::filesystem::path& reelDir) {
   reelLink_.reset();
   auto w = midi::loadRecordedWith(reelDir);
   if (!w) return;  // recorded before there were links
-  ReelLink l{reelDir, std::move(*w)};
+  ReelLink l{.dir = reelDir, .with = std::move(*w)};
   const bool found = !l.with.performance.empty() && midi_->recallByName(l.with.performance);
   l.checkAt = ImGui::GetTime() + (found ? 1.5 : 0.2);  // its scene answers first
   reelLink_ = std::move(l);
@@ -3586,7 +3591,7 @@ void App::drawDevicesPopup() {
     if (ImGui::Checkbox(std::format("{}##use{}", desc.displayName, desc.id).c_str(), &use)) {
       if (use) layouts_.devices.push_back(desc.id);
       else std::erase(layouts_.devices, desc.id);
-      syncDevices();
+      devicesChanged_ = true;  // at the next update(): this frame still draws with the sessions it began with
       markLayoutDirty();
     }
     ImGui::EndDisabled();
@@ -3624,7 +3629,7 @@ void App::drawDevicesPopup() {
       if (ImGui::Checkbox(std::format("{}##use{}", name, id).c_str(), &use)) {
         if (use) layouts_.devices.push_back(id);
         else std::erase(layouts_.devices, id);
-        syncDevices();
+        devicesChanged_ = true;
         markLayoutDirty();
       }
       ImGui::EndDisabled();

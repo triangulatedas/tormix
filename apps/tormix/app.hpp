@@ -259,6 +259,7 @@ class App {
   std::optional<ReelLink> reelLink_;
   [[nodiscard]] std::string deviceName(const Device& d) const;  // model name, else the backend's short name
   void syncDevices();  // sessions for layouts_.devices
+  bool devicesChanged_ = false;  // Settings > Devices changed the list: syncDevices() at the next update()
   // The recorder's USB tracks of other apps: each sent to a free loopback of its interface
   // (pre-fader, 0 dB), which is recorded like an input. Sends no longer needed are turned off.
   void connectLoopbacks();
@@ -267,6 +268,18 @@ class App {
   std::map<std::string, std::pair<std::uint32_t, double>> midiSeen_;  // activity count, when it last changed
   std::set<std::pair<std::string, std::string>> loopbackSends_;  // {device id, send param} turned on by Tormix
   void focusDevice(std::size_t i);
+  void applyFocus(std::size_t i);  // focusDevice's request, applied in update()
+  static constexpr std::size_t kNextDevice = ~std::size_t{0};
+  std::optional<std::size_t> focusRequest_;  // a device (or kNextDevice) to focus at the next update()
+  // session() reads the focused device: points it at another one for a scope, and back.
+  struct FocusOn {
+    std::size_t& focus;
+    std::size_t was;
+    FocusOn(std::size_t& f, std::size_t to) : focus(f), was(std::exchange(f, to)) {}
+    ~FocusOn() { focus = was; }
+    FocusOn(const FocusOn&) = delete;
+    FocusOn& operator=(const FocusOn&) = delete;
+  };
   void drawDeviceSwitcher(Toolbar& tb);
   void drawDevicesPopup();
   std::vector<audio::SystemDevice> systemDevices_;  // the devices list's plain interfaces, read now and then

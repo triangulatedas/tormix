@@ -34,10 +34,10 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 
 ## 3. Other bugs — app
 
-- [ ] M1 `daw_watch.cpp:37-39` `proc_listallpids` returns a count, divided by sizeof(pid_t): DAW often missed.
-- [ ] M2 `app.cpp:827-853` `channelMix` only for the focused device: master export ignores the other device's mix.
-- [ ] M3 `app.cpp:549,599,610` `model` reference used after Settings > Devices destroyed its session mid-frame. Defer `syncDevices`.
-- [ ] M4 `app.hpp:239`, `app.cpp:1427,3169-3217,3533` Hidden `focus_` swaps; focus change mid-frame mixes models. Pass `MixerSession&` explicitly.
+- [x] M1 `daw_watch.cpp:37-39` `proc_listallpids` returns a count, divided by sizeof(pid_t): DAW often missed.
+- [x] M2 `app.cpp:827-853` `channelMix` only for the focused device: master export ignores the other device's mix.
+- [x] M3 `app.cpp:549,599,610` `model` reference used after Settings > Devices destroyed its session mid-frame. Defer `syncDevices`.
+- [x] M4 `app.hpp:239`, `app.cpp:1427,3169-3217,3533` Hidden `focus_` swaps; focus change mid-frame mixes models. Pass `MixerSession&` explicitly. (Done as: focus changes wait for the next update(), swaps are one RAII FocusOn; the X-Touch Device Next no longer undone by the surface restore.)
 - [x] M5 `midi_view.cpp:504` + `rig.cpp:152` Autosave deletes slot presets reels still reference.
 - [ ] M6 `sysex_tool.cpp:235,573,606` `fileForFirmware_` survives a cancelled dialog.
 - [ ] M7 `midi_view.cpp:1896,111` Deleted track ids reused with stale `instPending_`/`splitMode_`/`sceneMode_`/`slotSound_`/`lights_`.
