@@ -9,8 +9,9 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <set>
 #include <optional>
+#include <set>
+#include <shared_mutex>
 #include <string>
 #include <vector>
 
@@ -138,6 +139,8 @@ class Engine {
 
  private:
   void onMessage(const PortRef& from, const Message& m);
+  void onMessageLocked(const PortRef& from, const Message& m, std::vector<Routed>& tapped);  // under mutex_
+  void tap(const std::vector<Routed>& routed);  // trackTap_, outside mutex_
   void sendLocked(const std::vector<Routed>& out);  // mutex_ held
 
   // Main thread only. Replaced when no port at all is seen for a while: if macOS's MIDI
@@ -155,9 +158,11 @@ class Engine {
 
   mutable std::mutex mutex_;  // guards everything below; held only while routing/sending
   Rig rig_;
+  std::shared_ptr<const Rig> shared_ = std::make_shared<const Rig>();  // rig_ as rig() hands it out
   Router router_;
   std::map<PortRef, std::unique_ptr<Output>> outputs_;
   InstrumentSend instrumentSend_;
+  std::shared_mutex tapMutex_;  // guards trackTap_ (called outside mutex_)
   TrackTap trackTap_;
   std::vector<Routed> scratch_;
   std::map<std::string, std::uint32_t, std::less<>> trackCounts_;

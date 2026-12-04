@@ -267,6 +267,7 @@ class RecorderView {
   std::chrono::steady_clock::time_point saveAt_{}, firstUnsaved_{};
   std::vector<midi::TapeTrack> tape_;  // a copy of the deck's tape, as of tapeVersion_
   std::vector<std::pair<std::string, std::vector<midi::TapeEvent>>> take_;  // being recorded
+  std::size_t takeEvents_ = 0;  // its events, when copied
   double takeStart_ = 0;
   // Audio tracks being recorded, and their waveforms so far (from the meters, kPeakRate
   // points a second from liveStart_), shown until the takes' files have loaded.
@@ -381,6 +382,7 @@ class RecorderView {
   [[nodiscard]] std::optional<double> exportLufs() const;
   // The export window (the toolbar's export icon, Cmd+E): what, the format, where.
   midi::TapeTempo tempo_;              // as of the last sync()
+  std::optional<midi::TapeTempo> pendingTempo_;  // dragged, applied when let go
   std::vector<double> taps_;           // tap tempo: the last taps (steady-clock seconds)
   void drawTempo(Toolbar& tb);  // into the current toolbar group
   // Project settings (the toolbar's gear and tempo value): the reel, tempo and markers, click.

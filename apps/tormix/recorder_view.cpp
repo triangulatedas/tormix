@@ -1462,6 +1462,14 @@ void RecorderView::exportProject(const std::filesystem::path& file) {
 
 void RecorderView::setTempo(const midi::TapeTempo& t) {
   if (!deck_) return;
+  // While a field or marker is dragged: shown at once, the reel retimed once it's let go
+  // (each retiming moves every MIDI take, in every undo step, under the lock MIDI waits on).
+  if (ImGui::GetCurrentContext() && ImGui::IsAnyItemActive()) {
+    pendingTempo_ = t;
+    tempo_ = midi::Tape::tidy(t);
+    return;
+  }
+  pendingTempo_.reset();
   deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
     tape.changeTempo(t);  // MIDI takes follow; audio stays in seconds
     tempo_ = tape.tempo();
@@ -2632,7 +2640,7 @@ void RecorderView::sync() {
     countdown_ = tape.preRollLeft(now);
     canUndo_ = tape.canUndo();
     markers_ = tape.markers();
-    tempo_ = tape.tempo();
+    tempo_ = pendingTempo_ ? midi::Tape::tidy(*pendingTempo_) : tape.tempo();
     canRedo_ = tape.canRedo();
     if (tape.lastTake() != lastSeenTake_) {  // a new take: select it
       lastSeenTake_ = tape.lastTake();
@@ -2647,9 +2655,15 @@ void RecorderView::sync() {
       lanesDirty_ = true;
     }
     if (tape.recording() || !take_.empty()) {  // the take as it grows (and once more when it ends)
-      take_ = tape.recording() ? tape.take() : decltype(take_){};
-      takeStart_ = tape.takeStart();
-      lanesDirty_ = true;
+      // Copied only when it has grown: a long take is copied under the lock MIDI waits on.
+      std::size_t events = 0;
+      for (const auto& [id, ev] : tape.take()) events += ev.size();
+      if (!tape.recording() || events != takeEvents_ || tape.takeStart() != takeStart_) {
+        take_ = tape.recording() ? tape.take() : decltype(take_){};
+        takeEvents_ = tape.recording() ? events : 0;
+        takeStart_ = tape.takeStart();
+        lanesDirty_ = true;
+      }
     }
     if (tape.version() != tapeVersion_) {
       tape_ = tape.tracks();
@@ -2677,6 +2691,7 @@ void RecorderView::update(double) {
     loadSettings();
     loadLatestReel();
   }
+  if (pendingTempo_ && !ImGui::IsAnyItemActive()) setTempo(*pendingTempo_);  // the drag is over
   sync();
   if (audio.takeErrors)
     if (const auto errors = audio.takeErrors(); !errors.empty()) {

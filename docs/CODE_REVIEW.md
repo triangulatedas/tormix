@@ -29,8 +29,8 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] H5 libremidi decoder via `ports.cpp:69` Realtime bytes inside SysEx are glued in (clock lost, checksum fails); an unterminated SysEx swallows every later note. Sanitise in `on_message`; `sysex::split` (`sysex.cpp:81`) also keeps realtime bytes.
 - [x] H6 `midi_view.cpp:1755-1838,1261,1625,2298-2483` Surface / encoder / SAVE / Instruments edits only `changed()`, never `commit()`: no effect off the MIDI page, and `update()` discards them on the next port change.
 - [x] H7 `instrument.cpp:680,704` + `rack.cpp:77` MIDI queue only drained in `process()`; while instruments are off it fills, drops note-offs, then fires stale notes. Drain/discard when off, panic on re-enable.
-- [ ] H8 `engine.cpp:307-345,118,150,176` CoreMIDI thread takes `mutex_` per message while the UI deep-copies/destroys the rig under it every edit frame; strings formatted under the lock. `shared_ptr<const Rig>` swap, structs for held buttons.
-- [ ] H9 `deck.hpp`, `audio_tape.cpp:383-411`, `tape.cpp:636-654`, `recorder_view.cpp:1852,3101,2629,1991` Slow work under the deck lock delays live routing: file I/O in `AudioTape::start`, `changeTempo` every drag frame over 100 undo snapshots, undo copies, per-frame `take()` copy.
+- [x] H8 `engine.cpp:307-345,118,150,176` CoreMIDI thread takes `mutex_` per message while the UI deep-copies/destroys the rig under it every edit frame; strings formatted under the lock. `shared_ptr<const Rig>` swap, structs for held buttons.
+- [x] H9 `deck.hpp`, `audio_tape.cpp:383-411`, `tape.cpp:636-654`, `recorder_view.cpp:1852,3101,2629,1991` Slow work under the deck lock delays live routing: file I/O in `AudioTape::start`, `changeTempo` every drag frame over 100 undo snapshots, undo copies, per-frame `take()` copy. (Fixed: the tap runs outside the engine lock, tempo retimes on release, the take is copied only when it grows. Left: `AudioTape::start` stats a few file names under the lock — microseconds.)
 
 ## 3. Other bugs — app
 

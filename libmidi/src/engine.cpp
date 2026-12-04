@@ -136,14 +136,35 @@ bool Engine::poll(std::vector<std::string>& log) {
     const bool sentAbove = changed && old && old->out != t.out;
     if (!sentAbove && t.out.isPort() && std::ranges::contains(newOutputs, t.out.port)) Router::setup(t, resolved.profile(t.profile), scratch_);
   }
-  if (changed) rig_ = std::move(resolved);
+  if (changed) {
+    rig_ = std::move(resolved);
+    shared_ = std::make_shared<const Rig>(rig_);
+  }
   sendLocked(scratch_);
   return changed;
 }
 
 void Engine::onMessage(const PortRef& from, const Message& received) {
   received_.fetch_add(1, std::memory_order_relaxed);
-  std::lock_guard lock(mutex_);
+  std::vector<Routed> tapped;
+  {
+    std::lock_guard lock(mutex_);
+    onMessageLocked(from, received, tapped);
+  }
+  // The recorder hears what tracks played after the engine's lock is let go: while it waits
+  // for its own (the UI editing the reel), other inputs and the UI aren't held up.
+  tap(tapped);
+}
+
+void Engine::tap(const std::vector<Routed>& routed) {
+  if (routed.empty()) return;
+  std::shared_lock lock(tapMutex_);
+  if (!trackTap_) return;
+  for (const auto& r : routed)
+    if (!r.track.empty()) trackTap_(r.track, r.msg);
+}
+
+void Engine::onMessageLocked(const PortRef& from, const Message& received, std::vector<Routed>& tapped) {
   if (received.type() == Type::SysEx) {
     if (sysex_.size() >= 256) sysex_.erase(sysex_.begin());
     sysex_.push_back({from, received});
@@ -229,13 +250,12 @@ void Engine::onMessage(const PortRef& from, const Message& received) {
   scratch_.clear();
   router_.route(rig_, from, m, scratch_);
   sendLocked(scratch_);
-  if (trackTap_)
-    for (const auto& r : scratch_)
-      if (!r.track.empty()) trackTap_(r.track, r.msg);
+  for (const auto& r : scratch_)
+    if (!r.track.empty()) tapped.push_back(r);
 }
 
 void Engine::setTrackTap(TrackTap tap) {
-  std::lock_guard lock(mutex_);
+  std::unique_lock lock(tapMutex_);  // waits for a tap running now: none runs after this
   trackTap_ = std::move(tap);
 }
 
@@ -313,18 +333,25 @@ std::uint32_t Engine::trackActivity(const std::string& trackId) const {
 
 void Engine::setRig(Rig rig) {
   resolvePorts(rig, inputList_, outputList_);
-  std::lock_guard lock(mutex_);
+  // The copies and the old rig's destruction happen outside the lock the MIDI thread waits on.
+  auto shared = std::make_shared<const Rig>(rig);
+  Rig old;
+  std::shared_ptr<const Rig> oldShared;
+  std::unique_lock lock(mutex_);
   scratch_.clear();
   router_.rigChanged(rig_, rig, scratch_);
-  rig_ = std::move(rig);
+  old = std::exchange(rig_, std::move(rig));
+  oldShared = std::exchange(shared_, std::move(shared));
   if (paused_) return;
   sendLocked(scratch_);
   // A sound chosen in Tormix (a track's program): the recorder records it, as played.
-  if (trackTap_)
-    for (const auto& r : scratch_)
-      if (!r.track.empty() && (r.msg.type() == Type::ProgramChange ||
-                               (r.msg.type() == Type::ControlChange && (r.msg.controller() == 0 || r.msg.controller() == 32))))
-        trackTap_(r.track, r.msg);
+  std::vector<Routed> tapped;
+  for (const auto& r : scratch_)
+    if (!r.track.empty() && (r.msg.type() == Type::ProgramChange ||
+                             (r.msg.type() == Type::ControlChange && (r.msg.controller() == 0 || r.msg.controller() == 32))))
+      tapped.push_back(r);
+  lock.unlock();
+  tap(tapped);
 }
 
 void Engine::setPaused(bool paused) {
@@ -347,8 +374,12 @@ bool Engine::paused() const {
 }
 
 Rig Engine::rig() const {
-  std::lock_guard lock(mutex_);
-  return rig_;
+  std::shared_ptr<const Rig> r;
+  {
+    std::lock_guard lock(mutex_);
+    r = shared_;
+  }
+  return *r;  // copied without the lock
 }
 
 void Engine::sendSetup() {
