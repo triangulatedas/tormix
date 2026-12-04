@@ -125,8 +125,8 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 ## 6. Structure
 
 - [ ] S1 Split `App` (DeviceSet, SurfaceBridge, CommandRouter, MixerPage, DevicesPage, RecorderBridge, ControllerHelp, ReelLinks).
-- [ ] S2 Split `RecorderView`: export + live-pass pipeline into a tested unit.
-- [ ] S3 Split `MidiView`: IntegraLink, ControllerFeedback, CubaseNames; `drawTrackSettings`, `drawCalibrationPrefs` long.
+- [x] S2 Split `RecorderView`: export + live-pass pipeline into a tested unit.
+- [x] S3 Split `MidiView`: IntegraLink, ControllerFeedback, CubaseNames; `drawTrackSettings`, `drawCalibrationPrefs` long. — *`drawCalibrationPrefs` (App) goes with S1.*
 - [x] S4 `Engine::onMessage` → pure dispatcher; `poll` split.
 - [x] S5 Hidden state: `Toolbar` statics, Cubase `static setups`, `thread_local gTempo` (dawproject), `fileForFirmware_`.
 - [x] S6 One backend contract before connect / after disconnect, documented in backend.hpp.
