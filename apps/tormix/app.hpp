@@ -184,10 +184,11 @@ class App {
   // Widget helpers that wire ImGui items to the session with edit ownership.
   void floatControl(const std::string& id, bool changed, float value);
   void floatControl(std::span<const std::string> ids, bool changed, float value);  // the same value into each
-  // The toggle for `id` (empty room when the device has none). True when clicked; *wasOn = its state.
+  // The toggle for `id` (empty room when the device has none); `icon` is drawn instead of the
+  // label (mute, solo) when given. True when clicked; *wasOn = its state.
   bool toggleWidget(const std::string& id, const char* label, float width, unsigned int color,
                     std::optional<ui::Icon> icon, bool* wasOn);
-  // icon: drawn instead of the label (mute, solo) when given.
+  // toggleWidget that sets the parameter when clicked.
   void toggleControl(const std::string& id, const char* label, float width, unsigned int color,
                      std::optional<ui::Icon> icon = std::nullopt);
   // Same, but also drives the software-linked partner (see surface::linkedTargets).

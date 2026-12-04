@@ -85,7 +85,7 @@ class SoftSynths {
   // are switched off for it.
   [[nodiscard]] const audio::Latency& latency() const { return latency_; }
   [[nodiscard]] bool overLimit() const { return overLimit_; }
-  [[nodiscard]] std::string shortStatus() const;  // "Audio 2.7 ms · CPU 12%", or why there's none  // "Quantum HD 8 · 48 kHz · 2.7 ms", or why not
+  [[nodiscard]] std::string shortStatus() const;  // "Audio 2.7 ms · CPU 12%", or why there's none
   [[nodiscard]] const std::string& status() const { return status_; }
 
   // The "Add a software instrument" window. Returns the instrument to add (the caller puts

@@ -46,7 +46,7 @@ constexpr float kTakeRow = 26.0f;
 constexpr float kControlLane = 64.0f;  // a MIDI track's control lane, under its notes and takes
 constexpr float kTimeBar = 16.0f;
 constexpr float kDockPad = 6.0f;     // between a dock's frame and what's in it
-constexpr float kDockTitle = 26.0f;  // the lower dock's top: its frame runs through its title and tabs  // the scrollbar along the tape, under the tracks
+constexpr float kDockTitle = 26.0f;  // the lower dock's top: its frame runs through its title and tabs
 constexpr double kZoomMin = 1.0, kZoomMax = 48000.0;  // px per second: a sample a pixel at 48 kHz at the closest
 constexpr double kWaveZoom = 200.0;  // px per second from which audio is drawn from its samples
 
@@ -3403,7 +3403,7 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
     ImGui::EndPopup();
   }
   if (sel) dl->AddRect(a, b, theme::kSelectPrimary, 0.0f, 0, 1.5f);
-  // Last: toggling may remove this track (an empty audio track), so `t` is not used after.
+  // Last: these edit the tape, which the lanes are rebuilt from, so `t` is not used after.
   if (takesClicked) {
     if (!expanded_.erase(id)) expanded_.insert(id);
   }
@@ -4030,10 +4030,7 @@ void RecorderView::drawMixer(ImVec2 a, ImVec2 b) {
     const bool audioTrack = it->kind == Track::Kind::Audio;
     if (r.select) selected_ = id;
     if (r.mute) toggleMute(id);
-    if (r.record) {
-      toggleRecordMark(id);
-      continue;  // may have removed it
-    }
+    if (r.record) toggleRecordMark(id);
     if (r.pan) {
       if (audioTrack) setPan(id, *r.pan * 2.0 - 1.0);
       else if (midiSide.setPan) midiSide.setPan(id, static_cast<int>(std::lround(*r.pan * 127.0f)));

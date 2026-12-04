@@ -287,7 +287,7 @@ class RecorderView {
   bool drawWave(ImDrawList* dl, const std::string& file, double fileStart, double x, double y, double shift, float y0, float y1,
                 ImU32 c, float x0, float clipA, float clipB) const;
   std::map<std::string, float> meters_;  // audio tracks' input levels, this frame
-  std::vector<MidiTrackRef> refs_;       // the rig's MIDI tracks     // the rig's MIDI tracks
+  std::vector<MidiTrackRef> refs_;       // the rig's MIDI tracks
   std::vector<Track> tracks_;          // the lanes shown
   bool lanesDirty_ = true;
   bool relane_ = true;             // only the lanes to draw again (names, colours, waveforms), nothing to save
@@ -411,7 +411,7 @@ class RecorderView {
   std::chrono::steady_clock::time_point listenStart_;
   void setListen(bool on);
   [[nodiscard]] float tempoValueWidth() const;
-  int preRollBars_ = 0;   // the pre-roll as a count-in in bars (0: in seconds)  // bars and beats on the ruler and down the lanes (recorder.json)
+  int preRollBars_ = 0;   // the pre-roll as a count-in in bars (0: in seconds; recorder.json)
   [[nodiscard]] float rulerHeight() const { return tempo_.bars ? 40.0f : 24.0f; }  // time 24 px, bars 16 above
   void forEachBar(double from, double to, const std::function<void(double t, int bar, bool labelled)>& f,
                   const std::function<void(double t)>& beat = {}) const;
