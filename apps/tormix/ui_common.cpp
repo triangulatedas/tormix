@@ -57,13 +57,6 @@ std::string tapeClock(double t, bool tenths) {
   return std::format("{:02}:{:02}.{}", d / 600, (d / 10) % 60, d % 10);
 }
 
-std::string fitText(const std::string& text, float width) {
-  if (ImGui::CalcTextSize(text.c_str()).x <= width) return text;
-  std::string s = text;
-  while (!s.empty() && ImGui::CalcTextSize((s + "..").c_str()).x > width) s.pop_back();
-  return s + "..";
-}
-
 float buttonWidth(const std::string& label) {
   return ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().FramePadding.x * 2;
 }

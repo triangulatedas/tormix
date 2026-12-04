@@ -3,13 +3,27 @@
 // Each widget is a single ImGui item, so IsItemActivated()/IsItemDeactivated()
 // work right after the call (used for edit ownership).
 
+#include <cstddef>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 
 #include <imgui.h>
 
 namespace tormix::ui {
+
+// The length of the longest start of `s` no longer than `n` bytes that doesn't end inside a
+// UTF-8 character (steps back over continuation bytes).
+std::size_t utf8Prefix(std::string_view s, std::size_t n);
+// `text` shortened with ".." so it fits `width` px, cut between UTF-8 characters. Measured at
+// `fontSize` (0 = the current font size, as ImGui::CalcTextSize measures).
+std::string fitText(std::string_view text, float width, float fontSize = 0.0f);
+
+// `c` with its alpha scaled by `a` (0..1).
+ImU32 withAlpha(ImU32 c, float a);
+// `c` with its alpha replaced by `a` (0..255).
+ImU32 setAlpha(ImU32 c, unsigned a);
 
 // Rotary knob, vertical drag (Shift = fine), mouse wheel. Returns true when *v changed.
 // `arcColor` (0 = orange) colors the value arc; `fromCentre` draws it from 12 o'clock (for -/+ values).
@@ -23,6 +37,15 @@ struct MeterView {
   float peakDb = -120.0f;  // peak hold
 };
 inline constexpr float kMeterFloorDb = -60.0f;  // bottom of the meter scale
+
+// A level bar in a..b on the kMeterFloorDb..0 dBFS scale: green, yellow above -18 dBFS, red
+// above -6 dBFS, and the peak hold line. `vertical` fills from the bottom, else from the left.
+struct MeterStyle {
+  float rounding = 0.0f;       // of the empty well
+  float peakThickness = 2.0f;
+  bool clipColor = true;       // peak line in the clip colour at 0 dBFS
+};
+void meterBar(ImDrawList* dl, ImVec2 a, ImVec2 b, const MeterView& v, bool vertical, const MeterStyle& style = {});
 
 // Vertical fader, relative drag (Shift = fine), mouse wheel. Returns true when *v changed.
 // `meters` (0-2 bars) are drawn to the right of the fader cap on a -60..0 dBFS scale.

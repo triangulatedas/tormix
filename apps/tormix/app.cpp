@@ -108,47 +108,10 @@ bool bindable(ImGuiKey k) {
   return k != ImGuiKey_Escape;
 }
 
-// Horizontal level bar on the -60..0 dBFS scale, in the meter zone colours.
-void hMeter(ImDrawList* dl, ImVec2 a, ImVec2 b, const ui::MeterView& v) {
-  dl->AddRectFilled(a, b, theme::kSurfaceWell, 1.5f);
-  const float w = b.x - a.x;
-  auto x = [&](float db) { return a.x + w * std::clamp((db - ui::kMeterFloorDb) / -ui::kMeterFloorDb, 0.0f, 1.0f); };
-  const float level = x(v.db);
-  struct Zone {
-    float from, to;
-    ImU32 color;
-  };
-  for (const Zone z : {Zone{ui::kMeterFloorDb, -18.0f, theme::kMeterGreen}, Zone{-18.0f, -6.0f, theme::kMeterYellow},
-                       Zone{-6.0f, 0.0f, theme::kMeterRed}}) {
-    const float x0 = x(z.from), x1 = std::min(level, x(z.to));
-    if (x1 > x0) dl->AddRectFilled(ImVec2(x0, a.y), ImVec2(x1, b.y), z.color);
-  }
-  if (v.peakDb > ui::kMeterFloorDb) {
-    const float px = x(v.peakDb);
-    dl->AddLine(ImVec2(px, a.y), ImVec2(px, b.y), theme::kMeterPeak, 1.5f);
-  }
-}
-
-// The same, standing up (bottom = -60 dBFS).
-void vMeter(ImDrawList* dl, ImVec2 a, ImVec2 b, const ui::MeterView& v) {
-  dl->AddRectFilled(a, b, theme::kSurfaceWell, 1.5f);
-  const float h = b.y - a.y;
-  auto y = [&](float db) { return b.y - h * std::clamp((db - ui::kMeterFloorDb) / -ui::kMeterFloorDb, 0.0f, 1.0f); };
-  const float level = y(v.db);
-  struct Zone {
-    float from, to;
-    ImU32 color;
-  };
-  for (const Zone z : {Zone{ui::kMeterFloorDb, -18.0f, theme::kMeterGreen}, Zone{-18.0f, -6.0f, theme::kMeterYellow},
-                       Zone{-6.0f, 0.0f, theme::kMeterRed}}) {
-    const float y0 = y(z.from), y1 = std::max(level, y(z.to));
-    if (y1 < y0) dl->AddRectFilled(ImVec2(a.x, y1), ImVec2(b.x, y0), z.color);
-  }
-  if (v.peakDb > ui::kMeterFloorDb) {
-    const float py = y(v.peakDb);
-    dl->AddLine(ImVec2(a.x, py), ImVec2(b.x, py), theme::kMeterPeak, 1.5f);
-  }
-}
+// The routing view's level bars: a rounded well, a thin peak line, no clip colour.
+constexpr ui::MeterStyle kRouteMeter{.rounding = 1.5f, .peakThickness = 1.5f, .clipColor = false};
+void hMeter(ImDrawList* dl, ImVec2 a, ImVec2 b, const ui::MeterView& v) { ui::meterBar(dl, a, b, v, false, kRouteMeter); }
+void vMeter(ImDrawList* dl, ImVec2 a, ImVec2 b, const ui::MeterView& v) { ui::meterBar(dl, a, b, v, true, kRouteMeter); }
 
 // Text reading bottom to top, its baseline side at `bottomLeft.x`, ending at most `maxLen` up.
 void verticalText(ImDrawList* dl, ImVec2 bottomLeft, const std::string& text, ImU32 color, float maxLen) {
@@ -2274,14 +2237,9 @@ void App::drawSends(const DeviceModel& m, const surface::DeviceLayout& layout, i
       const ImVec2 kp = ImGui::GetCursorScreenPos();
       bool changed = ui::knob("send", &v, d, "", mixColor(mix.id), false, unityDetent(p));
       {  // aux name under the knob, small so most names fit
-        std::string name = layout.mixLabelFor(mix);
-        auto width = [&](const std::string& t) { return captionWidth(t.c_str()); };
-        if (width(name) > col) {
-          while (!name.empty() && width(name + "..") > col) name.pop_back();
-          name += "..";
-        }
+        const std::string name = fitText(layout.mixLabelFor(mix), col, captionSize());
         ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), captionSize(),
-                                            ImVec2(kp.x + (d - width(name)) * 0.5f, kp.y + d + 1.0f),
+                                            ImVec2(kp.x + (d - captionWidth(name.c_str())) * 0.5f, kp.y + d + 1.0f),
                                             theme::kSendLabel, name.c_str());
       }
       if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {

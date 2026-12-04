@@ -3,11 +3,41 @@
 #include "theme.hpp"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstring>
 #include <numbers>
 
 namespace tormix::ui {
+
+std::size_t utf8Prefix(std::string_view s, std::size_t n) {
+  if (n >= s.size()) return s.size();
+  while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;  // s[n] would start the cut-off part
+  return n;
+}
+
+std::string fitText(std::string_view text, float width, float fontSize) {
+  auto measure = [&](std::string_view t) {
+    const char* end = t.data() + t.size();
+    return fontSize > 0.0f ? ImGui::GetFont()->CalcTextSizeA(fontSize, FLT_MAX, 0, t.data(), end).x
+                           : ImGui::CalcTextSize(t.data(), end).x;
+  };
+  if (measure(text) <= width) return std::string(text);
+  std::string s;
+  for (std::size_t n = utf8Prefix(text, text.size() - 1); n > 0; n = utf8Prefix(text, n - 1)) {
+    s.assign(text.substr(0, n));
+    s += "..";
+    if (measure(s) <= width) return s;
+  }
+  return "..";
+}
+
+ImU32 withAlpha(ImU32 c, float a) {
+  const auto alpha = static_cast<ImU32>(std::clamp(a, 0.0f, 1.0f) * static_cast<float>((c >> IM_COL32_A_SHIFT) & 0xFF));
+  return (c & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
+}
+
+ImU32 setAlpha(ImU32 c, unsigned a) { return (c & ~IM_COL32_A_MASK) | ((static_cast<ImU32>(a) & 0xFF) << IM_COL32_A_SHIFT); }
 
 namespace {
 
@@ -109,13 +139,15 @@ bool knob(const char* id, float* v, float diameter, const char* valueText, ImU32
 
 namespace {
 
-// Bar from the bottom up to `db`: green, yellow above -18 dBFS, red above -6 dBFS.
-void drawMeter(ImDrawList* dl, float x0, float x1, float top, float bottom, const MeterView& m) {
-  const auto y = [&](float db) {
+}  // namespace
+
+void meterBar(ImDrawList* dl, ImVec2 a, ImVec2 b, const MeterView& v, bool vertical, const MeterStyle& style) {
+  // Where `db` is along the bar: from the bottom up, or from the left.
+  const auto at = [&](float db) {
     const float t = std::clamp((db - kMeterFloorDb) / -kMeterFloorDb, 0.0f, 1.0f);
-    return bottom - (bottom - top) * t;
+    return vertical ? b.y - (b.y - a.y) * t : a.x + (b.x - a.x) * t;
   };
-  dl->AddRectFilled(ImVec2(x0, top), ImVec2(x1, bottom), theme::kSurfaceWell);
+  dl->AddRectFilled(a, b, theme::kSurfaceWell, style.rounding);
   struct Zone {
     float from, to;
     ImU32 color;
@@ -124,17 +156,18 @@ void drawMeter(ImDrawList* dl, float x0, float x1, float top, float bottom, cons
                             {-18.0f, -6.0f, theme::kMeterYellow},
                             {-6.0f, 0.0f, theme::kMeterRed}};
   for (const auto& z : zones) {
-    if (m.db <= z.from) break;
-    dl->AddRectFilled(ImVec2(x0, y(std::min(m.db, z.to))), ImVec2(x1, y(z.from)), z.color);
+    if (v.db <= z.from) break;
+    const float from = at(z.from), to = at(std::min(v.db, z.to));
+    if (vertical) dl->AddRectFilled(ImVec2(a.x, to), ImVec2(b.x, from), z.color);
+    else dl->AddRectFilled(ImVec2(from, a.y), ImVec2(to, b.y), z.color);
   }
-  if (m.peakDb > kMeterFloorDb) {
-    const float py = y(m.peakDb);
-    dl->AddLine(ImVec2(x0, py), ImVec2(x1, py), m.peakDb >= -0.1f ? theme::kMeterClip : theme::kMeterPeak,
-                2.0f);
+  if (v.peakDb > kMeterFloorDb) {
+    const float at0 = at(v.peakDb);
+    const ImU32 col = style.clipColor && v.peakDb >= -0.1f ? theme::kMeterClip : theme::kMeterPeak;
+    if (vertical) dl->AddLine(ImVec2(a.x, at0), ImVec2(b.x, at0), col, style.peakThickness);
+    else dl->AddLine(ImVec2(at0, a.y), ImVec2(at0, b.y), col, style.peakThickness);
   }
 }
-
-}  // namespace
 
 bool fader(const char* id, float* v, ImVec2 size, ImU32 accent, std::span<const MeterView> meters, float detent, bool record) {
   ImGui::PushID(id);
@@ -186,7 +219,7 @@ bool fader(const char* id, float* v, ImVec2 size, ImU32 accent, std::span<const 
   constexpr float kGap = 2.0f;
   float x = pos.x + size.x - 1.0f;
   for (auto it = meters.rbegin(); it != meters.rend(); ++it) {
-    drawMeter(dl, x - kBarW, x, top, bottom, *it);
+    meterBar(dl, ImVec2(x - kBarW, top), ImVec2(x, bottom), *it, true);
     x -= kBarW + kGap;
   }
   ImGui::PopID();
@@ -220,6 +253,17 @@ ImU32 frameColor(bool on, ImU32 onColor) {
 
 }  // namespace
 
+namespace {
+// A segment's background: rounded at the outer ends of its row only.
+void segFrame(ImDrawList* dl, ImVec2 p, ImVec2 size, ImU32 bg, Seg pos) {
+  const ImDrawFlags corners = pos == Seg::First    ? ImDrawFlags_RoundCornersLeft
+                              : pos == Seg::Last   ? ImDrawFlags_RoundCornersRight
+                              : pos == Seg::Middle ? ImDrawFlags_RoundCornersNone
+                                                   : ImDrawFlags_RoundCornersAll;
+  dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), bg, ImGui::GetStyle().FrameRounding + 1.0f, corners);
+}
+}  // namespace
+
 float segmentWidth(const char* label) {
   return ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2;
 }
@@ -228,14 +272,10 @@ bool segment(const char* label, bool on, ImU32 onColor, Seg pos) {
   const ImVec2 size(segmentWidth(label), ImGui::GetFrameHeight());
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const bool clicked = ImGui::InvisibleButton(label, size);
-  ImDrawFlags corners = ImDrawFlags_RoundCornersAll;
-  if (pos == Seg::First) corners = ImDrawFlags_RoundCornersLeft;
-  else if (pos == Seg::Last) corners = ImDrawFlags_RoundCornersRight;
-  else if (pos == Seg::Middle) corners = ImDrawFlags_RoundCornersNone;
   auto* dl = ImGui::GetWindowDrawList();
   ImU32 bg = frameColor(on, onColor);
-  if (on && ImGui::IsItemHovered()) bg = (bg & 0x00FFFFFF) | (0xE0u << 24);
-  dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), bg, ImGui::GetStyle().FrameRounding + 1.0f, corners);
+  if (on && ImGui::IsItemHovered()) bg = setAlpha(bg, 0xE0);
+  segFrame(dl, p, size, bg, pos);
   const ImVec2 ts = ImGui::CalcTextSize(label, nullptr, true);
   dl->AddText(ImVec2(p.x + (size.x - ts.x) * 0.5f, p.y + (size.y - ts.y) * 0.5f),
               on ? theme::kTextOnLit : ImGui::GetColorU32(ImGuiCol_Text), label, labelEnd(label));
@@ -382,10 +422,7 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col, ImU32 acc
     }
     case Icon::Solo: {
       // A spotlight: a dim lamp housing above, a faint beam, and the one spot it lights, bright.
-      auto alpha = [&](float f) {
-        const auto a = static_cast<ImU32>(static_cast<float>((col >> IM_COL32_A_SHIFT) & 0xFF) * f);
-        return (col & ~IM_COL32_A_MASK) | (a << IM_COL32_A_SHIFT);
-      };
+      auto alpha = [&](float f) { return withAlpha(col, f); };
       // The lamp hangs up to the right and points down-left, so its pool of light on the floor
       // is stretched sideways, longer away from the lamp and brightest near it.
       const ImVec2 lampC(c.x + s * 0.26f, c.y - s * 0.28f), spot(c.x - s * 0.08f, c.y + s * 0.30f);
@@ -923,9 +960,7 @@ bool dropButton(const char* id, const std::string& label, float width, const Dro
   const float s = size.y * 0.13f, cx = q.x - pad - s;
   dl->AddTriangleFilled(ImVec2(cx - s, cy - s * 0.5f), ImVec2(cx + s, cy - s * 0.5f), ImVec2(cx, cy + s * 0.6f), theme::kTextMuted);
   const float room = cx - s - 6.0f - x;
-  std::string text = label;
-  while (!text.empty() && ImGui::CalcTextSize(text.c_str()).x > room) text.pop_back();
-  if (text.size() < label.size() && text.size() > 2) text = text.substr(0, text.size() - 2) + "..";
+  const std::string text = fitText(label, room);
   dl->AddText(ImVec2(x, cy - ImGui::GetTextLineHeight() * 0.5f), theme::kText, text.c_str());
   if (st.markBar) dl->AddRectFilled(ImVec2(p.x + 3, q.y - 2.5f), ImVec2(q.x - 3, q.y), st.markBar, 1.0f);
   return clicked;
@@ -978,14 +1013,10 @@ bool iconSegment(const char* id, Icon icon, bool on, ImU32 onColor, Seg pos) {
   const ImVec2 size(iconSegmentWidth(), ImGui::GetFrameHeight());
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const bool clicked = ImGui::InvisibleButton(id, size);
-  ImDrawFlags corners = ImDrawFlags_RoundCornersAll;
-  if (pos == Seg::First) corners = ImDrawFlags_RoundCornersLeft;
-  else if (pos == Seg::Last) corners = ImDrawFlags_RoundCornersRight;
-  else if (pos == Seg::Middle) corners = ImDrawFlags_RoundCornersNone;
   auto* dl = ImGui::GetWindowDrawList();
   ImU32 bg = frameColor(on, onColor);
-  if (ImGui::IsItemHovered()) bg = on ? (bg & 0x00FFFFFF) | (0xE0u << 24) : ImGui::GetColorU32(ImGuiCol_ButtonHovered);
-  dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), bg, ImGui::GetStyle().FrameRounding + 1.0f, corners);
+  if (ImGui::IsItemHovered()) bg = on ? setAlpha(bg, 0xE0) : ImGui::GetColorU32(ImGuiCol_ButtonHovered);
+  segFrame(dl, p, size, bg, pos);
   drawIcon(dl, icon, ImVec2(p.x + size.x * 0.5f, p.y + size.y * 0.5f), size.y * 0.9f,
            on ? theme::kTextOnLit : ImGui::GetColorU32(ImGuiCol_Text));
   return clicked;
@@ -1000,14 +1031,10 @@ bool iconSegment(const char* id, Icon icon, const char* value, bool on, ImU32 on
   const ImVec2 size(iconSegmentWidth(value), ImGui::GetFrameHeight());
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const bool clicked = ImGui::InvisibleButton(id, size);
-  ImDrawFlags corners = ImDrawFlags_RoundCornersAll;
-  if (pos == Seg::First) corners = ImDrawFlags_RoundCornersLeft;
-  else if (pos == Seg::Last) corners = ImDrawFlags_RoundCornersRight;
-  else if (pos == Seg::Middle) corners = ImDrawFlags_RoundCornersNone;
   auto* dl = ImGui::GetWindowDrawList();
   ImU32 bg = frameColor(on, onColor);
-  if (ImGui::IsItemHovered()) bg = on ? (bg & 0x00FFFFFF) | (0xE0u << 24) : ImGui::GetColorU32(ImGuiCol_ButtonHovered);
-  dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), bg, ImGui::GetStyle().FrameRounding + 1.0f, corners);
+  if (ImGui::IsItemHovered()) bg = on ? setAlpha(bg, 0xE0) : ImGui::GetColorU32(ImGuiCol_ButtonHovered);
+  segFrame(dl, p, size, bg, pos);
   const ImU32 ink = on ? theme::kTextOnLit : ImGui::GetColorU32(ImGuiCol_Text);
   const float ic = size.y * 0.7f;
   drawIcon(dl, icon, ImVec2(p.x + ic, p.y + size.y * 0.5f), size.y * 0.9f, ink);
@@ -1021,16 +1048,12 @@ bool jackSegment(const char* id, bool plugLeft, bool on, ImU32 onColor, Seg pos)
   const ImVec2 size(jackSegmentWidth(), ImGui::GetFrameHeight());
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const bool clicked = ImGui::InvisibleButton(id, size);
-  ImDrawFlags corners = ImDrawFlags_RoundCornersAll;
-  if (pos == Seg::First) corners = ImDrawFlags_RoundCornersLeft;
-  else if (pos == Seg::Last) corners = ImDrawFlags_RoundCornersRight;
-  else if (pos == Seg::Middle) corners = ImDrawFlags_RoundCornersNone;
   auto* dl = ImGui::GetWindowDrawList();
   // Always dark: on = the cable in full colour, off = dimmed.
   (void)onColor;
   const ImU32 bg = ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_ButtonHovered : ImGuiCol_FrameBg);
-  dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), bg, ImGui::GetStyle().FrameRounding + 1.0f, corners);
-  auto dim = [on](ImU32 c) { return on ? c : (c & 0x00FFFFFF) | (0x55u << 24); };
+  segFrame(dl, p, size, bg, pos);
+  auto dim = [on](ImU32 c) { return on ? c : setAlpha(c, 0x55); };
   const ImU32 body = dim(theme::kBrandElectric);
   const ImU32 wire = dim(theme::kBrandSpark);
   // In units of 1/20 of the height; the plug points out, its cable sags to the inner edge.
@@ -1073,8 +1096,7 @@ void iconLabel(Icon icon) {
 
 void dockFrame(ImDrawList* dl, ImVec2 a, ImVec2 b) {
   dl->AddRect(a, b, theme::kBorderFloating, theme::kRadiusPanel, 0, 1.5f);
-  ImU32 lit = theme::kBorderStrong;
-  lit = (lit & ~IM_COL32_A_MASK) | (((((lit >> IM_COL32_A_SHIFT) & 0xFF) / 2)) << IM_COL32_A_SHIFT);
+  const ImU32 lit = withAlpha(theme::kBorderStrong, 0.5f);
   dl->AddLine(ImVec2(a.x + theme::kRadiusPanel, a.y + 1.5f), ImVec2(b.x - theme::kRadiusPanel, a.y + 1.5f), lit);
 }
 

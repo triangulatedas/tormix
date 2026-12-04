@@ -695,7 +695,7 @@ void SysexTool::drawImport(const char* id, std::span<const midi::Message> msgs, 
       for (std::size_t i = 0; i < found->banks.size(); ++i) {
         if (i) ImGui::SameLine(0, 1);
         if (ui::segment(std::format("{}##bank", found->banks[i]).c_str(), importBank_ == static_cast<int>(i), theme::kControlOn,
-                        i == 0 ? ui::Seg::First : i + 1 == found->banks.size() ? ui::Seg::Last : ui::Seg::Middle))
+                        segPos(i, found->banks.size())))
           importBank_ = static_cast<int>(i);
       }
       ImGui::Spacing();

@@ -801,14 +801,7 @@ const SoftSynths::Picture& SoftSynths::picture(const midi::SoftInstrument& si) {
   const auto bytes = platform::readFile(file).value_or("");
   const auto img = decodePng(platform::asBytes(bytes));
   if (img.width == 0) return p;
-  GLuint gl = 0;
-  glGenTextures(1, &gl);
-  glBindTexture(GL_TEXTURE_2D, gl);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, img.width, img.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, img.rgba.data());
-  p.texture = gl;
+  p.texture = uploadTexture(img);
   p.width = static_cast<float>(img.width);
   p.height = static_cast<float>(img.height);
   return p;
@@ -889,8 +882,8 @@ SoftSynths::RackResult SoftSynths::drawRack(midi::Rig& rig, const AudioTarget& t
         const auto hue = std::hash<std::string>{}(si.pluginName) % kPalette.size();
         const ImU32 c = kPalette[hue];
         cdl->AddRectFilled(p, q, theme::kBrandGround, theme::kRadiusCard);
-        cdl->AddRectFilledMultiColor(ImVec2(p.x + 1, p.y + 1), ImVec2(q.x - 1, q.y - 1), (c & 0x00FFFFFF) | 0x66000000u,
-                                     (c & 0x00FFFFFF) | 0x66000000u, (c & 0x00FFFFFF) | 0x14000000u, (c & 0x00FFFFFF) | 0x14000000u);
+        cdl->AddRectFilledMultiColor(ImVec2(p.x + 1, p.y + 1), ImVec2(q.x - 1, q.y - 1), setAlpha(c, 0x66), setAlpha(c, 0x66),
+                                     setAlpha(c, 0x14), setAlpha(c, 0x14));
       }
       // The name on a veil that dims the picture a little: when pointed at (always on a card
       // without a picture, which would say nothing otherwise).

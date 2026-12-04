@@ -2035,7 +2035,7 @@ void MidiView::drawKeyboard(float height) {
     const float y0 = rp.y + 1, y1 = rp.y + kBarRow - 2;
     const bool plays = rig_.plays(t);
     ImU32 col = stripColors(parseRgb(t.color), kTrackFallback, false).header;
-    if (!plays) col = (col & 0x00FFFFFF) | (80u << IM_COL32_A_SHIFT);
+    if (!plays) col = setAlpha(col, 80);
     const float bx0 = g.left(t.lowNote), bx1 = g.right(t.highNote);
     // Faint guide for the whole row, then the bar; open ends get an arrow.
     dl->AddRectFilled(ImVec2(g.x0, y0), ImVec2(g.x0 + g.w, y1), theme::kKeybarGuide, 2.0f);
@@ -2106,7 +2106,7 @@ void MidiView::drawKeyboard(float height) {
     for (std::size_t c = 0; c < cols.size() && c < 4; ++c) {
       const float y = b.y - static_cast<float>(c + 1) * sh;
       dl->AddRectFilled(ImVec2(a.x + 1, y), ImVec2(b.x - 1, y + sh - 1),
-                        (cols[c] & 0x00FFFFFF) | (static_cast<ImU32>(alpha) << IM_COL32_A_SHIFT));
+                        setAlpha(cols[c], static_cast<unsigned>(alpha)));
     }
   };
   for (int n = kFirstKey; n <= kLastKey; ++n) {
@@ -2172,7 +2172,7 @@ void MidiView::drawKeyboard(float height) {
     keyboardFrame_ = ImGui::GetFrameCount();
     if (screenNote_ >= 0) {  // the key being played, lit
       const ImVec2 a(g.left(screenNote_), ky0), b(g.right(screenNote_), isBlack(screenNote_) ? ky0 + blackH : ky1);
-      dl->AddRectFilled(a, b, (theme::kBrandElectric & 0x00FFFFFF) | 0x66000000u, 2.0f);
+      dl->AddRectFilled(a, b, setAlpha(theme::kBrandElectric, 0x66), 2.0f);
     }
   }
   if (learn_.first >= kFirstKey && learn_.first <= kLastKey) {  // first key of a range being played
@@ -2275,8 +2275,7 @@ void MidiView::drawInspector(float height) {
         auto& v = dl->VtxBuffer[i];
         const float t = std::clamp((v.pos.x - x0) / (x1 - x0), 0.0f, 1.0f);
         const float fade = (1.0f - t) * (1.0f - t);
-        const auto alpha = static_cast<ImU32>(static_cast<float>((v.col >> IM_COL32_A_SHIFT) & 0xFF) * fade);
-        v.col = (v.col & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
+        v.col = withAlpha(v.col, fade);
       }
     }
     drawTrackSettings(*it, kInspectorWidth - 2 * st.WindowPadding.x - st.ScrollbarSize - 2 * st.ChildBorderSize);

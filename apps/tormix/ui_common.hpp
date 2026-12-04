@@ -38,8 +38,10 @@ StripColors stripColors(std::optional<std::uint32_t> rgb, ImU32 fallback, bool c
 // "#RRGGBB" -> 0xRRGGBB; nullopt for anything else.
 std::optional<std::uint32_t> parseRgb(const std::string& text);
 
-// Shorten text with ".." so it fits `width` pixels.
-std::string fitText(const std::string& text, float width);
+// Shorten text with ".." so it fits `width` pixels (widgets.hpp); colours with another alpha.
+using ui::fitText;
+using ui::setAlpha;
+using ui::withAlpha;
 // A place on the tape as the transport shows it: "01:23.4" (tenths) or "1:23" (whole seconds).
 std::string tapeClock(double seconds, bool tenths = true);
 float buttonWidth(const std::string& label);

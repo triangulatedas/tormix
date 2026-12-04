@@ -61,14 +61,7 @@ const Texture& triangulatedLogo() {
     Texture t;
     if (img.width == 0) return t;
     for (std::size_t i = 0; i < img.rgba.size(); i += 4) img.rgba[i] = img.rgba[i + 1] = img.rgba[i + 2] = 255;
-    GLuint gl = 0;
-    glGenTextures(1, &gl);
-    glBindTexture(GL_TEXTURE_2D, gl);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, img.width, img.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, img.rgba.data());
-    t.id = static_cast<ImTextureID>(gl);
+    t.id = static_cast<ImTextureID>(uploadTexture(img));
     t.w = static_cast<float>(img.width);
     t.h = static_cast<float>(img.height);
     return t;
@@ -77,6 +70,18 @@ const Texture& triangulatedLogo() {
 }
 
 }  // namespace
+
+unsigned uploadTexture(const Image& img) {
+  if (img.width == 0 || img.height == 0) return 0;
+  GLuint gl = 0;
+  glGenTextures(1, &gl);
+  glBindTexture(GL_TEXTURE_2D, gl);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, img.width, img.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, img.rgba.data());
+  return gl;
+}
 
 Image decodePng(std::span<const std::uint8_t> png) {
   constexpr std::array<std::uint8_t, 8> kSig{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
