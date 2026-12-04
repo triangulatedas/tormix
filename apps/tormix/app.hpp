@@ -118,6 +118,14 @@ class App {
   void volumeKnob(const std::string& id, const char* label, float width);
   // `m`/`layout` are null when no mixer is connected (mixer commands are skipped then).
   void handleShortcuts(const DeviceModel* m, surface::DeviceLayout* layout);
+  // The bound keys parsed once: rebuilt when the bindings change, not every frame.
+  struct Chord {
+    surface::Command command;
+    ImGuiKey key = ImGuiKey_None;
+    bool cmd = false, ctrl = false, opt = false, shift = false;
+  };
+  std::vector<Chord> chords_;
+  std::optional<decltype(surface::LayoutStore::shortcuts)> chordsFrom_;  // the bindings chords_ was parsed from
   void run(surface::Command command, const DeviceModel* m, surface::DeviceLayout* layout);
   [[nodiscard]] ImU32 mixColor(const std::string& mixId) const;
   [[nodiscard]] std::string keyFor(const surface::CommandInfo& info) const;  // bound key name, "" = none

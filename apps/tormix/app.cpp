@@ -2349,23 +2349,29 @@ std::string App::keyFor(const surface::CommandInfo& info) const {
 void App::handleShortcuts(const DeviceModel* m, surface::DeviceLayout* layout) {
   const auto& io = ImGui::GetIO();
   if (!capturingCommand_.empty() || io.WantTextInput) return;
-  for (const auto& info : surface::kCommands) {
-    // "Cmd+Opt+L": exactly those modifiers held; a plain key: none.
-    std::string name = keyFor(info);
-    bool cmd = false, ctrl = false, opt = false, shift = false;
-    for (bool again = true; again;) {
-      again = false;
-      for (auto [prefix, flag] : {std::pair{"Cmd+", &cmd}, {"Ctrl+", &ctrl}, {"Opt+", &opt}, {"Shift+", &shift}})
-        if (name.starts_with(prefix)) {
-          name.erase(0, std::string_view(prefix).size());
-          *flag = again = true;
-        }
+  if (chordsFrom_ != layouts_.shortcuts) {
+    chordsFrom_ = layouts_.shortcuts;
+    chords_.clear();
+    for (const auto& info : surface::kCommands) {
+      // "Cmd+Opt+L": exactly those modifiers held; a plain key: none.
+      std::string name = keyFor(info);
+      Chord c{.command = info.command};
+      for (bool again = true; again;) {
+        again = false;
+        for (auto [prefix, flag] : {std::pair{"Cmd+", &c.cmd}, {"Ctrl+", &c.ctrl}, {"Opt+", &c.opt}, {"Shift+", &c.shift}})
+          if (name.starts_with(prefix)) {
+            name.erase(0, std::string_view(prefix).size());
+            *flag = again = true;
+          }
+      }
+      c.key = keyFromName(name);
+      if (c.key != ImGuiKey_None) chords_.push_back(c);
     }
-    const ImGuiKey key = keyFromName(name);
-    if (key != ImGuiKey_None && cmd == io.KeySuper && ctrl == io.KeyCtrl && opt == io.KeyAlt && shift == io.KeyShift &&
-        ImGui::IsKeyPressed(key, false))
-      run(info.command, m, layout);
   }
+  for (const auto& c : chords_)
+    if (c.cmd == io.KeySuper && c.ctrl == io.KeyCtrl && c.opt == io.KeyAlt && c.shift == io.KeyShift &&
+        ImGui::IsKeyPressed(c.key, false))
+      run(c.command, m, layout);
 }
 
 namespace {
