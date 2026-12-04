@@ -103,6 +103,9 @@ class Instrument {
   // The audio thread: renders `frames` frames and adds them to the pair at `first` of
   // `out` (`channels` interleaved floats). A mono output plays on both.
   void process(float* out, int channels, int frames, int first);
+  // The audio thread, for a block it isn't processed in: its MIDI is dropped (not left to
+  // fill the queue and play late), and what it holds is released when it plays again.
+  void skip();
 
   // Messages dropped because the queue was full; process() calls that rendered nothing
   // because the plug-in failed.

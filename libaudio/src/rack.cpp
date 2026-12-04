@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <optional>
 #include <thread>
 
 namespace tormix::audio {
@@ -12,6 +13,7 @@ Rack::Rack() = default;
 
 Rack::~Rack() {
   output_.close();
+  parked_.clear();
   {
     std::lock_guard lock(sendMutex_);
     entries_.clear();
@@ -31,22 +33,23 @@ std::expected<void, std::string> Rack::open(const Output::Settings& settings) {
 }
 
 void Rack::close() {
-  if (mixer_) {
-    mixerRt_.store(nullptr, std::memory_order_release);
-    waitBlocks();
-  }
-  output_.close();
+  mixerRt_.store(nullptr, std::memory_order_release);
+  output_.close();  // no block runs after this: what it used can go
+  parked_.clear();
   if (mixer_) mixer_->hostedByRack = false;
   mixer_.reset();
   mixerGen_ = ~0u;
 }
 
-void Rack::waitBlocks() {
-  if (!output_.isOpen()) return;
+std::optional<std::uint64_t> Rack::waitBlocks() {
+  if (!output_.isOpen()) return std::nullopt;
   const auto seen = blocks_.load(std::memory_order_acquire);
-  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-  while (blocks_.load(std::memory_order_acquire) < seen + 2 && std::chrono::steady_clock::now() < until)
+  const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+  while (blocks_.load(std::memory_order_acquire) < seen + 2) {
+    if (std::chrono::steady_clock::now() >= until) return seen + 2;  // the stream stalls
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return std::nullopt;
 }
 
 void Rack::syncMixer() {
@@ -58,8 +61,8 @@ void Rack::syncMixer() {
   if (next == mixer_) return;
   if (next && next->outputs() != output_.channels()) next.reset();  // not the device as it is now
   mixerRt_.store(nullptr, std::memory_order_release);
-  waitBlocks();
   if (mixer_) mixer_->hostedByRack = false;
+  if (const auto after = waitBlocks()) parked_.push_back({.after = *after, .mixer = mixer_});  // a stalled block may still use it
   mixer_ = std::move(next);
   if (mixer_) {
     mixer_->hostedByRack = true;
@@ -74,9 +77,13 @@ void Rack::render(const float* in, int inChannels, float* out, int channels, int
   if (n > play_.size()) mixer = nullptr;
   float* dst = mixer ? play_.data() : out;
   if (mixer) std::fill_n(dst, n, 0.0f);
-  if (instrumentsOn_.load(std::memory_order_relaxed))
-    if (const auto* s = snapshot_.load(std::memory_order_acquire))
-      for (const auto& [inst, pair] : s->list) inst->process(dst, channels, frames, pair->load(std::memory_order_relaxed));
+  if (const auto* s = snapshot_.load(std::memory_order_acquire)) {
+    const bool on = instrumentsOn_.load(std::memory_order_relaxed);
+    for (const auto& [inst, pair] : s->list) {
+      if (on) inst->process(dst, channels, frames, pair->load(std::memory_order_relaxed));
+      else inst->skip();
+    }
+  }
   // The instruments' level: `dst` holds only their sum here (cleared first).
   if (const float g = gain_.load(std::memory_order_relaxed); g != 1.0f)
     for (std::size_t i = 0; i < n; ++i) dst[i] *= g;
@@ -91,27 +98,19 @@ float Rack::gainOf(double db) { return db >= 0.0 ? 1.0f : static_cast<float>(std
 void Rack::setLevelDb(double db) { gain_.store(gainOf(db), std::memory_order_relaxed); }
 
 void Rack::setTap(AudioTape* tap) {
-  if (tap_.exchange(tap, std::memory_order_acq_rel) == tap || !output_.isOpen()) return;
-  // Wait until the audio thread is past the old one (as publish() does).
-  const auto seen = blocks_.load(std::memory_order_acquire);
-  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-  while (blocks_.load(std::memory_order_acquire) < seen + 2 && std::chrono::steady_clock::now() < until)
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  if (tap_.exchange(tap, std::memory_order_acq_rel) == tap) return;
+  // Until the audio thread is past the old one (the tape outlives the stream regardless).
+  (void)waitBlocks();
 }
 
-void Rack::publish() {
+void Rack::publish(std::unique_ptr<Entry> gone) {
   auto* next = new Snapshot;
   for (const auto& [id, e] : entries_) next->list.emplace_back(e->instrument.get(), &e->pair);
   std::unique_ptr<Snapshot> old(snapshot_.exchange(next, std::memory_order_acq_rel));
-  // The audio thread may still be inside a block that started with the old snapshot: wait
-  // until it has finished one that started after the exchange (two more blocks) before the
-  // old one, and whatever left the list with it, goes.
-  if (old && output_.isOpen()) {
-    const auto seen = blocks_.load(std::memory_order_acquire);
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-    while (blocks_.load(std::memory_order_acquire) < seen + 2 && std::chrono::steady_clock::now() < until)
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  }
+  // The audio thread may still be inside a block that started with the old snapshot: the old
+  // one, and whatever left the list with it, go once it has finished one that started after
+  // the exchange (two more blocks). A stream that stalls: they wait in parked_ (idle()).
+  if (const auto after = waitBlocks()) parked_.push_back({.after = *after, .snapshot = std::move(old), .entry = std::move(gone)});
 }
 
 std::expected<void, std::string> Rack::add(const Spec& spec) {
@@ -155,8 +154,7 @@ void Rack::remove(const std::string& id) {
     gone = std::move(it->second);
     entries_.erase(it);
   }
-  publish();  // waits until the audio thread no longer uses it
-  // `gone` goes here, on the main thread.
+  publish(std::move(gone));  // freed on the main thread once the audio thread no longer uses it
 }
 
 void Rack::setPair(const std::string& id, int pair) {
@@ -194,6 +192,8 @@ std::expected<void, std::string> Rack::saveState(const std::string& id, const st
 
 void Rack::idle() {
   for (auto& [id, e] : entries_) e->instrument->idle();
+  const auto blocks = blocks_.load(std::memory_order_acquire);
+  std::erase_if(parked_, [&](const Parked& p) { return blocks >= p.after; });
 }
 
 void Rack::send(const std::string& id, std::span<const std::uint8_t> bytes) {

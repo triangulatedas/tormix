@@ -5,12 +5,13 @@
 #include <atomic>
 #include <bitset>
 #include <cmath>
-#include <cstdlib>
 #include <cctype>
+#include <cstdlib>
 #include <format>
 #include <map>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <vector>
 
@@ -67,7 +68,8 @@ Host& host() {
 
 constexpr ParamID kNoParam = 0xFFFFFFFF;
 constexpr int kEvents = 512;     // per block
-constexpr int kParams = 64;      // parameters changed per block
+constexpr int kParams = 128;     // parameters changed per block (room made up front: no allocation)
+constexpr int kEditParams = 96;  // ... of which an editor's edits may take (the rest: MIDI CCs)
 
 std::string lower(std::string_view s) {
   std::string out(s);
@@ -243,14 +245,32 @@ struct Instrument::Impl {
     addEvent(e);
     held[ch].reset(pitch);
   }
-  void param(int ch, int ctrl, double value) {
-    const ParamID id = mapping[ch][ctrl];
-    if (id == kNoParam) return;
+  // A parameter's value for this block (the last one set wins). Within the room made up front
+  // only: past it the SDK would allocate on the audio thread, so it's dropped (false).
+  bool setParam(ParamID id, double value) {
+    const bool known = std::ranges::any_of(std::views::iota(0, changes.getParameterCount()), [&](int32 i) {
+      return changes.getParameterData(i)->getParameterId() == id;
+    });
+    if (!known && changes.getParameterCount() >= kParams) return false;
     int32 index = 0;
-    if (auto* q = changes.addParameterData(id, index)) {
-      int32 point = 0;
-      q->addPoint(0, value, point);
-    }
+    auto* q = changes.addParameterData(id, index);
+    if (!q) return false;
+    if (q->getPointCount() > 0) static_cast<ParameterValueQueue*>(q)->clear();  // keeps its room
+    int32 point = 0;
+    q->addPoint(0, value, point);
+    return true;
+  }
+  void param(int ch, int ctrl, double value) {
+    if (const ParamID id = mapping[ch][ctrl]; id != kNoParam) setParam(id, value);
+  }
+  // Not processed this block (the instruments are off, or its output isn't in the stream): its
+  // MIDI goes, and what it held is let go when it plays again.
+  void skip() {
+    ShortMessage m;
+    bool any = false;
+    while (queue.pop(m)) any = true;
+    if (any || pedal.any() || std::ranges::any_of(held, [](const auto& b) { return b.any(); }))
+      panicRequested.store(true, std::memory_order_release);
   }
   void take(const ShortMessage& m) {
     const int ch = m.status & 0x0F;
@@ -675,9 +695,14 @@ void Instrument::closeEditor() {
 
 void Instrument::panic() { impl_->panicRequested.store(true, std::memory_order_release); }
 
+void Instrument::skip() { impl_->skip(); }
+
 void Instrument::process(float* out, int channels, int frames, int first) {
   auto& d = *impl_;
-  if (!d.active || d.outChannels < 1 || first < 0 || first + 1 >= channels) return;
+  if (!d.active || d.outChannels < 1 || first < 0 || first + 1 >= channels) {
+    d.skip();
+    return;
+  }
   for (int done = 0; done < frames;) {
     const int n = std::min(frames - done, d.maxFrames);
     d.events.clear();
@@ -692,14 +717,9 @@ void Instrument::process(float* out, int channels, int frames, int first) {
         d.pedal.reset();
       }
       // What was turned in its editor first, then MIDI (a program change may follow it).
+      // A burst of more than fits waits for the next block.
       ParamChange c;
-      while (d.edits.pop(c)) {
-        int32 at = 0;
-        if (auto* q = d.changes.addParameterData(c.id, at)) {
-          int32 point = 0;
-          q->addPoint(0, c.value, point);
-        }
-      }
+      while (d.changes.getParameterCount() < kEditParams && d.edits.pop(c)) d.setParam(c.id, c.value);
       ShortMessage m;
       while (d.events.getEventCount() < kEvents - 1 && d.queue.pop(m)) d.take(m);
     }

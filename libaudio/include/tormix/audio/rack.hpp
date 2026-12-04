@@ -99,11 +99,22 @@ class Rack {
   struct Snapshot {
     std::vector<std::pair<Instrument*, const std::atomic<int>*>> list;
   };
-  void publish();  // main thread: a new snapshot for the audio thread; frees the old one once unused
+  // Main thread: a new snapshot for the audio thread; frees the old one (and `gone`, an entry
+  // that left it) once the audio thread can't be using them.
+  void publish(std::unique_ptr<Entry> gone = {});
+  struct Parked {  // what a stalled stream may still be using, until it has run `after` blocks
+    std::uint64_t after = 0;
+    std::unique_ptr<Snapshot> snapshot;
+    std::unique_ptr<Entry> entry;
+    std::shared_ptr<SoftMixer> mixer;
+  };
+  std::vector<Parked> parked_;
   void render(const float* in, int inChannels, float* out, int channels, int frames);
   std::atomic<float> gain_{1.0f};
   std::atomic<bool> instrumentsOn_{true};
-  void waitBlocks();  // until the audio thread has finished two blocks
+  // Until the audio thread has finished two more blocks; when it stalls (no callbacks for a
+  // while), gives up and returns the block count to wait for instead.
+  [[nodiscard]] std::optional<std::uint64_t> waitBlocks();
   std::shared_ptr<SoftMixer> mixer_;
   std::atomic<SoftMixer*> mixerRt_{nullptr};
   unsigned mixerGen_ = ~0u;

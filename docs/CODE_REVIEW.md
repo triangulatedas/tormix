@@ -28,7 +28,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] H4 `router.cpp:91-93` Repeated Note On without Note Off is swallowed and `held_` grows forever. Retrigger / replace the entry.
 - [x] H5 libremidi decoder via `ports.cpp:69` Realtime bytes inside SysEx are glued in (clock lost, checksum fails); an unterminated SysEx swallows every later note. Sanitise in `on_message`; `sysex::split` (`sysex.cpp:81`) also keeps realtime bytes.
 - [x] H6 `midi_view.cpp:1755-1838,1261,1625,2298-2483` Surface / encoder / SAVE / Instruments edits only `changed()`, never `commit()`: no effect off the MIDI page, and `update()` discards them on the next port change.
-- [ ] H7 `instrument.cpp:680,704` + `rack.cpp:77` MIDI queue only drained in `process()`; while instruments are off it fills, drops note-offs, then fires stale notes. Drain/discard when off, panic on re-enable.
+- [x] H7 `instrument.cpp:680,704` + `rack.cpp:77` MIDI queue only drained in `process()`; while instruments are off it fills, drops note-offs, then fires stale notes. Drain/discard when off, panic on re-enable.
 - [ ] H8 `engine.cpp:307-345,118,150,176` CoreMIDI thread takes `mutex_` per message while the UI deep-copies/destroys the rig under it every edit frame; strings formatted under the lock. `shared_ptr<const Rig>` swap, structs for held buttons.
 - [ ] H9 `deck.hpp`, `audio_tape.cpp:383-411`, `tape.cpp:636-654`, `recorder_view.cpp:1852,3101,2629,1991` Slow work under the deck lock delays live routing: file I/O in `AudioTape::start`, `changeTempo` every drag frame over 100 undo snapshots, undo copies, per-frame `take()` copy.
 
@@ -75,7 +75,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 
 - [ ] M16 `output.cpp:289` `latencyMs` = max(reported, buffer), not sum: takes ≈3-6 ms late. Use `latencyOf()`.
 - [ ] M17 `output.cpp`, `rack.cpp:117` No sample-rate-change listener.
-- [ ] M18 `instrument.cpp:70,182,250,311,698` `ParameterChanges` capacity 64 but 256 edits drained per block → allocation on the audio thread; full `edits` ring drops silently.
+- [x] M18 `instrument.cpp:70,182,250,311,698` `ParameterChanges` capacity 64 but 256 edits drained per block → allocation on the audio thread; full `edits` ring drops silently.
 - [ ] M19 `device_model.cpp:397-457` Reused Scarlett mixer input keeps old gains in other mixes.
 - [x] M20 `quantum_backend.cpp:89,145,299` `outgoing_`/`sceneListRequests_` survive disconnect; `set` accepted while disconnected.
 - [ ] M21 `usb_mac.mm:37-44,95-107` Completion block re-arms after close (UAF); failed `enqueueIORequest` ignored.
@@ -100,7 +100,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] L38 `encode.cpp:28,67,98` Exports overwrite in place; fclose unchecked.
 - [ ] L39 `plugin_scan.cpp:65-98` Pipe not CLOEXEC, child keeps write end → 60 s wait.
 - [ ] L40 `output.cpp:186` RtAudio disconnect listener closes the stream on another thread.
-- [ ] L41 `rack.cpp:102` Snapshot freed after 1 s timeout even if still in use.
+- [x] L41 `rack.cpp:102` Snapshot freed after 1 s timeout even if still in use.
 - [ ] L42 `instrument.cpp:286` CC7/CC10 apply to the whole instrument on any channel.
 - [ ] L43 `output.cpp:95` No FTZ/DAZ on the render thread.
 - [ ] L44 `net.cpp:121` `connect` errno not checked for EINPROGRESS.
@@ -152,7 +152,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [ ] D10 Backend thread patterns → `jthread` + `stop_token` everywhere.
 - [ ] D11 UI: strip chrome ×5, fader block ×4, meters ×3, text fit ×3 (UTF-8 unsafe), Seg corners ×4, alpha helpers, `linkedFloat`/`floatControl`, session lookups ×5, strip partner ×6, char-buffer copy ×15, `find(selected_)` ×12, INST browse ×3, `panText`/`curveText` copies, `pairItems`/`pairCombo`, GL texture upload ×2, port slug ×2, sysex_tool type lookup ×5.
 - [ ] D12 `saveWav`/`writeHeader` vs `encode.cpp` writer; steady-clock seconds ×3; `safeName` vs `safeFileName`; note pairing ×2; visible-span subtraction ×2; meter fall ×3; time text ×2; local date stamp ×2; `.syx` read ×2; Port Setup export ×2; CLI `hex`.
-- [ ] D13 `rack.cpp` waitBlocks loop ×3.
+- [x] D13 `rack.cpp` waitBlocks loop ×3.
 
 ## 8. Style
 
