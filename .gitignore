@@ -17,3 +17,7 @@ __pycache__/
 
 # vendor manuals and MIDI implementation PDFs (copyrighted; downloaded locally, not committed)
 vendor-docs/
+
+# editor and agent state
+.cache/
+.claude/
