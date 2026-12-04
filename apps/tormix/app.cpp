@@ -582,7 +582,7 @@ void App::draw() {
   auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
   const float statusH = ImGui::GetFrameHeightWithSpacing();
   {
-    Toolbar tb(false);  // an icon toolbar: no caption row; icons and hover texts say what each group is
+    Toolbar tb(toolbarBand_, false);  // an icon toolbar: no caption row; icons and hover texts say what each group is
     drawViewSwitch(tb);
     if (recorderView()) {
       recorder_.drawToolbar(tb);
@@ -670,7 +670,7 @@ bool App::titleBarAt(float x, float y) const {
   // Judged at the point clicked: in the band, off every control, nothing in front of it.
   // (Judging by the last frame's hover alone let a quick click on a control start a window
   // drag, and the app then missed the button's release.)
-  return toolbarEmptyHovered_ && y < Toolbar::lastBottom && !Toolbar::onControl(x, y);
+  return toolbarEmptyHovered_ && y < toolbarBand_.bottom && !toolbarBand_.onControl(x, y);
 }
 
 // Floating windows and menus get a soft shadow and an edge on the main window under them,

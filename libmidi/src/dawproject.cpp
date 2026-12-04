@@ -17,7 +17,6 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr double kFade = 0.005;  // seconds, as playback
-thread_local const TapeTempo* gTempo = nullptr;  // the export's tempo map (beats are quarter notes on it)
 
 std::string esc(const std::string& s) {
   std::string o;
@@ -36,8 +35,12 @@ std::string esc(const std::string& s) {
 }
 
 std::string num(double v) { return std::format("{:.6f}", v); }
-double at(double tapeTime) { return gTempo ? gTempo->quarterAt(tapeTime) : tapeTime * 2.0; }  // a place on the tape, in beats
-double span(double from, double to) { return at(to) - at(from); }                                // from..to, in beats
+// Tape seconds in beats (quarter notes) on the export's tempo map.
+struct Beats {
+  const TapeTempo& tempo;
+  [[nodiscard]] double at(double tapeTime) const { return tempo.quarterAt(tapeTime); }  // a place on the tape
+  [[nodiscard]] double span(double from, double to) const { return at(to) - at(from); }  // from..to
+};
 
 class Ids {
  public:
@@ -48,7 +51,8 @@ class Ids {
 };
 
 // A MIDI track's events as notes and points, relative to `start` (seconds).
-void writeMidiContent(std::string& x, Ids& ids, const std::vector<TapeEvent>& events, double start, double end) {
+void writeMidiContent(std::string& x, Ids& ids, const Beats& b, const std::vector<TapeEvent>& events, double start,
+                      double end) {
   struct Open {
     double time;
     int vel;
@@ -57,7 +61,7 @@ void writeMidiContent(std::string& x, Ids& ids, const std::vector<TapeEvent>& ev
   std::string notes;
   auto note = [&](int ch, int key, double from, double to, int vel, int rel) {
     notes += std::format("        <Note time=\"{}\" duration=\"{}\" channel=\"{}\" key=\"{}\" vel=\"{}\" rel=\"{}\"/>\n",
-                         num(span(start, from)), num(std::max(span(from, to), 0.001)), ch, key, num(vel / 127.0),
+                         num(b.span(start, from)), num(std::max(b.span(from, to), 0.001)), ch, key, num(vel / 127.0),
                          num(rel / 127.0));
   };
   // Points by what they move: (kind, channel, controller).
@@ -94,7 +98,7 @@ void writeMidiContent(std::string& x, Ids& ids, const std::vector<TapeEvent>& ev
     else if (kind == 1) x += std::format("        <Target expression=\"pitchBend\" channel=\"{}\"/>\n", ch);
     else x += std::format("        <Target expression=\"channelPressure\" channel=\"{}\"/>\n", ch);
     for (const auto& [t, v] : list)
-      x += std::format("        <RealPoint time=\"{}\" value=\"{}\" interpolation=\"hold\"/>\n", num(span(start, t)), num(v));
+      x += std::format("        <RealPoint time=\"{}\" value=\"{}\" interpolation=\"hold\"/>\n", num(b.span(start, t)), num(v));
     x += "       </Points>\n";
   }
   x += "      </Lanes>\n";
@@ -222,10 +226,7 @@ class Zip {
 }  // namespace
 
 std::expected<DawProjectXml, std::string> dawProjectXml(const DawExport& e) {
-  gTempo = &e.tempo;
-  struct Reset {
-    ~Reset() { gTempo = nullptr; }
-  } reset;
+  const Beats b{e.tempo};
   Ids ids;
   DawProjectXml out;
   std::string structure, lanes;
@@ -248,9 +249,9 @@ std::expected<DawProjectXml, std::string> dawProjectXml(const DawExport& e) {
     lanes += std::format("   <Lanes track=\"{}\" id=\"{}\">\n    <Clips id=\"{}\">\n", trackId, ids.next(), ids.next());
     if (hasMidi) {
       const double from = t.events.front().time, to = t.events.back().time;
-      lanes += std::format("     <Clip time=\"{}\" duration=\"{}\" playStart=\"0.000000\" name=\"{}\">\n", num(at(from)),
-                           num(std::max(span(from, to), 0.001)), esc(name));
-      writeMidiContent(lanes, ids, t.events, from, to);
+      lanes += std::format("     <Clip time=\"{}\" duration=\"{}\" playStart=\"0.000000\" name=\"{}\">\n", num(b.at(from)),
+                           num(std::max(b.span(from, to), 0.001)), esc(name));
+      writeMidiContent(lanes, ids, b, t.events, from, to);
       lanes += "     </Clip>\n";
     } else {
       for (const auto& p : audioPieces(t)) {
@@ -263,7 +264,7 @@ std::expected<DawProjectXml, std::string> dawProjectXml(const DawExport& e) {
         lanes += std::format(
             "     <Clip time=\"{}\" duration=\"{}\" playStart=\"{}\" fadeTimeUnit=\"seconds\" fadeInTime=\"{}\" fadeOutTime=\"{}\" "
             "name=\"{}\">\n",
-            num(at(p.from)), num(span(p.from, p.to)), num(span(p.fileStart, p.from)), num(fade), num(fade), esc(name));
+            num(b.at(p.from)), num(b.span(p.from, p.to)), num(b.span(p.fileStart, p.from)), num(fade), num(fade), esc(name));
         lanes += std::format("      <Warps contentTimeUnit=\"seconds\" id=\"{}\">\n", ids.next());
         lanes += std::format("       <Audio channels=\"{}\" sampleRate=\"{}\" duration=\"{}\" id=\"{}\">\n", info->channels,
                              info->sampleRate, num(info->seconds), ids.next());
@@ -275,7 +276,7 @@ std::expected<DawProjectXml, std::string> dawProjectXml(const DawExport& e) {
           if (sec.start > p.fileStart && sec.start < p.fileStart + info->seconds) warps.push_back(sec.start - p.fileStart);
         warps.push_back(info->seconds);
         for (const double w : warps)
-          lanes += std::format("       <Warp time=\"{}\" contentTime=\"{}\"/>\n", num(span(p.fileStart, p.fileStart + w)), num(w));
+          lanes += std::format("       <Warp time=\"{}\" contentTime=\"{}\"/>\n", num(b.span(p.fileStart, p.fileStart + w)), num(w));
         lanes += "      </Warps>\n     </Clip>\n";
       }
     }

@@ -590,8 +590,7 @@ int main(int argc, char** argv) {
       ImGui::NewFrame();
 #ifdef __APPLE__
       // The window buttons sit in the toolbar's first row; the toolbar starts after them.
-      tormix::desktop::Toolbar::leadingInset =
-          tormix::desktop::placeWindowButtons(window, tormix::desktop::Toolbar::lastRowBottom);
+      app.toolbarBand().leadingInset = tormix::desktop::placeWindowButtons(window, app.toolbarBand().rowBottom);
 #endif
       app.draw();
       ImGui::Render();

@@ -124,8 +124,12 @@ float segmentsWidth(const std::vector<std::string>& labels) {
   return w;
 }
 
-Toolbar::Toolbar(bool captions)
-    : dl_(ImGui::GetWindowDrawList()), winPos_(ImGui::GetWindowPos()), winW_(ImGui::GetWindowWidth()), captions_(captions) {
+Toolbar::Toolbar(ToolbarBand& band, bool captions)
+    : dl_(ImGui::GetWindowDrawList()),
+      winPos_(ImGui::GetWindowPos()),
+      winW_(ImGui::GetWindowWidth()),
+      captions_(captions),
+      band_(band) {
   const auto& style = ImGui::GetStyle();
   right_ = winPos_.x + winW_ - style.WindowPadding.x;
   groupH_ = (captions_ ? captionSize() + style.ItemSpacing.y : 0.0f) + ImGui::GetFrameHeight();
@@ -138,9 +142,9 @@ void Toolbar::noteGroup() {
   groups_.emplace_back(a.x, a.y, b.x, b.y);
 }
 
-bool Toolbar::onControl(float x, float y) {
+bool ToolbarBand::onControl(float x, float y) const {
   constexpr float kMargin = 2.0f;
-  for (const auto& g : lastGroups)
+  for (const auto& g : groups)
     if (x >= g.x - kMargin && x <= g.z + kMargin && y >= g.y - kMargin && y <= g.w + kMargin) return true;
   return false;
 }
@@ -156,8 +160,8 @@ void Toolbar::beginGroup(const char* title, float width) {
       ImGui::Dummy(ImVec2(0, 2));
     }
   }
-  if (first_ && leadingInset > 0.0f) {
-    ImGui::SetCursorScreenPos(ImVec2(std::max(ImGui::GetCursorScreenPos().x, winPos_.x + leadingInset),
+  if (first_ && band_.leadingInset > 0.0f) {
+    ImGui::SetCursorScreenPos(ImVec2(std::max(ImGui::GetCursorScreenPos().x, winPos_.x + band_.leadingInset),
                                      ImGui::GetCursorScreenPos().y));
   }
   first_ = false;
@@ -175,11 +179,11 @@ void Toolbar::beginRightGroup(float width) {
 
 void Toolbar::finish() {
   if (!first_) noteGroup();
-  lastGroups = std::move(groups_);
+  band_.groups = std::move(groups_);
   const auto& style = ImGui::GetStyle();
   const float bottom = ImGui::GetItemRectMax().y + style.WindowPadding.y * 0.75f;
-  lastBottom = bottom;
-  lastRowBottom = std::min(bottom, winPos_.y + style.WindowPadding.y * 1.75f + groupH_);
+  band_.bottom = bottom;
+  band_.rowBottom = std::min(bottom, winPos_.y + style.WindowPadding.y * 1.75f + groupH_);
   dl_->ChannelsSetCurrent(0);
   dl_->AddRectFilled(ImVec2(winPos_.x, winPos_.y), ImVec2(winPos_.x + winW_, bottom), theme::kSurfaceToolbar);
   dl_->AddLine(ImVec2(winPos_.x, bottom), ImVec2(winPos_.x + winW_, bottom), theme::kBorderStrong);

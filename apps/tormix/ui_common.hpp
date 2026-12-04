@@ -66,13 +66,25 @@ bool colorPalette(std::optional<std::uint32_t> current, std::uint32_t* picked);
 ui::Seg segPos(std::size_t i, std::size_t n);
 float segmentsWidth(const std::vector<std::string>& labels);
 
+// Where the main window's toolbar band was last drawn, kept between frames (by the app) for
+// the window buttons and the title-bar drag test.
+struct ToolbarBand {
+  float leadingInset = 0.0f;  // room kept free at the left of the first row (the macOS window buttons), in points
+  float rowBottom = 0.0f;     // where the first row ended (screen y)
+  float bottom = 0.0f;        // where the band ended
+  // Where the groups (its controls) were, screen rects as min/max pairs: the rest of the
+  // band is empty, where dragging moves the window.
+  std::vector<ImVec4> groups;
+  [[nodiscard]] bool onControl(float x, float y) const;
+};
+
 // The toolbar band at the top of the main window: captioned groups side by side,
 // divided by thin lines, wrapping to a new row when the window is too narrow.
-//   Toolbar tb;  tb.beginGroup("FADERS", w); ...; tb.endGroup();  ...  tb.finish();
+//   Toolbar tb(band);  tb.beginGroup("FADERS", w); ...; tb.endGroup();  ...  tb.finish();
 class Toolbar {
  public:
   // captions = false: groups have no caption row (an icon toolbar); titles are ignored.
-  explicit Toolbar(bool captions = true);
+  explicit Toolbar(ToolbarBand& band, bool captions = true);
   // Starts a captioned group of about `width` px: same row with a divider when it fits, else a new row.
   void beginGroup(const char* title, float width);
   void endGroup() { ImGui::EndGroup(); }
@@ -83,16 +95,6 @@ class Toolbar {
   // Opens the next popup under the last item.
   static void popupBelowItem();
 
-  // Room kept free at the left of the first row (the macOS window buttons), in points.
-  static inline float leadingInset = 0.0f;
-  // Where the last toolbar's first row and its band ended (screen y), set by finish().
-  static inline float lastRowBottom = 0.0f;
-  static inline float lastBottom = 0.0f;
-  // Where the last toolbar's groups (its controls) were, screen rects as min/max pairs: the
-  // rest of the band is empty, where dragging moves the window.
-  static inline std::vector<ImVec4> lastGroups;
-  [[nodiscard]] static bool onControl(float x, float y);
-
  private:
   ImDrawList* dl_;
   ImVec2 winPos_;
@@ -102,6 +104,7 @@ class Toolbar {
   bool first_ = true;
   bool captions_ = true;
   std::vector<ImVec4> groups_;
+  ToolbarBand& band_;
   void noteGroup();  // the group that just ended (the last item)
 };
 
