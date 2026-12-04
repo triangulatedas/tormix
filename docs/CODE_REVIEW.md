@@ -135,7 +135,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [ ] S9 Recorder `sync()`/`TapeTempo::sections()` rebuilt per call; `publishPlayback` formats a key per frame; `exportProject` loads whole WAVs for headers.
 - [x] S10 `midi_view.cpp:291` `update()` pushes controls/pad banks to the engine every frame.
 - [ ] S11 `app.cpp:2316` `handleShortcuts` parses all bindings every frame.
-- [ ] S12 `xtouch.hpp:216,273` `follow_`/`page_` dead code.
+- [x] S12 `xtouch.hpp:216,273` `follow_`/`page_` dead code.
 - [ ] S13 Destruction order: `recorder_` declared before `midi_` (`app.hpp:137,295`).
 
 ## 7. Duplication

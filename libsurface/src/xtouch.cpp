@@ -310,12 +310,11 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
         case note::Aux:
         case note::MidiTracks:
         case note::AudioTracks:
-          follow_ = true;
           out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f,
                          n == note::Inputs ? Command::ShowMixer : n == note::Aux ? Command::ShowAux
                          : n == note::MidiTracks ? Command::ShowMidi : Command::ShowRecorder});
           break;
-        case note::GlobalView: follow_ = true; break;
+        case note::GlobalView: break;  // the surface always follows the app (lit)
         case note::Flip: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::ToggleMainAux}); break;
         // The transport; with Shift, what these buttons did before the recorder.
         case note::Stop: {
@@ -547,11 +546,11 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
   }
   // Which page is on the faders.
   using V = SurfaceSnapshot::View;
-  led(note::Inputs, follow_ ? s.view == V::Mixer : page() == SurfacePage::Inputs);
-  led(note::Aux, follow_ && s.view == V::Aux);
-  led(note::MidiTracks, follow_ ? s.view == V::Midi : page() == SurfacePage::MidiTracks);
-  led(note::AudioTracks, follow_ && s.view == V::Recorder);
-  led(note::GlobalView, follow_);
+  led(note::Inputs, s.view == V::Mixer);
+  led(note::Aux, s.view == V::Aux);
+  led(note::MidiTracks, s.view == V::Midi);
+  led(note::AudioTracks, s.view == V::Recorder);
+  led(note::GlobalView, true);
   // The master section: performances on F1-F8, SAVE lit with unsaved changes, NAME/VALUE.
   if (browse_ && now_ >= browseUntil_) browse_.reset();
   // The F keys: the current performance in the MIDI view; else what's there.

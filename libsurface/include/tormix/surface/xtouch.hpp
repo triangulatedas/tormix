@@ -212,10 +212,9 @@ class XTouch {
     reset();
   }
   [[nodiscard]] const SurfaceModel& model() const { return model_; }
-  // The page the app shows; with "follow" on (GLOBAL VIEW) the surface shows it too.
+  // The page the app shows: the surface always shows the same one.
   void setAppPage(SurfacePage page) { appPage_ = page; }
-  [[nodiscard]] SurfacePage page() const { return follow_ ? appPage_ : page_; }
-  [[nodiscard]] bool followsApp() const { return follow_; }
+  [[nodiscard]] SurfacePage page() const { return appPage_; }
   [[nodiscard]] EncoderMode encoderMode() const { return mode_; }
   [[nodiscard]] bool showsNames() const { return names_; }  // NAME/VALUE
   // The select buttons are the selected track's sound slots (a long press switches; in the
@@ -270,9 +269,7 @@ class XTouch {
   void fKey(int i, bool store, std::vector<SurfaceAction>& out) const;
 
   SurfaceModel model_ = kSurfaceModels[0];
-  SurfacePage page_ = SurfacePage::Inputs;
   SurfacePage appPage_ = SurfacePage::Inputs;
-  bool follow_ = true;
   EncoderMode mode_ = EncoderMode::Pan;
   bool shift_ = false;                // SHIFT held
   // Select buttons as sound slots (SurfaceModel::selectSlots): on or not in the MIDI view and

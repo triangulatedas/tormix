@@ -168,7 +168,7 @@ TEST_CASE("xtouch: when a touch ends, the unit is told where the hand left the f
 TEST_CASE("xtouch: pages, follow the app, commands") {
   XTouch x;
   x.setAppPage(SurfacePage::Inputs);
-  CHECK(x.followsApp());
+  CHECK(x.page() == SurfacePage::Inputs);
   // The view buttons switch the app's view; the faders follow the app.
   const auto shows = [&](int button) {
     const auto a = x.handle(Message::noteOn(1, button, 127));
@@ -178,7 +178,6 @@ TEST_CASE("xtouch: pages, follow the app, commands") {
   CHECK(shows(note::Inputs) == Command::ShowMixer);
   CHECK(shows(note::Aux) == Command::ShowAux);
   CHECK(shows(note::AudioTracks) == Command::ShowRecorder);
-  CHECK(x.followsApp());
   x.setAppPage(SurfacePage::MidiTracks);
   CHECK(x.page() == SurfacePage::MidiTracks);
   // A snapshot of another page shows nothing (no wrong strips while the app catches up).
