@@ -61,8 +61,8 @@ MidiView::MidiView(std::filesystem::path rigFile, bool midi)
     // slot sounds it refers to (they aren't tidied away this session).
     rigLoadFailed_ = true;
     const auto aside = platform::keepAside(rigFile_);
-    status_ = aside.empty() ? std::format("rig not read ({}); it will be overwritten when saved", r.error())
-                            : std::format("rig not read ({}); kept as {}", r.error(), platform::tildePath(aside));
+    rigWarning_ = aside.empty() ? std::format("rig not read ({}); it will be overwritten when saved", r.error())
+                                : std::format("rig not read ({}); kept as {}", r.error(), platform::tildePath(aside));
   }
 }
 

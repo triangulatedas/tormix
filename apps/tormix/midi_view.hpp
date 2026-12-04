@@ -170,7 +170,10 @@ class MidiView {
   void toggleTrackPanel() { showInspector_ = !showInspector_; saveUiPrefs(); }
   void toggleRack() { showRack_ = !showRack_; saveUiPrefs(); }
   void toggleKeyboard() { showKeyboard_ = !showKeyboard_; saveUiPrefs(); }
-  [[nodiscard]] const std::string& status() const { return status_; }
+  // The status line: what happened last, after the rig warning (which stays all session).
+  [[nodiscard]] std::string status() const {
+    return rigWarning_.empty() ? status_ : status_.empty() ? rigWarning_ : rigWarning_ + "     " + status_;
+  }
   // For the status bar: the software instruments' audio ("Audio 2.7 ms · CPU 12%"); "" without any.
   [[nodiscard]] std::string audioStatus() const { return rig_.instruments.empty() ? std::string{} : soft_.shortStatus(); }
 
@@ -306,6 +309,7 @@ class MidiView {
   bool rigLoadFailed_ = false;  // rig.json couldn't be read: kept aside, its slot sounds kept
   std::chrono::steady_clock::time_point changedAt_{};
   std::string status_;
+  std::string rigWarning_;  // rig.json couldn't be read: said until Tormix quits
 
   // Structural edits are applied after the strips are drawn (they invalidate references).
   enum class Op { None, Duplicate, Delete, MoveLeft, MoveRight };

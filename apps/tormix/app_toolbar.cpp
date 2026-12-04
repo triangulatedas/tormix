@@ -28,6 +28,7 @@
 #include "tormix/surface/stereo.hpp"
 #include "app.hpp"
 #include "app_parts.hpp"
+#include "key_bindings.hpp"
 #include "midi_view.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
@@ -106,10 +107,19 @@ void App::drawViewSwitch(Toolbar& tb) {
       layouts_.view = id;
       markLayoutDirty();
     }
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("%s", i == 0   ? "Mixer\nYour devices: mixer, routing, levels (V switches)"
-                              : i == 1 ? "MIDI\nMIDI tracks: keyboards to sound modules (V switches)"
-                                       : "Recorder\nA tape machine for your MIDI tracks and audio inputs");
+    if (ImGui::IsItemHovered()) {
+      // The keys as bound now: the view's own key, and for Mixer/MIDI the key that switches between them.
+      using C = surface::Command;
+      const std::array show{C::ShowMixer, C::ShowMidi, C::ShowRecorder};
+      std::string keys;
+      if (auto k = keyTextFor(layouts_.shortcuts, show[i]); !k.empty()) keys = std::format("\nKey: {}", k);
+      if (auto k = keyTextFor(layouts_.shortcuts, C::ToggleView); i < 2 && !k.empty())
+        keys += std::format("\n{} switches between Mixer and MIDI", k);
+      ImGui::SetTooltip("%s%s", i == 0   ? "Mixer\nYour devices: mixer, routing, levels"
+                                : i == 1 ? "MIDI\nMIDI tracks: keyboards to sound modules"
+                                         : "Recorder\nA tape machine for your MIDI tracks and audio inputs",
+                        keys.c_str());
+    }
   }
   tb.endGroup();
 }
@@ -136,13 +146,23 @@ void App::drawPageSwitch(Toolbar& tb, const DeviceModel& m, surface::DeviceLayou
 
 void App::drawStatusBar() {
   const auto& log = session().log();
-  std::string text = status_;
-  if (midiView()) text = midi_->status();
-  if (recorderView()) {
-    text = recorder_.info();
-    if (!recorder_.status().empty()) text += (text.empty() ? "" : "     ") + recorder_.status();
-  } else if (text.empty() && !log.empty()) {
-    text = log.back().text;
+  // A new app message (reel links, sound slots, a failed write...) shows in every view for a
+  // while: many come from actions that don't belong to the view shown.
+  constexpr double kFreshSeconds = 8;
+  if (status_ != statusSeen_) {
+    statusSeen_ = status_;
+    statusChangedAt_ = ImGui::GetTime();
+  }
+  const bool fresh = !status_.empty() && ImGui::GetTime() - statusChangedAt_ < kFreshSeconds;
+  const auto join = [](std::string a, const std::string& b) { return b.empty() ? a : a.empty() ? b : a + "     " + b; };
+  std::string text;
+  if (midiView()) {
+    text = fresh ? status_ : midi_->status();
+  } else if (recorderView()) {
+    text = join(recorder_.info(), recorder_.status());
+    if (fresh) text = join(text, status_);
+  } else {
+    text = status_.empty() && !log.empty() ? log.back().text : status_;
   }
   ImGui::TextDisabled("%s", text.c_str());
   auto hint = std::string("Shift = fine  |  wheel adjusts");

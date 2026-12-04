@@ -134,6 +134,11 @@ void usage() {
                "                                  whose name contains KEYBOARD) into an output pair; Ctrl-C stops\n"
                "       plugins render NAME FILE.wav [--preset TEXT]\n"
                "                                  play a C major arpeggio offline, as an export does, into a file\n"
+               "       plugins test NAME [--preset TEXT] [--seconds N]\n"
+               "                                  load an instrument without an audio device and check it: its\n"
+               "                                  outputs, presets, a note's level, and whether program change\n"
+               "                                  switches its sounds\n"
+               "       plugins params NAME [TEXT]   its parameters and their values (those whose name contains TEXT)\n"
                "       scarlett probe [--meters]    the Focusrite Scarlett's settings, routing and mixes, read over\n"
                "                                  USB (read-only: sends no command that changes the device);\n"
                "                                  --meters also shows levels for 5 s (or --seconds N)");
@@ -161,8 +166,23 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
   for (std::size_t i = 1; i < argv.size(); ++i) {
     std::string a = argv[i];
     auto value = [&]() -> std::optional<std::string> {
-      if (i + 1 >= argv.size()) return std::nullopt;
+      if (i + 1 >= argv.size()) {
+        std::println(stderr, "{} needs a value", a);
+        return std::nullopt;
+      }
       return std::string(argv[++i]);
+    };
+    // A number option within [lo, hi]; says what was wrong when it isn't one.
+    auto numberValue = [&]<class T>(T& out, std::type_identity_t<T> lo, std::type_identity_t<T> hi) {
+      const auto v = value();
+      if (!v) return false;
+      const auto n = number<T>(*v, lo, hi);
+      if (!n) {
+        std::println(stderr, "{}: \"{}\" is not a number from {} to {}", a, *v, lo, hi);
+        return false;
+      }
+      out = *n;
+      return true;
     };
     if (a == "--backend") {
       auto v = value();
@@ -173,10 +193,7 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       if (!v) return std::nullopt;
       o.backendOptions.host = *v;
     } else if (a == "--port") {
-      auto v = value();
-      const auto n = v ? number<std::uint16_t>(*v, 1, 65535) : std::nullopt;
-      if (!n) return std::nullopt;
-      o.backendOptions.port = *n;
+      if (!numberValue(o.backendOptions.port, 1, 65535)) return std::nullopt;
     } else if (a == "--params") {
       o.params = true;
     } else if (a == "--filter") {
@@ -184,10 +201,7 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       if (!v) return std::nullopt;
       o.filter = *v;
     } else if (a == "--seconds") {
-      auto v = value();
-      const auto n = v ? number<int>(*v, 0, 24 * 3600) : std::nullopt;
-      if (!n) return std::nullopt;
-      o.seconds = *n;
+      if (!numberValue(o.seconds, 0, 24 * 3600)) return std::nullopt;
     } else if (a == "--in") {
       auto v = value();
       if (!v) return std::nullopt;
@@ -197,15 +211,9 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       if (!v) return std::nullopt;
       o.midiOut = *v;
     } else if (a == "--ch") {
-      auto v = value();
-      const auto n = v ? number<int>(*v, 0, 16) : std::nullopt;
-      if (!n) return std::nullopt;
-      o.outChannel = *n;
+      if (!numberValue(o.outChannel, 0, 16)) return std::nullopt;
     } else if (a == "--transpose") {
-      auto v = value();
-      const auto n = v ? number<int>(*v, -127, 127) : std::nullopt;
-      if (!n) return std::nullopt;
-      o.transpose = *n;
+      if (!numberValue(o.transpose, -127, 127)) return std::nullopt;
     } else if (a == "--patch" || a == "--profile" || a == "--save" || a == "--rig") {
       auto v = value();
       if (!v) return std::nullopt;
@@ -215,15 +223,9 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       if (!v) return std::nullopt;
       (a == "--device" ? o.device : o.pair) = *v;
     } else if (a == "--level") {
-      auto v = value();
-      const auto n = v ? number<double>(*v, -200.0, 0.0) : std::nullopt;
-      if (!n) return std::nullopt;
-      o.level = *n;
+      if (!numberValue(o.level, -200.0, 0.0)) return std::nullopt;
     } else if (a == "--buffer") {
-      auto v = value();
-      const auto n = v ? number<unsigned>(*v, 16u, 4096u) : std::nullopt;
-      if (!n) return std::nullopt;
-      o.buffer = *n;
+      if (!numberValue(o.buffer, 16u, 4096u)) return std::nullopt;
     } else if (a == "--preset") {
       auto v = value();
       if (!v) return std::nullopt;

@@ -422,7 +422,8 @@ double RecorderView::recordedSeconds(const Track& t) {
 
 bool RecorderView::hasRecording(const std::string& id) const {
   const auto it = std::ranges::find(tape_, id, &midi::TapeTrack::id);
-  return it != tape_.end() && !it->events.empty();
+  // MIDI tracks hold events; audio tracks hold only takes (their WAV files).
+  return it != tape_.end() && (!it->events.empty() || !it->takes.empty());
 }
 
 void RecorderView::addAudio(const std::string& id, const std::string& name, const std::string& source) {

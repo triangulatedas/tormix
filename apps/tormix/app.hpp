@@ -120,6 +120,10 @@ class App {
   void placeWindow(const bool* flag);   // before the window's Begin
   void liftFloatingWindows();
   std::string status_;
+  // When status_ last changed (ImGui time): a new message shows in every view for a while,
+  // since many come from actions that don't belong to the view shown (reel links, slots).
+  std::string statusSeen_;
+  double statusChangedAt_ = -1e9;
   bool devicesChanged_ = false;  // Settings > Devices changed the list: syncDevices() at the next update()
   bool layoutDirty_ = false;
   std::chrono::steady_clock::time_point layoutChanged_{};

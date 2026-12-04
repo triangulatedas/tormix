@@ -219,6 +219,14 @@ struct Instrument::Impl {
   float gainL = 1.0f, gainR = 1.0f;          // now
   float targetL = 1.0f, targetR = 1.0f;      // wanted
   int volume = 100, pan = 64;                // last CC 7 / CC 10 seen (while one channel plays it)
+  // CC 7 / CC 10 last seen on each channel (-1: none), kept while Tormix applies them itself,
+  // so they can be handed to the plug-in when a second channel starts playing.
+  std::array<int, 16> channelVolume = filled(-1), channelPan = filled(-1);
+  static std::array<int, 16> filled(int v) {
+    std::array<int, 16> a{};
+    a.fill(v);
+    return a;
+  }
   // Channels notes came on. Played on two or more (a multitimbral plug-in, one part per
   // track), one track's volume must not move the others: CC 7 / 10 then go to the plug-in on
   // their channel, and Tormix's own level goes back to unity.
@@ -291,8 +299,16 @@ struct Instrument::Impl {
           held[ch].set(m.data1);
           notes.fetch_add(1, std::memory_order_relaxed);
           if (!noteChannels.test(static_cast<std::size_t>(ch))) {
+            const bool wasMulti = multi();
             noteChannels.set(static_cast<std::size_t>(ch));
             hostLevels();  // a second channel: unity from now on
+            // The levels Tormix applied until now go to the plug-in, each on its channel, so
+            // the faders keep their place instead of jumping to the plug-in's own default.
+            if (multi() && !wasMulti)
+              for (int c = 0; c < 16; ++c) {
+                if (channelVolume[c] >= 0) param(c, 7, channelVolume[c] / 127.0);
+                if (channelPan[c] >= 0) param(c, 10, channelPan[c] / 127.0);
+              }
           }
           break;
         }
@@ -316,6 +332,7 @@ struct Instrument::Impl {
         // not passed on (plug-ins that "map" CC 7 often map it to nothing audible).
         if ((m.data1 == 7 || m.data1 == 10) && !multi()) {
           (m.data1 == 7 ? volume : pan) = m.data2;
+          (m.data1 == 7 ? channelVolume : channelPan)[ch] = m.data2;
           hostLevels();
           break;
         }
