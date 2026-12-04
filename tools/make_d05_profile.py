@@ -75,7 +75,8 @@ D50_CODE = " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz1234567890-"
 def user_bank_names(path):
     """The 64 patch names in a D-05/D-50 bulk dump of one user bank (.syx; DT1 or DAT,
     model 14, 3-byte addresses; patch k's name: 18 chars at 02-00-00 + k*448 + 384)."""
-    data = open(path, "rb").read()
+    with open(path, "rb") as f:
+        data = f.read()
     mem = {}
     i = 0
     while i < len(data):

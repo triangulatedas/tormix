@@ -15,6 +15,7 @@
 #include "tormix/audio/audio_tape.hpp"
 #include "tormix/audio/offline.hpp"
 #include "tormix/audio/loudness.hpp"
+#include "temp_dir.hpp"
 
 using namespace tormix::audio;
 
@@ -123,7 +124,7 @@ TEST_CASE("audio: a program list counts as sound names only when they tell sound
 
 TEST_CASE("plugins: the picture a plug-in ships, the sharpest one") {
   namespace fs = std::filesystem;
-  const auto dir = fs::temp_directory_path() / "tormix-snapshot-test" / "Synth.vst3";
+  const auto dir = tormix::test::tempPath("tormix-snapshot-test") / "Synth.vst3";
   const auto snaps = dir / "Contents" / "Resources" / "Snapshots";
   fs::remove_all(dir.parent_path());
   fs::create_directories(snaps);
@@ -144,8 +145,8 @@ TEST_CASE("plugins: the picture a plug-in ships, the sharpest one") {
 #include "tormix/audio/offline.hpp"
 #include "tormix/audio/loudness.hpp"
 
-TEST_CASE("audio: WAV files, written as float and read back; 16-bit read") {
-  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-wav";
+TEST_CASE("audio: WAV files, written as float and read back - 16-bit read") {
+  const auto dir = tormix::test::tempPath("tormix-test-wav");
   std::filesystem::remove_all(dir);
   std::filesystem::create_directories(dir);
   Sound s;
@@ -198,7 +199,7 @@ TEST_CASE("audio: inputs found by the mixer's label in the interface's channel n
   CHECK(inputsFor(ca, "ADAT 2") == std::vector<int>{15});
 }
 
-TEST_CASE("audio tape: a fader move ramps; the master level is the sum") {
+TEST_CASE("audio tape: a fader move ramps - the master level is the sum") {
   constexpr int rate = 1000, frames = 100, outCh = 4;
   AudioTape tape;
   tape.setStream(rate, 0.0);
@@ -298,8 +299,8 @@ TEST_CASE("audio tape: a take of another rate renders at its own speed, read bet
   CHECK(mix.samples[1001] == doctest::Approx(0.5005).epsilon(0.001)); // between two of its samples
 }
 
-TEST_CASE("audio tape: records inputs to a file, shifted by the latency; plays it back") {
-  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-audio-tape";
+TEST_CASE("audio tape: records inputs to a file, shifted by the latency - plays it back") {
+  const auto dir = tormix::test::tempPath("tormix-test-audio-tape");
   std::filesystem::remove_all(dir);
   constexpr int rate = 1000, frames = 100, inCh = 4, outCh = 6;
   AudioTape tape;
@@ -351,8 +352,8 @@ TEST_CASE("audio tape: records inputs to a file, shifted by the latency; plays i
   if (!std::getenv("TORMIX_KEEP_ENCODED")) std::filesystem::remove_all(dir);
 }
 
-TEST_CASE("audio tape: ARMED keeps the last seconds; a recording starts with what it caught") {
-  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-audio-armed";
+TEST_CASE("audio tape: ARMED keeps the last seconds - a recording starts with what it caught") {
+  const auto dir = tormix::test::tempPath("tormix-test-audio-armed");
   std::filesystem::remove_all(dir);
   constexpr int rate = 1000, frames = 100, inCh = 2, outCh = 4;
   AudioTape tape;
@@ -416,7 +417,7 @@ TEST_CASE("audio tape: ARMED keeps the last seconds; a recording starts with wha
 }
 
 TEST_CASE("encode: every export format writes a file a player can read") {
-  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-encode";
+  const auto dir = tormix::test::tempPath("tormix-test-encode");
   std::filesystem::remove_all(dir);
   std::filesystem::create_directories(dir);
   Sound s;
@@ -468,7 +469,7 @@ TEST_CASE("encode: every export format writes a file a player can read") {
   if (!std::getenv("TORMIX_KEEP_ENCODED")) std::filesystem::remove_all(dir);
 }
 
-TEST_CASE("audio tape: the click ticks on the beats, higher on the first; never recorded") {
+TEST_CASE("audio tape: the click ticks on the beats, higher on the first - never recorded") {
   constexpr int rate = 8000, frames = 12000, outCh = 4;  // 1.5 s
   AudioTape tape;
   tape.setStream(rate, 0.0);
@@ -498,7 +499,7 @@ TEST_CASE("audio tape: the click ticks on the beats, higher on the first; never 
   tape.idle();
 }
 
-TEST_CASE("offline: messages play at their own sample; the tail runs until silent") {
+TEST_CASE("offline: messages play at their own sample - the tail runs until silent") {
   // A fake synth: a note on starts a level of velocity/127 that decays by half every 100
   // frames after its note off.
   struct Synth {
@@ -611,7 +612,7 @@ TEST_CASE("loudness: to a target, the limiter only where peaks pass -1 dBTP") {
 }
 
 TEST_CASE("audio tape: closing the tape while recording keeps everything in the file") {
-  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-audio-tape-quit";
+  const auto dir = tormix::test::tempPath("tormix-test-audio-tape-quit");
   std::filesystem::remove_all(dir);
   constexpr int rate = 1000, frames = 100, inCh = 4, outCh = 6;
   {
@@ -633,8 +634,8 @@ TEST_CASE("audio tape: closing the tape while recording keeps everything in the 
   std::filesystem::remove_all(dir);
 }
 
-TEST_CASE("audio tape: a recording started while one runs finishes the first; stop() returns both") {
-  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-audio-tape-restart";
+TEST_CASE("audio tape: a recording started while one runs finishes the first - stop() returns both") {
+  const auto dir = tormix::test::tempPath("tormix-test-audio-tape-restart");
   std::filesystem::remove_all(dir);
   constexpr int rate = 1000, frames = 100, inCh = 4, outCh = 6;
   std::vector<AudioTape::Written> written;
@@ -666,8 +667,8 @@ TEST_CASE("audio tape: a recording started while one runs finishes the first; st
   std::filesystem::remove_all(dir);
 }
 
-TEST_CASE("wav: a file cut short while being written reads to its end; RF64 reads") {
-  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-wav-read";
+TEST_CASE("wav: a file cut short while being written reads to its end - RF64 reads") {
+  const auto dir = tormix::test::tempPath("tormix-test-wav-read");
   std::filesystem::create_directories(dir);
   Sound s;
   s.channels = 2;

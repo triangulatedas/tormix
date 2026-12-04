@@ -16,7 +16,8 @@ from ucnet_probe import MAGIC, Ubj  # noqa: E402
 
 
 def read_pcap(path):
-    b = open(path, "rb").read()
+    with open(path, "rb") as f:
+        b = f.read()
     magic = b[:4]
     if magic in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1"):
         e = "<"
@@ -130,16 +131,19 @@ def main():
         if obj is not None and not isinstance(obj, (bytes, bytearray)):
             blob_n += 1
             fn = os.path.join(out, f"{blob_n:04d}_{d.replace('->', '_')}_{ptype.decode('latin-1')}.json")
-            json.dump(obj, open(fn, "w"), indent=1)
+            with open(fn, "w", encoding="utf-8") as f:
+                json.dump(obj, f, indent=1)
             text += f"  [saved {os.path.basename(fn)}]"
         elif isinstance(obj, (bytes, bytearray)):
             blob_n += 1
             fn = os.path.join(out, f"{blob_n:04d}_{d.replace('->', '_')}_{ptype.decode('latin-1')}.bin")
-            open(fn, "wb").write(obj)
+            with open(fn, "wb") as f:
+                f.write(obj)
             text += f"  [saved {os.path.basename(fn)}]"
         lines.append(f"{ts - t0:8.3f} {key[1] if d == 'C->D' else key[3]:>5} {d} "
                      f"{ptype.decode('latin-1')} cb={cb.hex()} len={len(payload):6d} {text}")
-    open(os.path.join(out, "transcript.txt"), "w").write("\n".join(lines) + "\n")
+    with open(os.path.join(out, "transcript.txt"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
     print(f"{len(events)} UCNET packets, {blob_n} blobs -> {out}/")
 
 

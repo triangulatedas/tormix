@@ -1,5 +1,9 @@
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <span>
+#include <vector>
+
 #include "tormix/midi/message.hpp"
 #include "tormix/midi/ports.hpp"
 #include "tormix/midi/sysex.hpp"
@@ -72,7 +76,7 @@ TEST_CASE("midi port labels") {
   CHECK(PortRef{"A", 0} < PortRef{"A", 1});
 }
 
-TEST_CASE("stream decoder: clock inside a SysEx comes out on its own; a cut-off SysEx doesn't swallow notes") {
+TEST_CASE("stream decoder: clock inside a SysEx comes out on its own - a cut-off SysEx doesn't swallow notes") {
   StreamDecoder d;
   std::vector<Message> got;
   auto feed = [&](std::vector<std::uint8_t> b) { d.feed(b, 0, [&](Message&& m) { got.push_back(std::move(m)); }); };
@@ -103,4 +107,74 @@ TEST_CASE("sysex split: realtime bytes inside a message are left out") {
   REQUIRE(m);
   REQUIRE(m->size() == 1);
   CHECK((*m)[0] == Message{0xF0, 0x41, 0x10, 0xF7});
+}
+
+TEST_CASE("stream decoder: every realtime byte inside a SysEx comes out on its own or is filtered - the SysEx stays whole") {
+  const std::vector<std::uint8_t> dump{0xF0, 0x41, 0xFA, 0x10, 0xFE, 0x42, 0xFB, 0xF9, 0x12, 0xFC, 0xFD, 0x00, 0xFF, 0x7F, 0xF8, 0xF7};
+  const Message whole{0xF0, 0x41, 0x10, 0x42, 0x12, 0x00, 0x7F, 0xF7};
+  SUBCASE("default filter: clock, start/continue/stop and reset pass, active sensing and the undefined F9/FD don't") {
+    StreamDecoder d;
+    std::vector<Message> got;
+    d.feed(dump, 7, [&](Message&& m) { got.push_back(std::move(m)); });
+    REQUIRE(got.size() == 6);
+    CHECK(got[0] == Message{0xFA});
+    CHECK(got[1] == Message{0xFB});
+    CHECK(got[2] == Message{0xFC});
+    CHECK(got[3] == Message{0xFF});
+    CHECK(got[4] == Message{0xF8});
+    CHECK(got[5] == whole);
+    CHECK(got[5].time == 7);
+    CHECK(d.droppedSysEx() == 0);
+  }
+  SUBCASE("byte by byte, clock filtered out and active sensing let through") {
+    StreamDecoder d(StreamFilter{.sysex = true, .clock = false, .activeSensing = true});
+    std::vector<Message> got;
+    for (const auto b : dump) d.feed(std::span(&b, 1), 0, [&](Message&& m) { got.push_back(std::move(m)); });
+    REQUIRE(got.size() == 3);
+    CHECK(got[0] == Message{0xFE});
+    CHECK(got[1] == Message{0xFF});
+    CHECK(got[2] == whole);
+  }
+  SUBCASE("SysEx filtered: only the realtime bytes come out") {
+    StreamDecoder d(StreamFilter{.sysex = false, .clock = true, .activeSensing = false});
+    std::vector<Message> got;
+    d.feed(dump, 0, [&](Message&& m) { got.push_back(std::move(m)); });
+    CHECK(got.size() == 5);
+    CHECK(std::ranges::none_of(got, [](const Message& m) { return m.type() == Type::SysEx; }));
+  }
+}
+
+TEST_CASE("stream decoder: realtime bytes inside a channel message and between running-status ones change nothing") {
+  StreamDecoder d;
+  std::vector<Message> got;
+  auto feed = [&](std::vector<std::uint8_t> b) { d.feed(b, 0, [&](Message&& m) { got.push_back(std::move(m)); }); };
+  feed({0x90, 0xF8, 60, 0xF8, 100, 0xF8, 62, 0xFA});
+  feed({90, 0xB0, 0xF8, 64, 0xFC, 127, 0xF8});
+  REQUIRE(got.size() == 10);
+  CHECK(got[0] == Message{0xF8});
+  CHECK(got[1] == Message{0xF8});
+  CHECK(got[2] == Message::noteOn(1, 60, 100));
+  CHECK(got[3] == Message{0xF8});
+  CHECK(got[4] == Message{0xFA});
+  CHECK(got[5] == Message::noteOn(1, 62, 90));  // running status across the realtime byte and the packets
+  CHECK(got[6] == Message{0xF8});
+  CHECK(got[7] == Message{0xFC});
+  CHECK(got[8] == Message::cc(1, 64, 127));
+  CHECK(got[9] == Message{0xF8});
+  got.clear();
+  feed({64, 0});  // the controller's running status survived the realtime bytes too
+  REQUIRE(got.size() == 1);
+  CHECK(got[0] == Message::cc(1, 64, 0));
+}
+
+TEST_CASE("sysex split: realtime bytes between and inside several messages are left out") {
+  const std::vector<std::uint8_t> bytes{0xF8, 0xF0, 0x41, 0xFE, 0x10, 0xF7, 0xFA, 0xF8, 0xF0, 0xFC, 0x43, 0xFF, 0xF7, 0xF8};
+  const auto m = sysex::split(bytes);
+  REQUIRE(m);
+  REQUIRE(m->size() == 2);
+  CHECK((*m)[0] == Message{0xF0, 0x41, 0x10, 0xF7});
+  CHECK((*m)[1] == Message{0xF0, 0x43, 0xF7});
+  CHECK(sysex::join(*m) == std::vector<std::uint8_t>{0xF0, 0x41, 0x10, 0xF7, 0xF0, 0x43, 0xF7});
+  // A status byte that isn't realtime still breaks one.
+  CHECK_FALSE(sysex::split(std::vector<std::uint8_t>{0xF0, 0x41, 0xF2, 0xF7}));
 }

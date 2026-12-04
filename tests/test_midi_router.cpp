@@ -537,7 +537,7 @@ TEST_CASE("performance switch: program changes from the pedal switch, not the mo
   CHECK(back->clockOutputs == f.rig.clockOutputs);
 }
 
-TEST_CASE("router: a track with no input plays nothing; one with no output sends nothing") {
+TEST_CASE("router: a track with no input plays nothing - one with no output sends nothing") {
   Fixture f;
   auto& a = f.add("a");
   a.in = {Source::Kind::None, {}, {}};
@@ -653,4 +653,44 @@ TEST_CASE("router: an input unplugged with keys and the pedal down lets go of th
   CHECK(f.router.heldNotes() == 1);  // the pads' note still sounds
   // The same key from another keyboard sounds now.
   CHECK(f.send(Message::noteOn(1, 60, 90), kPads) == std::vector{to(kIntegra, Message::noteOn(1, 60, 90))});
+}
+
+namespace {
+int count(const std::vector<Routed>& v, Type type) {
+  return static_cast<int>(std::ranges::count_if(v, [&](const Routed& r) { return r.msg.type() == type; }));
+}
+}  // namespace
+
+TEST_CASE("router: the same key again many times, held once - one Note Off at the end") {
+  Fixture f;
+  f.add("a").transpose = 12;
+  f.add("b", kJv);
+  for (int i = 0; i < 5; ++i) {
+    const auto out = f.send(Message::noteOn(1, 36, 100 - i), kPads);
+    CAPTURE(i);
+    CHECK(count(out, Type::NoteOn) == 2);
+    CHECK(count(out, Type::NoteOff) == (i == 0 ? 0 : 2));  // each output lets go before it plays again
+    CHECK(f.router.heldNotes() == 2);
+  }
+  CHECK(f.send(Message::noteOff(1, 36), kPads) ==
+        std::vector{to(kJv, Message::noteOff(1, 36)), to(kIntegra, Message::noteOff(1, 48))});
+  CHECK(f.router.heldNotes() == 0);
+  CHECK(f.send(Message::noteOff(1, 36), kPads).empty());  // a second release: nothing held, nothing sent
+}
+
+TEST_CASE("router: the same key again on two layered tracks of one part starts the note once" * doctest::may_fail()) {
+  // As "two layered tracks on one part ... start the note once", but pressed again with no
+  // release: the module must again get one Note On per press, or the single Note Off at the
+  // end leaves a voice ringing. Fails today: each layer re-sends its own Note On (their
+  // velocities differ, so emit() doesn't fold them) - see the report for B6.
+  Fixture f;
+  f.add("piano").velCurve = 40;
+  auto& s = f.add("strings");
+  s.velMin = 40;
+  s.velMax = 90;
+  CHECK(count(f.send(Message::noteOn(1, 60, 64), kPads), Type::NoteOn) == 1);
+  const auto again = f.send(Message::noteOn(1, 60, 64), kPads);
+  CHECK(count(again, Type::NoteOff) == 1);
+  CHECK(count(again, Type::NoteOn) == 1);
+  CHECK(f.send(Message::noteOff(1, 60), kPads) == std::vector{to(kIntegra, Message::noteOff(1, 60))});
 }

@@ -12,6 +12,7 @@
 #include "tormix/platform/paths.hpp"
 #include "tormix/platform/processes.hpp"
 #include "tormix/platform/text.hpp"
+#include "temp_dir.hpp"
 
 #if defined(_WIN32)
 #include <process.h>
@@ -98,7 +99,7 @@ TEST_CASE("mock backend stores, recalls and deletes scenes") {
 
 TEST_CASE("settings move across the rename once, and never overwrite") {
   namespace fs = std::filesystem;
-  const auto root = fs::temp_directory_path() / "tormix_test_migrate";
+  const auto root = tormix::test::tempPath("tormix_test_migrate");
   fs::remove_all(root);
   const auto oldDir = root / "OpenQuantumMixer" / "oqm", newDir = root / "Tormix";
   fs::create_directories(oldDir / "instruments");
@@ -126,7 +127,7 @@ TEST_CASE("settings move across the rename once, and never overwrite") {
 
 TEST_CASE("platform: writeFileAtomic replaces the file, readFile reads it back, keepAside moves it") {
   namespace fs = std::filesystem;
-  const auto dir = fs::temp_directory_path() / std::format("tormix-test-files-{}", ::getpid());
+  const auto dir = tormix::test::tempPath("tormix-test-files");
   fs::remove_all(dir);
   const auto file = dir / "sub" / "a.json";
   REQUIRE(tormix::platform::writeFileAtomic(file, "one"));  // creates the folders

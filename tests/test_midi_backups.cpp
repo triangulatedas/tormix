@@ -4,6 +4,7 @@
 #include <fstream>
 
 #include "tormix/midi/backups.hpp"
+#include "temp_dir.hpp"
 
 using namespace tormix::midi;
 
@@ -16,7 +17,7 @@ Message sx(std::vector<std::uint8_t> b) {
 }  // namespace
 
 TEST_CASE("backups: saved per device by date, listed newest first, read back") {
-  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-backups";
+  const auto dir = tormix::test::tempPath("tormix-test-backups");
   std::filesystem::remove_all(dir);
   CHECK(backups::folderName("MidiVerb 4") == "MidiVerb 4");
   CHECK(backups::folderName("A/B: C?") == "A-B- C-");

@@ -2,6 +2,9 @@ include(FetchContent)
 set(FETCHCONTENT_QUIET ON)
 # Some dependencies still declare cmake_minimum_required < 3.5, which CMake 4 rejects.
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+# None of the dependencies' own tests: libogg's include(CTest) would otherwise build test_bitwise and
+# test_framing and register them with our ctest. Tormix's tests are TORMIX_BUILD_TESTS, not this.
+set(BUILD_TESTING OFF CACHE INTERNAL "")
 
 # --- nlohmann/json (header only) ---
 FetchContent_Declare(nlohmann_json
@@ -26,10 +29,13 @@ set(LIBREMIDI_NO_NETWORK ON CACHE INTERNAL "")
 set(LIBREMIDI_NO_KEYBOARD ON CACHE INTERNAL "")
 set(LIBREMIDI_NO_WARNINGS ON CACHE INTERNAL "")
 if(APPLE)
-  # libremidi has sources that are empty on macOS (other platforms' back ends), and ar/ranlib warn about
-  # each one. Let ar skip the symbol table (S) and have ranlib build it without the warning.
-  set(CMAKE_CXX_ARCHIVE_CREATE "<CMAKE_AR> qcS <TARGET> <LINK_FLAGS> <OBJECTS>")
-  set(CMAKE_CXX_ARCHIVE_FINISH "<CMAKE_RANLIB> -no_warning_for_no_symbols -c <TARGET>")
+  # libremidi (C++) and FLAC (C) have sources that are empty on macOS (other platforms' back ends,
+  # x86 intrinsics on arm64), and ar/ranlib warn about each one. Let ar skip the symbol table (S)
+  # and have ranlib build it without the warning.
+  foreach(lang C CXX)
+    set(CMAKE_${lang}_ARCHIVE_CREATE "<CMAKE_AR> qcS <TARGET> <LINK_FLAGS> <OBJECTS>")
+    set(CMAKE_${lang}_ARCHIVE_FINISH "<CMAKE_RANLIB> -no_warning_for_no_symbols -c <TARGET>")
+  endforeach()
 endif()
 FetchContent_MakeAvailable(libremidi)
 
@@ -51,26 +57,30 @@ target_compile_options(rtaudio PRIVATE -w)  # its own warnings are not ours to f
 # SDK's includes expect them (base/, pluginterfaces/, public.sdk/); built by libaudio (only the
 # hosting sources), not with the SDK's own CMake (SOURCE_SUBDIR keeps that out). ---
 set(TORMIX_VST3_TAG v3.8.1_build_84)
-set(TORMIX_VST3_DIR "${CMAKE_BINARY_DIR}/_deps/vst3sdk")
+set(vst3_dir "${FETCHCONTENT_BASE_DIR}/vst3sdk")
 FetchContent_Declare(vst3_base
   URL https://github.com/steinbergmedia/vst3_base/archive/refs/tags/${TORMIX_VST3_TAG}.tar.gz
   URL_HASH SHA256=3ac62b2e271b87863ce50399b40549c204fc21065134247f87d8b84381692ced
-  SOURCE_DIR "${TORMIX_VST3_DIR}/base" SOURCE_SUBDIR none DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  SOURCE_DIR "${vst3_dir}/base" SOURCE_SUBDIR none DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_Declare(vst3_pluginterfaces
   URL https://github.com/steinbergmedia/vst3_pluginterfaces/archive/refs/tags/${TORMIX_VST3_TAG}.tar.gz
   URL_HASH SHA256=19e88e225b6ecb4a3c429d3ff2fd511be9c6c8b8b1c7e86b05949b45c0553e2d
-  SOURCE_DIR "${TORMIX_VST3_DIR}/pluginterfaces" SOURCE_SUBDIR none DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  SOURCE_DIR "${vst3_dir}/pluginterfaces" SOURCE_SUBDIR none DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_Declare(vst3_public_sdk
   URL https://github.com/steinbergmedia/vst3_public_sdk/archive/refs/tags/${TORMIX_VST3_TAG}.tar.gz
   URL_HASH SHA256=f683db0c831dd6603a1bb8c7747a6e1dd223ac3423e288b08c5706cf30b76ae8
-  SOURCE_DIR "${TORMIX_VST3_DIR}/public.sdk" SOURCE_SUBDIR none DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  SOURCE_DIR "${vst3_dir}/public.sdk" SOURCE_SUBDIR none DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(vst3_base vst3_pluginterfaces vst3_public_sdk)
+# The SDK's root, from where its sources are (FETCHCONTENT_BASE_DIR, or a local checkout given
+# with FETCHCONTENT_SOURCE_DIR_VST3_BASE: the other two parts must sit next to it).
+cmake_path(GET vst3_base_SOURCE_DIR PARENT_PATH TORMIX_VST3_DIR)
 
 # --- zlib: system copy where available (macOS SDK, Linux), otherwise built from source ---
 find_package(ZLIB QUIET)
 if(NOT ZLIB_FOUND)
   FetchContent_Declare(zlib
     URL https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz
+    URL_HASH SHA256=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
   set(ZLIB_BUILD_EXAMPLES OFF CACHE INTERNAL "")
   FetchContent_MakeAvailable(zlib)
@@ -97,7 +107,6 @@ FetchContent_Declare(flac
 set(BUILD_CXXLIBS OFF CACHE INTERNAL "")
 set(BUILD_PROGRAMS OFF CACHE INTERNAL "")
 set(BUILD_EXAMPLES OFF CACHE INTERNAL "")
-set(BUILD_TESTING OFF CACHE INTERNAL "")
 set(BUILD_DOCS OFF CACHE INTERNAL "")
 set(INSTALL_MANPAGES OFF CACHE INTERNAL "")
 set(INSTALL_PKGCONFIG_MODULES OFF CACHE INTERNAL "")
@@ -121,6 +130,7 @@ FetchContent_MakeAvailable(vorbis lame)
 if(TORMIX_BUILD_TESTS)
   FetchContent_Declare(doctest
     URL https://github.com/doctest/doctest/archive/refs/tags/v2.4.11.tar.gz
+    URL_HASH SHA256=632ed2c05a7f53fa961381497bf8069093f0d6628c5f26286161fbd32a560186
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
   set(DOCTEST_NO_INSTALL ON CACHE INTERNAL "")
   FetchContent_MakeAvailable(doctest)
@@ -130,6 +140,7 @@ endif()
 if(TORMIX_BUILD_DESKTOP)
   FetchContent_Declare(SDL3
     URL https://github.com/libsdl-org/SDL/releases/download/release-3.2.8/SDL3-3.2.8.tar.gz
+    URL_HASH SHA256=13388fabb361de768ecdf2b65e52bb27d1054cae6ccb6942ba926e378e00db03
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
   set(SDL_SHARED OFF CACHE BOOL "" FORCE)
   set(SDL_STATIC ON CACHE BOOL "" FORCE)
@@ -140,6 +151,7 @@ if(TORMIX_BUILD_DESKTOP)
 
   FetchContent_Declare(imgui
     URL https://github.com/ocornut/imgui/archive/refs/tags/v1.91.8.tar.gz
+    URL_HASH SHA256=db3a2e02bfd6c269adf0968950573053d002f40bdfb9ef2e4a90bce804b0f286
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
   FetchContent_MakeAvailable(imgui)
   find_package(OpenGL REQUIRED)

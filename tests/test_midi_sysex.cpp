@@ -359,7 +359,7 @@ TEST_CASE("sound import: a Boss GX-700 dump becomes its 128 programs, named afte
   CHECK(partial.error() == "99 of the programs select user patches the dump doesn't have; get all user patches");
 }
 
-TEST_CASE("sound import: device types; asking a GX-700 (read-only requests on device id 00)") {
+TEST_CASE("sound import: device types - asking a GX-700 (read-only requests on device id 00)") {
   const auto list = soundimport::deviceTypes();
   REQUIRE(list.size() == 5);
   CHECK(list[0].name == "Boss GX-700");
