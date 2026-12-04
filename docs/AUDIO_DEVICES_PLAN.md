@@ -109,7 +109,8 @@ software mixer's strips, so ● on a strip works the same way as on the Quantum
 ## As built (2026-12-04)
 
 - **Choosing devices:** Settings > Devices lists "Other audio interfaces": every device with
-  inputs except the Quantum and the Scarlett 2nd gen. A device is used once ticked (not all
+  outputs (speakers and HDMI too, 2026-12-04: an interface whose inputs are blocked, like the
+  INTEGRA-7, is output-only in effect anyway) except the Quantum and the Scarlett 2nd gen. A device is used once ticked (not all
   automatically: the list would fill with every mic and monitor). Its id in the layout is
   `system:<device name>`.
 - **Backend** `backends/system`: one per device. Channels: the inputs by the driver's names

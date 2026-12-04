@@ -3555,15 +3555,16 @@ void App::drawDevicesPopup() {
     }
     ImGui::EndDisabled();
   }
-  // Any other audio interface (docs/AUDIO_DEVICES_PLAN.md): the system's devices with inputs,
-  // except the ones a native backend drives. Each gets Tormix's software mixer.
+  // Any other audio interface (docs/AUDIO_DEVICES_PLAN.md): every device of the system,
+  // speakers and HDMI included, except the ones a native backend drives. Each one ticked
+  // gets Tormix's software mixer.
   {
     const auto now = ImGui::GetTime();
     if (now - systemDevicesAt_ > 3.0) {
       systemDevicesAt_ = now;
       systemDevices_.clear();
       for (auto& d : audio::systemDevices())
-        if (d.inputs() > 0 && !backends::nativeAudioDevice(d.name)) systemDevices_.push_back(std::move(d));
+        if (d.outputs() > 0 && !backends::nativeAudioDevice(d.name)) systemDevices_.push_back(std::move(d));
     }
     // Chosen ones that aren't connected now stay listed, so they can be switched off.
     std::vector<std::pair<std::string, std::string>> rows;  // device name, what it has
