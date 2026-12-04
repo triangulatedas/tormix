@@ -127,7 +127,7 @@ TEST_CASE("rig file: tolerant reading") {
   CHECK(a.out.port.name == "X");
   CHECK(a.volume == 127);
   CHECK(a.transpose == -48);
-  CHECK(a.program == 0);
+  CHECK(a.program == -1);  // a negative is "don't send", not program 1
   CHECK(a.pan == 64);
   CHECK(a.in.kind == Source::Kind::Group);
   CHECK(a.in.groupId == "all");
