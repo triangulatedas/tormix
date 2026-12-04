@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <format>
 #include <map>
 
@@ -224,34 +225,51 @@ std::string gx700Name(const Gx700Dump& d, int patch) {
 
 }  // namespace
 
-std::optional<Found> recognise(std::span<const Message> messages) {
-  if (const auto p = u110Patches(messages); !p.empty())
-    return Found{"Roland U-110", std::format("{} patch{}", p.size(), p.size() == 1 ? "" : "es"), "u-110", {}, {}};
-  if (const auto n = d05Names(messages); !n.empty()) {
-    Found f{"Roland D-05", std::format("{} patch{} (one user bank)", n.size(), n.size() == 1 ? "" : "es"), "d-05", {}, {}};
-    for (int u = 1; u <= 8; ++u) f.banks.push_back(std::format("U{}", u));
-    f.bankQuestion = "Which user bank did you dump? (the group selected on the D-05)";
-    return f;
-  }
-  if (!midiverb4Names(messages).empty())
-    return Found{"Alesis MidiVerb 4", "the 128 User programs", "midiverb-4", {}, {}};
-  if (const auto n = gr55Names(messages); !n.empty())
-    return Found{"Roland GR-55", std::format("{} of the {} user patch names", n.size(), kGr55User), "gr-55", {}, {}};
-  if (const auto g = gx700(messages); !g.names.empty() || !g.map.empty()) {
-    int user = 0, preset = 0;
-    for (const auto& [n, _] : g.names) (n <= kGx700User ? user : preset)++;
-    std::string what = std::format("{} user and {} preset patches", user, preset);
-    what += g.map.size() == 2 * kGx700Programs ? ", program change map" : ", no program change map (the factory one is used)";
-    if (g.channel > 0)
-      what += g.omni ? "; it receives on every channel (omni)" : std::format("; it receives on channel {}", g.channel);
-    return Found{"Boss GX-700", what, "gx-700", {}, {}};
-  }
-  return std::nullopt;
+namespace {
+
+using Result = std::expected<InstrumentProfile, std::string>;
+// A dump read as one device's: what it holds, and how to make the profile from it (the
+// parsed data captured, so a dump is parsed once).
+struct Reading {
+  Found found;
+  std::function<Result(const InstrumentProfile* existing, Options options)> build;
+};
+using Reader = std::optional<Reading> (*)(std::span<const Message>);
+
+std::optional<Reading> readU110(std::span<const Message> messages) {
+  auto patches = u110Patches(messages);
+  if (patches.empty()) return std::nullopt;
+  Found f{"Roland U-110", std::format("{} patch{}", patches.size(), patches.size() == 1 ? "" : "es"), "u-110", {}, {}};
+  return Reading{std::move(f), [patches = std::move(patches)](const InstrumentProfile*, Options) -> Result {
+    if (patches.size() < static_cast<std::size_t>(kU110Patches))
+      return std::unexpected(std::format("the dump has {} of the {} patches; dump all of them", patches.size(), kU110Patches));
+    // A U-110 patch is the whole module's setup (its parts, their tones and channels): chosen
+    // with a program change on the control channel (16 unless changed on the unit). A program
+    // change on a part's channel picks that part's tone instead.
+    InstrumentProfile p;
+    p.id = "u-110";
+    p.name = "Roland U-110";
+    p.manufacturer = "Roland";
+    p.bank = InstrumentProfile::Bank::None;
+    p.scenes.name = "Patch";
+    p.scenes.channel = 16;
+    p.scenes.count = kU110Patches;
+    p.scenes.names.assign(static_cast<std::size_t>(kU110Patches), {});
+    for (const auto& [index, bytes] : patches) {
+      auto name = u110Name(bytes);
+      p.scenes.names[static_cast<std::size_t>(index)] = name.empty() ? std::format("Patch {}", index + 1) : name;
+    }
+    return p;
+  }};
 }
 
-std::expected<InstrumentProfile, std::string> read(std::span<const Message> messages, const InstrumentProfile* existing,
-                                                   Options options) {
-  if (const auto names = d05Names(messages); !names.empty()) {
+std::optional<Reading> readD05(std::span<const Message> messages) {
+  auto names = d05Names(messages);
+  if (names.empty()) return std::nullopt;
+  Found f{"Roland D-05", std::format("{} patch{} (one user bank)", names.size(), names.size() == 1 ? "" : "es"), "d-05", {}, {}};
+  for (int u = 1; u <= 8; ++u) f.banks.push_back(std::format("U{}", u));
+  f.bankQuestion = "Which user bank did you dump? (the group selected on the D-05)";
+  return Reading{std::move(f), [names = std::move(names)](const InstrumentProfile* existing, Options options) -> Result {
     if (names.size() < static_cast<std::size_t>(kD05Patches))
       return std::unexpected(std::format("the dump has {} of the {} patches; dump the whole bank", names.size(), kD05Patches));
     if (options.bank < 0 || options.bank > 7) return std::unexpected("choose the user bank the dump came from");
@@ -282,20 +300,34 @@ std::expected<InstrumentProfile, std::string> read(std::span<const Message> mess
     });
     p.patches.insert(pos, bank.begin(), bank.end());
     return p;
-  }
-  if (const auto names = midiverb4Names(messages); !names.empty()) {
-    if (!existing || existing->id != "midiverb-4") return std::unexpected("the built-in MidiVerb 4 list is missing");
-    // Rename the User bank (bank select 1); the Preset bank stays.
-    InstrumentProfile p = *existing;
-    p.channel = midiverb4Channel(messages);
-    for (auto& x : p.patches)
-      if (x.bankMsb == 1 && x.program >= 0 && x.program < kMv4Programs) {
-        const auto& n = names[static_cast<std::size_t>(x.program)];
-        x.name = n.empty() ? std::format("User {:03}", x.program) : std::format("{:03} {}", x.program, n);
-      }
-    return p;
-  }
-  if (const auto names = gr55Names(messages); !names.empty()) {
+  }};
+}
+
+std::optional<Reading> readMidiverb4(std::span<const Message> messages) {
+  auto names = midiverb4Names(messages);
+  if (names.empty()) return std::nullopt;
+  const int channel = midiverb4Channel(messages);
+  return Reading{Found{"Alesis MidiVerb 4", "the 128 User programs", "midiverb-4", {}, {}},
+                 [names = std::move(names), channel](const InstrumentProfile* existing, Options) -> Result {
+                   if (!existing || existing->id != "midiverb-4")
+                     return std::unexpected("the built-in MidiVerb 4 list is missing");
+                   // Rename the User bank (bank select 1); the Preset bank stays.
+                   InstrumentProfile p = *existing;
+                   p.channel = channel;
+                   for (auto& x : p.patches)
+                     if (x.bankMsb == 1 && x.program >= 0 && x.program < kMv4Programs) {
+                       const auto& n = names[static_cast<std::size_t>(x.program)];
+                       x.name = n.empty() ? std::format("User {:03}", x.program) : std::format("{:03} {}", x.program, n);
+                     }
+                   return p;
+                 }};
+}
+
+std::optional<Reading> readGr55(std::span<const Message> messages) {
+  auto names = gr55Names(messages);
+  if (names.empty()) return std::nullopt;
+  Found f{"Roland GR-55", std::format("{} of the {} user patch names", names.size(), kGr55User), "gr-55", {}, {}};
+  return Reading{std::move(f), [names = std::move(names)](const InstrumentProfile* existing, Options) -> Result {
     if (!existing || existing->id != "gr-55") return std::unexpected("the built-in GR-55 list is missing");
     // Rename the USER patches (bank MSB 0-2) that the dump names; the rest stays.
     InstrumentProfile p = *existing;
@@ -306,8 +338,18 @@ std::expected<InstrumentProfile, std::string> read(std::span<const Message> mess
         x.name = it->second.empty() ? gr55Number(k) : std::format("{} {}", gr55Number(k), it->second);
     }
     return p;
-  }
-  if (const auto g = gx700(messages); !g.names.empty() || !g.map.empty()) {
+  }};
+}
+
+std::optional<Reading> readGx700(std::span<const Message> messages) {
+  auto g = gx700(messages);
+  if (g.names.empty() && g.map.empty()) return std::nullopt;
+  int user = 0, preset = 0;
+  for (const auto& [n, _] : g.names) (n <= kGx700User ? user : preset)++;
+  std::string what = std::format("{} user and {} preset patches", user, preset);
+  what += g.map.size() == 2 * kGx700Programs ? ", program change map" : ", no program change map (the factory one is used)";
+  if (g.channel > 0) what += g.omni ? "; it receives on every channel (omni)" : std::format("; it receives on channel {}", g.channel);
+  return Reading{Found{"Boss GX-700", what, "gx-700", {}, {}}, [g = std::move(g)](const InstrumentProfile*, Options) -> Result {
     const auto programs = gx700Programs(g);
     int missing = 0;
     for (int patch : programs)
@@ -333,31 +375,31 @@ std::expected<InstrumentProfile, std::string> read(std::span<const Message> mess
       p.patches.push_back(std::move(x));
     }
     return p;
-  }
-  const auto patches = u110Patches(messages);
-  if (patches.empty())
-    return std::unexpected(
-        "no sounds this version of Tormix can read (supported: Roland U-110, D-05 and GR-55, Boss GX-700, "
-        "Alesis MidiVerb 4 dumps)");
-  // A U-110 patch is the whole module's setup (its parts, their tones and channels): chosen
-  // with a program change on the control channel (16 unless changed on the unit). A program
-  // change on a part's channel picks that part's tone instead.
-  InstrumentProfile p;
-  p.id = "u-110";
-  p.name = "Roland U-110";
-  p.manufacturer = "Roland";
-  p.bank = InstrumentProfile::Bank::None;
-  p.scenes.name = "Patch";
-  p.scenes.channel = 16;
-  p.scenes.count = kU110Patches;
-  p.scenes.names.assign(static_cast<std::size_t>(kU110Patches), {});
-  for (const auto& [index, bytes] : patches) {
-    auto name = u110Name(bytes);
-    p.scenes.names[static_cast<std::size_t>(index)] = name.empty() ? std::format("Patch {}", index + 1) : name;
-  }
-  if (patches.size() < static_cast<std::size_t>(kU110Patches))
-    return std::unexpected(std::format("the dump has {} of the {} patches; dump all of them", patches.size(), kU110Patches));
-  return p;
+  }};
+}
+
+// Every format, in the one order both recognise() and read() try them.
+constexpr std::array<Reader, 5> kReaders{readU110, readD05, readMidiverb4, readGr55, readGx700};
+
+std::optional<Reading> reading(std::span<const Message> messages) {
+  for (const auto r : kReaders)
+    if (auto found = r(messages)) return found;
+  return std::nullopt;
+}
+
+}  // namespace
+
+std::optional<Found> recognise(std::span<const Message> messages) {
+  auto r = reading(messages);
+  return r ? std::optional(std::move(r->found)) : std::nullopt;
+}
+
+std::expected<InstrumentProfile, std::string> read(std::span<const Message> messages, const InstrumentProfile* existing,
+                                                   Options options) {
+  if (auto r = reading(messages)) return r->build(existing, options);
+  return std::unexpected(
+      "no sounds this version of Tormix can read (supported: Roland U-110, D-05 and GR-55, Boss GX-700, "
+      "Alesis MidiVerb 4 dumps)");
 }
 
 namespace {

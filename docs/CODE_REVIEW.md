@@ -131,7 +131,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] S5 Hidden state: `Toolbar` statics, Cubase `static setups`, `thread_local gTempo` (dawproject), `fileForFirmware_`.
 - [x] S6 One backend contract before connect / after disconnect, documented in backend.hpp.
 - [ ] S7 `tormix_platform` library (paths, processes, net, text, files) usable by libmidi/libaudio; no more `getenv("HOME")`.
-- [ ] S8 `sound_import.cpp` recognise/read in different orders, parse twice: one table.
+- [x] S8 `sound_import.cpp` recognise/read in different orders, parse twice: one table.
 - [ ] S9 Recorder `sync()`/`TapeTempo::sections()` rebuilt per call; `publishPlayback` formats a key per frame; `exportProject` loads whole WAVs for headers.
 - [x] S10 `midi_view.cpp:291` `update()` pushes controls/pad banks to the engine every frame.
 - [x] S11 `app.cpp:2316` `handleShortcuts` parses all bindings every frame.
