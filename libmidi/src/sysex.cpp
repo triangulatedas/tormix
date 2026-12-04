@@ -74,7 +74,9 @@ std::expected<std::vector<Message>, std::string> split(std::span<const std::uint
     } else if (b == 0xF7) {
       if (start) {
         Message m;
-        m.bytes.assign(bytes.begin() + static_cast<std::ptrdiff_t>(*start), bytes.begin() + static_cast<std::ptrdiff_t>(i) + 1);
+        // Realtime bytes (a clock running while the dump was taken) aren't part of it.
+        for (std::size_t k = *start; k <= i; ++k)
+          if (bytes[k] < 0xF8) m.bytes.push_back(bytes[k]);
         out.push_back(std::move(m));
         start.reset();
       }

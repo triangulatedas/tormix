@@ -629,3 +629,28 @@ TEST_CASE("router: the on-screen keyboard plays every track that has an input") 
   const auto out = f.send(Message::noteOn(1, 60, 90), screen);
   CHECK(out == std::vector{to(kIntegra, Message::noteOn(1, 60, 90)), to(kJv, Message::noteOn(1, 60, 90))});
 }
+
+TEST_CASE("router: the same key again with no release plays again, held once") {
+  Fixture f;
+  f.add("a");
+  f.send(Message::noteOn(1, 36, 100), kPads);
+  CHECK(f.send(Message::noteOn(1, 36, 80), kPads) ==
+        std::vector{to(kIntegra, Message::noteOff(1, 36)), to(kIntegra, Message::noteOn(1, 36, 80))});
+  CHECK(f.router.heldNotes() == 1);
+  CHECK(f.send(Message::noteOff(1, 36), kPads) == std::vector{to(kIntegra, Message::noteOff(1, 36))});
+  CHECK(f.router.heldNotes() == 0);
+}
+
+TEST_CASE("router: an input unplugged with keys and the pedal down lets go of them") {
+  Fixture f;
+  f.add("a");
+  f.send(Message::noteOn(1, 60, 100), kKeys);
+  f.send(Message::cc(1, 64, 127), kKeys);
+  f.send(Message::noteOn(1, 64, 100), kPads);
+  std::vector<Routed> out;
+  f.router.releaseFrom(kKeys, out);
+  CHECK(out == std::vector{to(kIntegra, Message::noteOff(1, 60)), to(kIntegra, Message::cc(1, 64, 0))});
+  CHECK(f.router.heldNotes() == 1);  // the pads' note still sounds
+  // The same key from another keyboard sounds now.
+  CHECK(f.send(Message::noteOn(1, 60, 90), kPads) == std::vector{to(kIntegra, Message::noteOn(1, 60, 90))});
+}

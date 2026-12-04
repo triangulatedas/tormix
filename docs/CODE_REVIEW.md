@@ -22,11 +22,11 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 
 ## 2. Live performance
 
-- [ ] H1 `app.cpp:2484` `Command::ShowMidi` shares the `ControllerHelp` case: X-Touch MIDI TRACKS opens help and sets inspecting (rig silent).
-- [ ] H2 `app.cpp:596` Learned MIDI commands only run in `draw()`: dead in menu-bar mode, then all fire at once. Drain in `update()`.
-- [ ] H3 `engine.cpp:58-79` Removing/reconnecting an input doesn't release its held notes/pedal in the router: stuck notes, note blocked from other keyboards. `Router::releaseFrom(PortRef)`.
-- [ ] H4 `router.cpp:91-93` Repeated Note On without Note Off is swallowed and `held_` grows forever. Retrigger / replace the entry.
-- [ ] H5 libremidi decoder via `ports.cpp:69` Realtime bytes inside SysEx are glued in (clock lost, checksum fails); an unterminated SysEx swallows every later note. Sanitise in `on_message`; `sysex::split` (`sysex.cpp:81`) also keeps realtime bytes.
+- [x] H1 `app.cpp:2484` `Command::ShowMidi` shares the `ControllerHelp` case: X-Touch MIDI TRACKS opens help and sets inspecting (rig silent).
+- [x] H2 `app.cpp:596` Learned MIDI commands only run in `draw()`: dead in menu-bar mode, then all fire at once. Drain in `update()`.
+- [x] H3 `engine.cpp:58-79` Removing/reconnecting an input doesn't release its held notes/pedal in the router: stuck notes, note blocked from other keyboards. `Router::releaseFrom(PortRef)`.
+- [x] H4 `router.cpp:91-93` Repeated Note On without Note Off is swallowed and `held_` grows forever. Retrigger / replace the entry.
+- [x] H5 libremidi decoder via `ports.cpp:69` Realtime bytes inside SysEx are glued in (clock lost, checksum fails); an unterminated SysEx swallows every later note. Sanitise in `on_message`; `sysex::split` (`sysex.cpp:81`) also keeps realtime bytes.
 - [ ] H6 `midi_view.cpp:1755-1838,1261,1625,2298-2483` Surface / encoder / SAVE / Instruments edits only `changed()`, never `commit()`: no effect off the MIDI page, and `update()` discards them on the next port change.
 - [ ] H7 `instrument.cpp:680,704` + `rack.cpp:77` MIDI queue only drained in `process()`; while instruments are off it fills, drops note-offs, then fires stale notes. Drain/discard when off, panic on re-enable.
 - [ ] H8 `engine.cpp:307-345,118,150,176` CoreMIDI thread takes `mutex_` per message while the UI deep-copies/destroys the rig under it every edit frame; strings formatted under the lock. `shared_ptr<const Rig>` swap, structs for held buttons.

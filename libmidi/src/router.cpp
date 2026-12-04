@@ -45,7 +45,7 @@ Router::Controls& Router::controls(const std::string& track, const Sink& sink, i
     return c.track == track && c.sink == sink && c.channel == ch;
   });
   if (it != controls_.end()) return *it;
-  return controls_.emplace_back(Controls{track, sink, ch});
+  return controls_.emplace_back(Controls{.track = track, .sink = sink, .channel = ch});
 }
 
 void Router::route(const Rig& rig, const PortRef& from, const Message& m, std::vector<Routed>& out) {
@@ -88,9 +88,18 @@ void Router::route(const Rig& rig, const PortRef& from, const Message& m, std::v
         // Already sounding on this module and channel (two layered tracks on one part, or
         // another key transposed onto it): don't start it twice. The module would get two
         // Note Ons and, as noteOff sends one Note Off for the last key up, keep one ringing.
-        const bool sounding = this->sounding(t.out, ch, note) > 0;
-        held_.push_back({from, m.channel(), m.note(), t.id, t.out, ch, note});
-        if (sounding) continue;
+        // The same key again with no release between (drum pads, some sequencers): played
+        // again (off, then on), still held once.
+        const bool again = std::ranges::any_of(held_, [&](const Held& h) {
+          return h.from == from && h.inChannel == m.channel() && h.inNote == m.note() && h.track == t.id;
+        });
+        if (again) {
+          emit(out, start, t.out, Message::noteOff(ch, note), t.id);
+        } else {
+          const bool sounding = this->sounding(t.out, ch, note) > 0;
+          held_.push_back({from, m.channel(), m.note(), t.id, t.out, ch, note});
+          if (sounding) continue;
+        }
         o = Message::noteOn(ch, note, velocityOut(t, m.velocity()));
         break;
       }
@@ -102,9 +111,18 @@ void Router::route(const Rig& rig, const PortRef& from, const Message& m, std::v
         break;
       }
       case Type::ControlChange:
-        if (m.controller() == 64) controls(t.id, t.out, ch).sustain = m.value() >= 64;
+        if (m.controller() == 64) {
+          auto& c = controls(t.id, t.out, ch);
+          c.sustain = m.value() >= 64;
+          c.from = from;
+        }
         break;
-      case Type::PitchBend: controls(t.id, t.out, ch).bent = m.pitchBend() != 0; break;
+      case Type::PitchBend: {
+        auto& c = controls(t.id, t.out, ch);
+        c.bent = m.pitchBend() != 0;
+        c.from = from;
+        break;
+      }
       default: break;
     }
     o.time = m.time;
@@ -230,6 +248,15 @@ void Router::panic(const std::vector<Sink>& sinks, std::vector<Routed>& out) {
   }
   held_.clear();
   controls_.clear();
+}
+
+void Router::releaseFrom(const PortRef& from, std::vector<Routed>& out) {
+  std::vector<std::size_t> heldIdx, ctlIdx;
+  for (std::size_t i = 0; i < held_.size(); ++i)
+    if (held_[i].from == from) heldIdx.push_back(i);
+  for (std::size_t i = 0; i < controls_.size(); ++i)
+    if (controls_[i].from == from && (controls_[i].sustain || controls_[i].bent)) ctlIdx.push_back(i);
+  release(heldIdx, std::move(ctlIdx), out);
 }
 
 void Router::forgetSink(const Sink& sink) {

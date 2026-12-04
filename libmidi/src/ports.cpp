@@ -64,18 +64,14 @@ class InputImpl final : public Input {
  public:
   InputImpl(PortRef ref, const InputOptions& o, MessageCallback cb)
       : ref_(std::move(ref)),
+        decoder_({.sysex = o.sysex, .clock = o.clock, .activeSensing = o.activeSensing}),
+        // The raw bytes, decoded here (StreamDecoder): libremidi's own decoder keeps a SysEx
+        // open until a packet ends in F7, swallowing clock and notes into it.
         in_(libremidi::input_configuration{
-            .on_message =
-                [cb = std::move(cb)](libremidi::message&& m) {
-                  if (m.empty()) return;
-                  Message msg;
-                  msg.bytes.assign(m.begin(), m.end());
-                  msg.time = nowNs();
-                  cb(msg);
+            .on_raw_data =
+                [this, cb = std::move(cb)](std::span<const std::uint8_t> bytes, libremidi::timestamp) {
+                  decoder_.feed(bytes, nowNs(), [&](Message&& m) { cb(m); });
                 },
-            .ignore_sysex = !o.sysex,
-            .ignore_timing = !o.clock,
-            .ignore_sensing = !o.activeSensing,
             .timestamps = libremidi::timestamp_mode::NoTimestamp}) {}
 
   std::string open(const libremidi::input_port& p) {
@@ -86,6 +82,7 @@ class InputImpl final : public Input {
 
  private:
   PortRef ref_;
+  StreamDecoder decoder_;  // before in_: in place before its callbacks can come
   libremidi::midi_in in_;
 };
 

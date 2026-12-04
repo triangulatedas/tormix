@@ -2,6 +2,7 @@
 
 #include "tormix/midi/message.hpp"
 #include "tormix/midi/ports.hpp"
+#include "tormix/midi/sysex.hpp"
 
 using namespace tormix::midi;
 
@@ -69,4 +70,37 @@ TEST_CASE("midi port labels") {
   CHECK(PortRef{"Integra-7", 0}.label() == "Integra-7");
   CHECK(PortRef{"Keystation", 1}.label() == "Keystation #2");
   CHECK(PortRef{"A", 0} < PortRef{"A", 1});
+}
+
+TEST_CASE("stream decoder: clock inside a SysEx comes out on its own; a cut-off SysEx doesn't swallow notes") {
+  StreamDecoder d;
+  std::vector<Message> got;
+  auto feed = [&](std::vector<std::uint8_t> b) { d.feed(b, 0, [&](Message&& m) { got.push_back(std::move(m)); }); };
+  feed({0xF0, 0x41, 0x10, 0xF8, 0x00});  // a dump with a clock inside, split over packets
+  feed({0x64, 0xF8, 0x12, 0xF7});
+  REQUIRE(got.size() == 3);
+  CHECK(got[0] == Message{0xF8});
+  CHECK(got[1] == Message{0xF8});
+  CHECK(got[2] == Message{0xF0, 0x41, 0x10, 0x00, 0x64, 0x12, 0xF7});
+  got.clear();
+  feed({0xF0, 0x41, 0x10});  // never ends (a device froze)
+  feed({0x90, 60, 100});     // a note: plays, the SysEx is dropped
+  feed({62, 90});            // running status, next packet
+  REQUIRE(got.size() == 2);
+  CHECK(got[0] == Message::noteOn(1, 60, 100));
+  CHECK(got[1] == Message::noteOn(1, 62, 90));
+  CHECK(d.droppedSysEx() == 1);
+  got.clear();
+  feed({0xF2, 0x10, 0x20, 0xC1, 5, 0xFE});  // song position, program change; sensing filtered
+  REQUIRE(got.size() == 2);
+  CHECK(got[0] == Message{0xF2, 0x10, 0x20});
+  CHECK(got[1] == Message::programChange(2, 5));
+}
+
+TEST_CASE("sysex split: realtime bytes inside a message are left out") {
+  const std::vector<std::uint8_t> bytes{0xF0, 0x41, 0xF8, 0x10, 0xF7};
+  const auto m = sysex::split(bytes);
+  REQUIRE(m);
+  REQUIRE(m->size() == 1);
+  CHECK((*m)[0] == Message{0xF0, 0x41, 0x10, 0xF7});
 }

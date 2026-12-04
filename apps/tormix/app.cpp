@@ -446,6 +446,15 @@ void App::update() {
     status_ = pause ? std::format("{} is running: MIDI routing paused", dawWatch_.running()) : "MIDI routing resumed";
   }
   updateSurface();
+  // Commands from learned MIDI triggers (a pedal, a pad, a free controller button): here, not
+  // in draw(), so they work with the window closed too.
+  if (const auto ids = midi_->takeCommandRequests(); !ids.empty()) {
+    const auto& model = session().model();
+    auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
+    for (const auto& id : ids)
+      for (const auto& info : surface::kCommands)
+        if (info.id == id) run(info.command, model ? &*model : nullptr, layout);
+  }
   stepCalibrationJob();
   if (layoutDirty_ && std::chrono::steady_clock::now() - layoutChanged_ > kAutosaveDelay) saveLayout();
 }
@@ -600,10 +609,6 @@ void App::draw() {
   ImGui::End();
 
   handleShortcuts(model ? &*model : nullptr, layout);
-  // Commands from learned MIDI triggers (a pedal, a pad, a free controller button).
-  for (const auto& id : midi_->takeCommandRequests())
-    for (const auto& info : surface::kCommands)
-      if (info.id == id) run(info.command, model ? &*model : nullptr, layout);
   if (showPrefs_) drawPrefsWindow();
   drawControllerHelp();
   drawReelLink();
@@ -2489,8 +2494,8 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
       layouts_.view = midiView() ? "mixer" : "midi";
       markLayoutDirty();
       break;
-    case surface::Command::ShowMidi:
     case surface::Command::ControllerHelp: openControllerHelp(); break;
+    case surface::Command::ShowMidi:
     case surface::Command::ShowRecorder:
       layouts_.view = command == surface::Command::ShowMidi ? "midi" : "recorder";
       markLayoutDirty();

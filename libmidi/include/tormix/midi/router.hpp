@@ -52,6 +52,10 @@ class Router {
   // The output went away: forget what was held on it without sending anything.
   void forgetSink(const Sink& sink);
 
+  // The input went away (unplugged) with keys or the pedal down: releases what it held, or
+  // those notes would ring, and the same keys from another keyboard couldn't sound.
+  void releaseFrom(const PortRef& from, std::vector<Routed>& out);
+
   [[nodiscard]] std::size_t heldNotes() const { return held_.size(); }
 
  private:
@@ -70,6 +74,7 @@ class Router {
     int channel = 0;
     bool sustain = false;
     bool bent = false;
+    PortRef from;  // where the last pedal or bend came from
   };
 
   void noteOff(const PortRef& from, int ch, int note, int velocity, std::vector<Routed>& out);

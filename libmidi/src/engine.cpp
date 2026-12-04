@@ -60,6 +60,9 @@ bool Engine::poll(std::vector<std::string>& log) {
     outputList_.clear();
     {
       std::lock_guard lock(mutex_);
+      scratch_.clear();
+      router_.releaseAll(scratch_);  // nothing held from inputs that are closed now
+      sendLocked(scratch_);
       outputs_.clear();
     }
     ports_ = std::make_unique<Ports>();
@@ -76,6 +79,10 @@ bool Engine::poll(std::vector<std::string>& log) {
       if (in) {
         // Not under mutex_: closing waits for a callback in progress, which takes mutex_.
         if (inputs_.erase(ref) > 0) log.push_back(std::format("input gone: {}", ref.label()));
+        std::lock_guard lock(mutex_);
+        scratch_.clear();
+        router_.releaseFrom(ref, scratch_);
+        sendLocked(scratch_);
       } else {
         std::lock_guard lock(mutex_);
         router_.forgetSink(Sink{ref, Sink::Kind::Port, {}});

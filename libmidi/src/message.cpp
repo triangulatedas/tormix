@@ -166,4 +166,73 @@ std::string Message::describe() const {
   }
 }
 
+void StreamDecoder::feed(std::span<const std::uint8_t> bytes, std::int64_t time, const std::function<void(Message&&)>& out) {
+  auto emit = [&](std::vector<std::uint8_t> b) {
+    Message m;
+    m.bytes = std::move(b);
+    m.time = time;
+    out(std::move(m));
+  };
+  auto dropSysEx = [&] {
+    if (inSysEx_) ++droppedSysEx_;
+    inSysEx_ = false;
+    sysex_.clear();
+  };
+  for (const std::uint8_t b : bytes) {
+    if (b >= 0xF8) {  // realtime: anywhere, on its own, changes nothing
+      const bool clock = b == 0xF8 || b == 0xFA || b == 0xFB || b == 0xFC;
+      if ((clock && !filter_.clock) || (b == 0xFE && !filter_.activeSensing) || b == 0xF9 || b == 0xFD) continue;
+      emit({b});
+      continue;
+    }
+    if (b == 0xF0) {
+      dropSysEx();  // one that never ended
+      running_ = 0;
+      inSysEx_ = true;
+      sysex_.push_back(b);
+      continue;
+    }
+    if (b == 0xF7) {
+      if (!inSysEx_) continue;
+      sysex_.push_back(b);
+      inSysEx_ = false;
+      if (filter_.sysex) emit(std::move(sysex_));
+      sysex_.clear();
+      continue;
+    }
+    if (b >= 0x80) {  // any other status ends a SysEx that hasn't (it was cut off)
+      dropSysEx();
+      if (b < 0xF0) {
+        running_ = b;
+        const auto hi = b & 0xF0;
+        need_ = hi == 0xC0 || hi == 0xD0 ? 1 : 2;
+      } else {  // system common: no running status
+        running_ = 0;
+        need_ = b == 0xF1 || b == 0xF3 ? 1 : b == 0xF2 ? 2 : 0;
+        if (need_ == 0) {
+          emit({b});
+          continue;
+        }
+        running_ = b;
+      }
+      have_ = 0;
+      continue;
+    }
+    // A data byte.
+    if (inSysEx_) {
+      if (sysex_.size() >= kMaxSysEx) dropSysEx();
+      else sysex_.push_back(b);
+      continue;
+    }
+    if (running_ == 0) continue;  // nothing it belongs to
+    data_[have_++] = b;
+    if (have_ < need_) continue;
+    std::vector<std::uint8_t> m{running_};
+    m.insert(m.end(), data_, data_ + need_);
+    have_ = 0;
+    if (running_ >= 0xF0) running_ = 0;  // system common: once
+    emit(std::move(m));
+  }
+}
+
 }  // namespace tormix::midi

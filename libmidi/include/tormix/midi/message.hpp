@@ -2,8 +2,11 @@
 // A MIDI 1.0 message: raw bytes plus a timestamp, with helpers to read it.
 // Channel voice messages are 1-3 bytes; sysex carries the whole F0 ... F7 block.
 
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -74,6 +77,32 @@ struct Message {
 
   // One line for the monitor, e.g. "ch  1  Note On    C4 (60)  vel 100".
   [[nodiscard]] std::string describe() const;
+};
+
+// Bytes as they come from a MIDI port, into whole messages. More forgiving than the wire
+// needs: realtime bytes (clock, start, stop, active sensing) inside a SysEx come out on their
+// own and the SysEx stays whole; a SysEx cut off by a status byte (an aborted dump, a device
+// that froze mid-message) is dropped, not left to swallow the notes after it; running status
+// carries across packets. One decoder per input; not thread-safe.
+struct StreamFilter {
+  bool sysex = true, clock = true, activeSensing = false;
+};
+class StreamDecoder {
+ public:
+  using Filter = StreamFilter;
+  static constexpr std::size_t kMaxSysEx = 1 << 20;  // longer: dropped (no device sends that)
+  explicit StreamDecoder(Filter f = {}) : filter_(f) {}
+  void feed(std::span<const std::uint8_t> bytes, std::int64_t time, const std::function<void(Message&&)>& out);
+  [[nodiscard]] std::size_t droppedSysEx() const { return droppedSysEx_; }
+
+ private:
+  Filter filter_;
+  std::vector<std::uint8_t> sysex_;
+  bool inSysEx_ = false;
+  std::uint8_t running_ = 0;  // the status of the channel message being read (or running)
+  std::uint8_t data_[2]{};
+  int have_ = 0, need_ = 0;
+  std::size_t droppedSysEx_ = 0;
 };
 
 // "C4" for 60 (middle C, the common convention; Yamaha calls it C3), "C#-1" for 1.
