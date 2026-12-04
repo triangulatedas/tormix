@@ -225,39 +225,55 @@ class MidiView {
   void setDeviceReturn(midi::DeviceReturn r);
 
  private:
-  void drawInspector(float height);  // the left panel: the selected track's settings
-  std::array<char, 40> supportedSearch_{};  // Settings > Controller: the search box
-  void drawTrackSettings(midi::Track& t, float width);
-  // Its parts, top to bottom.
-  void drawTrackNameBar(midi::Track& t, float width);
-  void drawInputCard(midi::Track& t, float width);
-  void drawOutputCard(midi::Track& t, float width);
-  void drawKeysCard(midi::Track& t, float width);
-  void drawVelocityCard(midi::Track& t, float width);
-
+  // ---- Drawing: the MIDI page (midi_page.cpp) ----
+  // Performances (saved setups) in the toolbar.
+  void drawPerformances(Toolbar& tb);
+  void drawPerformanceMenu(int cur, bool modified);
+  void drawPerformanceName();
   void drawTrack(midi::Track& t, std::size_t index, std::size_t count, float height);
   // Its parts, top to bottom, then what goes over it.
   void drawStripHeader(midi::Track& t, std::size_t index, std::size_t count, float width);
   void drawStripButtons(midi::Track& t, float width);
   void drawStripMix(midi::Track& t, float width);
   void drawStripOverlays(const midi::Track& t, std::size_t index);
+  void drawHeaderMenu(midi::Track& t, std::size_t index, std::size_t count);
   void drawAddStrip(float height);
   void drawKeyboard(float height);  // shared 88-key keyboard with each track's key range
   void drawKeyBars(float x0, float width, float height);  // x0, width: the keys'
   void drawKeys(float x0, float width);
   float keyboardHeight() const;
+
+  // ---- Drawing: the track panel (midi_track_panel.cpp) ----
+  void drawInspector(float height);  // the left panel: the selected track's settings
+  void drawTrackSettings(midi::Track& t, float width);
+  // Its parts, top to bottom.
+  void drawTrackNameBar(midi::Track& t, float width);
+  void drawInputCard(midi::Track& t, float width);
+  void drawOutputCard(midi::Track& t, float width);
   void drawSoundSection(midi::Track& t, float width);
   void drawInstrumentSound(midi::Track& t, float width);  // the Sound card of a software instrument
+  void drawStudioSet(midi::Track& t, const midi::InstrumentProfile& profile, float width);
+  void drawLoadedParts(midi::Track& t, const midi::InstrumentProfile& profile, float width);
   void drawPatchPopup(midi::Track& t, const midi::InstrumentProfile* profile);
   void drawExpansions();
+  void drawKeysCard(midi::Track& t, float width);
+  void drawVelocityCard(midi::Track& t, float width);
   void drawFilterList(midi::Track& t);  // the Messages section: which kinds of message pass
-  void drawHeaderMenu(midi::Track& t, std::size_t index, std::size_t count);
+
+  // ---- Drawing: Settings sections and windows (midi_settings.cpp) ----
+  void drawUnsavedChanges();
+  void drawPerformanceSwitch();  // in Settings > MIDI
+  void drawClockOut();           // in Settings > MIDI
+  void drawInstrumentsWindow();
+  void drawDeviceRow(const midi::PortRef& ref);
+  void drawNamingDialog();
+  std::array<char, 40> supportedSearch_{};  // Settings > Controller: the search box
+
+  // ---- The state (midi_view.cpp) ----
   void addTrack();
   // Click: select only this track. Cmd-click (additive): add or remove it, for a layer.
   // In play mode "Selected" the selection is what plays.
   void selectTrack(const std::string& id, bool additive);
-  void drawStudioSet(midi::Track& t, const midi::InstrumentProfile& profile, float width);
-  void drawLoadedParts(midi::Track& t, const midi::InstrumentProfile& profile, float width);
   // Lit for a moment after `counter` changes; `key` names the light.
   bool lit(const std::string& key, std::uint32_t counter);
   void changed() { changed_ = true; }
@@ -324,7 +340,6 @@ class MidiView {
   std::array<char, 40> namingName_{}, namingGroup_{};
   int namingKind_ = 0;
   void saveControlName();
-  void drawNamingDialog();
   void useSuggested(const midi::ControllerProfile& p, const midi::PortRef& in);
   std::vector<std::pair<int, int>> surfaceRanges_;
   // INST encoder: the sounds a track steps through (patches whose expansion is loaded, or
@@ -359,8 +374,6 @@ class MidiView {
   bool showAddDevice_ = false;                    // its "Add a device" window
   AddDeviceWindow addDevice_;
   std::optional<midi::PortRef> instrumentsFocus_; // the device to highlight there
-  void drawInstrumentsWindow();
-  void drawDeviceRow(const midi::PortRef& ref);
   SysexTool sysex_;
   // Imported instruments (sound import): files in Instruments/ next to the rig.
   [[nodiscard]] std::filesystem::path instrumentsDir() const;
@@ -380,19 +393,13 @@ class MidiView {
   int dragFrom_ = -1;   // keyboard: the key a range drag started on
   void learnKeys();     // every frame: notes played while learning a key range
 
-  // Performances (saved setups). requestRecall asks first when there are unsaved changes.
-  void drawPerformances(Toolbar& tb);
-  void drawPerformanceMenu(int cur, bool modified);
-  void drawPerformanceName();
+  // Performances: requestRecall asks first when there are unsaved changes.
   void requestRecall(std::size_t index);
   void recallPerformance(std::size_t index);
-  void drawPerformanceSwitch();  // in the MIDI ports window
-  void drawClockOut();           // in the MIDI ports window
-  void drawUnsavedChanges();
   std::map<std::string, std::string> slotSound_;  // track id -> the slot snapshot it plays (until its sound changes)
   int pendingRecall_ = -1;       // waiting for "unsaved changes" answer
   enum class NameEdit { None, SaveNew, Rename } nameEditMode_ = NameEdit::None;
-  std::array<char, 48> perfName_{};  // the key-range keyboard under the strips
+  std::array<char, 48> perfName_{};  // the name being typed (save as new, rename)
   bool loadedOnly_ = true;  // patch browser: hide patches of expansions that aren't loaded
 };
 
