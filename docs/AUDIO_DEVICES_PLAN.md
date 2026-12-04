@@ -137,5 +137,15 @@ software mixer's strips, so ● on a strip works the same way as on the Quantum
 - **Recorder:** a plain device's inputs record by the driver's names; "Play n" records what
   Tormix plays there.
 - Tried on this Mac with the INTEGRA-7's USB audio (2 in, 2 out; 18 ms input to output at 128):
-  model, meters, the driver's mute. Not yet tried live: hearing an input through the mixer,
-  instruments hosting the mixer, a device over the limit.
+  model, meters, the driver's mute. The INTEGRA plays no USB audio at all (a test tone to its
+  USB outputs was silent), so it can't test the output side.
+- Tried live 2026-12-04 with a Soundcraft Notepad-8FX (2 in, 2 out, 44.1 kHz, 3.5 ms key to
+  sound): a software instrument through the mixer (Play 1/2, Main faders), the latency limit
+  and Play anyway, inputs heard once its USB source is a channel pair.
+- **Notepad-8FX USB source:** its USB send is chosen with the vendor request Soundcraft's
+  Control Panel sends (0x40/0x10, data `00 00 04 00 <c> 00 00 00`; c: 3 Mix L+R, 0 Mic 1+2,
+  1 Stereo 3+4, 2 Stereo 5+6), shown as "USB source" in its device settings. With Mix L+R
+  (the factory setting) the mix holds what Tormix plays (USB return on 7/8), so In 1/2 are
+  blocked: silent, faders locked, a warning on the strip.
+- Fixed on the way: an instrument on a pair the device lacks (USB 3/4 on a 2-output box) now
+  plays on 1/2 instead of into nothing.

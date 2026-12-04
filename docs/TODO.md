@@ -6,7 +6,6 @@ Done work is in the plans and in git history.
 ## To try on the rig
 
 - **ARMED on an audio track:** built 2026-12-03, not yet tried live.
-- **Any audio interface** (`docs/AUDIO_DEVICES_PLAN.md`, built 2026-12-04): hear an input through the software mixer, software instruments on a plain interface, the latency limit and Play anyway.
 
 ## Big
 
