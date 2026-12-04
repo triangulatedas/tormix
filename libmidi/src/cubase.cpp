@@ -46,7 +46,7 @@ int cubaseVersion(std::string_view app) {
 std::vector<CubaseSetup> cubasePrefFolders() {
   std::filesystem::path root;
 #if defined(_WIN32)
-  if (const char* appData = std::getenv("APPDATA")) root = std::filesystem::path(appData) / "Steinberg";
+  if (const auto appData = platform::appDataDir(); !appData.empty()) root = appData / "Steinberg";
 #elif defined(__APPLE__)
   if (const auto home = platform::homeDir(); !home.empty()) root = home / "Library" / "Preferences";
 #endif

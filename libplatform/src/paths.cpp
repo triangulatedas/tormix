@@ -12,8 +12,9 @@ std::filesystem::path env(const char* name) {
   return v && *v ? std::filesystem::path(v) : std::filesystem::path();
 }
 
-// The folder apps keep their settings in (Application Support, %APPDATA%, XDG data).
-std::filesystem::path baseDir() {
+}  // namespace
+
+std::filesystem::path appDataDir() {
   std::filesystem::path base;
 #if defined(_WIN32)
   base = env("APPDATA");
@@ -26,8 +27,6 @@ std::filesystem::path baseDir() {
 #endif
   return base;
 }
-
-}  // namespace
 
 std::filesystem::path homeDir() {
 #if defined(_WIN32)
@@ -46,12 +45,12 @@ std::string tildePath(const std::filesystem::path& path) {
 }
 
 std::filesystem::path prefDir() {
-  const auto base = baseDir();
+  const auto base = appDataDir();
   return base.empty() ? std::filesystem::current_path() : base / "Tormix";
 }
 
 std::filesystem::path legacyPrefDir() {
-  const auto base = baseDir();
+  const auto base = appDataDir();
   return base.empty() ? std::filesystem::path{} : base / "OpenQuantumMixer" / "oqm";
 }
 

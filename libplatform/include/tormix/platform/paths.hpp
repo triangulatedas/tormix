@@ -13,6 +13,10 @@ namespace tormix::platform {
 // Not created here; savers create it when they write.
 [[nodiscard]] std::filesystem::path prefDir();
 
+// The folder apps keep their settings in: ~/Library/Application Support, %APPDATA%, or
+// $XDG_DATA_HOME (~/.local/share); empty when it can't be told.
+[[nodiscard]] std::filesystem::path appDataDir();
+
 // The user's home folder ($HOME, %USERPROFILE%), or empty when it isn't set.
 [[nodiscard]] std::filesystem::path homeDir();
 

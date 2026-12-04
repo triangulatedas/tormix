@@ -1,4 +1,5 @@
 #include "tormix/audio/instrument.hpp"
+#include "tormix/platform/paths.hpp"
 #include "tormix/platform/text.hpp"
 
 #include <algorithm>
@@ -586,7 +587,7 @@ std::vector<std::filesystem::path> Instrument::presets() const {
   std::vector<std::filesystem::path> roots;
 #if defined(__APPLE__)
   roots.emplace_back("/Library/Audio/Presets");
-  if (const char* home = std::getenv("HOME")) roots.push_back(std::filesystem::path(home) / "Library/Audio/Presets");
+  if (const auto home = platform::homeDir(); !home.empty()) roots.push_back(home / "Library/Audio/Presets");
 #endif
   std::vector<std::filesystem::path> out;
   for (const auto& root : roots) {
