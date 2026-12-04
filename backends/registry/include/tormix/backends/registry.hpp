@@ -22,6 +22,14 @@ struct BackendDescriptor {
 };
 
 [[nodiscard]] const std::vector<BackendDescriptor>& builtinBackends();
+// By id; "system:<device>" (any audio interface, docs/AUDIO_DEVICES_PLAN.md) finds "system".
 [[nodiscard]] const BackendDescriptor* findBackend(std::string_view id);
+// The backend kind of an id ("system" for "system:<device>") and its options.
+[[nodiscard]] std::string_view kindOf(std::string_view id);
+[[nodiscard]] BackendOptions optionsFor(std::string_view id, BackendOptions base);
+[[nodiscard]] std::string systemId(std::string_view device);  // "system:<device>"
+// Audio devices a native backend controls (the Quantum, the Scarlett): not offered as
+// "system" devices, by the device's name.
+[[nodiscard]] bool nativeAudioDevice(std::string_view deviceName);
 
 }  // namespace tormix::backends

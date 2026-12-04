@@ -17,6 +17,7 @@
 #include <thread>
 #include <vector>
 
+#include "tormix/audio/devices.hpp"
 #include "tormix/audio/plugins.hpp"
 #include "tormix/audio/rack.hpp"
 #include "tormix/midi/engine.hpp"
@@ -80,6 +81,10 @@ class SoftSynths {
   [[nodiscard]] std::filesystem::path loadedPreset(const std::string& id) const { return rack_.loadedPreset(id); }
   [[nodiscard]] std::string problem(const std::string& id) const;  // why it isn't playing; "" = fine
   [[nodiscard]] std::string audioText() const;
+  // The open device's latency from the driver (0 when closed), and whether the instruments
+  // are switched off for it.
+  [[nodiscard]] const audio::Latency& latency() const { return latency_; }
+  [[nodiscard]] bool overLimit() const { return overLimit_; }
   [[nodiscard]] std::string shortStatus() const;  // "Audio 2.7 ms · CPU 12%", or why there's none  // "Quantum HD 8 · 48 kHz · 2.7 ms", or why not
   [[nodiscard]] const std::string& status() const { return status_; }
 
@@ -128,6 +133,10 @@ class SoftSynths {
   bool drawAudioSettings(midi::Rig& rig, const AudioTarget& target);
 
   audio::Rack rack_;
+  audio::Latency latency_;      // the open device's, from the driver
+  bool overLimit_ = false;      // instruments switched off: too slow
+  double limitMs_ = 0;
+  [[nodiscard]] std::string latencyText() const;
   audio::AudioTape* recorder_ = nullptr;
   bool recorderNeeded_ = false;
   std::filesystem::path rigFolder_;

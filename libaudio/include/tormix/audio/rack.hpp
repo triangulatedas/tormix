@@ -22,6 +22,7 @@
 #include "tormix/audio/audio_tape.hpp"
 #include "tormix/audio/instrument.hpp"
 #include "tormix/audio/output.hpp"
+#include "tormix/audio/soft_mixer.hpp"
 
 namespace tormix::audio {
 
@@ -79,6 +80,16 @@ class Rack {
   void setLevelDb(double db);
   [[nodiscard]] static float gainOf(double db);
 
+  // Off: the instruments are silent (the device's latency is over the limit). Any thread.
+  void setInstrumentsOn(bool on) { instrumentsOn_.store(on, std::memory_order_relaxed); }
+  [[nodiscard]] bool instrumentsOn() const { return instrumentsOn_.load(std::memory_order_relaxed); }
+
+  // Tormix's software mixer for the device it plays on (docs/AUDIO_DEVICES_PLAN.md): when
+  // there is one, everything Tormix plays goes in as its playback channels and the mixer
+  // makes the outputs. Main thread, each frame: picks up a mixer that came or went.
+  void syncMixer();
+  [[nodiscard]] bool hostsMixer() const { return mixer_ != nullptr; }
+
  private:
   struct Entry {
     std::unique_ptr<Instrument> instrument;
@@ -91,6 +102,12 @@ class Rack {
   void publish();  // main thread: a new snapshot for the audio thread; frees the old one once unused
   void render(const float* in, int inChannels, float* out, int channels, int frames);
   std::atomic<float> gain_{1.0f};
+  std::atomic<bool> instrumentsOn_{true};
+  void waitBlocks();  // until the audio thread has finished two blocks
+  std::shared_ptr<SoftMixer> mixer_;
+  std::atomic<SoftMixer*> mixerRt_{nullptr};
+  unsigned mixerGen_ = ~0u;
+  std::vector<float> play_;  // what Tormix plays, before the mixer (audio thread)
 
   Output output_;
   std::map<std::string, std::unique_ptr<Entry>> entries_;  // main thread changes it under sendMutex_

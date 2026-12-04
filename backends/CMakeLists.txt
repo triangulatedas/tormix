@@ -31,6 +31,11 @@ if(APPLE)
     "-framework Foundation" "-framework IOKit" "-framework IOUSBHost")
 endif()
 
+# Any audio interface through the system's audio (Core Audio), with Tormix's software mixer.
+add_library(tormix_backend_system STATIC system/src/system_backend.cpp)
+target_include_directories(tormix_backend_system PUBLIC system/include)
+target_link_libraries(tormix_backend_system PUBLIC tormix_mixer PRIVATE tormix_audio nlohmann_json::nlohmann_json tormix_warnings)
+
 add_library(tormix_backends STATIC registry/src/registry.cpp)
 target_include_directories(tormix_backends PUBLIC registry/include)
-target_link_libraries(tormix_backends PUBLIC tormix_backend_mock tormix_backend_quantum tormix_backend_scarlett2 PRIVATE tormix_warnings)
+target_link_libraries(tormix_backends PUBLIC tormix_backend_mock tormix_backend_quantum tormix_backend_scarlett2 tormix_backend_system PRIVATE tormix_warnings)

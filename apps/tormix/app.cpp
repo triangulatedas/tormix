@@ -23,6 +23,7 @@
 #include "midi_view.hpp"
 #include "xtouch_link.hpp"
 #include "tormix/backends/registry.hpp"
+#include "tormix/audio/devices.hpp"
 #include "tormix/surface/stereo.hpp"
 #include "tormix/surface/help.hpp"
 #include "tormix/surface/mackie.hpp"
@@ -365,7 +366,10 @@ void App::syncDevices() {
       next.push_back(std::move(*it));
       continue;
     }
-    Device d{id, std::make_unique<MixerSession>(backends::findBackend(id)->create(backendOptions_)), false};
+    auto options = backends::optionsFor(id, backendOptions_);
+    // What a plain interface can't store (its names, mix and scenes) Tormix keeps.
+    if (const auto dir = midi_->settingsDir(); !dir.empty()) options.stateDir = dir / "Devices";
+    Device d{id, std::make_unique<MixerSession>(backends::findBackend(id)->create(std::move(options))), false};
     if (auto r = d.session->start(); !r) status_ = std::format("{} failed to start: {}", id, r.error().message);
     next.push_back(std::move(d));
   }
@@ -471,6 +475,26 @@ AudioTarget App::audioTarget() const {
       t.pairs.push_back(std::move(pair));
     }
     break;
+  }
+  if (!t.device.empty()) return t;
+  // Else a plain interface with Tormix's software mixer: the shown one, else the first.
+  const Device* plain = nullptr;
+  for (std::size_t i = 0; i < devices_.size(); ++i) {
+    const auto& d = devices_[i];
+    if (backends::kindOf(d.backend) != "system" || !d.session->model()) continue;
+    if (!plain || i == focus_) plain = &d;
+  }
+  if (!plain) return t;
+  const auto& m = *plain->session->model();
+  t.device = backends::optionsFor(plain->backend, {}).device;
+  std::vector<const Channel*> play;
+  for (const auto& c : m.inputs)
+    if (c.kind == ChannelKind::Playback) play.push_back(&c);
+  for (std::size_t i = 0; i + 1 < play.size(); i += 2) {
+    AudioPair pair;
+    pair.first = static_cast<int>(i);
+    pair.name = play[i]->userLabel.empty() ? std::format("Play {}/{}", i + 1, i + 2) : play[i]->userLabel;
+    t.pairs.push_back(std::move(pair));
   }
   return t;
 }
@@ -2112,7 +2136,8 @@ void App::drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float 
   const auto returns = layout.showReturns ? activeRoutes(m, layout) : std::vector<const Mix*>{};
   // A device without a mixer (an interface's routing) has no mix strip; no monitor section, no monitor strip.
   const bool hasMix = m.find(std::format("mix.{}.level", layout.mix)) != nullptr;  // a master to show (the Scarlett's mixes have none)
-  const bool hasMonitor = m.find("device.mainOutVolume") || m.find("device.phones1_volume") || m.find("output.1.volume");
+  const bool hasMonitor = m.find("device.mainOutVolume") || m.find("device.phones1_volume") || m.find("output.1.volume") ||
+                          m.info.backend == "system";
   const float sp = ImGui::GetStyle().ItemSpacing.x;
   const float mixW = sp + (hasMix ? kMixStripWidth + sp : 0.0f) + (hasMonitor ? kMonitorStripWidth + sp : 0.0f) +
                      static_cast<float>(returns.size()) * (kReturnStripWidth + sp);
@@ -3031,25 +3056,35 @@ void App::volumeKnob(const std::string& id, const char* label, float w) {
 // mute/dim, then per pair a volume knob with mute and "follows the knob" under it.
 void App::drawOutputsSection(float w) {
   const float half = (w - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-  toggleControl("device.mute", "Mute the outputs that follow the monitor knob", half, kMuteColor, ui::Icon::Mute);
+  const bool soft = session().model() && session().model()->info.backend == "system";
+  toggleControl("device.mute", soft ? "Mute every mix (in Tormix)" : "Mute the outputs that follow the monitor knob", half,
+                kMuteColor, ui::Icon::Mute);
   ImGui::SameLine();
   toggleControl("device.dim", "DIM", half, kDimColor);
-  for (int pair = 1; session().param(std::format("output.{}.volume", pair)); ++pair) {
+  if (soft && ImGui::IsItemHovered()) ImGui::SetTooltip("Dim every mix by 20 dB (in Tormix)");
+  // Per output pair: a volume and/or a mute, as the device has them (a plain interface's
+  // driver may offer only a mute).
+  for (int pair = 1; session().param(std::format("output.{}.volume", pair)) || session().param(std::format("output.{}.mute", pair));
+       ++pair) {
     const auto base = std::format("output.{}", pair);
     const auto* vp = session().param(base + ".volume");
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::PushID(pair);
-    const bool knob = on(session(), base + ".knob");
-    ImGui::BeginDisabled(knob);
-    volumeKnob(base + ".volume", vp->info.label.c_str(), w);
-    ImGui::EndDisabled();
-    if (knob && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-      ImGui::SetTooltip("%s follows the front-panel monitor knob", vp->info.label.c_str());
-    toggleControl(base + ".mute", "Mute", half, kMuteColor, ui::Icon::Mute);
-    ImGui::SameLine();
-    toggleControl(base + ".knob", "KNOB", half, kNeutralOn);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Follow the front-panel monitor knob");
+    if (vp) {
+      const bool knob = on(session(), base + ".knob");
+      ImGui::BeginDisabled(knob);
+      volumeKnob(base + ".volume", vp->info.label.c_str(), w);
+      ImGui::EndDisabled();
+      if (knob && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s follows the front-panel monitor knob", vp->info.label.c_str());
+    }
+    toggleControl(base + ".mute", "Mute (the interface's own)", half, kMuteColor, ui::Icon::Mute);
+    if (session().param(base + ".knob")) {
+      ImGui::SameLine();
+      toggleControl(base + ".knob", "KNOB", half, kNeutralOn);
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Follow the front-panel monitor knob");
+    }
     ImGui::PopID();
   }
 }
@@ -3472,7 +3507,7 @@ void App::drawDevicesPopup() {
   caption("DEVICES");
   ImGui::BeginDisabled(fixedDevices_);
   for (const auto& desc : backends::builtinBackends()) {
-    if (!desc.create) continue;
+    if (!desc.create || desc.id == "system") continue;
     bool use = std::ranges::contains(layouts_.devices, desc.id);
     const bool last = use && layouts_.devices.size() == 1;
     ImGui::BeginDisabled(last);
@@ -3483,6 +3518,46 @@ void App::drawDevicesPopup() {
       markLayoutDirty();
     }
     ImGui::EndDisabled();
+  }
+  // Any other audio interface (docs/AUDIO_DEVICES_PLAN.md): the system's devices with inputs,
+  // except the ones a native backend drives. Each gets Tormix's software mixer.
+  {
+    const auto now = ImGui::GetTime();
+    if (now - systemDevicesAt_ > 3.0) {
+      systemDevicesAt_ = now;
+      systemDevices_.clear();
+      for (auto& d : audio::systemDevices())
+        if (d.inputs() > 0 && !backends::nativeAudioDevice(d.name)) systemDevices_.push_back(std::move(d));
+    }
+    // Chosen ones that aren't connected now stay listed, so they can be switched off.
+    std::vector<std::pair<std::string, std::string>> rows;  // device name, what it has
+    for (const auto& d : systemDevices_)
+      rows.emplace_back(d.name, std::format("{} in, {} out", d.inputs(), d.outputs()));
+    for (const auto& id : layouts_.devices)
+      if (backends::kindOf(id) == "system") {
+        const auto name = backends::optionsFor(id, {}).device;
+        if (std::ranges::none_of(rows, [&](const auto& r) { return r.first == name; })) rows.emplace_back(name, "not connected");
+      }
+    if (!rows.empty()) {
+      ImGui::Dummy(ImVec2(0, 6));
+      caption("OTHER AUDIO INTERFACES");
+      ImGui::TextDisabled("Tormix mixes their inputs and what it plays in software (Settings > Audio for the latency).");
+    }
+    for (const auto& [name, what] : rows) {
+      const auto id = backends::systemId(name);
+      bool use = std::ranges::contains(layouts_.devices, id);
+      const bool last = use && layouts_.devices.size() == 1;
+      ImGui::BeginDisabled(last);
+      if (ImGui::Checkbox(std::format("{}##use{}", name, id).c_str(), &use)) {
+        if (use) layouts_.devices.push_back(id);
+        else std::erase(layouts_.devices, id);
+        syncDevices();
+        markLayoutDirty();
+      }
+      ImGui::EndDisabled();
+      ImGui::SameLine();
+      ImGui::TextDisabled("%s", what.c_str());
+    }
   }
   ImGui::EndDisabled();
   if (fixedDevices_) ImGui::TextDisabled("Chosen on the command line (--backend) for this run.");
@@ -4000,6 +4075,12 @@ std::vector<std::string> App::deviceProblems() const {
     }
     if (const auto* p = m->find("device.clock.locked"); p && std::get<float>(p->value) < 0.5f)
       out.push_back(std::format("{}: clock not locked", m->info.name));
+    // A software mixer whose inputs are too slow to hear (docs/AUDIO_DEVICES_PLAN.md).
+    if (const auto* p = m->find("device.inputsHeard"); p && std::get<float>(p->value) < 0.5f && on(*d.session, "device.mixInTormix")) {
+      const auto* lat = m->find("device.latency");
+      out.push_back(std::format("{}: inputs not heard, input to output takes {} (Settings > Audio: latency limit)", m->info.name,
+                                lat ? std::get<std::string>(lat->value) : std::string("too long")));
+    }
   }
   // A linked output with nothing routed to it cuts the receiving channel off.
   for (const auto& l : layouts_.links) {

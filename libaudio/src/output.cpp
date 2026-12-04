@@ -98,7 +98,7 @@ struct Output::Impl {
     const bool underflow = (status & RTAUDIO_OUTPUT_UNDERFLOW) != 0;
     if (underflow) self->underruns.fetch_add(1, std::memory_order_relaxed);
     auto* buf = static_cast<float*>(out);
-    std::memset(buf, 0, sizeof(float) * frames * static_cast<unsigned>(self->channels));
+    if (buf) std::memset(buf, 0, sizeof(float) * frames * static_cast<unsigned>(self->channels));
     if (self->render)
       self->render(static_cast<const float*>(in), in ? self->inChannels : 0, buf, self->channels, static_cast<int>(frames));
     // The block's share of its own time; late when over all of it (and the device didn't say so).
@@ -132,7 +132,8 @@ std::expected<void, std::string> Output::open(const Settings& settings, Render r
   for (const bool exact : {true, false}) {
     for (const unsigned d : rt.getDeviceIds()) {
       auto i = rt.getDeviceInfo(d);
-      if (i.outputChannels == 0) continue;
+      // A device with inputs only (a USB microphone) opens only for its inputs.
+      if (i.outputChannels == 0 && !(settings.inputs && !settings.device.empty() && i.inputChannels > 0)) continue;
       const bool match = settings.device.empty() ? i.isDefaultOutput
                          : exact                 ? i.name == settings.device
                                                  : lower(i.name).contains(lower(settings.device));
@@ -168,7 +169,8 @@ std::expected<void, std::string> Output::open(const Settings& settings, Render r
   impl_->load = 0.0f;
   impl_->peakLoad = 0.0f;
   impl_->blockRate = rate;
-  if (rt.openStream(&params, withInputs ? &inParams : nullptr, RTAUDIO_FLOAT32, rate, &frames, &Impl::callback, impl_.get(), &options) != RTAUDIO_NO_ERROR)
+  if (info.outputChannels == 0 && !withInputs) return std::unexpected(std::format("{} has no outputs", info.name));
+  if (rt.openStream(info.outputChannels > 0 ? &params : nullptr, withInputs ? &inParams : nullptr, RTAUDIO_FLOAT32, rate, &frames, &Impl::callback, impl_.get(), &options) != RTAUDIO_NO_ERROR)
     return std::unexpected(std::format("can't open {}: {}", info.name, rt.getErrorText()));
   if (rt.startStream() != RTAUDIO_NO_ERROR) {
     const auto error = rt.getErrorText();
@@ -202,6 +204,9 @@ std::vector<int> inputsFor(const std::vector<std::string>& names, std::string_vi
     std::erase(s, '/');
     return s;
   };
+  // An input by the very name the system gives it ("Mic", "Line In L"): that one.
+  for (std::size_t k = 0; k < names.size(); ++k)
+    if (!names[k].empty() && lower(names[k]) == lower(label)) return {static_cast<int>(k)};
   // The label's kind and numbers: "In 5/6" -> in, {5, 6}; "S/PDIF L" -> spdif, {1}.
   std::string kind;
   std::vector<int> numbers;

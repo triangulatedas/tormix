@@ -1,5 +1,6 @@
 #include "tormix/audio/rack.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <format>
@@ -19,21 +20,69 @@ Rack::~Rack() {
 }
 
 std::expected<void, std::string> Rack::open(const Output::Settings& settings) {
-  return output_.open(settings, [this](const float* in, int inChannels, float* out, int channels, int frames) {
+  close();
+  // Room for the largest block a stream may hand over, on every output.
+  play_.assign(8192u * 64u, 0.0f);
+  auto r = output_.open(settings, [this](const float* in, int inChannels, float* out, int channels, int frames) {
     render(in, inChannels, out, channels, frames);
   });
+  if (r) syncMixer();
+  return r;
 }
 
-void Rack::close() { output_.close(); }
+void Rack::close() {
+  if (mixer_) {
+    mixerRt_.store(nullptr, std::memory_order_release);
+    waitBlocks();
+  }
+  output_.close();
+  if (mixer_) mixer_->hostedByRack = false;
+  mixer_.reset();
+  mixerGen_ = ~0u;
+}
+
+void Rack::waitBlocks() {
+  if (!output_.isOpen()) return;
+  const auto seen = blocks_.load(std::memory_order_acquire);
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  while (blocks_.load(std::memory_order_acquire) < seen + 2 && std::chrono::steady_clock::now() < until)
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+
+void Rack::syncMixer() {
+  if (!output_.isOpen()) return;
+  const unsigned gen = mixers::generation();
+  if (gen == mixerGen_) return;
+  mixerGen_ = gen;
+  auto next = mixers::find(output_.device());
+  if (next == mixer_) return;
+  if (next && next->outputs() != output_.channels()) next.reset();  // not the device as it is now
+  mixerRt_.store(nullptr, std::memory_order_release);
+  waitBlocks();
+  if (mixer_) mixer_->hostedByRack = false;
+  mixer_ = std::move(next);
+  if (mixer_) {
+    mixer_->hostedByRack = true;
+    mixerRt_.store(mixer_.get(), std::memory_order_release);
+  }
+}
 
 void Rack::render(const float* in, int inChannels, float* out, int channels, int frames) {
-  if (const auto* s = snapshot_.load(std::memory_order_acquire))
-    for (const auto& [inst, pair] : s->list) inst->process(out, channels, frames, pair->load(std::memory_order_relaxed));
-  // The instruments' level: `out` holds only their sum here (the output clears it first).
+  const std::size_t n = static_cast<std::size_t>(channels) * static_cast<std::size_t>(frames);
+  // With a mixer, what Tormix plays goes into its playback channels first.
+  SoftMixer* mixer = mixerRt_.load(std::memory_order_acquire);
+  if (n > play_.size()) mixer = nullptr;
+  float* dst = mixer ? play_.data() : out;
+  if (mixer) std::fill_n(dst, n, 0.0f);
+  if (instrumentsOn_.load(std::memory_order_relaxed))
+    if (const auto* s = snapshot_.load(std::memory_order_acquire))
+      for (const auto& [inst, pair] : s->list) inst->process(dst, channels, frames, pair->load(std::memory_order_relaxed));
+  // The instruments' level: `dst` holds only their sum here (cleared first).
   if (const float g = gain_.load(std::memory_order_relaxed); g != 1.0f)
-    for (std::size_t i = 0, n = static_cast<std::size_t>(channels) * static_cast<std::size_t>(frames); i < n; ++i) out[i] *= g;
-  // The recorder: it takes the inputs and the instruments' sound, and plays the tape into `out`.
-  if (auto* tap = tap_.load(std::memory_order_acquire)) tap->process(in, inChannels, out, channels, frames);
+    for (std::size_t i = 0; i < n; ++i) dst[i] *= g;
+  // The recorder: it takes the inputs and the instruments' sound, and plays the tape into `dst`.
+  if (auto* tap = tap_.load(std::memory_order_acquire)) tap->process(in, inChannels, dst, channels, frames);
+  if (mixer && !mixer->process(in, inChannels, dst, out, channels, frames)) std::copy_n(dst, n, out);
   blocks_.fetch_add(1, std::memory_order_release);
 }
 

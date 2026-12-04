@@ -10,6 +10,8 @@
 #include <SDL3/SDL_opengl.h>
 #include <imgui.h>
 
+#include "tormix/audio/soft_mixer.hpp"
+
 #include "about.hpp"
 #include "screenshot.hpp"
 #include "widgets.hpp"
@@ -99,6 +101,10 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
   }
   rack_.idle();
   rack_.setLevelDb(rig.audio.levelDb);
+  // The latency limit and the buffer, for the software mixers of plain interfaces too.
+  audio::mixers::setLatencyLimit(rig.audio.latencyLimitMs);
+  audio::mixers::setPlayAnyway(rig.audio.playAnyway);
+  audio::mixers::setBufferFrames(static_cast<unsigned>(std::max(16, rig.audio.bufferFrames)));
   // Unload what the rig no longer has.
   for (const auto& id : rack_.ids())
     if (!rig.instrument(id)) {
@@ -115,8 +121,10 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
   }
   const auto now = std::chrono::steady_clock::now();
   // The user's device, else the interface whose mixer Tormix shows, else the system output.
-  const audio::Output::Settings wanted{rig.audio.device.empty() ? target.device : rig.audio.device,
-                                       static_cast<unsigned>(std::max(16, rig.audio.bufferFrames)), recorderNeeded_};
+  // Its inputs: for the recorder, and for a software mixer on that device (docs/AUDIO_DEVICES_PLAN.md).
+  const std::string deviceSetting = rig.audio.device.empty() ? target.device : rig.audio.device;
+  const audio::Output::Settings wanted{deviceSetting, static_cast<unsigned>(std::max(16, rig.audio.bufferFrames)),
+                                       recorderNeeded_ || audio::mixers::wantsInputs(deviceSetting)};
   if (rack_.output().isOpen() && wanted != opened_) {
     rack_.close();  // opened again below with the new settings
     retryAudioAt_ = {};
@@ -145,8 +153,15 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
     }
     loadedRate_ = rack_.output().rate();
     loadedFrames_ = rack_.output().bufferFrames();
+    latency_ = audio::latencyOf(rack_.output().device(), rack_.output().bufferFrames());
     if (recorder_) recorder_->setStream(rack_.output().rate(), rack_.output().latencyMs() / 1000.0);
   }
+  rack_.syncMixer();
+  // Too slow to play: the instruments are switched off, unless the user lets this device play anyway.
+  overLimit_ = rig.audio.latencyLimitMs > 0 && latency_.outputMs > rig.audio.latencyLimitMs &&
+               !std::ranges::contains(rig.audio.playAnyway, rack_.output().device());
+  limitMs_ = rig.audio.latencyLimitMs;
+  rack_.setInstrumentsOn(!overLimit_);
   for (const auto& si : rig.instruments) {
     if (rack_.has(si.id)) {
       rack_.setPair(si.id, si.outputPair);
@@ -217,6 +232,7 @@ std::string SoftSynths::problem(const std::string& id) const {
   if (wasPaused_) return "Paused: a DAW has the audio interface";
   if (!audioError_.empty()) return audioError_;
   if (!rack_.has(id)) return "Loading...";
+  if (overLimit_ && rack_.output().isOpen()) return latencyText();
   return "";
 }
 
@@ -234,6 +250,7 @@ std::string SoftSynths::shortStatus() const {
   if (!enabled_) return {};
   if (wasPaused_) return "Audio: released for the DAW";
   if (!o.isOpen()) return audioError_.empty() ? std::string("Audio: off") : "Audio: " + audioError_;
+  if (overLimit_) return "Audio: instruments off, the latency is too high";
   std::string text = std::format("Audio {:.1f} ms · CPU {:.0f}%", o.latencyMs(), 100.0f * std::clamp(o.load(), 0.0f, 1.0f));
   if (const auto late = o.underruns(); late > 0) text += std::format(" · {} late", late);
   return text;
@@ -492,7 +509,7 @@ bool SoftSynths::drawAudioSettings(midi::Rig& rig, const AudioTarget& target) {
 
   // Buffer: how many samples the audio thread makes at a time.
   label("Buffer");
-  static constexpr std::array kFrames{64, 128, 256, 512};
+  static constexpr std::array kFrames{32, 64, 128, 256, 512};
   const unsigned rate = rack_.output().isOpen() ? rack_.output().rate() : 48000;
   for (std::size_t i = 0; i < kFrames.size(); ++i) {
     if (i > 0) ImGui::SameLine(0, 1);
@@ -505,7 +522,8 @@ bool SoftSynths::drawAudioSettings(midi::Rig& rig, const AudioTarget& target) {
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("%d samples: %.1f ms a block at %.0f kHz\n%s\nChanging it reloads the instruments (a moment of silence)",
                         kFrames[i], 1000.0 * kFrames[i] / rate, rate / 1000.0,
-                        kFrames[i] <= 64    ? "Plays soonest; needs the most from the computer"
+                        kFrames[i] <= 32    ? "Plays soonest; needs the most from the computer, and not every interface takes it"
+                        : kFrames[i] <= 64  ? "Plays very soon; needs a lot from the computer"
                         : kFrames[i] <= 128 ? "Quick, and safe for most instruments (the default)"
                                             : "Safer for heavy instruments; a little later to sound");
   }
@@ -527,6 +545,50 @@ bool SoftSynths::drawAudioSettings(midi::Rig& rig, const AudioTarget& target) {
                       "Plug-ins are made to peak near 0 dBFS; hardware calibrated to the rig peaks lower\n"
                       "(about -10 dBFS): -10 dB here puts them together. Recordings and the master export\n"
                       "hear it too. A track's volume (CC 7 = 100) still plays the plug-in as it is.  (double-click = 0 dB)");
+
+  // The latency limit (docs/AUDIO_DEVICES_PLAN.md): above it, playing gets uncomfortable.
+  label("Latency limit");
+  {
+    float limit = static_cast<float>(rig.audio.latencyLimitMs);
+    ImGui::SetNextItemWidth(200);
+    if (ImGui::SliderFloat("##limit", &limit, 0.0f, 50.0f, limit <= 0.0f ? "none" : "%.0f ms", ImGuiSliderFlags_AlwaysClamp)) {
+      rig.audio.latencyLimitMs = std::round(limit);
+      changed = true;
+    }
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && rig.audio.latencyLimitMs != 20.0) {
+      rig.audio.latencyLimitMs = 20.0;
+      changed = true;
+    }
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("Above this, software instruments are switched off (from a key to its sound), and a\n"
+                        "software mixer's inputs aren't heard through Tormix (from an input to the outputs):\n"
+                        "late sound is hard to play with. They are still metered and recorded.\n"
+                        "0 = no limit.  (double-click = 20 ms)");
+  }
+  if (rack_.output().isOpen() && latency_.outputMs > 0) {
+    label("");
+    const auto& dev = rack_.output().device();
+    const bool over = rig.audio.latencyLimitMs > 0 && latency_.outputMs > rig.audio.latencyLimitMs;
+    if (over) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "Key to sound %.1f ms", latency_.outputMs);
+    else ImGui::TextDisabled("Key to sound %.1f ms", latency_.outputMs);
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("%s at %u samples: the driver's output latency and safety offset plus a block.\n"
+                        "Input to output (a software mixer): %.1f ms",
+                        dev.c_str(), rack_.output().bufferFrames(), latency_.throughMs());
+    ImGui::SameLine(0, 16);
+    ImGui::TextDisabled("input to output %.1f ms", latency_.throughMs());
+    if (over || std::ranges::contains(rig.audio.playAnyway, dev)) {
+      ImGui::SameLine(0, 16);
+      bool anyway = std::ranges::contains(rig.audio.playAnyway, dev);
+      if (ImGui::Checkbox("Play anyway##anyway", &anyway)) {
+        if (anyway) rig.audio.playAnyway.push_back(dev);
+        else std::erase(rig.audio.playAnyway, dev);
+        changed = true;
+      }
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Play the software instruments on %s even though it is slower than the limit", dev.c_str());
+    }
+  }
 
   // What it does now.
   label("Now");
@@ -891,4 +953,12 @@ SoftSynths::RackResult SoftSynths::drawRack(midi::Rig& rig, const AudioTarget& t
   return res;
 }
 
+}  // namespace tormix::desktop
+
+namespace tormix::desktop {
+std::string SoftSynths::latencyText() const {
+  return std::format("Switched off: {} takes {:.0f} ms from a key to the sound, more than the {:.0f} ms limit "
+                     "(Settings > Audio: a larger limit, a smaller buffer, or Play anyway)",
+                     rack_.output().device(), latency_.outputMs, limitMs_);
+}
 }  // namespace tormix::desktop

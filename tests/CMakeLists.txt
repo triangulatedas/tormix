@@ -17,7 +17,8 @@ add_executable(tormix_tests
   test_midi_rig.cpp
   test_xtouch.cpp
   test_scarlett2.cpp
-  test_scarlett2_backend.cpp)
+  test_scarlett2_backend.cpp
+  test_system_backend.cpp)
 target_link_libraries(tormix_tests PRIVATE tormix_backends tormix_surface tormix_midi tormix_audio ZLIB::ZLIB doctest::doctest tormix_warnings)
 add_test(NAME tormix_tests COMMAND tormix_tests)
 

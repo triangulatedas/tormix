@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -64,6 +65,8 @@ using BackendEvent =
 struct BackendOptions {
   std::string host = "127.0.0.1";
   std::uint16_t port = 0;  // 0 = backend default
+  std::string device;               // which device, for a backend that serves any ("system")
+  std::filesystem::path stateDir;   // where a backend keeps what the device can't store
 };
 
 class IMixerBackend {

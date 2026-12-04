@@ -80,6 +80,8 @@ target_compile_options(tormix_lame PRIVATE -w)
 
 add_library(tormix_audio STATIC
   src/output.cpp
+  src/devices.cpp
+  src/soft_mixer.cpp
   src/tone.cpp
   src/plugins.cpp
   src/plugin_scan.cpp

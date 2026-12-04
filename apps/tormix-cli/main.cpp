@@ -57,6 +57,7 @@
 #include "tormix/version.hpp"
 #include "tormix/backends/registry.hpp"
 #include "tormix/audio/output.hpp"
+#include "tormix/audio/devices.hpp"
 #include "tormix/audio/instrument.hpp"
 #include "tormix/audio/plugins.hpp"
 #include "tormix/audio/rack.hpp"
@@ -296,7 +297,7 @@ std::optional<Session> connect(const Options& o) {
     }
   }
 
-  Session s{desc->create(o.backendOptions), std::nullopt};
+  Session s{desc->create(tormix::backends::optionsFor(o.backend, o.backendOptions)), std::nullopt};
   if (auto r = s.backend->start(); !r) {
     std::println(stderr, "start failed: {}", r.error().message);
     return std::nullopt;
@@ -1476,8 +1477,18 @@ int cmdAudio(const Options& o) {
   namespace audio = tormix::audio;
   const std::string sub = o.args.empty() ? "" : o.args[0];
   if (sub == "devices") {
-    for (const auto& d : audio::outputDevices())
-      std::println("{}{}  {} out, {} in, {} Hz", d.name, d.isDefault ? " (system output)" : "", d.outputs, d.inputs, d.rate);
+    // Every device with its channels, latency and the driver's controls (docs/AUDIO_DEVICES_PLAN.md).
+    for (const auto& d : audio::systemDevices()) {
+      const auto lat = audio::latencyOf(d.name, o.buffer);
+      std::println("{}{}{}  {} in, {} out, {} Hz", d.name, d.isDefaultOutput ? " (system output)" : "",
+                   tormix::backends::nativeAudioDevice(d.name) ? " (native mixer)" : "", d.inputs(), d.outputs(), d.rate);
+      std::println("    latency at {} samples: key to sound {:.1f} ms, input to output {:.1f} ms", o.buffer, lat.outputMs, lat.throughMs());
+      for (std::size_t i = 0; i < d.inputNames.size(); ++i)
+        if (!d.inputNames[i].empty()) std::println("    in {}: {}", i + 1, d.inputNames[i]);
+      for (const auto& c : audio::volumeControls(d.name))
+        std::println("    {} {}: {}{}", c.input ? "input" : "output", c.channel == 0 ? std::string("all") : std::to_string(c.channel),
+                     c.hasVolume ? std::format("volume {:.0f}..{:.0f} dB ", c.minDb, c.maxDb) : std::string{}, c.hasMute ? "mute" : "");
+    }
     return 0;
   }
   if (sub != "tone") return usage(), 2;

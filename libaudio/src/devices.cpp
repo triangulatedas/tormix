@@ -1,0 +1,239 @@
+#include "tormix/audio/devices.hpp"
+
+#ifdef __APPLE__
+#include <CoreAudio/CoreAudio.h>
+#else
+#include <RtAudio.h>
+#endif
+
+#include <cstddef>
+
+namespace tormix::audio {
+
+#ifdef __APPLE__
+namespace {
+
+std::string cfText(CFStringRef s) {
+  if (!s) return {};
+  std::string r;
+  char buf[512];
+  if (CFStringGetCString(s, buf, sizeof buf, kCFStringEncodingUTF8)) r = buf;
+  CFRelease(s);
+  return r;
+}
+
+std::string textOf(AudioObjectID id, AudioObjectPropertySelector sel, AudioObjectPropertyScope scope, UInt32 element) {
+  AudioObjectPropertyAddress a{sel, scope, element};
+  if (!AudioObjectHasProperty(id, &a)) return {};
+  CFStringRef s = nullptr;
+  UInt32 size = sizeof(s);
+  if (AudioObjectGetPropertyData(id, &a, 0, nullptr, &size, &s) != noErr) return {};
+  return cfText(s);
+}
+
+UInt32 u32Of(AudioObjectID id, AudioObjectPropertySelector sel, AudioObjectPropertyScope scope, UInt32 element = 0) {
+  AudioObjectPropertyAddress a{sel, scope, element};
+  UInt32 v = 0, size = sizeof(v);
+  if (!AudioObjectHasProperty(id, &a) || AudioObjectGetPropertyData(id, &a, 0, nullptr, &size, &v) != noErr) return 0;
+  return v;
+}
+
+int channelCount(AudioObjectID id, AudioObjectPropertyScope scope) {
+  AudioObjectPropertyAddress cfg{kAudioDevicePropertyStreamConfiguration, scope, kAudioObjectPropertyElementMain};
+  UInt32 size = 0;
+  if (AudioObjectGetPropertyDataSize(id, &cfg, 0, nullptr, &size) != noErr || size == 0) return 0;
+  std::vector<std::byte> raw(size);
+  auto* list = reinterpret_cast<AudioBufferList*>(raw.data());
+  if (AudioObjectGetPropertyData(id, &cfg, 0, nullptr, &size, list) != noErr) return 0;
+  UInt32 n = 0;
+  for (UInt32 b = 0; b < list->mNumberBuffers; ++b) n += list->mBuffers[b].mNumberChannels;
+  return static_cast<int>(n);
+}
+
+std::vector<AudioObjectID> deviceIds() {
+  AudioObjectPropertyAddress all{kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+  UInt32 size = 0;
+  if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &all, 0, nullptr, &size) != noErr) return {};
+  std::vector<AudioObjectID> ids(size / sizeof(AudioObjectID));
+  if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &all, 0, nullptr, &size, ids.data()) != noErr) return {};
+  return ids;
+}
+
+// "Maker: Name", as RtAudio names it.
+std::string fullName(AudioObjectID id) {
+  return textOf(id, kAudioObjectPropertyManufacturer, kAudioObjectPropertyScopeGlobal, 0) + ": " +
+         textOf(id, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, 0);
+}
+
+AudioObjectID findId(std::string_view name) {
+  for (const auto id : deviceIds())
+    if (fullName(id) == name) return id;
+  return kAudioObjectUnknown;
+}
+
+AudioObjectPropertyScope scopeOf(bool input) { return input ? kAudioDevicePropertyScopeInput : kAudioDevicePropertyScopeOutput; }
+
+bool settable(AudioObjectID id, const AudioObjectPropertyAddress& a) {
+  Boolean s = false;
+  return AudioObjectHasProperty(id, &a) && AudioObjectIsPropertySettable(id, &a, &s) == noErr && s;
+}
+
+}  // namespace
+
+std::vector<SystemDevice> systemDevices() {
+  std::vector<SystemDevice> out;
+  const AudioObjectID def = [] {
+    AudioObjectPropertyAddress a{kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    AudioObjectID id = kAudioObjectUnknown;
+    UInt32 size = sizeof(id);
+    AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, nullptr, &size, &id);
+    return id;
+  }();
+  for (const auto id : deviceIds()) {
+    const int ins = channelCount(id, kAudioDevicePropertyScopeInput), outs = channelCount(id, kAudioDevicePropertyScopeOutput);
+    if (ins == 0 && outs == 0) continue;
+    SystemDevice d;
+    d.shortName = textOf(id, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, 0);
+    d.name = fullName(id);
+    d.uid = textOf(id, kAudioDevicePropertyDeviceUID, kAudioObjectPropertyScopeGlobal, 0);
+    for (int ch = 1; ch <= ins; ++ch)
+      d.inputNames.push_back(textOf(id, kAudioObjectPropertyElementName, kAudioDevicePropertyScopeInput, static_cast<UInt32>(ch)));
+    for (int ch = 1; ch <= outs; ++ch)
+      d.outputNames.push_back(textOf(id, kAudioObjectPropertyElementName, kAudioDevicePropertyScopeOutput, static_cast<UInt32>(ch)));
+    Float64 rate = 0;
+    UInt32 size = sizeof(rate);
+    AudioObjectPropertyAddress r{kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    if (AudioObjectGetPropertyData(id, &r, 0, nullptr, &size, &rate) == noErr) d.rate = static_cast<unsigned>(rate);
+    d.isDefaultOutput = id == def;
+    out.push_back(std::move(d));
+  }
+  return out;
+}
+
+Latency latencyOf(std::string_view device, unsigned frames) {
+  Latency l;
+  const auto id = findId(device);
+  if (id == kAudioObjectUnknown) return l;
+  Float64 rate = 0;
+  UInt32 size = sizeof(rate);
+  AudioObjectPropertyAddress r{kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+  if (AudioObjectGetPropertyData(id, &r, 0, nullptr, &size, &rate) != noErr || rate <= 0) return l;
+  auto side = [&](bool input) -> double {
+    const auto scope = scopeOf(input);
+    if (channelCount(id, scope) == 0) return 0.0;
+    UInt32 total = u32Of(id, kAudioDevicePropertyLatency, scope) + u32Of(id, kAudioDevicePropertySafetyOffset, scope) + frames;
+    // The first stream's own latency (converters), where the driver tells it.
+    AudioObjectPropertyAddress s{kAudioDevicePropertyStreams, scope, kAudioObjectPropertyElementMain};
+    UInt32 sz = 0;
+    if (AudioObjectGetPropertyDataSize(id, &s, 0, nullptr, &sz) == noErr && sz >= sizeof(AudioStreamID)) {
+      std::vector<AudioStreamID> streams(sz / sizeof(AudioStreamID));
+      if (AudioObjectGetPropertyData(id, &s, 0, nullptr, &sz, streams.data()) == noErr)
+        total += u32Of(streams.front(), kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal);
+    }
+    return 1000.0 * total / rate;
+  };
+  l.outputMs = side(false);
+  l.inputMs = side(true);
+  return l;
+}
+
+std::vector<VolumeControl> volumeControls(std::string_view device) {
+  std::vector<VolumeControl> out;
+  const auto id = findId(device);
+  if (id == kAudioObjectUnknown) return out;
+  for (const bool input : {false, true}) {
+    const auto scope = scopeOf(input);
+    const int n = channelCount(id, scope);
+    if (n == 0) continue;
+    for (int ch = 0; ch <= n; ++ch) {
+      VolumeControl c{.channel = ch, .input = input};
+      AudioObjectPropertyAddress v{kAudioDevicePropertyVolumeDecibels, scope, static_cast<UInt32>(ch)};
+      AudioObjectPropertyAddress m{kAudioDevicePropertyMute, scope, static_cast<UInt32>(ch)};
+      c.hasVolume = settable(id, v);
+      c.hasMute = settable(id, m);
+      if (c.hasVolume) {
+        AudioObjectPropertyAddress rg{kAudioDevicePropertyVolumeRangeDecibels, scope, static_cast<UInt32>(ch)};
+        AudioValueRange range{};
+        UInt32 size = sizeof(range);
+        if (AudioObjectGetPropertyData(id, &rg, 0, nullptr, &size, &range) == noErr && range.mMaximum > range.mMinimum) {
+          c.minDb = range.mMinimum;
+          c.maxDb = range.mMaximum;
+        } else {
+          c.hasVolume = false;
+        }
+      }
+      if (c.hasVolume || c.hasMute) out.push_back(c);
+    }
+  }
+  return out;
+}
+
+std::optional<double> volumeDb(std::string_view device, bool input, int channel) {
+  const auto id = findId(device);
+  AudioObjectPropertyAddress a{kAudioDevicePropertyVolumeDecibels, scopeOf(input), static_cast<UInt32>(channel)};
+  Float32 v = 0;
+  UInt32 size = sizeof(v);
+  if (id == kAudioObjectUnknown || !AudioObjectHasProperty(id, &a) || AudioObjectGetPropertyData(id, &a, 0, nullptr, &size, &v) != noErr)
+    return std::nullopt;
+  return v;
+}
+
+bool setVolumeDb(std::string_view device, bool input, int channel, double db) {
+  const auto id = findId(device);
+  AudioObjectPropertyAddress a{kAudioDevicePropertyVolumeDecibels, scopeOf(input), static_cast<UInt32>(channel)};
+  Float32 v = static_cast<Float32>(db);
+  return id != kAudioObjectUnknown && settable(id, a) && AudioObjectSetPropertyData(id, &a, 0, nullptr, sizeof(v), &v) == noErr;
+}
+
+std::optional<bool> muted(std::string_view device, bool input, int channel) {
+  const auto id = findId(device);
+  AudioObjectPropertyAddress a{kAudioDevicePropertyMute, scopeOf(input), static_cast<UInt32>(channel)};
+  UInt32 v = 0, size = sizeof(v);
+  if (id == kAudioObjectUnknown || !AudioObjectHasProperty(id, &a) || AudioObjectGetPropertyData(id, &a, 0, nullptr, &size, &v) != noErr)
+    return std::nullopt;
+  return v != 0;
+}
+
+bool setMuted(std::string_view device, bool input, int channel, bool on) {
+  const auto id = findId(device);
+  AudioObjectPropertyAddress a{kAudioDevicePropertyMute, scopeOf(input), static_cast<UInt32>(channel)};
+  UInt32 v = on ? 1 : 0;
+  return id != kAudioObjectUnknown && settable(id, a) && AudioObjectSetPropertyData(id, &a, 0, nullptr, sizeof(v), &v) == noErr;
+}
+
+#else  // Windows, Linux: RtAudio's list (channel names, latency and controls come with the port)
+
+std::vector<SystemDevice> systemDevices() {
+  RtAudio rt;
+  std::vector<SystemDevice> out;
+  for (const unsigned id : rt.getDeviceIds()) {
+    const auto info = rt.getDeviceInfo(id);
+    if (info.inputChannels == 0 && info.outputChannels == 0) continue;
+    SystemDevice d;
+    d.name = info.name;
+    d.shortName = info.name.contains(": ") ? info.name.substr(info.name.find(": ") + 2) : info.name;
+    d.uid = info.name;
+    d.inputNames.assign(info.inputChannels, std::string{});
+    d.outputNames.assign(info.outputChannels, std::string{});
+    d.rate = info.currentSampleRate;
+    d.isDefaultOutput = info.isDefaultOutput;
+    out.push_back(std::move(d));
+  }
+  return out;
+}
+Latency latencyOf(std::string_view, unsigned) { return {}; }
+std::vector<VolumeControl> volumeControls(std::string_view) { return {}; }
+std::optional<double> volumeDb(std::string_view, bool, int) { return std::nullopt; }
+bool setVolumeDb(std::string_view, bool, int, double) { return false; }
+std::optional<bool> muted(std::string_view, bool, int) { return std::nullopt; }
+bool setMuted(std::string_view, bool, int, bool) { return false; }
+
+#endif
+
+std::optional<SystemDevice> findSystemDevice(std::string_view name) {
+  for (auto& d : systemDevices())
+    if (d.name == name) return std::move(d);
+  return std::nullopt;
+}
+
+}  // namespace tormix::audio

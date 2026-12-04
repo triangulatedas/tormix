@@ -5,6 +5,7 @@
 #include "tormix/mock/mock_backend.hpp"
 #include "tormix/quantum/quantum_backend.hpp"
 #include "tormix/scarlett2/scarlett2_backend.hpp"
+#include "tormix/system/system_backend.hpp"
 
 namespace tormix::backends {
 
@@ -56,6 +57,13 @@ const std::vector<BackendDescriptor>& builtinBackends() {
           .create = [](BackendOptions o) { return scarlett2::createScarlett2Backend(std::move(o), focusriteRules()); },
       },
       {
+          .id = "system",
+          .displayName = "Audio interface (through the system's audio, Tormix's software mixer)",
+          .shortName = "Audio",
+          .processRules = {},
+          .create = [](BackendOptions o) { return system::createSystemBackend(std::move(o)); },
+      },
+      {
           .id = "mock",
           .displayName = "Mock mixer (no hardware)",
           .shortName = "Mock",
@@ -68,8 +76,29 @@ const std::vector<BackendDescriptor>& builtinBackends() {
 
 const BackendDescriptor* findBackend(std::string_view id) {
   const auto& list = builtinBackends();
-  auto it = std::ranges::find(list, id, &BackendDescriptor::id);
+  const auto kind = kindOf(id);
+  if (kind == "system" && id == "system") return nullptr;  // only with a device
+  auto it = std::ranges::find(list, kind, &BackendDescriptor::id);
   return it == list.end() ? nullptr : &*it;
+}
+
+std::string_view kindOf(std::string_view id) {
+  if (id.starts_with("system:")) return "system";
+  return id;
+}
+
+BackendOptions optionsFor(std::string_view id, BackendOptions base) {
+  if (id.starts_with("system:")) base.device = std::string(id.substr(7));
+  return base;
+}
+
+std::string systemId(std::string_view device) { return "system:" + std::string(device); }
+
+bool nativeAudioDevice(std::string_view name) {
+  // The Quantum (Universal Control) and the Scarlett 2nd gen (its USB control): Tormix drives
+  // their own mixers. Other Scarletts (3rd/4th gen) are plain devices until they get theirs.
+  return name.contains("Quantum") || (name.contains("Scarlett") && (name.contains("18i20 USB") || name.contains("6i6 USB") ||
+                                                                     name.contains("18i8 USB")));
 }
 
 }  // namespace tormix::backends

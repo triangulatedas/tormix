@@ -80,6 +80,10 @@ struct AudioSettings {
   // peak near 0 dBFS, hardware calibrated to the rig peaks lower; this brings them together.
   // Recordings and the master export hear it too.
   double levelDb = 0.0;
+  // Above this latency (key to sound, ms) software instruments are switched off, and a
+  // software mixer's inputs aren't heard (docs/AUDIO_DEVICES_PLAN.md); 0 = no limit.
+  double latencyLimitMs = 20.0;
+  std::vector<std::string> playAnyway;  // devices that play whatever their latency
   bool operator==(const AudioSettings&) const = default;
 };
 

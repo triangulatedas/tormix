@@ -269,6 +269,8 @@ class App {
   void focusDevice(std::size_t i);
   void drawDeviceSwitcher(Toolbar& tb);
   void drawDevicesPopup();
+  std::vector<audio::SystemDevice> systemDevices_;  // the devices list's plain interfaces, read now and then
+  double systemDevicesAt_ = -10.0;
   void drawRightGroup(Toolbar& tb, const DeviceModel* m);
   // Problems worth a glance (lost device, clock, a linked output fed nothing); first = shown.
   [[nodiscard]] std::vector<std::string> deviceProblems() const;

@@ -1,6 +1,6 @@
 # Any audio interface: plan (draft 2)
 
-Status: **agreed, ready to build** (2026-12-01, after two rounds with the user).
+Status: **built 2026-12-04** (all four steps; see "As built" at the end). Agreed 2026-12-01 after two rounds with the user.
 
 Decided (2026-12-01):
 - A plain interface gets **Tormix's own software mixer**.
@@ -105,3 +105,37 @@ software mixer's strips, so ● on a strip works the same way as on the Quantum
 3. **The software mixer:** strips, Main and aux mixes, saved in the layout, on the
    X-Touch like any mixer.
 4. **The device's own volume and mute**, where Core Audio has them.
+
+## As built (2026-12-04)
+
+- **Choosing devices:** Settings > Devices lists "Other audio interfaces": every device with
+  inputs except the Quantum and the Scarlett 2nd gen. A device is used once ticked (not all
+  automatically: the list would fill with every mic and monitor). Its id in the layout is
+  `system:<device name>`.
+- **Backend** `backends/system`: one per device. Channels: the inputs by the driver's names
+  ("In n" where it names none), then a playback channel per output ("Play n", pairs linked).
+  Mixes: Main on outputs 1/2, an aux per further pair. At first each playback pair plays on
+  the outputs of its own number at 0 dB (as without a mixer) and every input is down: nothing
+  is heard until the user raises a fader.
+- **Kept by Tormix:** names, colours, the mix and scenes, in `<settings>/Devices/<id>.json`.
+  A scene holds the mix and names, not the device settings.
+- **Software mixer** (`libaudio` `SoftMixer`): per channel a trim (inputs, ±24 dB), a fader
+  per mix; mute, solo and pan in Main (solo in place, like the Quantum); aux mixes follow the
+  channel's pan; constant-power pan. Mute/DIM in the monitor strip act on every mix (DIM -20
+  dB). Gains glide over a block (no zipper noise).
+- **Who plays it:** the software instruments' stream when they play on this device (their
+  pairs become the playback strips, the recorder's tape too), else a stream of the device's
+  own. "Mix in Tormix" (device settings) off: Tormix's sound goes straight out, the inputs are
+  only metered and recorded.
+- **Latency** (Settings > Audio): key to sound and input to output from the driver (device
+  latency + safety offset + stream latency + a block); buffers 32-512; the limit (20 ms,
+  0 = none). Instruments over it are switched off (their tracks say why) unless "Play anyway"
+  is ticked for the device. A mixer whose *input to output* is over it stops hearing its
+  inputs; the toolbar warns.
+- **The driver's own controls:** output volume and mute per pair (or the whole device's) in
+  the monitor strip, input volumes as gain knobs, read back every second.
+- **Recorder:** a plain device's inputs record by the driver's names; "Play n" records what
+  Tormix plays there.
+- Tried on this Mac with the INTEGRA-7's USB audio (2 in, 2 out; 18 ms input to output at 128):
+  model, meters, the driver's mute. Not yet tried live: hearing an input through the mixer,
+  instruments hosting the mixer, a device over the limit.

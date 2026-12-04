@@ -6,10 +6,10 @@ Done work is in the plans and in git history.
 ## To try on the rig
 
 - **ARMED on an audio track:** built 2026-12-03, not yet tried live.
+- **Any audio interface** (`docs/AUDIO_DEVICES_PLAN.md`, built 2026-12-04): hear an input through the software mixer, software instruments on a plain interface, the latency limit and Play anyway.
 
 ## Big
 
-- **Any audio interface:** every Core Audio / WASAPI / ASIO / ALSA device as a Tormix device (listed, meters, the OS's own controls, maybe a software mixer); software instruments warned or switched off without a low-latency driver. Agreed plan: `docs/AUDIO_DEVICES_PLAN.md` (2026-12-01), maybe only steps 1-2 before the port.
 - **Windows / Linux:** after the macOS version is feature complete. Includes the **custom window bar**: done on macOS (native window buttons in the toolbar, drag/double-click on its empty parts, `apps/tormix/mac_app.mm`); on Windows and Linux Tormix would draw its own buttons (borderless window + SDL hit test for move and resize).
 
 ## Small

@@ -229,6 +229,8 @@ std::string rigToJson(const Rig& rig) {
     if (!rig.audio.device.empty()) a["device"] = rig.audio.device;
     a["buffer"] = rig.audio.bufferFrames;
     if (rig.audio.levelDb != 0.0) a["level"] = rig.audio.levelDb;
+    if (rig.audio.latencyLimitMs != AudioSettings{}.latencyLimitMs) a["latencyLimit"] = rig.audio.latencyLimitMs;
+    if (!rig.audio.playAnyway.empty()) a["playAnyway"] = rig.audio.playAnyway;
     root["audio"] = std::move(a);
   }
   return root.dump(2) + "\n";
@@ -310,6 +312,10 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
       rig.audio.device = a->value("device", "");
       rig.audio.bufferFrames = std::clamp(a->value("buffer", 128), 16, 4096);
       rig.audio.levelDb = std::clamp(a->value("level", 0.0), -24.0, 0.0);
+      rig.audio.latencyLimitMs = std::clamp(a->value("latencyLimit", AudioSettings{}.latencyLimitMs), 0.0, 200.0);
+      if (auto pa = a->find("playAnyway"); pa != a->end() && pa->is_array())
+        for (const auto& d : *pa)
+          if (d.is_string()) rig.audio.playAnyway.push_back(d.get<std::string>());
     }
     if (auto ts = root.find("tracks"); ts != root.end() && ts->is_array()) {
       for (const auto& tj : *ts) {
