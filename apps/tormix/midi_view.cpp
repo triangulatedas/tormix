@@ -16,8 +16,6 @@
 #include <imgui_internal.h>  // GetActiveID: is a name field being typed in
 
 #include "controller_screen.hpp"
-#include "daw_watch.hpp"
-#include "tormix/midi/cubase.hpp"
 #include "tormix/midi/integra.hpp"
 #include "tormix/midi/profiles.hpp"
 #include "tormix/midi/rig_file.hpp"
@@ -1971,43 +1969,6 @@ void MidiView::drawKeyboard(float height) {
   ImGui::EndChild();
 }
 
-void MidiView::portLabel(midi::Direction d, const midi::PortRef& ref, bool isConnected, const std::string& extraTip) {
-  const std::string shown = rig_.displayName(d, ref);
-  const std::string text = fitText(shown, ImGui::GetContentRegionAvail().x);
-  if (!isConnected) ImGui::TextDisabled("%s", text.c_str());
-  else ImGui::TextUnformatted(text.c_str());
-  if (ImGui::IsItemHovered()) {
-    std::string tip = shown;
-    if (shown != ref.label()) tip += std::format("\nPort: {}", ref.label());
-    if (!isConnected) tip += "\n(not connected)";
-    tip += extraTip;
-    tip += "\nRight-click to name it after the instrument";
-    ImGui::SetTooltip("%s", tip.c_str());
-  }
-  if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
-    copyToBuffer(portNameEdit_, rig_.portName(d, ref));
-    ImGui::OpenPopup("##portname");
-  }
-  if (ImGui::BeginPopup("##portname")) {
-    ImGui::TextDisabled("%s %s", d == midi::Direction::In ? "Input" : "Output", ref.label().c_str());
-    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-    ImGui::SetNextItemWidth(220);
-    const bool enter = ImGui::InputTextWithHint("##name", "Instrument name, e.g. U-110", portNameEdit_.data(),
-                                                portNameEdit_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
-    if (enter || ImGui::IsItemDeactivatedAfterEdit()) {
-      rig_.setPortName(d, ref, portNameEdit_.data());
-      changed();
-      if (enter) ImGui::CloseCurrentPopup();
-    }
-    if (!rig_.portName(d, ref).empty() && ImGui::Button("Use the port's own name")) {
-      rig_.setPortName(d, ref, "");
-      changed();
-      ImGui::CloseCurrentPopup();
-    }
-    ImGui::EndPopup();
-  }
-}
-
 void MidiView::drawInspector(float height) {
   ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::kSurfacePanel);
   ImGui::BeginChild("##inspector", ImVec2(kInspectorWidth, height), ImGuiChildFlags_AlwaysUseWindowPadding);
@@ -2433,19 +2394,10 @@ void MidiView::drawMidiSettings() {
   drawPerformanceSwitch();
   drawClockOut();
 
-  // Labels to and from Cubase (Studio > MIDI Port Setup).
-  ImGui::Dummy(ImVec2(0, 8));
-  caption("PORT LABELS");
-  const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-  if (ImGui::Button("Import from Cubase...", ImVec2(half, 0))) ImGui::OpenPopup("##cubaseFrom");
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Take the names given in Cubase (Studio > MIDI Port Setup, \"Show As\")");
-  Toolbar::popupBelowItem();
-  drawCubaseFrom();
-  ImGui::SameLine();
-  if (ImGui::Button("Export to Cubase...", ImVec2(-FLT_MIN, 0))) ImGui::OpenPopup("##cubaseTo");
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Write the names given here into Cubase's MIDI Port Setup");
-  Toolbar::popupBelowItem();
-  drawCubaseTo();
+  if (const auto r = cubase_.draw(); r.changed || r.status) {
+    if (r.status) status_ = *r.status;
+    if (r.changed) changed();
+  }
   commit();  // drawn outside the page: hand edits to the engine now
 }
 
@@ -2468,78 +2420,6 @@ void MidiView::drawAudioSettings() {
 void MidiView::setTextScale(float scale) {
   settingsScale_ = std::clamp(scale, 0.6f, 1.4f);
   saveUiPrefs();
-}
-
-void MidiView::drawCubaseFrom() {
-  if (!ImGui::BeginPopup("##cubaseFrom")) return;
-  auto& setups = cubaseSetups_;
-  if (ImGui::IsWindowAppearing()) setups = midi::findCubaseSetups();
-  ImGui::TextUnformatted("Take port names FROM Cubase");
-  ImGui::TextDisabled("Tormix's names change; Cubase stays as it is.");
-  ImGui::Separator();
-  if (setups.empty()) ImGui::TextDisabled("No Cubase or Nuendo found");
-  for (const auto& s : setups) {
-    ImGui::TextDisabled("%s", s.app.c_str());
-    for (bool replace : {false, true}) {
-      if (!ImGui::MenuItem(std::format("{}##{}{}", replace ? "Replace all names with Cubase's" : "Fill in missing names",
-                                       s.app, replace).c_str()))
-        continue;
-      auto names = midi::loadCubasePortSetup(s.file);
-      if (!names) {
-        status_ = names.error();
-        continue;
-      }
-      auto before = rig_.portNames;
-      const int n = midi::importCubaseNames(rig_, *names, engine_.inputs(), engine_.outputs(), replace);
-      status_ = n == 0 ? std::format("{}: no new port names", s.app)
-                       : std::format("{}: {} port name{} taken over (From Cubase > Undo puts them back)", s.app, n,
-                                     n == 1 ? "" : "s");
-      if (n > 0) {
-        namesBeforeImport_ = std::move(before);
-        changed();
-      }
-    }
-  }
-  if (namesBeforeImport_) {
-    ImGui::Separator();
-    if (ImGui::MenuItem("Undo the last import")) {
-      rig_.portNames = *std::exchange(namesBeforeImport_, std::nullopt);
-      status_ = "Port names as they were before the import";
-      changed();
-    }
-  }
-  ImGui::EndPopup();
-}
-
-void MidiView::drawCubaseTo() {
-  if (!ImGui::BeginPopup("##cubaseTo")) return;
-  auto& setups = cubaseSetups_;
-  if (ImGui::IsWindowAppearing()) setups = midi::findCubaseSetups();
-  ImGui::TextUnformatted("Write port names TO Cubase");
-  ImGui::TextDisabled("Cubase's MIDI Port Setup gets the names given here. Only names change;\n"
-                      "Cubase must be closed. The old file is kept next to it as a backup.");
-  ImGui::Separator();
-  if (setups.empty()) ImGui::TextDisabled("No Cubase or Nuendo found");
-  for (const auto& s : setups) {
-    // Not while Cubase runs: it writes the file itself when it quits, which would undo this.
-    if (!ImGui::MenuItem(std::format("Write into {}##to{}", s.app, s.app).c_str())) continue;
-    const auto daw = findRunningDaw();
-    if (daw.starts_with("Cubase") || daw.starts_with("Nuendo")) {
-      status_ = std::format("Quit {} first: it saves its port names when it quits", daw);
-      continue;
-    }
-    const auto ex =
-        midi::exportCubaseNames(platform::readFile(s.file).value_or(""), rig_, engine_.inputs(), engine_.outputs());
-    if (ex.changed == 0) status_ = std::format("{} already has these names", s.app);
-    else if (auto w = midi::writeCubasePortSetup(s.file, ex.xml); !w) status_ = w.error();
-    else
-      status_ = std::format("{}: {} port name{} written (the old file is kept as \"Port Setup.xml.tormix-backup\")",
-                            s.app, ex.changed, ex.changed == 1 ? "" : "s");
-    if (!ex.unknown.empty())
-      status_ += std::format("; {} port{} Cubase hasn't seen yet: open Cubase with them connected, then write again",
-                             ex.unknown.size(), ex.unknown.size() == 1 ? "" : "s");
-  }
-  ImGui::EndPopup();
 }
 
 void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, float height) {

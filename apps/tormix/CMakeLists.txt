@@ -45,6 +45,7 @@ add_executable(tormix MACOSX_BUNDLE
   midi_view.cpp
   integra_link.cpp
   controller_feedback.cpp
+  cubase_names.cpp
   xtouch_link.cpp
   controller_screen.cpp
   recorder_view.cpp

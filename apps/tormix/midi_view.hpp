@@ -18,12 +18,12 @@
 #include "tormix/midi/controllers.hpp"
 #include "tormix/midi/input_help.hpp"
 #include "tormix/midi/deck.hpp"
-#include "tormix/midi/cubase.hpp"
 #include "tormix/midi/engine.hpp"
 #include "add_device.hpp"
 #include "controller_feedback.hpp"
 #include "integra_link.hpp"
 #include "controller_screen.hpp"
+#include "cubase_names.hpp"
 #include "recorder_audio.hpp"
 #include "soft_synths.hpp"
 #include "sysex_tool.hpp"
@@ -229,11 +229,6 @@ class MidiView {
   std::array<char, 40> supportedSearch_{};  // Settings > Controller: the search box
   void drawTrackSettings(midi::Track& t, float width);
 
-  // The port's name, right-click to rename; greyed when not connected.
-  void portLabel(midi::Direction d, const midi::PortRef& ref, bool isConnected, const std::string& extraTip);
-  void drawCubaseFrom();  // popup: take the port names from Cubase (with undo)
-  void drawCubaseTo();    // popup: write Tormix's port names into Cubase
-  std::optional<std::vector<midi::PortName>> namesBeforeImport_;  // to undo the last import
   void drawTrack(midi::Track& t, std::size_t index, std::size_t count, float height);
   void drawAddStrip(float height);
   void drawKeyboard(float height);  // shared 88-key keyboard with each track's key range
@@ -262,6 +257,7 @@ class MidiView {
   std::unique_ptr<midi::Deck> deck_ = std::make_unique<midi::Deck>(engine_);  // the recorder's tape; after the engine
   midi::Rig rig_;  // the UI's copy; the engine has its own
   IntegraLink integra_{engine_};  // the INTEGRA-7's expansions, Studio Sets, parts and level
+  CubaseNames cubase_{rig_, engine_};  // Settings > MIDI: port labels to and from Cubase
   // Software instruments (VST3); after the engine, so they go first (detached in ~MidiView).
   SoftSynths soft_;
   AudioTarget audioTarget_;
@@ -289,11 +285,9 @@ class MidiView {
     double changedAt = -10.0;
   };
   std::map<std::string, Light> lights_;
-  std::vector<midi::CubaseSetup> cubaseSetups_;  // found when a From/To Cubase menu opens
   void forgetGoneTracks();  // per-track state of tracks no longer in rig_
   std::array<char, 64> search_{};
   std::array<char, 32> nameEdit_{};
-  std::array<char, 40> portNameEdit_{};
   std::map<std::string, std::array<char, 40>> portNameBufs_;  // Settings > MIDI: the name fields
   // Controller profiles: built in, then the user's (Controllers/ next to the rig).
   std::vector<midi::ControllerProfile> controllers_;
