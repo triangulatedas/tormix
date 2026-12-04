@@ -29,6 +29,7 @@
 #include "meter_smoothing.hpp"
 #include "device_set.hpp"
 #include "key_bindings.hpp"
+#include "loopback_sends.hpp"
 #include "recorder_view.hpp"
 #include "reel_links.hpp"
 #include "soft_synths.hpp"
@@ -258,10 +259,7 @@ class App {
   [[nodiscard]] const MixerSession& session() const { return devices_.session(); }
   void syncDevices();  // sessions for layouts_.devices
   bool devicesChanged_ = false;  // Settings > Devices changed the list: syncDevices() at the next update()
-  // The recorder's USB tracks of other apps: each sent to a free loopback of its interface
-  // (pre-fader, 0 dB), which is recorded like an input. Sends no longer needed are turned off.
-  void connectLoopbacks();
-  std::set<std::pair<std::string, std::string>> loopbackSends_;  // {device id, send param} turned on by Tormix
+  LoopbackSends loopbacks_;  // the recorder's USB tracks of other apps, sent to loopbacks
   void focusDevice(std::size_t i);
   void applyFocus(std::size_t i);  // a focus request, applied in update()
   void drawDeviceSwitcher(Toolbar& tb);

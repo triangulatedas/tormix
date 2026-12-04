@@ -61,6 +61,7 @@ add_executable(tormix MACOSX_BUNDLE
   reel_links.cpp
   surface_bridge.cpp
   meter_smoothing.cpp
+  loopback_sends.cpp
   ${TORMIX_EMBED_SOURCES}
   ${CMAKE_CURRENT_BINARY_DIR}/font_ui.cpp)
 target_include_directories(tormix PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
