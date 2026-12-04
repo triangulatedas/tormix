@@ -1,4 +1,5 @@
 #include "recorder_view.hpp"
+#include "tormix/platform/files.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1018,9 +1019,7 @@ void RecorderView::exportMidi(const std::filesystem::path& file) {
     return;
   }
   const auto bytes = midi::writeSmf(tracks, tempo_);
-  std::ofstream f(file, std::ios::binary | std::ios::trunc);
-  f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-  if (!f) {
+  if (!platform::writeFileAtomic(file, platform::asText(bytes))) {
     exportResult_ = status_ = std::format("Cannot write {}", file.string());
     return;
   }
@@ -2064,18 +2063,15 @@ void RecorderView::saveSettings() {
     tape.setPreRoll(preRoll_);
     tape.setArmedSeconds(armedSeconds_);
   });
-  std::error_code ec;
-  std::filesystem::create_directories(reelsDir_, ec);
-  std::ofstream f(reelsDir_ / "recorder.json", std::ios::trunc);
-  f << nlohmann::json{{"preRoll", preRoll_},
+  (void)platform::writeFileAtomic(reelsDir_ / "recorder.json", nlohmann::json{{"preRoll", preRoll_},
                       {"preRollBars", preRollBars_},
                       {"armedSeconds", armedSeconds_},
                       {"lower", lower_ == Lower::Mixer ? "mixer" : "sound"},
                       {"exportDir", exportDir_.string()},
                       {"export", {{"format", static_cast<int>(encoding_.format)}, {"mp3Kbps", encoding_.mp3Kbps}, {"oggQuality", encoding_.oggQuality},
                                   {"loudness", static_cast<int>(loudness_)}, {"ownLufs", ownLufs_}}}}
-           .dump(1)
-    << '\n';
+                                                                     .dump(1) +
+                                                                 '\n');
 }
 
 // ---------- tracks ----------

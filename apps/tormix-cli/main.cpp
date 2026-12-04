@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "tormix/midi/sound_files.hpp"
+#include "tormix/platform/files.hpp"
 #include "tormix/midi/sound_import.hpp"
 #include "tormix/midi/screen.hpp"
 #include "tormix/midi/sysex.hpp"
@@ -1154,11 +1155,9 @@ int cmdMidiCubaseExport(const Options& o) {
   Ports ports;
   const auto ins = ports.inputs(), outs = ports.outputs();
   for (const auto& s : findCubaseSetups()) {
-    std::ifstream in(s.file);
-    std::stringstream text;
-    text << in.rdbuf();
-    const auto before = parseCubasePortSetup(text.str());
-    const auto ex = exportCubaseNames(text.str(), *rig, ins, outs);
+    const auto text = tormix::platform::readFile(s.file).value_or("");
+    const auto before = parseCubasePortSetup(text);
+    const auto ex = exportCubaseNames(text, *rig, ins, outs);
     const auto after = parseCubasePortSetup(ex.xml);
     std::println("{}: {} name{} would change", s.app, ex.changed, ex.changed == 1 ? "" : "s");
     for (std::size_t i = 0; i < before.size() && i < after.size(); ++i)
@@ -1445,18 +1444,17 @@ int cmdSysex(const Options& o) {
     std::println(stderr, "usage: tormix-cli sysex <file.syx>");
     return 2;
   }
-  std::ifstream in(o.args[0], std::ios::binary);
-  if (!in) {
-    std::println(stderr, "can't open {}", o.args[0]);
+  const auto bytes = tormix::platform::readFile(o.args[0]);
+  if (!bytes) {
+    std::println(stderr, "{}", bytes.error());
     return 1;
   }
-  const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-  auto msgs = tormix::midi::sysex::split(bytes);
+  auto msgs = tormix::midi::sysex::split(tormix::platform::asBytes(*bytes));
   if (!msgs) {
     std::println(stderr, "not a SysEx file: {}", msgs.error());
     return 1;
   }
-  std::println("{} messages, {} bytes", msgs->size(), bytes.size());
+  std::println("{} messages, {} bytes", msgs->size(), bytes->size());
   for (std::size_t i = 0; i < msgs->size() && i < 8; ++i) {
     const auto info = tormix::midi::sysex::describe((*msgs)[i]);
     std::println("  {:>3}  {}: {}", i + 1, info.manufacturer, info.what);
@@ -1544,16 +1542,7 @@ int cmdAudio(const Options& o) {
 
 std::optional<tormix::audio::plugins::Plugin> findInstrument(const std::string& name) {
   namespace plugins = tormix::audio::plugins;
-  plugins::Cache cache;
-  if (std::ifstream in(tormix::platform::prefDir() / "plugins.json"); in) {
-    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    if (auto c = plugins::cacheFromJson(text)) cache = std::move(*c);
-  }
-  for (const auto& p : plugins::all(cache))
-    if (p.instrument() && lower(p.name) == lower(name)) return p;
-  for (const auto& p : plugins::all(cache))
-    if (p.instrument() && lower(p.name).contains(lower(name))) return p;
-  return std::nullopt;
+  return plugins::findInstrument(plugins::loadCache(), name);
 }
 
 // --preset TEXT: the instrument's first preset whose path contains TEXT; without it, its first
@@ -1672,17 +1661,7 @@ int cmdPluginPlay(const Options& o) {
   namespace plugins = tormix::audio::plugins;
   if (o.args.size() != 2) return usage(), 2;
   // The instrument, by name, from the scan's cache (run "plugins list" first).
-  plugins::Cache cache;
-  if (std::ifstream in(tormix::platform::prefDir() / "plugins.json"); in) {
-    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    if (auto c = plugins::cacheFromJson(text)) cache = std::move(*c);
-  }
-  std::optional<plugins::Plugin> plugin;
-  for (const auto& p : plugins::all(cache))
-    if (p.instrument() && lower(p.name) == lower(o.args[1])) plugin = p;
-  if (!plugin)
-    for (const auto& p : plugins::all(cache))
-      if (p.instrument() && lower(p.name).contains(lower(o.args[1]))) plugin = p;
+  const auto plugin = plugins::findInstrument(plugins::loadCache(), o.args[1]);
   if (!plugin) {
     std::println(stderr, "no instrument \"{}\" (tormix-cli plugins list shows them)", o.args[1]);
     return 1;
@@ -1854,21 +1833,16 @@ int cmdPlugins(const Options& o) {
     return 0;
   }
   if (sub != "list") return usage(), 2;
-  const auto cacheFile = tormix::platform::prefDir() / "plugins.json";
   plugins::Cache cache;
   if (!o.rescan) {
-    if (std::ifstream in(cacheFile); in) {
-      const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-      if (auto c = plugins::cacheFromJson(text)) cache = std::move(*c);
-    }
+    cache = plugins::loadCache();
   }
   const auto before = cache;
   cache = plugins::scan(cache, {plugins::currentExecutable().string(), "plugins", "probe"},
                         [](const std::filesystem::path& f) { std::println(stderr, "reading {}", f.filename().string()); });
   if (cache != before) {
-    std::error_code ec;
-    std::filesystem::create_directories(cacheFile.parent_path(), ec);
-    std::ofstream(cacheFile) << plugins::toJson(cache);
+    if (auto saved = plugins::saveCache(cache); !saved)
+      std::println(stderr, "{}", saved.error());
   }
   int shown = 0;
   for (const auto& p : plugins::all(cache)) {

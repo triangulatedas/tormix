@@ -1,8 +1,10 @@
 #pragma once
 // Whole-file reads and crash-safe writes, for every settings and project file.
 
+#include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -16,6 +18,14 @@ std::expected<void, std::string> writeFileAtomic(const std::filesystem::path& fi
 
 // The whole file, or why it couldn't be read.
 std::expected<std::string, std::string> readFile(const std::filesystem::path& file);
+
+// Bytes as text (for writeFileAtomic) and text as bytes (for parsers of binary files).
+inline std::string_view asText(std::span<const std::uint8_t> bytes) {
+  return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+inline std::span<const std::uint8_t> asBytes(std::string_view text) {
+  return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
+}
 
 // Moves a file that couldn't be read aside (to `file`.bad, replacing an older one), so the
 // next save doesn't overwrite what the user may still want to rescue. Returns the new path,

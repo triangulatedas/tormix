@@ -1,4 +1,5 @@
 #include "tormix/audio/audio_tape.hpp"
+#include "tormix/platform/files.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -60,9 +61,9 @@ std::uint64_t le64(const unsigned char* p) { return le32(p) | (static_cast<std::
 }  // namespace
 
 std::shared_ptr<const Sound> loadWav(const std::filesystem::path& file) {
-  std::ifstream in(file, std::ios::binary);
-  if (!in) return nullptr;
-  std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  const auto read = platform::readFile(file);
+  if (!read) return nullptr;
+  const auto bytes = platform::asBytes(*read);
   if (bytes.size() < 12 || (std::memcmp(bytes.data(), "RIFF", 4) != 0 && std::memcmp(bytes.data(), "RF64", 4) != 0) ||
       std::memcmp(bytes.data() + 8, "WAVE", 4) != 0)
     return nullptr;

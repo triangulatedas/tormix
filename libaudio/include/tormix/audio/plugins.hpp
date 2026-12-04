@@ -11,6 +11,7 @@
 #include <expected>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -53,6 +54,15 @@ std::filesystem::path snapshot(const std::filesystem::path& file, std::string_vi
 
 // Every plug-in in the cache, sorted by vendor, then name.
 std::vector<Plugin> all(const Cache& cache);
+
+// The scan's cache file (plugins.json in the settings folder), read (empty when missing or
+// unreadable) and written (crash-safe).
+std::filesystem::path cacheFile();
+Cache loadCache(const std::filesystem::path& file = cacheFile());
+std::expected<void, std::string> saveCache(const Cache& cache, const std::filesystem::path& file = cacheFile());
+
+// The instrument called `name` (case ignored), else the first whose name contains it.
+std::optional<Plugin> findInstrument(const Cache& cache, std::string_view name);
 
 // ---- Needs the VST3 SDK and the system ---------------------------------------------------
 // The .vst3 files in the usual folders (macOS: ~/Library/Audio/Plug-Ins/VST3,

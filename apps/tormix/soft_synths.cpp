@@ -1,4 +1,5 @@
 #include "soft_synths.hpp"
+#include "tormix/platform/files.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -31,7 +32,6 @@ std::string lower(std::string s) {
   return s;
 }
 
-std::filesystem::path cacheFile() { return platform::prefDir() / "plugins.json"; }
 
 // "Steinberg Media Technologies" -> "Steinberg"; short enough for lists.
 std::string shortVendor(std::string v) {
@@ -287,11 +287,7 @@ void SoftSynths::startScan(bool rescan) {
   scanThread_ = std::jthread([this, rescan] {
     namespace plugins = audio::plugins;
     plugins::Cache cache;
-    if (!rescan)
-      if (std::ifstream in(cacheFile()); in) {
-        const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-        if (auto c = plugins::cacheFromJson(text)) cache = std::move(*c);
-      }
+    if (!rescan) cache = plugins::loadCache();
     const auto before = cache;
     // Each file in a process of its own: a plug-in that crashes can't take Tormix with it.
     cache = plugins::scan(cache, {plugins::currentExecutable().string(), "--probe-plugin"}, [this](const std::filesystem::path& f) {
@@ -299,9 +295,7 @@ void SoftSynths::startScan(bool rescan) {
       scanStatus_ = std::format("Reading {}...", f.stem().string());
     });
     if (cache != before) {
-      std::error_code ec;
-      std::filesystem::create_directories(cacheFile().parent_path(), ec);
-      std::ofstream(cacheFile()) << plugins::toJson(cache);
+      (void)plugins::saveCache(cache);  // read again next time if lost
     }
     std::vector<plugins::Plugin> found;
     for (auto& p : plugins::all(cache))
@@ -808,9 +802,8 @@ const SoftSynths::Picture& SoftSynths::picture(const midi::SoftInstrument& si) {
   if (file.empty()) file = capturedPicture(si.pluginId);
   std::error_code ec;
   if (file.empty() || !std::filesystem::exists(file, ec)) return p;
-  std::ifstream in(file, std::ios::binary);
-  const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-  const auto img = decodePng(bytes);
+  const auto bytes = platform::readFile(file).value_or("");
+  const auto img = decodePng(platform::asBytes(bytes));
   if (img.width == 0) return p;
   GLuint gl = 0;
   glGenTextures(1, &gl);

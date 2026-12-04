@@ -36,6 +36,7 @@
 #include <imgui_impl_sdl3.h>
 
 #include "app.hpp"
+#include "tormix/platform/files.hpp"
 #include "tormix/audio/instrument.hpp"
 #include "tormix/audio/plugins.hpp"
 #include "logo.hpp"
@@ -126,12 +127,11 @@ int writeIco(const std::filesystem::path& file) {
     offset += static_cast<std::uint32_t>(images[i].size());
   }
   for (const auto& img : images) ico.insert(ico.end(), img.begin(), img.end());
-  std::ofstream out(file, std::ios::binary | std::ios::trunc);
-  if (!out) {
-    std::println(stderr, "cannot write {}", file.string());
+  if (auto saved = tormix::platform::writeFileAtomic(file, tormix::platform::asText(ico));
+      !saved) {
+    std::println(stderr, "{}", saved.error());
     return 1;
   }
-  out.write(reinterpret_cast<const char*>(ico.data()), static_cast<std::streamsize>(ico.size()));
   std::println("wrote {}", file.string());
   return 0;
 }
@@ -250,18 +250,7 @@ void applyStyle(float scale) {
 // MIDI), lets it draw, takes the picture the rack would keep and writes it as a PNG.
 int capturePlugin(const std::string& name, const std::filesystem::path& out) {
   namespace plugins = tormix::audio::plugins;
-  plugins::Cache cache;
-  if (std::ifstream in(tormix::platform::prefDir() / "plugins.json"); in) {
-    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    if (auto c = plugins::cacheFromJson(text)) cache = std::move(*c);
-  }
-  auto lower = [](std::string t) {
-    for (auto& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return t;
-  };
-  std::optional<plugins::Plugin> plugin;
-  for (const auto& p : plugins::all(cache))
-    if (p.instrument() && lower(p.name).contains(lower(name))) plugin = p;
+  const auto plugin = plugins::findInstrument(plugins::loadCache(), name);
   if (!plugin) {
     std::println(stderr, "no instrument \"{}\" in plugins.json", name);
     return 1;

@@ -357,10 +357,9 @@ std::expected<Reel, std::string> readReel(const fs::path& dir) {
     t.volumeDb = j.value("volume", 0.0);
     t.pan = j.value("pan", 0.0);
     auto read = [&](const std::string& file) -> std::expected<std::vector<TapeEvent>, std::string> {
-      std::ifstream mf(dir / file, std::ios::binary);
-      if (!mf) return std::unexpected(std::format("{}: missing", file));
-      const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(mf)), std::istreambuf_iterator<char>());
-      auto events = readSmf(bytes);
+      const auto bytes = platform::readFile(dir / file);
+      if (!bytes) return std::unexpected(std::format("{}: missing", file));
+      auto events = readSmf(platform::asBytes(*bytes));
       if (!events) return std::unexpected(std::format("{}: {}", file, events.error()));
       return events;
     };

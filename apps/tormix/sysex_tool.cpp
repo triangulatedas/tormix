@@ -1,4 +1,5 @@
 #include "sysex_tool.hpp"
+#include "tormix/platform/files.hpp"
 
 #include <algorithm>
 #include <array>
@@ -224,13 +225,12 @@ void SysexTool::stopAsking(std::string why) {
 
 void SysexTool::openFile(const std::string& path) {
   const bool firmware = std::exchange(fileForFirmware_, false);
-  std::ifstream in(path, std::ios::binary);
-  if (!in) {
+  const auto bytes = platform::readFile(path);
+  if (!bytes) {
     status_ = "Can't open " + path;
     return;
   }
-  const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-  auto msgs = midi::sysex::split(bytes);
+  auto msgs = midi::sysex::split(platform::asBytes(*bytes));
   if (!msgs) {
     status_ = std::format("That isn't a SysEx file: {}", msgs.error());
     return;
@@ -251,12 +251,10 @@ void SysexTool::openFile(const std::string& path) {
 
 void SysexTool::saveFile(const std::string& path) {
   const auto bytes = midi::sysex::join(received_);
-  std::ofstream out(path, std::ios::binary | std::ios::trunc);
-  if (!out) {
+  if (!platform::writeFileAtomic(path, platform::asText(bytes))) {
     status_ = "Can't write " + path;
     return;
   }
-  out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
   status_ = std::format("Saved {} to {}", amount(received_), path.substr(path.find_last_of('/') + 1));
 }
 

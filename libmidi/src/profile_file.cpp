@@ -22,6 +22,7 @@
 #include <nlohmann/json.hpp>
 
 #include "tormix/midi/profiles.hpp"
+#include "tormix/platform/files.hpp"
 
 namespace tormix::midi {
 
@@ -145,11 +146,9 @@ std::string profileToJson(const InstrumentProfile& p) {
 }
 
 std::expected<InstrumentProfile, std::string> loadProfile(const std::filesystem::path& file) {
-  std::ifstream in(file);
-  if (!in) return std::unexpected(std::format("cannot read {}", file.string()));
-  std::stringstream ss;
-  ss << in.rdbuf();
-  auto p = profileFromJson(ss.str());
+  const auto text = platform::readFile(file);
+  if (!text) return std::unexpected(text.error());
+  auto p = profileFromJson(*text);
   if (!p) return std::unexpected(std::format("{}: {}", file.string(), p.error()));
   return p;
 }

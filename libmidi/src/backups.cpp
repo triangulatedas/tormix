@@ -1,4 +1,5 @@
 #include "tormix/midi/backups.hpp"
+#include "tormix/platform/files.hpp"
 
 #include <algorithm>
 #include <ctime>
@@ -37,10 +38,9 @@ std::expected<std::filesystem::path, std::string> save(const std::filesystem::pa
   auto file = folder / (std::string(stamp) + ".syx");
   for (int n = 2; std::filesystem::exists(file, ec); ++n) file = folder / std::format("{} ({}).syx", stamp, n);
   const auto bytes = sysex::join(messages);
-  std::ofstream out(file, std::ios::binary | std::ios::trunc);
-  if (!out) return std::unexpected(std::format("can't write {}", file.string()));
-  out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-  if (!out) return std::unexpected(std::format("can't write {}", file.string()));
+  if (auto saved = platform::writeFileAtomic(file, platform::asText(bytes));
+      !saved)
+    return std::unexpected(saved.error());
   return file;
 }
 
@@ -66,10 +66,9 @@ std::vector<std::string> devices(const std::filesystem::path& dir) {
 }
 
 std::expected<std::vector<Message>, std::string> load(const std::filesystem::path& file) {
-  std::ifstream in(file, std::ios::binary);
-  if (!in) return std::unexpected(std::format("can't open {}", file.string()));
-  const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-  auto msgs = sysex::split(bytes);
+  const auto bytes = platform::readFile(file);
+  if (!bytes) return std::unexpected(bytes.error());
+  auto msgs = sysex::split(platform::asBytes(*bytes));
   if (!msgs) return std::unexpected(std::format("{} isn't a SysEx file: {}", file.filename().string(), msgs.error()));
   return std::move(*msgs);
 }

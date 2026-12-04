@@ -1,4 +1,5 @@
 #include "screenshot.hpp"
+#include "tormix/platform/files.hpp"
 
 #include <algorithm>
 #include <array>
@@ -62,10 +63,7 @@ std::expected<void, std::string> writePng(const std::filesystem::path& file, int
                                           std::span<const std::uint8_t> rgba) {
   auto png = encodePng(width, height, rgba);
   if (!png) return std::unexpected(png.error());
-  std::ofstream out(file, std::ios::binary | std::ios::trunc);
-  if (!out) return std::unexpected("cannot write " + file.string());
-  out.write(reinterpret_cast<const char*>(png->data()), static_cast<std::streamsize>(png->size()));
-  return {};
+  return platform::writeFileAtomic(file, platform::asText(*png));
 }
 
 std::expected<void, std::string> writeFramebufferPng(const std::filesystem::path& file, int width, int height) {

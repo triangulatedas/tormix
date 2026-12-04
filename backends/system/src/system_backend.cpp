@@ -1,4 +1,5 @@
 #include "tormix/system/system_backend.hpp"
+#include "tormix/platform/files.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -409,15 +410,7 @@ class SystemBackend final : public IMixerBackend {
       scenes[name] = std::move(s);
     }
     root["scenes"] = std::move(scenes);
-    std::error_code ec;
-    std::filesystem::create_directories(file.parent_path(), ec);
-    const auto tmp = file.string() + ".tmp";
-    {
-      std::ofstream out(tmp);
-      out << root.dump(2) << "\n";
-      if (!out) return;
-    }
-    std::filesystem::rename(tmp, file, ec);
+    (void)platform::writeFileAtomic(file, root.dump(2) + "\n");
   }
 
   // ---- the driver's controls (step 4) ----

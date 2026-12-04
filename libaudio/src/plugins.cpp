@@ -1,4 +1,7 @@
 #include "tormix/audio/plugins.hpp"
+#include "tormix/platform/files.hpp"
+#include "tormix/platform/paths.hpp"
+#include "tormix/platform/text.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -110,6 +113,28 @@ std::vector<Plugin> all(const Cache& cache) {
     return std::tie(a.vendor, a.name, a.id) < std::tie(b.vendor, b.name, b.id);
   });
   return out;
+}
+
+std::filesystem::path cacheFile() { return platform::prefDir() / "plugins.json"; }
+
+Cache loadCache(const std::filesystem::path& file) {
+  const auto text = platform::readFile(file);
+  if (!text) return {};
+  auto cache = cacheFromJson(*text);
+  return cache ? std::move(*cache) : Cache{};
+}
+
+std::expected<void, std::string> saveCache(const Cache& cache, const std::filesystem::path& file) {
+  return platform::writeFileAtomic(file, toJson(cache));
+}
+
+std::optional<Plugin> findInstrument(const Cache& cache, std::string_view name) {
+  const auto list = all(cache);
+  for (const auto& p : list)
+    if (p.instrument() && platform::equalsNoCase(p.name, name)) return p;
+  for (const auto& p : list)
+    if (p.instrument() && platform::containsNoCase(p.name, name)) return p;
+  return std::nullopt;
 }
 
 }  // namespace tormix::audio::plugins

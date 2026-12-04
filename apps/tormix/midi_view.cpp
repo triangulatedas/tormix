@@ -2325,11 +2325,8 @@ std::string MidiView::importInstrument(midi::InstrumentProfile profile, const st
     profile.ports.push_back(devicePort);
   const auto dir = instrumentsDir();
   if (!dir.empty()) {
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    std::ofstream out(dir / (profile.id + ".json"), std::ios::trunc);
-    if (!out) return std::format("Can't save {} in {}", profile.name, dir.string());
-    out << midi::profileToJson(profile);
+    if (!platform::writeFileAtomic(dir / (profile.id + ".json"), midi::profileToJson(profile)))
+      return std::format("Can't save {} in {}", profile.name, dir.string());
   }
   const auto count = profile.patches.size() + profile.scenes.names.size();
   const auto summary = std::format("Imported {}: {} sounds. Pick it as a track's instrument", profile.name, count);
@@ -2769,10 +2766,8 @@ void MidiView::drawCubaseTo() {
       status_ = std::format("Quit {} first: it saves its port names when it quits", daw);
       continue;
     }
-    std::ifstream in(s.file);
-    std::stringstream text;
-    text << in.rdbuf();
-    const auto ex = midi::exportCubaseNames(text.str(), rig_, engine_.inputs(), engine_.outputs());
+    const auto ex =
+        midi::exportCubaseNames(platform::readFile(s.file).value_or(""), rig_, engine_.inputs(), engine_.outputs());
     if (ex.changed == 0) status_ = std::format("{} already has these names", s.app);
     else if (auto w = midi::writeCubasePortSetup(s.file, ex.xml); !w) status_ = w.error();
     else

@@ -1,4 +1,5 @@
 #include "tormix/midi/cubase.hpp"
+#include "tormix/platform/files.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -108,11 +109,9 @@ std::vector<CubasePortName> parseCubasePortSetup(std::string_view xml) {
 }
 
 std::expected<std::vector<CubasePortName>, std::string> loadCubasePortSetup(const std::filesystem::path& file) {
-  std::ifstream in(file);
-  if (!in) return std::unexpected(std::format("cannot read {}", file.string()));
-  std::stringstream ss;
-  ss << in.rdbuf();
-  return parseCubasePortSetup(ss.str());
+  const auto text = platform::readFile(file);
+  if (!text) return std::unexpected(text.error());
+  return parseCubasePortSetup(*text);
 }
 
 CubaseExport exportCubaseNames(std::string_view xml, const Rig& rig, const std::vector<PortInfo>& inputs,
@@ -176,17 +175,7 @@ std::expected<void, std::string> writeCubasePortSetup(const std::filesystem::pat
   backup += ".tormix-backup";
   std::filesystem::copy_file(file, backup, std::filesystem::copy_options::overwrite_existing, ec);
   if (ec) return std::unexpected(std::format("cannot back up {}: {}", file.string(), ec.message()));
-  auto temp = file;
-  temp += ".tormix-new";
-  {
-    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-    if (!out) return std::unexpected(std::format("cannot write {}", temp.string()));
-    out.write(xml.data(), static_cast<std::streamsize>(xml.size()));
-    if (!out) return std::unexpected(std::format("cannot write {}", temp.string()));
-  }
-  std::filesystem::rename(temp, file, ec);
-  if (ec) return std::unexpected(std::format("cannot replace {}: {}", file.string(), ec.message()));
-  return {};
+  return platform::writeFileAtomic(file, xml);
 }
 
 int importCubaseNames(Rig& rig, const std::vector<CubasePortName>& names, const std::vector<PortInfo>& inputs,
