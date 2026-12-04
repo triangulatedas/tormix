@@ -361,14 +361,14 @@ TEST_CASE("audio tape: ARMED keeps the last seconds - a recording starts with wh
   tape.setFolder(dir);
   tape.setSources({{.track = "gtr", .name = "Guitar", .inputs = {0}}, {.track = "vox", .name = "Vocal", .inputs = {1}}});
   tape.setArmed({"gtr"}, 5.0);  // only the marked track
-  const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+  // Its own clock: the blocks come every 0.1 s as from a stream, without waiting for them.
+  static std::atomic<double> clock{1000.0};
+  tape.useClock(+[] { return clock.load(); });
+  const auto now = [] { return clock.load(); };
   // 0.5 s quiet, then 0.5 s playing (each block's samples count up, to see where the file starts).
-  // The blocks come in real time, as from a stream (a block every 0.1 s).
   std::vector<float> in(inCh * frames), out(outCh * frames);
-  const auto start = std::chrono::steady_clock::now();
   const double t0 = now();
-  int block = 0;
-  auto wait = [&] { std::this_thread::sleep_until(start + std::chrono::milliseconds(100 * ++block)); };
+  auto wait = [&] { clock = clock + 0.1; };
   auto next = [&] {
     wait();
     tape.process(in.data(), inCh, out.data(), outCh, frames);

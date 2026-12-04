@@ -43,7 +43,6 @@ bool frameAt(const Sound& snd, double seconds, double rate, float& l, float& r) 
   return true;
 }
 
-double wallNow() { return platform::steadySeconds(); }
 
 // The recorder's files: 32-bit float WAV (RF64 past 4 GiB); the sizes are filled in when the
 // file closes. Whether all of it reached the file.
@@ -238,7 +237,7 @@ AudioTape::~AudioTape() {
 template <class T>
 void AudioTape::publish(std::atomic<T*>& slot, std::unique_ptr<T> next, std::vector<Retired<T>>& retired) {
   std::unique_ptr<T> old(slot.exchange(next.release(), std::memory_order_acq_rel));
-  if (old) retired.push_back({std::move(old), blocks_.load(std::memory_order_acquire) + 2, wallNow() + 1.0});
+  if (old) retired.push_back({std::move(old), blocks_.load(std::memory_order_acquire) + 2, now_.load()() + 1.0});
 }
 
 namespace {
@@ -374,7 +373,7 @@ std::vector<AudioTape::Finished> AudioTape::takeFinished() {
 void AudioTape::idle() {
   std::lock_guard lock(mutex_);
   const auto blocks = blocks_.load(std::memory_order_acquire);
-  const auto now = wallNow();
+  const auto now = now_.load()();
   auto sweep = [&](auto& retired) {
     std::erase_if(retired, [&](const auto& r) { return blocks >= r.after || now >= r.until; });
   };
@@ -461,10 +460,10 @@ void AudioTape::finish(std::unique_ptr<Recording> rec, std::vector<Written>& out
     const double fileStart = (std::isnan(first) ? w->startAt : first) - inLatency;
     out.push_back({w->track, w->path.filename().string(), fileStart});
     w->closeAfter = blocks + 2;
-    w->closeBy = wallNow() + 1.0;
+    w->closeBy = now_.load()() + 1.0;
     w->closing.store(true, std::memory_order_release);
   }
-  retiredRecordings_.push_back({std::move(rec), blocks + 2, wallNow() + 1.0});
+  retiredRecordings_.push_back({std::move(rec), blocks + 2, now_.load()() + 1.0});
   wake_.notify_all();
 }
 
@@ -481,7 +480,7 @@ bool AudioTape::serviceWriter(Writer& w, std::vector<float>& chunk, bool leaving
     else if (!writeHeader(w.file, w.channels, w.rate, 0)) fail("cannot write it (disk full?)");
   }
   const bool left = leaving || (w.closing.load(std::memory_order_acquire) &&
-                                (blocks_.load(std::memory_order_acquire) >= w.closeAfter || wallNow() >= w.closeBy));
+                                (blocks_.load(std::memory_order_acquire) >= w.closeAfter || now_.load()() >= w.closeBy));
   auto put = [&](const float* v, std::size_t n) {
     if (w.file && std::fwrite(v, 4, n, w.file) != n) fail("cannot write it (disk full?)");
     w.written += n;
@@ -572,7 +571,7 @@ void AudioTape::process(const float* in, int inChannels, float* out, int channel
   const bool playing = playing_.load(std::memory_order_relaxed);
   if (const auto seq = clockSeq_.load(std::memory_order_acquire); seq != seenSeq_ || playing) {
     const double wallPos = clockPos_.load(std::memory_order_relaxed) +
-                           (playing ? wallNow() - clockWall_.load(std::memory_order_relaxed) : 0.0);
+                           (playing ? now_.load()() - clockWall_.load(std::memory_order_relaxed) : 0.0);
     if (seq != seenSeq_ || std::fabs(wallPos - audioPos_) > 0.025 + dur) audioPos_ = wallPos;
     seenSeq_ = seq;
   }
@@ -584,7 +583,7 @@ void AudioTape::process(const float* in, int inChannels, float* out, int channel
   if (rec && seenSeq_ < rec->seq) rec = nullptr;  // started after a clock change this block hasn't seen
   // Recording first: ARMED's buffers still hold what came before this block.
   if (rec) {
-    const double heard = wallNow() - latency_.load(std::memory_order_relaxed) / 2 - dur;
+    const double heard = now_.load()() - latency_.load(std::memory_order_relaxed) / 2 - dur;
     for (std::size_t w = 0; w < rec->writers.size(); ++w) {
       const auto& input = rec->input[w];
       const float* buf = input.fromOutput ? out : in;
@@ -642,7 +641,7 @@ void AudioTape::process(const float* in, int inChannels, float* out, int channel
       // and the input is half the latency late).
       auto* pre = s < src->pre.size() ? src->pre[s].get() : nullptr;
       const std::uint64_t preHead = pre ? pre->head.load(std::memory_order_relaxed) : 0;
-      const double heard = pre ? wallNow() - latency_.load(std::memory_order_relaxed) / 2 - dur : 0;
+      const double heard = pre ? now_.load()() - latency_.load(std::memory_order_relaxed) / 2 - dur : 0;
       if (pre) {
         const auto ch = static_cast<std::size_t>(pre->channels);
         for (int f = 0; f < frames; ++f) {

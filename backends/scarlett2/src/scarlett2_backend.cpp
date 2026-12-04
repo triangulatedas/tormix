@@ -22,8 +22,9 @@ using namespace std::chrono_literals;
 
 class Scarlett2Backend final : public IMixerBackend {
  public:
-  Scarlett2Backend(BackendOptions /*options*/, std::vector<platform::ProcessRule> conflicting, UsbOpener open)
-      : conflicting_(std::move(conflicting)), open_(open ? std::move(open) : UsbOpener(openUsb)) {}
+  Scarlett2Backend(BackendOptions /*options*/, std::vector<platform::ProcessRule> conflicting, UsbOpener open,
+                   std::chrono::milliseconds saveDelay)
+      : conflicting_(std::move(conflicting)), open_(open ? std::move(open) : UsbOpener(openUsb)), saveDelay_(saveDelay) {}
   ~Scarlett2Backend() override { stop(); }
   Scarlett2Backend(const Scarlett2Backend&) = delete;
   Scarlett2Backend& operator=(const Scarlett2Backend&) = delete;
@@ -82,6 +83,7 @@ class Scarlett2Backend final : public IMixerBackend {
 
   std::vector<platform::ProcessRule> conflicting_;
   UsbOpener open_;
+  std::chrono::milliseconds saveDelay_;
   EventQueue<BackendEvent> events_;
 
   std::mutex m_;
@@ -270,7 +272,7 @@ void Scarlett2Backend::run(std::stop_token stop) {
           if (writeError.empty()) step(client->setConfig(cfg.offset, cfg.size, cfg.value, cfg.activate));
         if (plan.standalone && writeError.empty()) step(client->setStandalone(*plan.standalone));
         client->allowWrites(false);
-        if (plan.save) saveAt = now + 2s;  // like the Linux driver: kept over power-off 2 s after the last change
+        if (plan.save) saveAt = now + saveDelay_;  // like the Linux driver: kept over power-off 2 s after the last change
       }
       if (error.empty()) {
         if (auto r = readState(); !r) error = r.error();
@@ -310,9 +312,9 @@ void Scarlett2Backend::run(std::stop_token stop) {
 
 }  // namespace
 
-std::unique_ptr<IMixerBackend> createScarlett2Backend(BackendOptions options,
-                                                      std::vector<platform::ProcessRule> conflicting, UsbOpener open) {
-  return std::make_unique<Scarlett2Backend>(std::move(options), std::move(conflicting), std::move(open));
+std::unique_ptr<IMixerBackend> createScarlett2Backend(BackendOptions options, std::vector<platform::ProcessRule> conflicting,
+                                                      UsbOpener open, std::chrono::milliseconds saveDelay) {
+  return std::make_unique<Scarlett2Backend>(std::move(options), std::move(conflicting), std::move(open), saveDelay);
 }
 
 }  // namespace tormix::scarlett2

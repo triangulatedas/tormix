@@ -28,6 +28,8 @@
 #include <utility>
 #include <vector>
 
+#include "tormix/platform/clock.hpp"
+
 namespace tormix::audio {
 
 // A sound file in memory: interleaved floats.
@@ -118,6 +120,9 @@ class AudioTape {
   void setClick(const Click& c);
   // The stream's rate and latency (seconds, input + output), from the open stream.
   void setStream(unsigned rate, double latency);
+  // The clock it reads (steady seconds); tests give one of their own. Set before use.
+  using Clock = double (*)();
+  void useClock(Clock now) { now_.store(now); }
   // An input meter per source (0..1, the peak since the last call).
   float takeLevel(const std::string& track);
   // Takes written and closed since the last call (their files can be loaded now). `error`:
@@ -244,6 +249,7 @@ class AudioTape {
   std::atomic<unsigned> rate_{48000};
   std::atomic<double> latency_{0};
 
+  std::atomic<Clock> now_{&platform::steadySeconds};
   std::filesystem::path folder_;
   std::vector<Source> sourceList_;  // main thread's copy, for start()
   mutable std::mutex mutex_;        // writers_, finished_, sourceList_, folder_

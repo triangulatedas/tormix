@@ -12,6 +12,7 @@
 
 #include <expected>
 #include <functional>
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -25,7 +26,9 @@ namespace tormix::scarlett2 {
 // How the backend finds the device; openUsb() unless a test passes its own.
 using UsbOpener = std::function<std::expected<UsbDevice, std::string>()>;
 
+// `saveDelay`: how long after the last change the device saves its settings (tests shorten it).
 [[nodiscard]] std::unique_ptr<IMixerBackend> createScarlett2Backend(
-    BackendOptions options, std::vector<platform::ProcessRule> conflicting = {}, UsbOpener open = {});
+    BackendOptions options, std::vector<platform::ProcessRule> conflicting = {}, UsbOpener open = {},
+    std::chrono::milliseconds saveDelay = std::chrono::seconds(2));
 
 }  // namespace tormix::scarlett2

@@ -528,7 +528,7 @@ TEST_CASE("scarlett2 backend: outputs and mixer go to the device, settings are s
   auto sim = std::make_shared<SimState>();
   auto backend = createScarlett2Backend({}, {}, [sim]() -> std::expected<UsbDevice, std::string> {
     return UsbDevice{std::make_unique<SimTransport>(sim), &m18i20(), "TEST2", 5};
-  });
+  }, 500ms);  // the save comes 0.5 s after the last change, not 2 s
   Events evs{*backend, {}};
   REQUIRE(backend->start());
   REQUIRE(evs.until([](const BackendEvent& e) { return std::holds_alternative<ConnectedEvent>(e); }));
@@ -543,7 +543,7 @@ TEST_CASE("scarlett2 backend: outputs and mixer go to the device, settings are s
     std::lock_guard lock(sim->m);
     CHECK(static_cast<std::int16_t>(readLe16(sim->data, m.config.lineOutVolume + 4)) == -12);
     CHECK(static_cast<std::int16_t>(readLe16(sim->data, m.config.lineOutVolume + 6)) == -12);
-    CHECK(sim->saves == 0);  // not yet: 2 s after the last change
+    CHECK(sim->saves == 0);  // not yet: a while after the last change
   }
 
   // In 3 into Mix B at 0 dB: In 3 isn't in the mixer, so it gets the first free mixer input.
@@ -560,7 +560,7 @@ TEST_CASE("scarlett2 backend: outputs and mixer go to the device, settings are s
     CHECK(sim->setMixCount == 1);
   }
 
-  // The settings save follows about 2 s after the volume change.
+  // The settings save follows a while (here 0.5 s) after the volume change.
   const auto deadline = std::chrono::steady_clock::now() + 4s;
   int saves = 0;
   while (std::chrono::steady_clock::now() < deadline) {
