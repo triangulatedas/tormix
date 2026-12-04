@@ -1,8 +1,9 @@
 #include "recorder_view.hpp"
 #include "tormix/platform/clock.hpp"
-#include "tormix/platform/text.hpp"
-#include "tormix/platform/levels.hpp"
 #include "tormix/platform/files.hpp"
+#include "tormix/platform/levels.hpp"
+#include "tormix/platform/paths.hpp"
+#include "tormix/platform/text.hpp"
 
 #include <algorithm>
 #include <array>
@@ -464,8 +465,8 @@ std::string safeName(std::string s) { return platform::safeFileName(std::move(s)
 std::filesystem::path RecorderView::exportFolder() {
   std::error_code ec;
   if (exportDir_.empty() || !std::filesystem::is_directory(exportDir_, ec)) {
-    const char* home = std::getenv("HOME");
-    exportDir_ = home ? std::filesystem::path(home) / "Music" : reelFolder();
+    const auto home = tormix::platform::homeDir();
+    exportDir_ = !home.empty() ? home / "Music" : reelFolder();
   }
   return exportDir_;
 }
@@ -523,13 +524,6 @@ std::string applyLoudness(audio::Sound& s, std::optional<double> target, bool in
   const auto lufs = m.after ? std::format(", {:.1f} LUFS", *m.after) : std::string();
   if (integer && peak > 1.0f) return std::format("{}, CLIPPED: peaks {:+.1f} dBFS, turn it down {:.1f} dB", lufs, db, db);
   return std::format("{}, peaks {:.1f} dBTP", lufs, m.peakDb);
-}
-
-std::string tilde(const std::filesystem::path& p) {
-  const char* home = std::getenv("HOME");
-  auto s = p.string();
-  if (home && s.starts_with(home)) s = "~" + s.substr(std::strlen(home));
-  return s;
 }
 
 }  // namespace
@@ -834,7 +828,7 @@ void RecorderView::drawExportWindow() {
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Choose where it goes and its name");
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
-  ImGui::TextUnformatted(tilde(target).c_str());
+  ImGui::TextUnformatted(tormix::platform::tildePath(target).c_str());
   ImGui::EndDisabled();
 
   ImGui::Spacing();
@@ -1735,7 +1729,7 @@ void RecorderView::drawProjectReel() {
   ImGui::EndDisabled();
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
-  ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kTextCaption), "%s", tilde(folder).c_str());
+  ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kTextCaption), "%s", tormix::platform::tildePath(folder).c_str());
 }
 
 void RecorderView::drawProjectTempo() {

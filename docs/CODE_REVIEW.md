@@ -130,7 +130,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] S4 `Engine::onMessage` → pure dispatcher; `poll` split.
 - [x] S5 Hidden state: `Toolbar` statics, Cubase `static setups`, `thread_local gTempo` (dawproject), `fileForFirmware_`.
 - [x] S6 One backend contract before connect / after disconnect, documented in backend.hpp.
-- [ ] S7 `tormix_platform` library (paths, processes, net, text, files) usable by libmidi/libaudio; no more `getenv("HOME")`.
+- [x] S7 `tormix_platform` library (paths, processes, net, text, files) usable by libmidi/libaudio; no more `getenv("HOME")`.
 - [x] S8 `sound_import.cpp` recognise/read in different orders, parse twice: one table.
 - [ ] S9 Recorder `sync()`/`TapeTempo::sections()` rebuilt per call; `publishPlayback` formats a key per frame; `exportProject` loads whole WAVs for headers.
 - [x] S10 `midi_view.cpp:291` `update()` pushes controls/pad banks to the engine every frame.
@@ -150,7 +150,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] D8 mock vs system backend (splitInputParam, link mirroring, scenes, addParam) → `SoftModel`.
 - [x] D9 Byte helpers ucnet vs scarlett2; `makeParamValue` vs `putPath`.
 - [x] D10 Backend thread patterns → `jthread` + `stop_token` everywhere.
-- [ ] D11 UI: strip chrome ×5, fader block ×4, meters ×3, text fit ×3 (UTF-8 unsafe), Seg corners ×4, alpha helpers, `linkedFloat`/`floatControl`, session lookups ×5, strip partner ×6, char-buffer copy ×15, `find(selected_)` ×12, INST browse ×3, `panText`/`curveText` copies, `pairItems`/`pairCombo`, GL texture upload ×2, port slug ×2, sysex_tool type lookup ×5.
+- [x] D11 UI: strip chrome ×5, fader block ×4, meters ×3, text fit ×3 (UTF-8 unsafe), Seg corners ×4, alpha helpers, `linkedFloat`/`floatControl`, session lookups ×5, strip partner ×6, char-buffer copy ×15, `find(selected_)` ×12, INST browse ×3, `panText`/`curveText` copies, `pairItems`/`pairCombo`, GL texture upload ×2, port slug ×2, sysex_tool type lookup ×5.
 - [x] D12 `saveWav`/`writeHeader` vs `encode.cpp` writer; steady-clock seconds ×3; `safeName` vs `safeFileName`; note pairing ×2; visible-span subtraction ×2; meter fall ×3; time text ×2; local date stamp ×2; `.syx` read ×2; Port Setup export ×2; CLI `hex`. (Port Setup ×2: the CLI previews, the app writes; both already go through `exportCubaseNames`, nothing left to share.)
 - [x] D13 `rack.cpp` waitBlocks loop ×3.
 

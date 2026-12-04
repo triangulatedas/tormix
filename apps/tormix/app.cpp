@@ -857,11 +857,8 @@ std::filesystem::path App::defaultProjectsFolder() const {
   const auto dir = midi_->settingsDir();
   std::error_code ec;
   if (dir.empty() || !std::filesystem::equivalent(dir, tormix::platform::prefDir(), ec)) return dir / "Reels";
-  const char* home = std::getenv("HOME");
-#ifdef _WIN32
-  if (!home) home = std::getenv("USERPROFILE");
-#endif
-  return home ? std::filesystem::path(home) / "Music" / "Tormix" : dir / "Reels";
+  const auto home = platform::homeDir();
+  return !home.empty() ? home / "Music" / "Tormix" : dir / "Reels";
 }
 
 std::filesystem::path App::projectsFolder() const {
@@ -1822,8 +1819,7 @@ void App::drawGeneralPrefs() {
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("Reels are kept in");
     ImGui::SameLine(140);
-    auto shown = folder.string();
-    if (const char* home = std::getenv("HOME"); home && shown.starts_with(home)) shown = "~" + shown.substr(std::strlen(home));
+    const auto shown = platform::tildePath(folder);
     ImGui::TextUnformatted(shown.c_str());
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Every reel is a folder here: its tape, its takes' audio files");
     auto moveTo = [&](const std::filesystem::path& to) {
