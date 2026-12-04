@@ -43,6 +43,7 @@ add_executable(tormix MACOSX_BUNDLE
   ui_common.cpp
   file_dialog.cpp
   midi_view.cpp
+  integra_link.cpp
   xtouch_link.cpp
   controller_screen.cpp
   recorder_view.cpp

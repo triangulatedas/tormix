@@ -272,17 +272,13 @@ void MidiView::update() {
   std::vector<std::string> log;
   const bool refsChanged = engine_.poll(log);
   if (!log.empty()) status_ = "MIDI " + log.back();
-  frameSysex_ = engine_.takeSysex();
+  const auto frameSysex = engine_.takeSysex();
   {
     // The SysEx utility lists what devices send, not the answers to Tormix's own background
     // questions (the INTEGRA-7's expansions, Studio Set names and parts).
     std::vector<midi::Engine::Received> forTool;
-    for (const auto& r : frameSysex_) {
-      const bool ours = r.from == integra_.in &&
-                        (midi::integra::isCatalogReply(r.msg) || midi::integra::partReply(r.msg) ||
-                         midi::integra::studioSetCurrentNameReply(r.msg) || midi::integra::masterLevelReply(r.msg));
-      if (!ours) forTool.push_back(r);
-    }
+    for (const auto& r : frameSysex)
+      if (!integra_.isOwnReply(r)) forTool.push_back(r);
     sysex_.capture(forTool, showSysex_);
   }
   sysex_.pump(engine_);
@@ -365,7 +361,7 @@ void MidiView::update() {
     updateLights();
     updateScreens();
   }
-  runIntegraCheck();
+  if (auto line = integra_.update(rig_, frameSysex)) status_ = std::move(*line);
   learnKeys();
   // Program changes from the performance switch (a pedal): recall right away.
   for (int n : engine_.takePerformanceRequests())
@@ -397,112 +393,6 @@ void MidiView::learnKeys() {
     commit();
     return;
   }
-}
-
-void MidiView::startIntegraCheck() {
-  if (integra_.state == IntegraCheck::State::NotConnected) return;
-  integra_.state = IntegraCheck::State::Checking;
-  integra_.next = 0;
-  integra_.found.clear();
-  frameSysex_.clear();  // drop anything older
-  engine_.sendTo(integra_.out, midi::integra::probeRequest(midi::integra::expansions()[0]));
-  integra_.askedAt = ImGui::GetTime();
-}
-
-void MidiView::runIntegraCheck() {
-  using State = IntegraCheck::State;
-  // The INTEGRA-7: an output its profile is meant for (by your name for it, or its own), with an input of the same name.
-  auto isIntegra = [&](const midi::PortInfo& p) {
-    const auto* prof = midi::profileForPort(rig_.profiles, rig_.portName(midi::Direction::Out, p.ref));
-    if (!prof) prof = midi::profileForPort(rig_.profiles, p.ref.name);
-    return prof && prof->id == midi::kProfileIntegra7;
-  };
-  const midi::PortInfo* out = nullptr;
-  for (const auto& o : engine_.outputs())
-    if (isIntegra(o)) out = &o;
-  const midi::PortInfo* in = nullptr;
-  if (out)
-    for (const auto& i : engine_.inputs())
-      if (i.ref.name == out->ref.name) in = &i;
-  if (!out || !in) {
-    integra_.state = State::NotConnected;
-    return;
-  }
-  if (integra_.state == State::NotConnected || integra_.out != out->ref) {  // (re)connected: check once it has settled
-    integra_ = {};
-    integra_.state = State::Waiting;
-    integra_.in = in->ref;
-    integra_.out = out->ref;
-    integra_.askedAt = ImGui::GetTime();
-  }
-  if (integra_.state == State::Waiting && ImGui::GetTime() - integra_.askedAt > 1.0) startIntegraCheck();
-  if (integra_.state == State::Done) {
-    for (const auto& r : frameSysex_) {
-      if (r.from != integra_.in) continue;
-      if (auto n = midi::integra::studioSetNameReply(r.msg)) {
-        integra_.studioSets.resize(midi::integra::kStudioSets);
-        integra_.studioSets[static_cast<std::size_t>(n->index)] = n->name;
-      } else if (auto p = midi::integra::partReply(r.msg)) {
-        integra_.parts[static_cast<std::size_t>(p->number - 1)] = *p;
-      } else if (auto c = midi::integra::studioSetCurrentNameReply(r.msg)) {
-        integra_.currentSet = *c;
-      } else if (auto l = midi::integra::masterLevelReply(r.msg)) {
-        // An answer to a request sent before the newest set would undo it on screen.
-        if (ImGui::GetTime() - integra_.levelSetAt > 0.5) integra_.masterLevel = *l;
-      }
-    }
-    if (!integra_.masterAsked) {
-      integra_.masterAsked = true;
-      integra_.outbox.push_back(midi::integra::masterLevelRequest());
-    }
-    if (integra_.partsDueAt >= 0 && ImGui::GetTime() >= integra_.partsDueAt) readIntegraParts();
-    if (!integra_.outbox.empty() && ImGui::GetTime() - integra_.sentAt > 0.02) {
-      engine_.sendTo(integra_.out, integra_.outbox.front());
-      integra_.outbox.erase(integra_.outbox.begin());
-      integra_.sentAt = ImGui::GetTime();
-    }
-    return;
-  }
-  if (integra_.state != State::Checking) return;
-
-  const auto all = midi::integra::expansions();
-  const auto& current = all[integra_.next];
-  bool answered = false;
-  for (const auto& r : frameSysex_)
-    if (r.from == integra_.in && midi::integra::probeReply(r.msg, current)) answered = true;
-  if (!answered && ImGui::GetTime() - integra_.askedAt < 0.4) return;  // still waiting for this one
-  if (answered) integra_.found.insert(std::string(current.id));
-  if (++integra_.next < all.size()) {
-    engine_.sendTo(integra_.out, midi::integra::probeRequest(all[integra_.next]));
-    integra_.askedAt = ImGui::GetTime();
-    return;
-  }
-  integra_.state = State::Done;
-  integra_.loaded = integra_.found;
-  std::string list;
-  for (const auto& e : all)
-    if (integra_.loaded.contains(std::string(e.id))) list += (list.empty() ? "" : ", ") + std::string(e.id);
-  status_ = std::format("INTEGRA-7 expansions loaded: {}", list.empty() ? "none" : list);
-  engine_.sendTo(integra_.out, midi::integra::studioSetNamesRequest());
-  integra_.partsDueAt = ImGui::GetTime() + 0.5;  // after the 64 names have come in
-}
-
-void MidiView::readIntegraParts() {
-  integra_.partsDueAt = -1;
-  if (integra_.state != IntegraCheck::State::Done) return;
-  integra_.parts = {};
-  integra_.currentSet.clear();
-  // Requests already waiting are replaced; a level set waiting still goes.
-  std::vector<midi::Message> requests{midi::integra::studioSetCurrentNameRequest()};
-  for (int n = 1; n <= 16; ++n) requests.push_back(midi::integra::partRequest(n));
-  std::erase_if(integra_.outbox, [&](const midi::Message& m) { return std::ranges::contains(requests, m); });
-  integra_.outbox.insert(integra_.outbox.end(), requests.begin(), requests.end());
-}
-
-bool MidiView::patchUnavailable(const midi::InstrumentProfile* profile, const midi::Patch& p) const {
-  if (!profile || profile->id != midi::kProfileIntegra7 || integra_.state != IntegraCheck::State::Done) return false;
-  const auto* e = midi::integra::expansionFor(p);
-  return e && !integra_.loaded.contains(std::string(e->id));
 }
 
 // View preferences (text size of the settings panel), next to the rig file.
@@ -554,10 +444,7 @@ void MidiView::commit() {
   engine_.setRig(rig_);
   rig_ = engine_.rig();  // with ports resolved
   forgetGoneTracks();
-  // A patch or Studio Set change alters the INTEGRA-7's parts: read them again shortly
-  // (unless a Studio Set load already asked for a longer wait).
-  if (integra_.state == IntegraCheck::State::Done)
-    integra_.partsDueAt = std::max(integra_.partsDueAt, ImGui::GetTime() + 0.6);
+  integra_.readPartsAfterEdit();  // a patch or Studio Set change alters the INTEGRA-7's parts
   dirty_ = true;
   changedAt_ = std::chrono::steady_clock::now();
 }
@@ -712,7 +599,7 @@ void MidiView::applyTracks(std::vector<midi::Track> tracks) {
     selected_ = rig_.tracks.empty() ? std::string{} : rig_.tracks.front().id;
   instPending_.clear();
   slotSound_.clear();
-  integra_.partsDueAt = ImGui::GetTime() + 1.0;
+  integra_.readPartsIn(1.0);
   changed();
   commit();
 }
@@ -997,7 +884,7 @@ std::vector<int> MidiView::soundSteps(const midi::Track& t) const {
     for (int i = 0; i < p->scenes.count; ++i) steps.push_back(i);
   } else if (p && !p->patches.empty()) {
     for (std::size_t i = 0; i < p->patches.size(); ++i)
-      if (!patchUnavailable(p, p->patches[i])) steps.push_back(static_cast<int>(i));
+      if (!integra_.patchUnavailable(p, p->patches[i])) steps.push_back(static_cast<int>(i));
   } else if (!p || p->programChange) {
     for (int i = 0; i < 128; ++i) steps.push_back(i);  // generic: program numbers
   }
@@ -1021,8 +908,8 @@ int MidiView::soundPosition(const midi::Track& t, const std::vector<int>& steps)
 std::string MidiView::sceneName(const midi::InstrumentProfile& p, int index) const {
   const auto i = static_cast<std::size_t>(index);
   if (i < p.scenes.names.size() && !p.scenes.names[i].empty()) return p.scenes.names[i];  // imported
-  if (p.id == midi::kProfileIntegra7 && i < integra_.studioSets.size() && !integra_.studioSets[i].empty())
-    return integra_.studioSets[i];  // read from the INTEGRA-7
+  if (const auto& read = integra_.studioSets(); p.id == midi::kProfileIntegra7 && i < read.size() && !read[i].empty())
+    return read[i];  // read from the INTEGRA-7
   return std::format("{} {}", p.scenes.name, index + 1);
 }
 
@@ -1101,7 +988,7 @@ std::string MidiView::recallSoundSlot(int slot) {
   t->bankMsb = s.bankMsb;
   t->bankLsb = s.bankLsb;
   t->program = s.program;
-  if (t->scene != s.scene) integra_.partsDueAt = ImGui::GetTime() + 1.0;  // a Studio Set: read its parts again
+  if (t->scene != s.scene) integra_.readPartsIn(1.0);  // a Studio Set: read its parts again
   t->scene = s.scene;
   instPending_.erase(t->id);
   changed();
@@ -1132,7 +1019,7 @@ void MidiView::setSound(midi::Track& t, int step) {
   const auto* p = rig_.profile(t.profile);
   if (sceneMode(t, p)) {
     t.scene = step;
-    integra_.partsDueAt = ImGui::GetTime() + 1.0;
+    integra_.readPartsIn(1.0);
   } else if (p && !p->patches.empty()) {
     const auto& patch = p->patches[static_cast<std::size_t>(step)];
     t.program = patch.program;
@@ -3358,14 +3245,14 @@ void MidiView::drawSoundSection(midi::Track& t, float w) {
     ImGui::OpenPopup("##patch");
   }
   const auto* cur = currentPatch(profile, t);
-  if (cur && patchUnavailable(profile, *cur)) {  // the chosen patch's expansion isn't loaded: it won't play
+  if (cur && integra_.patchUnavailable(profile, *cur)) {  // the chosen patch's expansion isn't loaded: it won't play
     const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
     ImGui::GetWindowDrawList()->AddRect(a, b, theme::kStateWarningRing, theme::kRadiusFrame, 0, 1.5f);
   }
   if (ImGui::IsItemHovered()) {
     std::string tip = patchText(profile, t);
     if (cur) tip += std::format("\n{}{}", cur->group, cur->category.empty() ? "" : "  -  " + cur->category);
-    if (cur && patchUnavailable(profile, *cur)) tip += "\nIts expansion isn't loaded on the INTEGRA-7: it won't play";
+    if (cur && integra_.patchUnavailable(profile, *cur)) tip += "\nIts expansion isn't loaded on the INTEGRA-7: it won't play";
     tip += "\nClick to choose a patch";
     ImGui::SetTooltip("%s", tip.c_str());
   }
@@ -3378,7 +3265,7 @@ void MidiView::drawSoundSection(midi::Track& t, float w) {
 void MidiView::drawStudioSet(midi::Track& t, const midi::InstrumentProfile& profile, float w) {
   const auto& sc = profile.scenes;
   // The INTEGRA-7's loaded parts are read from it; other devices' aren't.
-  const bool connectedIntegra = profile.id == midi::kProfileIntegra7 && integra_.state == IntegraCheck::State::Done;
+  const bool connectedIntegra = profile.id == midi::kProfileIntegra7 && integra_.done();
   auto setName = [&](int i) {
     const auto n = sceneName(profile, i);
     return n == std::format("{} {}", sc.name, i + 1) ? n : std::format("{:02} {}", i + 1, n);
@@ -3391,14 +3278,14 @@ void MidiView::drawStudioSet(midi::Track& t, const midi::InstrumentProfile& prof
       if (ImGui::Selectable(setName(i).c_str(), t.scene == i)) {
         t.scene = i;
         changed();
-        integra_.partsDueAt = ImGui::GetTime() + 1.0;  // give it time to load, then see its parts
+        integra_.readPartsIn(1.0);  // give it time to load, then see its parts
       }
     ImGui::EndCombo();
   }
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("%s: loads a whole setup of parts with their effects\n(program change on channel %d)%s",
                       sc.name.c_str(), sc.channel,
-                      connectedIntegra && integra_.studioSets.empty() ? "\nNames not read yet" : "");
+                      connectedIntegra && integra_.studioSets().empty() ? "\nNames not read yet" : "");
 
   // Only one Studio Set can be loaded: say so when another track wants a different one.
   if (t.scene >= 0)
@@ -3418,15 +3305,15 @@ void MidiView::drawStudioSet(midi::Track& t, const midi::InstrumentProfile& prof
   const int ch = midi::setupChannel(t);
   ImGui::Dummy(ImVec2(0, 2));
   {
-    const std::string title = integra_.currentSet.empty() ? "LOADED" : "LOADED: " + integra_.currentSet;
+    const std::string title = integra_.currentSet().empty() ? "LOADED" : "LOADED: " + integra_.currentSet();
     caption(fitText(title, w - ImGui::GetFrameHeight() - 4).c_str());
     ImGui::SameLine(w - ImGui::GetFrameHeight() + ImGui::GetStyle().WindowPadding.x);
-    if (ImGui::SmallButton("R")) readIntegraParts();
+    if (ImGui::SmallButton("R")) integra_.readParts();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Read the parts from the INTEGRA-7 again");
   }
   bool any = false, heard = false;
   int others = 0;
-  for (const auto& p : integra_.parts) {
+  for (const auto& p : integra_.parts()) {
     if (!p || !p->receive) continue;
     any = true;
     if (p->channel == ch) heard |= p->level > 0;
@@ -3457,7 +3344,7 @@ void MidiView::drawStudioSet(midi::Track& t, const midi::InstrumentProfile& prof
                         mine ? "This track plays it" : "Click: send this track on its channel");
     ImGui::PopID();
   };
-  for (const auto& p : integra_.parts)
+  for (const auto& p : integra_.parts())
     if (p && p->receive && p->channel == ch) drawPart(&*p);
   if (!any) {
     ImGui::TextDisabled("Reading parts...");
@@ -3472,7 +3359,7 @@ void MidiView::drawStudioSet(midi::Track& t, const midi::InstrumentProfile& prof
     showOthers = ImGui::TreeNodeEx("##others", ImGuiTreeNodeFlags_SpanAvailWidth | (heard ? 0 : ImGuiTreeNodeFlags_DefaultOpen),
                                    "Other parts (%d)", others);
     if (showOthers) {
-      for (const auto& p : integra_.parts)
+      for (const auto& p : integra_.parts())
         if (p && p->receive && p->channel != ch) drawPart(&*p);
       ImGui::TreePop();
     }
@@ -3506,26 +3393,24 @@ void MidiView::drawPatchPopup(midi::Track& t, const midi::InstrumentProfile* pro
   }
 
   if (profile->id == midi::kProfileIntegra7) {
-    using State = IntegraCheck::State;
-    switch (integra_.state) {
+    using State = IntegraLink::State;
+    switch (integra_.state()) {
       case State::NotConnected: ImGui::TextDisabled("INTEGRA-7 not connected: can't tell which expansions are loaded"); break;
       case State::Waiting:
       case State::Checking: ImGui::TextDisabled("Asking the INTEGRA-7 which expansions are loaded..."); break;
       case State::Done: {
-        std::string list;
-        for (const auto& e : midi::integra::expansions())
-          if (integra_.loaded.contains(std::string(e.id))) list += (list.empty() ? "" : ", ") + std::string(e.id);
+        const auto list = integra_.loadedList();
         ImGui::TextUnformatted(std::format("Loaded expansions: {}", list.empty() ? "none" : list).c_str());
         if (ImGui::IsItemHovered()) {
           std::string tip = "The INTEGRA-7 holds up to 4 expansions at a time:";
           for (const auto& e : midi::integra::expansions())
-            tip += std::format("\n{}  {}", integra_.loaded.contains(std::string(e.id)) ? "loaded " : "   -    ", e.name);
+            tip += std::format("\n{}  {}", integra_.expansionLoaded(e.id) ? "loaded " : "   -    ", e.name);
           ImGui::SetTooltip("%s", tip.c_str());
         }
         ImGui::Checkbox("Loaded only", &loadedOnly_);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Hide patches of expansions that aren't loaded (they would not play)");
         ImGui::SameLine();
-        if (ImGui::SmallButton("Check again")) startIntegraCheck();
+        if (ImGui::SmallButton("Check again")) integra_.checkExpansions();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("After loading other expansions on the INTEGRA-7");
         break;
       }
@@ -3537,11 +3422,11 @@ void MidiView::drawPatchPopup(midi::Track& t, const midi::InstrumentProfile* pro
   ImGui::InputTextWithHint("##search", "Search name or category", search_.data(), search_.size());
   const std::string want = lower(search_.data());
   const auto* current = currentPatch(profile, t);
-  auto hidden = [&](const midi::Patch& p) { return loadedOnly_ && patchUnavailable(profile, p); };
+  auto hidden = [&](const midi::Patch& p) { return loadedOnly_ && integra_.patchUnavailable(profile, p); };
   ImGui::BeginChild("##patches", ImVec2(0, 420));
   auto patchRow = [&](const midi::Patch& p, bool showGroup) {
     ImGui::PushID(&p);
-    const bool unavailable = patchUnavailable(profile, p);
+    const bool unavailable = integra_.patchUnavailable(profile, p);
     std::string label = p.name;
     if (showGroup) label += std::format("   {}", p.group);
     if (unavailable) label += "   (not loaded)";
@@ -3576,7 +3461,7 @@ void MidiView::drawPatchPopup(midi::Track& t, const midi::InstrumentProfile* pro
       const auto& group = profile->patches[i].group;
       std::size_t end = i;
       while (end < profile->patches.size() && profile->patches[end].group == group) ++end;
-      const bool groupUnavailable = patchUnavailable(profile, profile->patches[i]);  // a group is one expansion
+      const bool groupUnavailable = integra_.patchUnavailable(profile, profile->patches[i]);  // a group is one expansion
       if (groupUnavailable && loadedOnly_) {
         i = end;
         continue;
@@ -3697,27 +3582,17 @@ std::string MidiView::trackName(const std::string& id) const {
 
 std::vector<MidiView::MidiLevel> MidiView::midiLevels() const {
   std::vector<MidiLevel> out;
-  if (integra_.state != IntegraCheck::State::Done) return out;
-  const auto* r = rig_.deviceReturn(integra_.out.name);
-  out.push_back({integra_.out.name, "Master Level", integra_.masterLevel, midi::integra::kMasterLevelMax, r ? r->channel : ""});
+  if (!integra_.done()) return out;
+  const auto& port = integra_.output().name;
+  const auto* r = rig_.deviceReturn(port);
+  out.push_back({port, "Master Level", integra_.masterLevel(), midi::integra::kMasterLevelMax, r ? r->channel : ""});
   return out;
 }
 
 void MidiView::setMidiLevel(const std::string& port, int value) {
-  if (integra_.state != IntegraCheck::State::Done || port != integra_.out.name) return;
-  // While a knob is dragged: only the newest value waits to go out, and no read of the
-  // level before it (its answer would show the old value).
-  const auto request = midi::integra::masterLevelRequest();
-  std::erase_if(integra_.outbox, [&](const midi::Message& m) { return m == request || midi::integra::masterLevelReply(m).has_value(); });
-  integra_.outbox.push_back(midi::integra::masterLevelSet(value));
-  integra_.levelSetAt = ImGui::GetTime();
-  integra_.masterLevel = std::clamp(value, 0, midi::integra::kMasterLevelMax);
+  if (integra_.done() && port == integra_.output().name) integra_.setMasterLevel(value);
 }
 
-void MidiView::readMidiLevels() {
-  if (integra_.state != IntegraCheck::State::Done) return;
-  if (auto request = midi::integra::masterLevelRequest(); !std::ranges::contains(integra_.outbox, request))
-    integra_.outbox.push_back(std::move(request));
-}
+void MidiView::readMidiLevels() { integra_.readMasterLevel(); }
 
 }  // namespace tormix::desktop

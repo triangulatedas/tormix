@@ -21,11 +21,11 @@
 #include "tormix/midi/cubase.hpp"
 #include "tormix/midi/engine.hpp"
 #include "add_device.hpp"
+#include "integra_link.hpp"
 #include "controller_screen.hpp"
 #include "recorder_audio.hpp"
 #include "soft_synths.hpp"
 #include "sysex_tool.hpp"
-#include "tormix/midi/integra.hpp"
 #include "tormix/midi/rig.hpp"
 #include "tormix/midi/screen.hpp"
 #include "tormix/surface/xtouch.hpp"
@@ -245,12 +245,7 @@ class MidiView {
   // Click: select only this track. Cmd-click (additive): add or remove it, for a layer.
   // In play mode "Selected" the selection is what plays.
   void selectTrack(const std::string& id, bool additive);
-  // INTEGRA-7: find out which expansions are loaded (a few seconds, in the background).
-  void runIntegraCheck();
-  void startIntegraCheck();
-  void readIntegraParts();  // asks for the loaded Studio Set's name and its 16 parts
   void drawStudioSet(midi::Track& t, const midi::InstrumentProfile& profile, float width);
-  [[nodiscard]] bool patchUnavailable(const midi::InstrumentProfile* profile, const midi::Patch& p) const;
   // Lit for a moment after `counter` changes; `key` names the light.
   bool lit(const std::string& key, std::uint32_t counter);
   void changed() { changed_ = true; }
@@ -265,6 +260,7 @@ class MidiView {
   midi::Engine engine_;
   std::unique_ptr<midi::Deck> deck_ = std::make_unique<midi::Deck>(engine_);  // the recorder's tape; after the engine
   midi::Rig rig_;  // the UI's copy; the engine has its own
+  IntegraLink integra_{engine_};  // the INTEGRA-7's expansions, Studio Sets, parts and level
   // Software instruments (VST3); after the engine, so they go first (detached in ~MidiView).
   SoftSynths soft_;
   AudioTarget audioTarget_;
@@ -374,9 +370,6 @@ class MidiView {
   // A scene's name: imported, read from the device (INTEGRA-7 Studio Sets), else numbered.
   [[nodiscard]] std::string sceneName(const midi::InstrumentProfile& p, int index) const;
   std::string importInstrument(midi::InstrumentProfile profile, const std::string& devicePort);
-  // This frame's incoming SysEx, taken once from the engine and shared by its users (the
-  // INTEGRA-7 checks, the SysEx utility).
-  std::vector<midi::Engine::Received> frameSysex_;
   std::string selected_;       // id of the track shown in the left panel
   [[nodiscard]] const midi::Track* selectedTrack() const;  // nullptr: none selected
   [[nodiscard]] midi::Track* selectedTrack() { return const_cast<midi::Track*>(std::as_const(*this).selectedTrack()); }
@@ -401,25 +394,6 @@ class MidiView {
   enum class NameEdit { None, SaveNew, Rename } nameEditMode_ = NameEdit::None;
   std::array<char, 48> perfName_{};  // the key-range keyboard under the strips
   bool loadedOnly_ = true;  // patch browser: hide patches of expansions that aren't loaded
-
-  struct IntegraCheck {
-    enum class State { NotConnected, Waiting, Checking, Done } state = State::NotConnected;
-    midi::PortRef in, out;
-    std::size_t next = 0;           // expansion being asked about
-    double askedAt = 0;
-    std::set<std::string> loaded;   // expansion ids
-    std::set<std::string> found;    // while checking
-    // Studio Sets: names (read once), and the loaded one's parts (read again after a change).
-    std::vector<std::string> studioSets;               // 64 once read; empty until then
-    std::string currentSet;                            // name of the loaded Studio Set
-    std::array<std::optional<midi::integra::Part>, 16> parts{};
-    double partsDueAt = -1;                            // when to read the parts; -1 = not due
-    std::vector<midi::Message> outbox;                 // requests, sent a few ms apart (it drops bursts)
-    double levelSetAt = -10.0;                         // when the Master Level was last set (ImGui time)
-    std::optional<int> masterLevel;                    // System Master Level, once read
-    bool masterAsked = false;
-    double sentAt = 0;
-  } integra_;
 };
 
 }  // namespace tormix::desktop
