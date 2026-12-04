@@ -43,6 +43,10 @@ add_executable(tormix MACOSX_BUNDLE
   ui_common.cpp
   file_dialog.cpp
   midi_view.cpp
+  midi_view_ui.cpp
+  midi_page.cpp
+  midi_track_panel.cpp
+  midi_settings.cpp
   integra_link.cpp
   controller_feedback.cpp
   cubase_names.cpp

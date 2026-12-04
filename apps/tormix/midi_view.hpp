@@ -279,6 +279,7 @@ class MidiView {
   enum class Op { None, Duplicate, Delete, MoveLeft, MoveRight };
   Op pendingOp_ = Op::None;
   std::size_t pendingIndex_ = 0;
+  void applyPendingOp();
 
   struct Light {
     std::uint32_t count = 0;
