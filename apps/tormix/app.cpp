@@ -136,22 +136,6 @@ float unityDetent(const Param* p) {
 
 bool on(const MixerSession& s, const std::string& id) { return s.getFloat(id).value_or(0.0f) >= 0.5f; }
 
-ImGuiKey keyFromName(std::string_view name) {
-  if (name.empty()) return ImGuiKey_None;
-  for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k)
-    if (name == ImGui::GetKeyName(static_cast<ImGuiKey>(k))) return static_cast<ImGuiKey>(k);
-  return ImGuiKey_None;
-}
-
-// Keys that can be bound: keyboard keys only (no mouse buttons, gamepad or bare modifiers).
-bool bindable(ImGuiKey k) {
-  if (k >= ImGuiKey_MouseLeft && k <= ImGuiKey_MouseWheelY) return false;
-  if (k >= ImGuiKey_GamepadStart && k <= ImGuiKey_GamepadRStickDown) return false;
-  if (k >= ImGuiKey_LeftCtrl && k <= ImGuiKey_RightSuper) return false;
-  if (k >= ImGuiKey_ReservedForModCtrl && k <= ImGuiKey_ReservedForModSuper) return false;
-  return k != ImGuiKey_Escape;
-}
-
 // The routing view's level bars: a rounded well, a thin peak line, no clip colour.
 constexpr ui::MeterStyle kRouteMeter{.rounding = 1.5f, .peakThickness = 1.5f, .clipColor = false};
 void hMeter(ImDrawList* dl, ImVec2 a, ImVec2 b, const ui::MeterView& v) { ui::meterBar(dl, a, b, v, false, kRouteMeter); }
@@ -1383,7 +1367,7 @@ void App::updateSurface() {
           std::string device(s.unit.model().name);
           if (const auto cut = device.find(" ("); cut != std::string::npos) device.resize(cut);
           addHelpCard({ui::Icon::Controller, device, h->control, h->title, h->text, h->other, h->views,
-                       keyTextFor(h->command), h->free ? "free" : learned ? "learned" : "built-in"});
+                       keyTextFor(layouts_.shortcuts, h->command), h->free ? "free" : learned ? "learned" : "built-in"});
         }
         if (const auto e = surface::mackie::decode(msg); e && e->kind == surface::mackie::Event::Kind::Button)
           if (const auto meant = s.unit.model().button(e->index);
@@ -2191,61 +2175,10 @@ void App::drawReturnStrip(surface::DeviceLayout& layout, const Mix& mix, float h
   ImGui::PopID();
 }
 
-std::string App::keyFor(const surface::CommandInfo& info) const {
-  if (auto it = layouts_.shortcuts.find(std::string(info.id)); it != layouts_.shortcuts.end()) return it->second;
-  return std::string(info.defaultKey);
-}
-
 void App::handleShortcuts(const DeviceModel* m, surface::DeviceLayout* layout) {
-  const auto& io = ImGui::GetIO();
-  if (!capturingCommand_.empty() || io.WantTextInput) return;
-  if (chordsFrom_ != layouts_.shortcuts) {
-    chordsFrom_ = layouts_.shortcuts;
-    chords_.clear();
-    for (const auto& info : surface::kCommands) {
-      // "Cmd+Opt+L": exactly those modifiers held; a plain key: none.
-      std::string name = keyFor(info);
-      Chord c{.command = info.command};
-      for (bool again = true; again;) {
-        again = false;
-        for (auto [prefix, flag] : {std::pair{"Cmd+", &c.cmd}, {"Ctrl+", &c.ctrl}, {"Opt+", &c.opt}, {"Shift+", &c.shift}})
-          if (name.starts_with(prefix)) {
-            name.erase(0, std::string_view(prefix).size());
-            *flag = again = true;
-          }
-      }
-      c.key = keyFromName(name);
-      if (c.key != ImGuiKey_None) chords_.push_back(c);
-    }
-  }
-  for (const auto& c : chords_)
-    if (c.cmd == io.KeySuper && c.ctrl == io.KeyCtrl && c.opt == io.KeyAlt && c.shift == io.KeyShift &&
-        ImGui::IsKeyPressed(c.key, false))
-      run(c.command, m, layout);
+  if (!capturingCommand_.empty() || ImGui::GetIO().WantTextInput) return;
+  for (const auto command : keys_.pressed(layouts_.shortcuts)) run(command, m, layout);
 }
-
-namespace {
-// A key as the table shows it: "Page Up", "Up", "Cmd + Opt + L".
-std::string keyText(std::string name) {
-  std::string out;
-  for (bool again = true; again;) {
-    again = false;
-    for (const char* prefix : {"Cmd+", "Ctrl+", "Opt+", "Shift+"})
-      if (name.starts_with(prefix)) {
-        const std::string_view p(prefix);
-        out += std::string(p.substr(0, p.size() - 1)) + " + ";
-        name.erase(0, p.size());
-        again = true;
-      }
-  }
-  static const std::map<std::string, std::string, std::less<>> kNice{
-      {"PageUp", "Page Up"}, {"PageDown", "Page Down"}, {"LeftArrow", "Left"}, {"RightArrow", "Right"}, {"UpArrow", "Up"},
-      {"DownArrow", "Down"}, {"Minus", "-"},       {"Equal", "="},        {"Period", "."},     {"Comma", ","},
-      {"Slash", "/"},       {"Space", "Space"},      {"LeftBracket", "["},  {"RightBracket", "]"}};
-  const auto it = kNice.find(name);
-  return out + (it != kNice.end() ? it->second : name);
-}
-}  // namespace
 
 void App::drawShortcutsTable() {
   caption("COMMANDS");
@@ -2267,7 +2200,7 @@ void App::drawShortcutsTable() {
       ImGui::TextUnformatted(std::string(info.label).c_str());
       ImGui::TableNextColumn();
       const bool capturing = capturingCommand_ == id;
-      const std::string key = keyFor(info);
+      const std::string key = keyFor(layouts_.shortcuts, info);
       const std::string shown = keyText(key);
       if (ui::toggle(capturing ? "press a key..." : key.empty() ? "none" : shown.c_str(), capturing, ImVec2(-1, 0), theme::kStateDim)) {
         capturingCommand_ = capturing ? std::string{} : id;
@@ -2287,11 +2220,9 @@ void App::drawShortcutsTable() {
           for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k) {
             const auto ik = static_cast<ImGuiKey>(k);
             if (!bindable(ik) || !ImGui::IsKeyPressed(ik, false)) continue;
-            const auto& kio = ImGui::GetIO();
-            const std::string name = std::string(kio.KeySuper ? "Cmd+" : "") + (kio.KeyCtrl ? "Ctrl+" : "") + (kio.KeyAlt ? "Opt+" : "") +
-                                     (kio.KeyShift ? "Shift+" : "") + ImGui::GetKeyName(ik);
+            const std::string name = chordName(ik);
             for (const auto& other : surface::kCommands)  // one key, one command
-              if (other.id != info.id && keyFor(other) == name) layouts_.shortcuts[std::string(other.id)] = "";
+              if (other.id != info.id && keyFor(layouts_.shortcuts, other) == name) layouts_.shortcuts[std::string(other.id)] = "";
             layouts_.shortcuts[id] = name;
             capturingCommand_.clear();
             markLayoutDirty();
@@ -4290,14 +4221,6 @@ void App::closeControllerHelp() {
   midi_->setInspecting(false);
 }
 
-std::string App::keyTextFor(std::optional<surface::Command> c) const {
-  if (!c) return {};
-  const auto* info = surface::commandInfo(*c);
-  if (!info) return {};
-  const auto key = keyFor(*info);
-  return key.empty() ? std::string() : keyText(key);
-}
-
 void App::addHelpCard(HelpCard card) {
   // A fader or knob moving: one card that follows it.
   if (!helpCards_.empty() && helpCards_.back().device == card.device && helpCards_.back().control == card.control)
@@ -4309,7 +4232,6 @@ void App::addHelpCard(HelpCard card) {
 
 void App::controllerHelpKeys() {
   // The keys are the help's while it is open: each says what it does, and nothing else sees it.
-  const auto& io = ImGui::GetIO();
   if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
     ImGui::SetKeyOwner(ImGuiKey_Escape, ImGuiKeyOwner_Any, ImGuiInputFlags_LockUntilRelease);
     closeControllerHelp();
@@ -4319,10 +4241,9 @@ void App::controllerHelpKeys() {
     const auto key = static_cast<ImGuiKey>(k);
     if (!bindable(key) || !ImGui::IsKeyPressed(key, false)) continue;
     ImGui::SetKeyOwner(key, ImGuiKeyOwner_Any, ImGuiInputFlags_LockUntilRelease);
-    const std::string chord = std::string(io.KeySuper ? "Cmd+" : "") + (io.KeyCtrl ? "Ctrl+" : "") + (io.KeyAlt ? "Opt+" : "") +
-                              (io.KeyShift ? "Shift+" : "") + ImGui::GetKeyName(key);
+    const std::string chord = chordName(key);
     HelpCard c{ui::Icon::Keyboard, "Computer keyboard", keyText(chord), {}, {}, {}, {}, {}, "key"};
-    const auto it = std::ranges::find_if(surface::kCommands, [&](const surface::CommandInfo& i) { return keyFor(i) == chord; });
+    const auto it = std::ranges::find_if(surface::kCommands, [&](const surface::CommandInfo& i) { return keyFor(layouts_.shortcuts, i) == chord; });
     if (it != surface::kCommands.end()) {
       c.title = std::string(it->label);
       c.text = std::string(it->description);
@@ -4348,7 +4269,7 @@ void App::controllerHelpKeys() {
         if (now) {
           c.title = std::string(now->label);
           c.text = std::string(now->description);
-          c.keys = keyText(keyFor(*now));
+          c.keys = keyText(keyFor(layouts_.shortcuts, *now));
         }
         if (other) c.other = std::format("{} {}: {}", h.heldFirst ? "Without" : "With", h.heldWith, other->label);
         c.source = "learned";

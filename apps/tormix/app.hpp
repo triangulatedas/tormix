@@ -26,6 +26,7 @@
 #include "controller_screen.hpp"
 #include "daw_watch.hpp"
 #include "device_set.hpp"
+#include "key_bindings.hpp"
 #include "recorder_view.hpp"
 #include "soft_synths.hpp"
 #include "ui_common.hpp"
@@ -121,17 +122,9 @@ class App {
   void volumeKnob(const std::string& id, const char* label, float width);
   // `m`/`layout` are null when no mixer is connected (mixer commands are skipped then).
   void handleShortcuts(const DeviceModel* m, surface::DeviceLayout* layout);
-  // The bound keys parsed once: rebuilt when the bindings change, not every frame.
-  struct Chord {
-    surface::Command command;
-    ImGuiKey key = ImGuiKey_None;
-    bool cmd = false, ctrl = false, opt = false, shift = false;
-  };
-  std::vector<Chord> chords_;
-  std::optional<decltype(surface::LayoutStore::shortcuts)> chordsFrom_;  // the bindings chords_ was parsed from
+  KeyBindings keys_;
   void run(surface::Command command, const DeviceModel* m, surface::DeviceLayout* layout);
   [[nodiscard]] ImU32 mixColor(const std::string& mixId) const;
-  [[nodiscard]] std::string keyFor(const surface::CommandInfo& info) const;  // bound key name, "" = none
   void drawChannelWindow(const DeviceModel& m, surface::DeviceLayout& layout);
   // The mixer strips in the order shown: the first channel of each (a pair is one strip).
   [[nodiscard]] std::vector<const Channel*> shownStrips(const DeviceModel& m, const surface::DeviceLayout& layout) const;
@@ -339,7 +332,6 @@ class App {
   void controllerHelpKeys();  // first thing in a frame while it is open: the keys are its own
   void drawControllerHelp();
   void addHelpCard(HelpCard card);
-  [[nodiscard]] std::string keyTextFor(std::optional<surface::Command> c) const;
   std::string capturingCommand_;     // shortcuts window: command waiting for a key
   std::string learningCommand_;      // ... command waiting for a MIDI message (learn)
   std::string status_;
