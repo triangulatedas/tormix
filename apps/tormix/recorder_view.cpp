@@ -2028,15 +2028,18 @@ void RecorderView::saveSettings() {
     tape.setPreRoll(preRoll_);
     tape.setArmedSeconds(armedSeconds_);
   });
-  (void)platform::writeFileAtomic(reelsDir_ / "recorder.json", nlohmann::json{{"preRoll", preRoll_},
-                      {"preRollBars", preRollBars_},
-                      {"armedSeconds", armedSeconds_},
-                      {"lower", lower_ == Lower::Mixer ? "mixer" : "sound"},
-                      {"exportDir", exportDir_.string()},
-                      {"export", {{"format", static_cast<int>(encoding_.format)}, {"mp3Kbps", encoding_.mp3Kbps}, {"oggQuality", encoding_.oggQuality},
-                                  {"loudness", static_cast<int>(loudness_)}, {"ownLufs", ownLufs_}}}}
-                                                                     .dump(1) +
-                                                                 '\n');
+  nlohmann::ordered_json j{{"preRoll", preRoll_},
+                           {"preRollBars", preRollBars_},
+                           {"armedSeconds", armedSeconds_},
+                           {"lower", lower_ == Lower::Mixer ? "mixer" : "sound"},
+                           {"exportDir", exportDir_.string()}};
+  j["export"] = {{"format", static_cast<int>(encoding_.format)},
+                 {"mp3Kbps", encoding_.mp3Kbps},
+                 {"oggQuality", encoding_.oggQuality},
+                 {"loudness", static_cast<int>(loudness_)},
+                 {"ownLufs", ownLufs_}};
+  if (auto r = platform::writeFileAtomic(reelsDir_ / "recorder.json", j.dump(2) + '\n'); !r)
+    status_ = std::format("Recorder settings not saved: {}", r.error());
 }
 
 // ---------- tracks ----------

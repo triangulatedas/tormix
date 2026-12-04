@@ -362,6 +362,7 @@ class SystemBackend final : public IMixerBackend {
       scenes[name] = std::move(s);
     }
     root["scenes"] = std::move(scenes);
+    // A backend has no status line; the mix is kept in memory and saved again on the next change.
     (void)platform::writeFileAtomic(file, root.dump(2) + "\n");
   }
 
