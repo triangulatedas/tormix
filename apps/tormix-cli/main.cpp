@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "tormix/midi/sound_files.hpp"
+#include "tormix/platform/levels.hpp"
 #include "tormix/platform/text.hpp"
 #include "tormix/platform/files.hpp"
 #include "tormix/midi/sound_import.hpp"
@@ -579,7 +580,7 @@ int cmdMeters(const Options& o) {
       for (const auto& id : order) {
         const float lv = std::exchange(peaks[id], 0.0f);
         if (lv <= 0.0001f) continue;  // -80 dBFS
-        line += std::format("  {} {:.1f}", id, 20.0 * std::log10(static_cast<double>(lv)));
+        line += std::format("  {} {:.1f}", id, tormix::platform::gainToDb(static_cast<double>(lv)));
       }
       std::println("{}", line);
       std::fflush(stdout);
@@ -1591,7 +1592,7 @@ int cmdPluginTest(const Options& o) {
       (*inst)->idle();
     }
     const float p = (*inst)->takePeak();
-    std::println("  {:<22} {}", what, p > 0.0f ? std::format("{:.1f} dBFS", 20.0 * std::log10(p)) : std::string("silent"));
+    std::println("  {:<22} {}", what, p > 0.0f ? std::format("{:.1f} dBFS", tormix::platform::gainToDb(static_cast<double>(p))) : std::string("silent"));
   };
   std::println("{} ({} outputs on its main bus, {} presets)", (*inst)->name(), (*inst)->outputChannels(), (*inst)->presets().size());
   if (!loadPresetFor(**inst, o.preset)) return 1;
@@ -1735,7 +1736,7 @@ int cmdPluginPlay(const Options& o) {
       const float peak = (*inst)->takePeak();
       if (notes != lastNotes || peak > 0.0f)
         std::println("{:5.0f} s  notes in: {}  level out: {}", std::chrono::duration<double>(now - start).count(), notes,
-                     peak > 0.0f ? std::format("{:.1f} dBFS", 20.0 * std::log10(peak)) : std::string("silent"));
+                     peak > 0.0f ? std::format("{:.1f} dBFS", tormix::platform::gainToDb(static_cast<double>(peak))) : std::string("silent"));
       lastNotes = notes;
       std::fflush(stdout);
     }
@@ -1787,7 +1788,7 @@ int cmdPluginRender(const Options& o) {
   }
   const double secs = static_cast<double>(s.frames()) / kRate;
   std::println("{}: {:.2f} s rendered in {:.2f} s ({:.0f}x real time), peak {}", (*inst)->name(), secs, took,
-               took > 0 ? secs / took : 0.0, peak > 0 ? std::format("{:.1f} dBFS", 20.0 * std::log10(peak)) : std::string("silent"));
+               took > 0 ? secs / took : 0.0, peak > 0 ? std::format("{:.1f} dBFS", tormix::platform::gainToDb(static_cast<double>(peak))) : std::string("silent"));
   return peak > 0 ? 0 : 1;
 }
 

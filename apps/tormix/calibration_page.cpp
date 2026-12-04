@@ -10,6 +10,7 @@
 #include <format>
 
 #include "app.hpp"
+#include "tormix/platform/levels.hpp"
 #include "midi_view.hpp"
 #include "tormix/surface/calibration.hpp"
 
@@ -591,7 +592,7 @@ void App::drawCalibrationPrefs() {
       float nowDb = -120.0f;
       for (const auto* c : chans) {
         const float lin = s->meter(c->id).value_or(0.0f);
-        nowDb = std::max(nowDb, lin > 0.0f ? 20.0f * std::log10(lin) : -120.0f);
+        nowDb = std::max(nowDb, platform::gainToDb(lin));
       }
       float& peak = calPeak_.try_emplace(ch.number, -120.0f).first->second;
       peak = std::max(peak, nowDb);

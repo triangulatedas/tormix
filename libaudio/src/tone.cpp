@@ -1,4 +1,5 @@
 #include "tormix/audio/tone.hpp"
+#include "tormix/platform/levels.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -6,11 +7,10 @@
 
 namespace tormix::audio {
 
-double dbToGain(double db) { return std::pow(10.0, db / 20.0); }
 
 Tone::Tone(double rate, double hz, double dbfs, double seconds, double fadeSeconds)
     : step_(2.0 * std::numbers::pi * hz / rate),
-      gain_(dbToGain(dbfs)),
+      gain_(platform::dbToGain(dbfs)),
       length_(std::max(0L, std::lround(seconds * rate))),
       fade_(std::max(1L, std::lround(fadeSeconds * rate))) {}
 

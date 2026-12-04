@@ -1,4 +1,5 @@
 #include "tormix/audio/loudness.hpp"
+#include "tormix/platform/levels.hpp"
 
 #include <algorithm>
 #include <array>
@@ -114,7 +115,6 @@ std::vector<float> truePeaks(const Sound& s) {
   return out;
 }
 
-double toDb(double v) { return v > 0 ? 20.0 * std::log10(v) : -120.0; }
 
 // A look-ahead limiter: wherever the true peak would pass `ceiling`, the gain comes down over
 // the look-ahead before it (so it is never over) and back up slowly after. False when nothing
@@ -153,7 +153,7 @@ bool limit(Sound& s, double ceiling) {
 }
 
 void scale(Sound& s, double gainDb) {
-  const auto g = static_cast<float>(std::pow(10.0, gainDb / 20.0));
+  const auto g = static_cast<float>(platform::dbToGain(gainDb));
   for (auto& v : s.samples) v *= g;
 }
 
@@ -195,7 +195,7 @@ double truePeakDb(const Sound& sound) {
   const auto peaks = truePeaks(sound);
   float top = 0;
   for (const float v : peaks) top = std::max(top, v);
-  return toDb(top);
+  return platform::gainToDb(top);
 }
 
 LoudnessResult measureLoudness(const Sound& sound) {
@@ -214,7 +214,7 @@ LoudnessResult toLoudness(Sound& sound, double targetLufs, double ceilingDbtp) {
   }
   // The limiter aims a little under the ceiling: limiting the samples' gain moves the points
   // between them a little.
-  const double ceiling = std::pow(10.0, (ceilingDbtp - 0.1) / 20.0);
+  const double ceiling = platform::dbToGain(ceilingDbtp - 0.1);
   // A gain, then the limiter; what the limiter takes off is made up again, a few times (it
   // costs a little loudness), but never more than 3 dB over the plain gain.
   const double plain = targetLufs - *r.before;

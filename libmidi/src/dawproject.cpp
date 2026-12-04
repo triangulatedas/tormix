@@ -1,4 +1,5 @@
 #include "tormix/midi/dawproject.hpp"
+#include "tormix/platform/levels.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -107,7 +108,7 @@ void writeMidiContent(std::string& x, Ids& ids, const Beats& b, const std::vecto
 std::string channelXml(Ids& ids, const std::string& role, const std::string& dest, double volumeDb, double pan, bool mute,
                        std::string& channelId) {
   channelId = ids.next();
-  const double gain = volumeDb <= -60.0 ? 0.0 : std::pow(10.0, volumeDb / 20.0);
+  const double gain = platform::faderGain(volumeDb);
   std::string x = std::format("   <Channel audioChannels=\"2\" role=\"{}\"{} solo=\"false\" id=\"{}\">\n", role,
                               dest.empty() ? "" : std::format(" destination=\"{}\"", dest), channelId);
   x += std::format("    <Mute value=\"{}\" id=\"{}\" name=\"Mute\"/>\n", mute ? "true" : "false", ids.next());

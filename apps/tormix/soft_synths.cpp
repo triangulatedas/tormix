@@ -1,4 +1,5 @@
 #include "soft_synths.hpp"
+#include "tormix/platform/levels.hpp"
 #include "tormix/platform/text.hpp"
 #include "tormix/platform/files.hpp"
 
@@ -936,7 +937,7 @@ SoftSynths::RackResult SoftSynths::drawRack(midi::Rig& rig, const AudioTarget& t
         ImGui::EndPopup();
       }
       // Level, thin, under it.
-      const float db = level > 0.0f ? 20.0f * std::log10(level) : -100.0f;
+      const float db = platform::gainToDb(level);
       const float frac = std::clamp((db + 60.0f) / 60.0f, 0.0f, 1.0f);
       const ImU32 mc = db > -6.0f ? theme::kMeterRed : db > -18.0f ? theme::kMeterYellow : theme::kMeterGreen;
       const float my = q.y + 2.0f;

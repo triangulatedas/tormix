@@ -1,4 +1,5 @@
 #include "recorder_audio.hpp"
+#include "tormix/platform/levels.hpp"
 #include "tormix/platform/text.hpp"
 
 #include <algorithm>
@@ -126,7 +127,7 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
     sections.push_back({sec.start, sec.mark.beatSeconds(), sec.firstBeat, sec.mark.beats});
   tape_.setClick({.on = builtIn && tempo.click,
                   .sections = std::move(sections),
-                  .gain = static_cast<float>(tempo.clickDb <= -60.0 ? 0.0 : std::pow(10.0, tempo.clickDb / 20.0)),
+                  .gain = static_cast<float>(platform::faderGain(tempo.clickDb)),
                   .pair = stream.instrumentsPair,
                   .sound1 = tempo.clickSound1,
                   .sound2 = tempo.clickSound2,

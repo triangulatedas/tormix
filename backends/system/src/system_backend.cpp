@@ -1,4 +1,5 @@
 #include "tormix/system/system_backend.hpp"
+#include "tormix/platform/levels.hpp"
 #include "tormix/platform/files.hpp"
 
 #include <algorithm>
@@ -90,7 +91,7 @@ float flt(const DeviceModel& m, const std::string& id, float fallback = 0.0f) {
   return f ? *f : fallback;
 }
 bool on(const DeviceModel& m, const std::string& id) { return flt(m, id) >= 0.5f; }
-float dbToGain(double db) { return db <= kFaderFloorDb ? 0.0f : static_cast<float>(std::pow(10.0, db / 20.0)); }
+float dbToGain(double db) { return db <= kFaderFloorDb ? 0.0f : static_cast<float>(platform::dbToGain(db)); }  // the faders' own floor
 
 // "mix.X.input.N.rest" / "input.N.rest" -> (prefix, N, rest)
 struct InputParam {

@@ -1,4 +1,5 @@
 #include "tormix/audio/audio_tape.hpp"
+#include "tormix/platform/levels.hpp"
 #include "tormix/platform/files.hpp"
 
 #include <algorithm>
@@ -838,8 +839,7 @@ float clickSample(int sound, double t) {
 }
 
 std::pair<float, float> trackGains(double volumeDb, double pan, int channels, double masterDb) {
-  const double master = masterDb <= -60.0 ? 0.0 : std::pow(10.0, masterDb / 20.0);
-  const double gain = master * (volumeDb <= -60.0 ? 0.0 : std::pow(10.0, volumeDb / 20.0));
+  const double gain = platform::faderGain(masterDb) * platform::faderGain(volumeDb);
   pan = std::clamp(pan, -1.0, 1.0);
   double l = 1, r = 1;
   if (channels == 1) {

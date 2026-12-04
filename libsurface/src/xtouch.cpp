@@ -1,4 +1,5 @@
 #include "tormix/surface/xtouch.hpp"
+#include "tormix/platform/levels.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -528,7 +529,7 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     if (model_.meters) {
       const auto si = static_cast<std::size_t>(i);
       const float level = st ? st->level : 0.0f;
-      const float db = level > 0.0f ? 20.0f * std::log10(level) : -120.0f;
+      const float db = platform::gainToDb(level);
       const int step = std::clamp(static_cast<int>(std::lround((db + 60.0f) / 60.0f * 12.0f)), 0, 12);
       if (step > 0 && (step > meterSent_[si] || now_ >= meterAgain_[si])) {
         out.push_back(mackie::meter(i, static_cast<float>(step) / 12.0f));

@@ -4,8 +4,6 @@
 
 namespace tormix::audio {
 
-double dbToGain(double db);
-
 class Tone {
  public:
   Tone(double rate, double hz, double dbfs, double seconds, double fadeSeconds = 0.02);

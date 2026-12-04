@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "tormix/audio/output.hpp"
+#include "tormix/platform/levels.hpp"
 #include "tormix/audio/tone.hpp"
 #include "tormix/audio/encode.hpp"
 #include "tormix/audio/audio_tape.hpp"
@@ -38,10 +39,10 @@ TEST_CASE("audio: test tone goes to its pair only, at its level, without clicks"
     CHECK(buf[f * ch + 4] == 0.0f);
     peak = std::max(peak, std::abs(buf[f * ch + 2]));
   }
-  CHECK(peak == doctest::Approx(dbToGain(-20.0)).epsilon(0.01));
+  CHECK(peak == doctest::Approx(tormix::platform::dbToGain(-20.0)).epsilon(0.01));
   CHECK(std::abs(buf[0 * ch + 2]) < 1e-6f);             // starts at silence
   CHECK(std::abs(buf[(frames - 1) * ch + 2]) < 1e-3f);  // and ends there
-  CHECK(std::abs(buf[10 * ch + 2]) < 0.1 * dbToGain(-20.0));  // fading in
+  CHECK(std::abs(buf[10 * ch + 2]) < 0.1 * tormix::platform::dbToGain(-20.0));  // fading in
 
   std::vector<float> more(ch * 16, 0.0f);
   tone.render(more.data(), ch, 16, 2);  // done: adds nothing

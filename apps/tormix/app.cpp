@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "tormix/platform/levels.hpp"
 #include "tormix/platform/text.hpp"
 
 #include <algorithm>
@@ -2646,7 +2647,7 @@ ui::MeterView App::smoothMeter(const std::string& id, float level) {
   constexpr float kFallDbPerSec = 26.0f;
   constexpr float kPeakFallDbPerSec = 15.0f;
   constexpr double kPeakHoldSec = 1.5;
-  const float db = level > 0.0f ? 20.0f * std::log10(level) : -120.0f;
+  const float db = platform::gainToDb(level);
   const float dt = ImGui::GetIO().DeltaTime;
   const double now = ImGui::GetTime();
   auto& st = meters_[id];

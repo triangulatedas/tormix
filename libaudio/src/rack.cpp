@@ -1,4 +1,5 @@
 #include "tormix/audio/rack.hpp"
+#include "tormix/platform/levels.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -93,7 +94,7 @@ void Rack::render(const float* in, int inChannels, float* out, int channels, int
   blocks_.fetch_add(1, std::memory_order_release);
 }
 
-float Rack::gainOf(double db) { return db >= 0.0 ? 1.0f : static_cast<float>(std::pow(10.0, db / 20.0)); }
+float Rack::gainOf(double db) { return db >= 0.0 ? 1.0f : static_cast<float>(platform::dbToGain(db)); }
 
 void Rack::setLevelDb(double db) { gain_.store(gainOf(db), std::memory_order_relaxed); }
 

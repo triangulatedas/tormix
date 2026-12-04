@@ -1,4 +1,5 @@
 #include "recorder_view.hpp"
+#include "tormix/platform/levels.hpp"
 #include "tormix/platform/files.hpp"
 
 #include <algorithm>
@@ -91,7 +92,7 @@ std::string noteName(int pitch) {
 float waveHeight(float level) {
   constexpr float kFloorDb = -48.0f;
   if (level <= 0.0f) return 0.0f;
-  return std::clamp((20.0f * std::log10(level) - kFloorDb) / -kFloorDb, 0.0f, 1.0f);
+  return std::clamp((platform::gainToDb(level) - kFloorDb) / -kFloorDb, 0.0f, 1.0f);
 }
 
 // The same scale for a sample (-1..1), keeping its side of the middle line: the wave zoomed
@@ -548,7 +549,7 @@ std::string applyLoudness(audio::Sound& s, std::optional<double> target, bool in
   const auto m = audio::measureLoudness(s);
   float peak = 0;
   for (const float v : s.samples) peak = std::max(peak, std::fabs(v));
-  const double db = peak > 0 ? 20.0 * std::log10(peak) : -120.0;
+  const double db = platform::gainToDb(static_cast<double>(peak));
   const auto lufs = m.after ? std::format(", {:.1f} LUFS", *m.after) : std::string();
   if (integer && peak > 1.0f) return std::format("{}, CLIPPED: peaks {:+.1f} dBFS, turn it down {:.1f} dB", lufs, db, db);
   return std::format("{}, peaks {:.1f} dBTP", lufs, m.peakDb);
@@ -1416,7 +1417,7 @@ std::string RecorderView::renderMaster(MasterJob job) {
     float peak = 0;
     for (const float v : sounds[c.file]->samples) peak = std::max(peak, std::fabs(v));
     if (peak < 1e-4f) job.note += std::format("; {} came back SILENT: check its cable and mixer channel", c.name);
-    else job.note += std::format("; {} recorded at {:.0f} dB, fader {:+.1f} dB", c.name, 20.0 * std::log10(peak), c.volumeDb);
+    else job.note += std::format("; {} recorded at {:.0f} dB, fader {:+.1f} dB", c.name, platform::gainToDb(static_cast<double>(peak)), c.volumeDb);
   }
   audio::Sound mix = audio::render(tapeClips, job.rate, 0, job.end);
   for (auto& [inst, events] : job.players) {
@@ -3268,7 +3269,7 @@ void RecorderView::drawLaneContent(ImDrawList* dl, const Track& t, ImVec2 a, ImV
     const float mid = (a.y + b.y) * 0.5f, half = (b.y - a.y) * 0.5f - (large ? 8.0f : 4.0f);
     if (large)
       for (const float db : {-6.0f, -18.0f, -30.0f}) {
-        const float h = half * waveHeight(std::pow(10.0f, db / 20.0f));
+        const float h = half * waveHeight(platform::dbToGain(db));
         dl->AddLine(ImVec2(a.x, mid - h), ImVec2(b.x, mid - h), theme::kSurfaceSlot);
         dl->AddLine(ImVec2(a.x, mid + h), ImVec2(b.x, mid + h), theme::kSurfaceSlot);
       }
@@ -3334,7 +3335,7 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
     const float level = meters_.contains(t.id) ? meters_[t.id] : 0.0f;
     const ImVec2 m0(a.x + pad + 2.0f, b.y - 8.0f), m1(b.x - 2 * 22.0f - 18.0f - (t.takes.size() > 1 ? 40.0f : 0.0f), b.y - 5.0f);
     dl->AddRectFilled(m0, m1, theme::kSurfaceWell, 1.0f);
-    const float db = level > 1e-6f ? 20.0f * std::log10(level) : ui::kMeterFloorDb;
+    const float db = platform::gainToDb(level, ui::kMeterFloorDb);
     const float f = std::clamp((db - ui::kMeterFloorDb) / -ui::kMeterFloorDb, 0.0f, 1.0f);
     if (f > 0.0f)
       dl->AddRectFilled(m0, ImVec2(m0.x + (m1.x - m0.x) * f, m1.y),
@@ -3895,7 +3896,7 @@ void RecorderView::drawMixer(ImVec2 a, ImVec2 b) {
   const float valueH = ImGui::GetTextLineHeight() + 6.0f;
   const double now = ImGui::GetTime();
   auto meterOf = [](float level) {
-    const float db = level > 1e-6f ? 20.0f * std::log10(level) : -120.0f;
+    const float db = platform::gainToDb(level);
     return ui::MeterView{db, db};
   };
   const float audioDetent = static_cast<float>(dbToFader(0.0));
