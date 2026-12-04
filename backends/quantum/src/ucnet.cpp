@@ -1,4 +1,5 @@
 #include "tormix/quantum/ucnet.hpp"
+#include "tormix/mixer/bytes.hpp"
 
 #include <algorithm>
 #include <array>
@@ -18,18 +19,17 @@ constexpr std::size_t kHeaderSize = 6;     // magic + u16 length
 constexpr std::size_t kMinBody = 6;        // type(2) + cbytes(4)
 constexpr std::size_t kMaxInflated = 64u * 1024u * 1024u;
 
-void putU16(std::vector<std::byte>& out, std::uint16_t v) {
-  out.push_back(std::byte(v & 0xFF));
-  out.push_back(std::byte(v >> 8));
-}
+using bytes::appendLe16;
+using bytes::appendLe32;
+using bytes::readLe16;
+using bytes::readLe32;
 
-void putU32(std::vector<std::byte>& out, std::uint32_t v) {
-  for (int i = 0; i < 4; ++i) out.push_back(std::byte((v >> (8 * i)) & 0xFF));
-}
-
-std::uint32_t getU32(std::span<const std::byte> b) {
-  return std::to_integer<std::uint32_t>(b[0]) | (std::to_integer<std::uint32_t>(b[1]) << 8) |
-         (std::to_integer<std::uint32_t>(b[2]) << 16) | (std::to_integer<std::uint32_t>(b[3]) << 24);
+// A parameter's path as PV/PS/PC carry it: the text, a terminator, two reserved zero bytes.
+void putPath(std::vector<std::byte>& out, std::string_view path) {
+  for (char c : path) out.push_back(std::byte(static_cast<unsigned char>(c)));
+  out.push_back(std::byte{0});  // terminator
+  out.push_back(std::byte{0});  // two reserved bytes, always zero so far
+  out.push_back(std::byte{0});
 }
 
 Error protocolError(std::string msg) { return Error{Error::Code::Protocol, std::move(msg)}; }
@@ -42,7 +42,7 @@ std::vector<std::byte> encode(const Packet& packet) {
   if (bodyLen > 0xFFFF) return out;  // the length wouldn't fit: nothing rather than a broken stream
   out.reserve(kHeaderSize + bodyLen);
   out.insert(out.end(), kMagic.begin(), kMagic.end());
-  putU16(out, static_cast<std::uint16_t>(bodyLen));
+  appendLe16(out, static_cast<std::uint16_t>(bodyLen));
   for (std::size_t i = 0; i < 2; ++i)
     out.push_back(std::byte(i < packet.type.size() ? packet.type[i] : ' '));
   out.push_back(std::byte{packet.src});
@@ -72,8 +72,7 @@ std::optional<Packet> StreamDecoder::next() {
       buffer_.erase(buffer_.begin(), it);
     }
     if (buffer_.size() < kHeaderSize) return std::nullopt;
-    const std::size_t bodyLen =
-        std::to_integer<std::size_t>(buffer_[4]) | (std::to_integer<std::size_t>(buffer_[5]) << 8);
+    const std::size_t bodyLen = readLe16(buffer_, 4);
     if (bodyLen < kMinBody) {  // corrupt: resync past this magic
       skipped_ += kMagic.size();
       buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(kMagic.size()));
@@ -94,13 +93,13 @@ std::optional<Packet> StreamDecoder::next() {
 
 Packet makeUdpAnnounce(std::uint8_t endpoint, std::uint16_t udpPort) {
   Packet p{.type = "UM", .src = 0, .dst = endpoint, .payload = {}};
-  putU16(p.payload, udpPort);
+  appendLe16(p.payload, udpPort);
   return p;
 }
 
 Packet makeJson(std::uint8_t src, std::uint8_t dst, std::string_view json) {
   Packet p{.type = "JM", .src = src, .dst = dst, .payload = {}};
-  putU32(p.payload, static_cast<std::uint32_t>(json.size()));
+  appendLe32(p.payload, static_cast<std::uint32_t>(json.size()));
   for (char c : json) p.payload.push_back(std::byte(static_cast<unsigned char>(c)));
   return p;
 }
@@ -109,17 +108,14 @@ Packet makeKeepAlive(std::uint8_t src, std::uint8_t dst) { return Packet{.type =
 
 Packet makeParamValue(std::uint8_t src, std::uint8_t dst, std::string_view path, float value) {
   Packet p{.type = "PV", .src = src, .dst = dst, .payload = {}};
-  for (char c : path) p.payload.push_back(std::byte(static_cast<unsigned char>(c)));
-  p.payload.push_back(std::byte{0});  // terminator
-  p.payload.push_back(std::byte{0});  // two reserved bytes, always zero so far
-  p.payload.push_back(std::byte{0});
-  putU32(p.payload, std::bit_cast<std::uint32_t>(value));
+  putPath(p.payload, path);
+  appendLe32(p.payload, std::bit_cast<std::uint32_t>(value));
   return p;
 }
 
 std::expected<std::string, Error> jsonText(const Packet& packet) {
   if (packet.payload.size() < 4) return std::unexpected(protocolError(packet.type + " payload too short"));
-  const std::uint32_t declared = getU32(packet.payload);
+  const std::uint32_t declared = readLe32(packet.payload, 0);
   const std::span<const std::byte> rest{packet.payload.data() + 4, packet.payload.size() - 4};
 
   if (packet.type == "JM") {
@@ -156,15 +152,6 @@ std::expected<std::string, Error> jsonText(const Packet& packet) {
   return std::unexpected(protocolError("packet type " + packet.type + " carries no JSON"));
 }
 
-namespace {
-void putPath(std::vector<std::byte>& out, std::string_view path) {
-  for (char c : path) out.push_back(std::byte(static_cast<unsigned char>(c)));
-  out.push_back(std::byte{0});  // terminator
-  out.push_back(std::byte{0});  // two reserved bytes
-  out.push_back(std::byte{0});
-}
-}  // namespace
-
 Packet makeStringValue(std::uint8_t src, std::uint8_t dst, std::string_view path, std::string_view text) {
   Packet p{.type = "PS", .src = src, .dst = dst, .payload = {}};
   putPath(p.payload, path);
@@ -176,14 +163,13 @@ Packet makeStringValue(std::uint8_t src, std::uint8_t dst, std::string_view path
 Packet makeColorValue(std::uint8_t src, std::uint8_t dst, std::string_view path, std::uint32_t abgr) {
   Packet p{.type = "PC", .src = src, .dst = dst, .payload = {}};
   putPath(p.payload, path);
-  putU32(p.payload, abgr);
+  appendLe32(p.payload, abgr);
   return p;
 }
 
 Packet makeFileRequest(std::uint8_t src, std::uint8_t dst, std::uint16_t requestId, std::string_view name) {
   Packet p{.type = "FR", .src = src, .dst = dst, .payload = {}};
-  p.payload.push_back(std::byte(requestId & 0xFF));
-  p.payload.push_back(std::byte(requestId >> 8));
+  appendLe16(p.payload, requestId);
   for (char c : name) p.payload.push_back(std::byte(static_cast<unsigned char>(c)));
   p.payload.push_back(std::byte{0});
   p.payload.push_back(std::byte{0});
@@ -196,7 +182,7 @@ std::expected<FileDataMsg, Error> parseFileData(const Packet& packet) {
   constexpr std::size_t kHeader = 14;
   if (b.size() < kHeader) return std::unexpected(protocolError("FD too short"));
   FileDataMsg msg;
-  msg.requestId = static_cast<std::uint16_t>(std::to_integer<unsigned>(b[0]) | (std::to_integer<unsigned>(b[1]) << 8));
+  msg.requestId = readLe16(b, 0);
   msg.content.assign(reinterpret_cast<const char*>(b.data()) + kHeader, b.size() - kHeader);
   return msg;
 }
@@ -211,7 +197,7 @@ std::expected<std::pair<std::string, std::uint32_t>, Error> parsePathValue(const
   const auto pathLen = static_cast<std::size_t>(nul - b.begin());
   if (b.size() < pathLen + 1 + 2 + 4) return std::unexpected(protocolError(std::format("{} too short", type)));
   return std::pair{std::string(reinterpret_cast<const char*>(b.data()), pathLen),
-                   getU32(std::span(b).subspan(pathLen + 3, 4))};
+                   readLe32(b, pathLen + 3)};
 }
 }  // namespace
 
@@ -249,9 +235,7 @@ std::expected<MeterMsg, Error> parseMeters(std::span<const std::byte> d) {
     return std::unexpected(protocolError("not an MS datagram"));
   if (at(12) != 'l' || at(13) != 'e' || at(14) != 'v' || at(15) != 'l')
     return std::unexpected(protocolError("MS datagram without levl block"));
-  auto u16 = [&](std::size_t i) {
-    return static_cast<std::uint16_t>(std::to_integer<unsigned>(d[i]) | (std::to_integer<unsigned>(d[i + 1]) << 8));
-  };
+  auto u16 = [&](std::size_t i) { return readLe16(d, i); };
   MeterMsg msg;
   msg.offset = u16(16);
   const std::size_t count = u16(18);

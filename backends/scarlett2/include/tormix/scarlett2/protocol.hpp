@@ -24,6 +24,8 @@
 #include <string_view>
 #include <vector>
 
+#include "tormix/mixer/bytes.hpp"
+
 namespace tormix::scarlett2 {
 
 inline constexpr std::uint16_t kFocusriteVendorId = 0x1235;
@@ -205,9 +207,9 @@ inline constexpr int kLineOutMinDb = -127;
                                                         std::span<const std::uint32_t> meters);
 
 // ---------- byte helpers ----------
-[[nodiscard]] std::uint16_t readLe16(std::span<const std::uint8_t> b, std::size_t at);
-[[nodiscard]] std::uint32_t readLe32(std::span<const std::uint8_t> b, std::size_t at);
-void appendLe16(std::vector<std::uint8_t>& out, std::uint16_t v);
-void appendLe32(std::vector<std::uint8_t>& out, std::uint32_t v);
+using bytes::readLe16;
+using bytes::readLe32;
+using bytes::appendLe16;
+using bytes::appendLe32;
 
 }  // namespace tormix::scarlett2

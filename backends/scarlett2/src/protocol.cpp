@@ -84,26 +84,6 @@ bool isReadOnly(std::uint32_t command) {
   }
 }
 
-std::uint16_t readLe16(std::span<const std::uint8_t> b, std::size_t at) {
-  if (at + 2 > b.size()) return 0;
-  return static_cast<std::uint16_t>(b[at] | (b[at + 1] << 8));
-}
-
-std::uint32_t readLe32(std::span<const std::uint8_t> b, std::size_t at) {
-  if (at + 4 > b.size()) return 0;
-  return static_cast<std::uint32_t>(b[at]) | (static_cast<std::uint32_t>(b[at + 1]) << 8) |
-         (static_cast<std::uint32_t>(b[at + 2]) << 16) | (static_cast<std::uint32_t>(b[at + 3]) << 24);
-}
-
-void appendLe16(std::vector<std::uint8_t>& out, std::uint16_t v) {
-  out.push_back(static_cast<std::uint8_t>(v & 0xff));
-  out.push_back(static_cast<std::uint8_t>(v >> 8));
-}
-
-void appendLe32(std::vector<std::uint8_t>& out, std::uint32_t v) {
-  for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::uint8_t>((v >> (8 * i)) & 0xff));
-}
-
 std::vector<std::uint8_t> encodeRequest(std::uint32_t command, std::uint16_t seq,
                                         std::span<const std::uint8_t> payload) {
   std::vector<std::uint8_t> out;
