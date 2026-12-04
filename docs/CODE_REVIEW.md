@@ -127,7 +127,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [ ] S1 Split `App` (DeviceSet, SurfaceBridge, CommandRouter, MixerPage, DevicesPage, RecorderBridge, ControllerHelp, ReelLinks).
 - [ ] S2 Split `RecorderView`: export + live-pass pipeline into a tested unit.
 - [ ] S3 Split `MidiView`: IntegraLink, ControllerFeedback, CubaseNames; `drawTrackSettings`, `drawCalibrationPrefs` long.
-- [ ] S4 `Engine::onMessage` → pure dispatcher; `poll` split.
+- [x] S4 `Engine::onMessage` → pure dispatcher; `poll` split.
 - [x] S5 Hidden state: `Toolbar` statics, Cubase `static setups`, `thread_local gTempo` (dawproject), `fileForFirmware_`.
 - [x] S6 One backend contract before connect / after disconnect, documented in backend.hpp.
 - [ ] S7 `tormix_platform` library (paths, processes, net, text, files) usable by libmidi/libaudio; no more `getenv("HOME")`.

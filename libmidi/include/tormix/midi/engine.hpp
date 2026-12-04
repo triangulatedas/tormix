@@ -140,6 +140,18 @@ class Engine {
  private:
   void onMessage(const PortRef& from, const Message& m);
   void onMessageLocked(const PortRef& from, const Message& m, std::vector<Routed>& tapped);  // under mutex_
+  // onMessageLocked's stages, in order; each true when it took the message (no stage after it runs).
+  void inspect(const PortRef& from, const Message& m);       // the controller help: kept, explained
+  bool learn(const PortRef& from, const Message& m);         // MIDI learn
+  bool holdButton(const PortRef& from, const Message& m);    // a button triggers are held with ("Shift")
+  bool runTrigger(const PortRef& from, const Message& m);    // a learned trigger: its command
+  bool keepControl(const PortRef& from, const Message& m);   // a controller's own button, knob or wheel
+  void play(const PortRef& from, const Message& m, std::vector<Routed>& tapped);  // to the tracks
+  // poll()'s steps.
+  bool portListPartial(std::chrono::steady_clock::time_point now);  // early on: an input the rig uses missing
+  void reconnectIfNeeded(bool partial, std::chrono::steady_clock::time_point now, std::vector<std::string>& log);
+  void openPorts(const std::vector<PortEvent>& events, std::vector<PortRef>& newOutputs, std::vector<std::string>& log);
+  bool resolveRig(const std::vector<PortRef>& newOutputs, std::vector<std::string>& log);  // under mutex_
   void tap(const std::vector<Routed>& routed);  // trackTap_, outside mutex_
   void sendLocked(const std::vector<Routed>& out);  // mutex_ held
 
