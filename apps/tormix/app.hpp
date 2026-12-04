@@ -168,7 +168,18 @@ class App {
   // Smoothed meter for a device meter id (fast attack, slow fall, peak hold); nullopt if the device has none.
   std::optional<ui::MeterView> meterView(const std::string& id);
   ui::MeterView smoothMeter(const std::string& key, float linear);  // same smoothing, any level source
-  std::vector<ui::MeterView> meterViews(std::initializer_list<std::string> ids);
+  std::vector<ui::MeterView> meterViews(std::span<const std::string> ids);
+  // A strip's fader for `levelId`: the height left above its value line (`valueH`), the
+  // meters of `meterIds` beside it. nullopt (nothing drawn) when the device has no such level.
+  struct StripFader {
+    const Param* param;
+    float value;
+    bool changed;
+  };
+  std::optional<StripFader> stripFader(const char* id, const std::string& levelId, float w, float valueH, ImU32 accent,
+                                       std::span<const std::string> meterIds, bool disabled = false, bool record = false);
+  // A mix bus's fader (mix strip, return strips): "<base>.level", its L/R meters and value line.
+  void busFader(const char* id, const std::string& base, float w, ImU32 accent);
 
   // Widget helpers that wire ImGui items to the session with edit ownership.
   void floatControl(const std::string& id, bool changed, float value);
