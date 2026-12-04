@@ -163,7 +163,7 @@ TEST_CASE("layout store: saving where it can't write is an error - the file ther
   fs::remove_all(dir);
   fs::create_directories(dir);
   LayoutStore store;
-  store.view = "midi";
+  store.view = tormix::surface::AppView::Midi;
 
   // Its folder is a file.
   write(dir / "file", "x");
@@ -172,7 +172,7 @@ TEST_CASE("layout store: saving where it can't write is an error - the file ther
   // A read-only folder: the old file stays whole.
   const auto file = dir / "ro" / "layout.json";
   LayoutStore old;
-  old.view = "mixer";
+  old.view = tormix::surface::AppView::Mixer;
   fs::create_directories(file.parent_path());
   REQUIRE(old.save(file));
   fs::permissions(file.parent_path(), fs::perms::owner_read | fs::perms::owner_exec);
@@ -182,7 +182,7 @@ TEST_CASE("layout store: saving where it can't write is an error - the file ther
   if (!r) CHECK(r.error().code == tormix::Error::Code::Io);
   const auto back = LayoutStore::load(file);
   REQUIRE(back);
-  CHECK(back->view == "mixer");
+  CHECK(back->view == tormix::surface::AppView::Mixer);
   CHECK(std::ranges::distance(fs::directory_iterator(file.parent_path()), fs::directory_iterator{}) == 1);  // no temp file left
 
   // A broken file there: loading it is an error, not a crash or an empty store taken for it.

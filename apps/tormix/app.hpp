@@ -50,7 +50,7 @@ class App {
   void saveLayout();
 
   [[nodiscard]] std::string windowTitle() const;
-  void setView(const std::string& view) { layouts_.view = view; }  // "mixer", "midi" or "recorder"
+  void setView(surface::AppView view) { layouts_.view = view; }
   void openAbout() { showAbout_ = true; }
   void showControllerHelp() { openControllerHelp(); }
   void openExport(const std::string& kind = {}) { recorder_.openExport(kind); }
@@ -75,8 +75,8 @@ class App {
   ToolbarBand& toolbarBand() { return toolbarBand_; }  // main.cpp places the window buttons in it
 
  private:
-  [[nodiscard]] bool midiView() const { return layouts_.view == "midi"; }
-  [[nodiscard]] bool recorderView() const { return layouts_.view == "recorder"; }
+  [[nodiscard]] bool midiView() const { return layouts_.view == surface::AppView::Midi; }
+  [[nodiscard]] bool recorderView() const { return layouts_.view == surface::AppView::Recorder; }
   void drawViewSwitch(Toolbar& tb);
   void drawOutputsSection(float width);
   void drawPageSwitch(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& layout);

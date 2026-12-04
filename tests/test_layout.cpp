@@ -111,7 +111,7 @@ TEST_CASE("layout JSON round trip") {
   l.activeRoutes = {"aux1"};
   l.showSends = true;
   store.shortcuts["faders.toggle"] = "F";
-  store.view = "midi";
+  store.view = AppView::Midi;
   store.showFps = false;
   store.keepRunning = false;
   store.projectsFolder = "/Volumes/Studio/Reels";
@@ -132,7 +132,7 @@ TEST_CASE("layout JSON round trip") {
   CHECK(r.showSends);
   CHECK_FALSE(r.showReturns);
   CHECK(loaded->shortcuts.at("faders.toggle") == "F");
-  CHECK(loaded->view == "midi");
+  CHECK(loaded->view == AppView::Midi);
   CHECK_FALSE(loaded->showFps);
   CHECK_FALSE(loaded->keepRunning);
   CHECK(LayoutStore::fromJson("{}")->keepRunning);  // on unless switched off
@@ -324,4 +324,16 @@ TEST_CASE("layout: output names kept by Tormix for devices that can't store them
   CHECK(r.mixLabelFor(Mix{"mixA", "Mix A", "Mix A"}) == "Phones");
   CHECK(r.mixLabelFor(Mix{"mixB", "Mix B", "Mix B"}) == "Mix B");
   CHECK(r.channels.at(3).label == "D-05 L");
+}
+
+TEST_CASE("layout: views and pages saved by name, unknown names refused") {
+  for (const auto v : {AppView::Mixer, AppView::Midi, AppView::Recorder}) CHECK(appViewFrom(appViewName(v)) == v);
+  for (const auto p : {DevicePage::Default, DevicePage::Mixer, DevicePage::Routing}) CHECK(devicePageFrom(devicePageName(p)) == p);
+  CHECK_FALSE(appViewFrom("mixr"));
+  CHECK_FALSE(devicePageFrom("strips"));
+  CHECK(std::string_view(devicePageName(DevicePage::Default)).empty());
+  // A layout with an unknown view or page reads as the defaults.
+  const auto read = LayoutStore::fromJson(R"({"view": "nope", "devices": {"q": {"page": "nope"}}})");
+  REQUIRE(read);
+  CHECK(read->view == AppView::Mixer);
 }

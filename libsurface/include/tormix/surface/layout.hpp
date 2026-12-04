@@ -3,6 +3,7 @@
 // selected mix, and the channels each of the device's scenes shows. Shared by the desktop UI, the
 // web UI and controller banking. Persisted as JSON (layout.json).
 
+#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <map>
@@ -17,6 +18,15 @@
 
 namespace tormix::surface {
 
+// The desktop app's views, and a device view's pages; saved by these names (appViewName,
+// devicePageName), read back with the *From functions (nullopt for an unknown name).
+enum class AppView : std::uint8_t { Mixer, Midi, Recorder };
+enum class DevicePage : std::uint8_t { Default, Mixer, Routing };
+[[nodiscard]] const char* appViewName(AppView v);
+[[nodiscard]] std::optional<AppView> appViewFrom(std::string_view name);
+[[nodiscard]] const char* devicePageName(DevicePage p);  // "" for Default
+[[nodiscard]] std::optional<DevicePage> devicePageFrom(std::string_view name);
+
 struct ChannelLayout {
   bool visible = true;
   std::string label;  // override; empty = use the device's label
@@ -24,10 +34,10 @@ struct ChannelLayout {
 
 struct DeviceLayout {
   std::string mix = "main";
-  // What the device's view shows when it has both a mixer and routing: "mixer" (strips) or
-  // "routing" (the matrix). Empty = the device's default (routing for an interface without
-  // preamps, like the Scarlett 2nd gen; mixer otherwise).
-  std::string page;
+  // What the device's view shows when it has both a mixer and routing: the strips or the
+  // matrix. Default: routing for an interface without preamps (like the Scarlett 2nd gen),
+  // mixer otherwise.
+  DevicePage page = DevicePage::Default;
   bool mergeStereo = true;  // show a linked pair as one strip
   bool colorStrips = false; // tint the whole strip with the channel color, not just its header
   std::string lastAux;      // last aux mix shown on the faders; the "Main/aux" toggle key returns to it
@@ -132,8 +142,8 @@ class LayoutStore {
 
   // Keyboard shortcuts: command id -> key name (as the surface spells it). Missing = default.
   std::map<std::string, std::string> shortcuts;
-  // Which view the desktop app shows: "mixer" or "midi".
-  std::string view = "mixer";
+  // Which view the desktop app shows.
+  AppView view = AppView::Mixer;
   // The frame rate at the right of the status bar.
   bool showFps = true;
   // Closing the window leaves Tormix running in the menu bar (routing and the controller go on).

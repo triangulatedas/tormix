@@ -61,7 +61,7 @@ struct Options {
   tormix::BackendOptions backendOptions;
   std::filesystem::path layoutFile;
   std::filesystem::path rigFile;
-  std::string view;  // "mixer" / "midi"; empty = as saved
+  std::optional<tormix::surface::AppView> view;  // nullopt = as saved
   std::filesystem::path screenshot;
   std::string capturePlugin;                // --capture-plugin NAME OUT.png (developer check)
   std::filesystem::path captureOut;
@@ -162,7 +162,10 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
     }
     else if (a == "--layout" && hasValue) o.layoutFile = argv[++i];
     else if (a == "--rig" && hasValue) o.rigFile = argv[++i];
-    else if (a == "--view" && hasValue) o.view = argv[++i];
+    else if (a == "--view" && hasValue) {
+      o.view = tormix::surface::appViewFrom(argv[++i]);
+      if (!o.view) return std::nullopt;  // not mixer, midi or recorder
+    }
     else if (a == "--screenshot" && hasValue) o.screenshot = argv[++i];
     else if (a == "--capture-plugin" && i + 2 < argv.size()) {
       o.capturePlugin = argv[++i];
@@ -341,7 +344,7 @@ int main(int argc, char** argv) {
   auto opts = parseArgs(std::span(argv, static_cast<std::size_t>(argc)));
   if (!opts) {
     std::println(stderr,
-                 "usage: tormix [--backend quantum,scarlett2,mock] [--host H] [--port P] [--layout file.json] [--rig file.json] [--view mixer|midi] "
+                 "usage: tormix [--backend quantum,scarlett2,mock] [--host H] [--port P] [--layout file.json] [--rig file.json] [--view mixer|midi|recorder] "
                  "[--screenshot out.png [--frames N]] [--no-midi] [--about] [--export] [--sysex] [--instruments]\n       tormix --version\n       tormix --write-icons Tormix.iconset\n       tormix --write-ico Tormix.ico");
     return 2;
   }
@@ -442,7 +445,7 @@ int main(int argc, char** argv) {
     const auto layoutFile = opts->layoutFile.empty() ? dir / "layout.json" : opts->layoutFile;
     const auto rigFile = opts->rigFile.empty() ? dir / "rig.json" : opts->rigFile;
     tormix::desktop::App app(opts->backends, opts->backendOptions, layoutFile, rigFile, opts->midi);
-    if (!opts->view.empty()) app.setView(opts->view);
+    if (opts->view) app.setView(*opts->view);
     if (opts->about) app.openAbout();
     if (opts->controllerHelp) app.showControllerHelp();
     if (opts->exportWindow) app.openExport(opts->exportKind);

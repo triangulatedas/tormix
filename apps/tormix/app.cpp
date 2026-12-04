@@ -195,14 +195,15 @@ int trailingNumber(std::string_view id) {
 
 // Settings shown in the device settings window: known ones first, then any parameter the
 // backend files under "Device" with a label.
-// What a device's view shows: "routing" (the matrix) or "mixer" (strips). Without a mixer
-// always routing; with both, the layout's choice, else routing for an interface without
-// preamps (an expander like the Scarlett 2nd gen) and mixer for the rest.
-std::string pageOf(const DeviceModel& m, const surface::DeviceLayout& l) {
-  if (m.mixes.empty()) return "routing";
-  if (!m.caps.routing) return "mixer";
-  if (l.page == "routing" || l.page == "mixer") return l.page;
-  return m.caps.preamps ? "mixer" : "routing";
+// What a device's view shows: routing (the matrix) or mixer (strips), never Default. Without
+// a mixer always routing; with both, the layout's choice, else routing for an interface
+// without preamps (an expander like the Scarlett 2nd gen) and mixer for the rest.
+surface::DevicePage pageOf(const DeviceModel& m, const surface::DeviceLayout& l) {
+  using P = surface::DevicePage;
+  if (m.mixes.empty()) return P::Routing;
+  if (!m.caps.routing) return P::Mixer;
+  if (l.page != P::Default) return l.page;
+  return m.caps.preamps ? P::Mixer : P::Routing;
 }
 
 std::vector<std::pair<std::string, std::string>> settingRows(const DeviceModel& m) {
@@ -624,7 +625,7 @@ void App::draw() {
           markLayoutDirty();
         }
         if (!model->mixes.empty() && model->caps.routing) drawPageSwitch(tb, *model, *layout);
-        if (pageOf(*model, *layout) == "mixer") drawToolbar(tb, *model, *layout);  // strip options
+        if (pageOf(*model, *layout) == surface::DevicePage::Mixer) drawToolbar(tb, *model, *layout);  // strip options
       }
       drawRightGroup(tb, model ? &*model : nullptr);
     }
@@ -634,7 +635,7 @@ void App::draw() {
     recorder_.drawBody(ImGui::GetContentRegionAvail().y - statusH);
   } else if (midiView()) {
     midi_->drawBody(ImGui::GetContentRegionAvail().y - statusH);
-  } else if (model && pageOf(*model, *layout) == "routing") {
+  } else if (model && pageOf(*model, *layout) == surface::DevicePage::Routing) {
     drawRouterView(*model, ImGui::GetContentRegionAvail().y - statusH);
   } else if (model) {
     drawStrips(*model, *layout, ImGui::GetContentRegionAvail().y - statusH);
@@ -1939,8 +1940,9 @@ void App::drawPrefsWindow() {
 
 void App::drawViewSwitch(Toolbar& tb) {
   tb.beginGroup("PAGE", ui::iconSegmentWidth() * 3 + 2);
-  const std::array items{std::tuple{"##mixer", "mixer", ui::Icon::Mixer}, std::tuple{"##midi", "midi", ui::Icon::Midi},
-                         std::tuple{"##recorder", "recorder", ui::Icon::Tape}};
+  using V = surface::AppView;
+  const std::array items{std::tuple{"##mixer", V::Mixer, ui::Icon::Mixer}, std::tuple{"##midi", V::Midi, ui::Icon::Midi},
+                         std::tuple{"##recorder", V::Recorder, ui::Icon::Tape}};
   for (std::size_t i = 0; i < items.size(); ++i) {
     auto [label, id, icon] = items[i];
     if (i) ImGui::SameLine(0, 1);
@@ -1957,7 +1959,7 @@ void App::drawViewSwitch(Toolbar& tb) {
 }
 
 void App::drawPageSwitch(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& layout) {
-  const std::array pages{std::pair{"mixer", "Mixer"}, std::pair{"routing", "Routing"}};
+  const std::array pages{std::pair{surface::DevicePage::Mixer, "Mixer"}, std::pair{surface::DevicePage::Routing, "Routing"}};
   std::vector<std::string> labels{"Mixer", "Routing"};
   tb.beginGroup("", segmentsWidth(labels));
   const auto current = pageOf(m, layout);
@@ -2485,18 +2487,18 @@ void App::showMix(surface::DeviceLayout& layout, const std::string& mixId) {
 void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLayout* lp) {
   switch (command) {
     case surface::Command::ToggleView:
-      layouts_.view = midiView() ? "mixer" : "midi";
+      layouts_.view = midiView() ? surface::AppView::Mixer : surface::AppView::Midi;
       markLayoutDirty();
       break;
     case surface::Command::ControllerHelp: openControllerHelp(); break;
     case surface::Command::ShowMidi:
     case surface::Command::ShowRecorder:
-      layouts_.view = command == surface::Command::ShowMidi ? "midi" : "recorder";
+      layouts_.view = command == surface::Command::ShowMidi ? surface::AppView::Midi : surface::AppView::Recorder;
       markLayoutDirty();
       break;
     case surface::Command::ShowMixer:
     case surface::Command::ShowAux: {
-      layouts_.view = "mixer";
+      layouts_.view = surface::AppView::Mixer;
       markLayoutDirty();
       if (!mp || !lp) break;
       if (command == surface::Command::ShowMixer) {

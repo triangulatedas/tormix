@@ -10,6 +10,36 @@
 
 namespace tormix::surface {
 
+const char* appViewName(AppView v) {
+  switch (v) {
+    case AppView::Midi: return "midi";
+    case AppView::Recorder: return "recorder";
+    case AppView::Mixer: break;
+  }
+  return "mixer";
+}
+
+std::optional<AppView> appViewFrom(std::string_view name) {
+  for (const auto v : {AppView::Mixer, AppView::Midi, AppView::Recorder})
+    if (name == appViewName(v)) return v;
+  return std::nullopt;
+}
+
+const char* devicePageName(DevicePage p) {
+  switch (p) {
+    case DevicePage::Mixer: return "mixer";
+    case DevicePage::Routing: return "routing";
+    case DevicePage::Default: break;
+  }
+  return "";
+}
+
+std::optional<DevicePage> devicePageFrom(std::string_view name) {
+  for (const auto p : {DevicePage::Default, DevicePage::Mixer, DevicePage::Routing})
+    if (name == devicePageName(p)) return p;
+  return std::nullopt;
+}
+
 namespace {
 using json = nlohmann::ordered_json;  // the file keeps its fields in order
 constexpr int kVersion = 1;
@@ -125,7 +155,7 @@ void DeviceLayout::sceneDeleted(const std::string& name) {
 std::string LayoutStore::toJson() const {
   json root{{"version", kVersion}, {"devices", json::object()}};
   for (const auto& [id, d] : devices_) {
-    json dev{{"mix", d.mix}, {"page", d.page}, {"mergeStereo", d.mergeStereo}, {"colorStrips", d.colorStrips}, {"lastAux", d.lastAux}, {"activeRoutes", d.activeRoutes}, {"showSends", d.showSends},
+    json dev{{"mix", d.mix}, {"page", devicePageName(d.page)}, {"mergeStereo", d.mergeStereo}, {"colorStrips", d.colorStrips}, {"lastAux", d.lastAux}, {"activeRoutes", d.activeRoutes}, {"showSends", d.showSends},
              {"showReturns", d.showReturns}, {"activeScene", d.activeScene}, {"sceneModified", d.sceneModified},
              {"channels", json::object()}, {"sceneChannels", json::object()}, {"softLinks", d.softLinks}};
     for (const auto& [n, c] : d.channels) {
@@ -138,7 +168,7 @@ std::string LayoutStore::toJson() const {
     root["devices"][id] = std::move(dev);
   }
   if (!shortcuts.empty()) root["shortcuts"] = shortcuts;
-  root["view"] = view;
+  root["view"] = appViewName(view);
   root["showFps"] = showFps;
   root["keepRunning"] = keepRunning;
   if (!projectsFolder.empty()) root["projectsFolder"] = projectsFolder;
@@ -190,7 +220,7 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
     for (const auto& [id, dev] : root.value("devices", json::object()).items()) {
       DeviceLayout d;
       d.mix = dev.value("mix", std::string{"main"});
-      d.page = dev.value("page", std::string{});
+      d.page = devicePageFrom(dev.value("page", std::string{})).value_or(DevicePage::Default);
       d.mergeStereo = dev.value("mergeStereo", true);
       d.colorStrips = dev.value("colorStrips", false);
       d.lastAux = dev.value("lastAux", dev.value("chosenAux", std::string{}));  // "chosenAux": older layouts
@@ -212,7 +242,7 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
       store.devices_[id] = std::move(d);
     }
     store.shortcuts = root.value("shortcuts", std::map<std::string, std::string>{});
-    store.view = root.value("view", std::string{"mixer"});
+    store.view = appViewFrom(root.value("view", std::string{"mixer"})).value_or(AppView::Mixer);
     store.showFps = root.value("showFps", true);
     store.keepRunning = root.value("keepRunning", true);
     store.projectsFolder = root.value("projectsFolder", std::string{});
