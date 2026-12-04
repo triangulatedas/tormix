@@ -5,7 +5,6 @@ Done work is in the plans and in git history.
 
 ## To try on the rig
 
-- **ARMED on an audio track:** built 2026-12-03, not yet tried live.
 
 ## Big
 

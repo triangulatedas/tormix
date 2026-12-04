@@ -264,6 +264,7 @@ comes with audio); "keep only what plays" (deleting unused takes); a separate li
    first, with MIDI tracks): the file begins with the caught seconds, placed back in time,
    hatched as the take's pre-recording ("Delete the pre-recording" works as for MIDI).
    Memory: about 50 MB per stereo track at 48 kHz with 120 s.
+   Tried live 2026-12-04: an ARMED audio take starts at the first note.
 
 ## Decided in round two (2026-12-01)
 
