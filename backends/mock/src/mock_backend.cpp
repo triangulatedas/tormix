@@ -106,6 +106,7 @@ class MockBackend final : public IMixerBackend {
     auto* p = model_.find(paramId);
     if (!p) return std::unexpected(Error{Error::Code::NotFound, std::format("unknown parameter '{}'", paramId)});
     if (p->info.readOnly) return std::unexpected(Error{Error::Code::InvalidArgument, "parameter is read-only"});
+    if (!valueFits(p->info, value)) return std::unexpected(Error{Error::Code::InvalidArgument, "a value of another kind"});
     if (auto* f = std::get_if<float>(&value)) value = std::clamp(*f, 0.0f, 1.0f);
     p->value = value;
     events_.push(ValueChangedEvent{model_.info.id, std::string(paramId), value});
@@ -145,6 +146,7 @@ class MockBackend final : public IMixerBackend {
 
   void poll(std::vector<BackendEvent>& out) override {
     events_.drainInto(out);
+    std::scoped_lock lock(mutex_);  // set() changes the model from other threads
     if (started_) out.emplace_back(fakeMeters());
   }
 

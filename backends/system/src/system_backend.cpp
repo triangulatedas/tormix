@@ -268,6 +268,7 @@ class SystemBackend final : public IMixerBackend {
     auto* p = model_->find(paramId);
     if (!p) return std::unexpected(Error{Error::Code::NotFound, std::format("unknown parameter '{}'", paramId)});
     if (p->info.readOnly) return std::unexpected(Error{Error::Code::InvalidArgument, "parameter is read-only"});
+    if (!valueFits(p->info, value)) return std::unexpected(Error{Error::Code::InvalidArgument, "a value of another kind"});
     if (auto* f = std::get_if<float>(&value)) value = std::clamp(*f, 0.0f, 1.0f);
     putLocked(std::string(paramId), value);
     if (hardwareParam(paramId)) writeHardwareLocked(paramId, value);
@@ -490,24 +491,46 @@ class SystemBackend final : public IMixerBackend {
     gainsDirty_ = true;
     if (!changed && *index == u->loops) return;
     const auto& [code, name] = u->choices[*index];
-    const std::array<std::uint8_t, 8> data{0, 0, 4, 0, code, 0, 0, 0};
-    if (auto r = audio::usbVendorOut(u->vendor, u->product, 0x10, 0, 0, data); !r)
-      events_.push(LogEvent{LogEvent::Level::Warn, std::format("{}: couldn't set the USB source: {}", shape_.shortName, r.error())});
-    else
-      events_.push(LogEvent{LogEvent::Level::Info, std::format("{}: In 1/2 now carry {}", shape_.shortName, name)});
+    usbSend_ = UsbSend{u->vendor, u->product, code, std::string(name)};  // sent by the thread (flushHardware)
   }
 
+  // The driver's volume or mute: queued (the newest value per control), written by the
+  // thread: Core Audio calls can take a while, and set() runs on the UI thread.
   void writeHardwareLocked(std::string_view id, const ParamValue& value) {
     auto it = hardware_.find(std::string(id));
     const auto* f = std::get_if<float>(&value);
     if (it == hardware_.end() || !f) return;
-    const auto& h = it->second;
-    auto write = [&](int ch) {
-      if (id.ends_with(".mute")) audio::setMuted(options_.device, h.input, ch, *f >= 0.5f);
-      else audio::setVolumeDb(options_.device, h.input, ch, h.minDb + *f * (h.maxDb - h.minDb));
-    };
-    write(h.channel);
-    if (h.second) write(h.second);
+    hardwareWrites_[std::string(id)] = {it->second, *f};
+  }
+
+  // The thread: what set() queued for the device, outside the lock.
+  void flushHardware() {
+    std::map<std::string, std::pair<Hardware, float>> writes;
+    std::optional<UsbSend> usb;
+    std::string device, shortName;
+    {
+      std::scoped_lock lock(mutex_);
+      writes.swap(hardwareWrites_);
+      usb = std::exchange(usbSend_, std::nullopt);
+      device = options_.device;
+      shortName = shape_.shortName;
+    }
+    for (const auto& [id, w] : writes) {
+      const auto& [h, f] = w;
+      auto write = [&](int ch) {
+        if (id.ends_with(".mute")) audio::setMuted(device, h.input, ch, f >= 0.5f);
+        else audio::setVolumeDb(device, h.input, ch, h.minDb + f * (h.maxDb - h.minDb));
+      };
+      write(h.channel);
+      if (h.second) write(h.second);
+    }
+    if (usb) {
+      const std::array<std::uint8_t, 8> data{0, 0, 4, 0, usb->code, 0, 0, 0};
+      if (auto r = audio::usbVendorOut(usb->vendor, usb->product, 0x10, 0, 0, data); !r)
+        events_.push(LogEvent{LogEvent::Level::Warn, std::format("{}: couldn't set the USB source: {}", shortName, r.error())});
+      else
+        events_.push(LogEvent{LogEvent::Level::Info, std::format("{}: In 1/2 now carry {}", shortName, usb->name)});
+    }
   }
 
   // ---- the thread ----
@@ -526,6 +549,7 @@ class SystemBackend final : public IMixerBackend {
           check();
         }
         if (mixer_) {
+          flushHardware();
           applyGains();
           hostStream();
           if (now >= nextMeters) {
@@ -564,8 +588,12 @@ class SystemBackend final : public IMixerBackend {
     gainsDirty_ = true;
     applyGainsLocked();
     audio::mixers::attach(shape_.name, mixer_, shape_.isDefaultOutput);
-    events_.drainInto(discard_);  // the model below is the whole state
+    // The model below is the whole state: changes queued before it go, messages stay.
+    events_.drainInto(discard_);
+    for (auto& e : discard_)
+      if (std::holds_alternative<LogEvent>(e)) events_.push(std::move(e));
     discard_.clear();
+    hardwareWrites_.clear();  // for the device as it was
     sendUsbSourceLocked(false);  // the device may have forgotten it (Soundcraft's app sends it on connect too); its message is kept
     events_.push(ConnectedEvent{*model_});
     pushScenesLocked();
@@ -664,6 +692,13 @@ class SystemBackend final : public IMixerBackend {
   std::optional<DeviceModel> model_;
   audio::SystemDevice shape_;
   std::map<std::string, Hardware> hardware_;
+  std::map<std::string, std::pair<Hardware, float>> hardwareWrites_;  // set() -> flushHardware()
+  struct UsbSend {
+    std::uint16_t vendor = 0, product = 0;
+    std::uint8_t code = 0;
+    std::string name;
+  };
+  std::optional<UsbSend> usbSend_;
   std::map<std::string, std::map<std::string, ParamValue>> scenes_;
   std::shared_ptr<audio::SoftMixer> mixer_;
   audio::Output ownStream_;

@@ -93,6 +93,11 @@ std::string toString(const ParamValue& v) {
   return std::get<std::string>(v);
 }
 
+bool valueFits(const ParamInfo& info, const ParamValue& value) {
+  const bool text = info.kind == ParamKind::Text || info.kind == ParamKind::Color;
+  return text == std::holds_alternative<std::string>(value);
+}
+
 std::string formatValue(const Param& p) {
   const auto* f = std::get_if<float>(&p.value);
   if (!f) return std::get<std::string>(p.value);
@@ -102,7 +107,7 @@ std::string formatValue(const Param& p) {
     case ParamKind::Enum:
       if (!p.info.enumLabels.empty()) {
         const auto n = p.info.enumLabels.size();
-        auto idx = static_cast<std::size_t>(*f * static_cast<float>(n - 1) + 0.5f);
+        auto idx = static_cast<std::size_t>(std::clamp(*f, 0.0f, 1.0f) * static_cast<float>(n - 1) + 0.5f);
         if (idx < n) return p.info.enumLabels[idx];
       }
       break;

@@ -79,13 +79,13 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] M19 `device_model.cpp:397-457` Reused Scarlett mixer input keeps old gains in other mixes.
 - [x] M20 `quantum_backend.cpp:89,145,299` `outgoing_`/`sceneListRequests_` survive disconnect; `set` accepted while disconnected.
 - [x] M21 `usb_mac.mm:37-44,95-107` Completion block re-arms after close (UAF); failed `enqueueIORequest` ignored.
-- [ ] M22 `system_backend.cpp:273,494-511` `set()` does CoreAudio/USB I/O on the UI thread under the mutex.
+- [x] M22 `system_backend.cpp:273,494-511` `set()` does CoreAudio/USB I/O on the UI thread under the mutex.
 - [ ] M23 `registry.cpp:97` 6i6/18i8 excluded from system backend but no Scarlett model.
 - [ ] L22 `scarlett2/src/client.cpp:36` Late ACK consumed by the next request.
 - [ ] L23 `scarlett2_backend.cpp:181,238,277` `saveAt` survives close.
-- [ ] L24 `system_backend.cpp:278`, `mock_backend.cpp:117` `std::get<float>` throws on wrong variant; check kind in `set`.
-- [ ] L25 `mock_backend.cpp:146` `poll()` reads model without the lock.
-- [ ] L26 `system_backend.cpp:567` `connect()` drops all queued events.
+- [x] L24 `system_backend.cpp:278`, `mock_backend.cpp:117` `std::get<float>` throws on wrong variant; check kind in `set`.
+- [x] L25 `mock_backend.cpp:146` `poll()` reads model without the lock.
+- [x] L26 `system_backend.cpp:567` `connect()` drops all queued events.
 - [ ] L27 `ucnet.cpp:41` Body length cast to u16 unchecked.
 - [ ] L28 `mackie.cpp:37` Fader decode can exceed 1.0.
 - [ ] L29 `controllers.cpp:276` PadBanker bank out of range after `set()`; banks keyed by name.
@@ -105,7 +105,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [ ] L43 `output.cpp:95` No FTZ/DAZ on the render thread.
 - [ ] L44 `net.cpp:121` `connect` errno not checked for EINPROGRESS.
 - [ ] L45 `devices.cpp:73,176` Every volume/mute call re-enumerates devices.
-- [ ] L46 `types.cpp:105` `formatValue` casts a negative float to size_t.
+- [x] L46 `types.cpp:105` `formatValue` casts a negative float to size_t.
 - [ ] L47 `session.cpp:27,39` `lastScene_`/`scenes_` survive disconnect.
 - [ ] L48 `controllers.cpp` ~~`controllerToJson` drops `lights`/`suggest`~~ (fixed); `DeviceReturn` keyed by name; `clamped()` maps negatives to 0.
 

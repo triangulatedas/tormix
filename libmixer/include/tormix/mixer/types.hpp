@@ -112,6 +112,8 @@ struct DeviceModel {
 [[nodiscard]] std::string toString(const ParamValue& v);
 // Normalized value -> engineering text ("+32.0 dB"), falls back to the normalized value.
 [[nodiscard]] std::string formatValue(const Param& p);
+// The value is of the parameter's kind: text for Text and Color, a number for the others.
+bool valueFits(const ParamInfo& info, const ParamValue& value);
 
 // 0xAARRGGBB -> "#RRGGBB"; "" when alpha is 0 (no color set).
 [[nodiscard]] std::string colorText(std::uint32_t argb);
