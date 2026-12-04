@@ -313,6 +313,8 @@ class MidiView {
   std::vector<midi::PortRef> controlInputs_;  // the inputs they were built for
   [[nodiscard]] std::filesystem::path controllersDir() const;
   void loadControllerProfiles();
+  void updateControlInputs();  // every frame: what the engine keeps from playing, per controller
+  void takeSoundKnob();        // every frame: a controller's sound knob and its push
   ControllerFeedback feedback_{engine_, controllers_};  // lights and screens on profiled controllers
   [[nodiscard]] NowPlaying nowPlaying() const;  // for controller screens: the performance, the selected track and its sound
   // The naming assistant.
@@ -322,6 +324,7 @@ class MidiView {
   std::array<char, 40> namingName_{}, namingGroup_{};
   int namingKind_ = 0;
   void saveControlName();
+  void drawNamingDialog();
   void useSuggested(const midi::ControllerProfile& p, const midi::PortRef& in);
   std::vector<std::pair<int, int>> surfaceRanges_;
   // INST encoder: the sounds a track steps through (patches whose expansion is loaded, or
@@ -357,6 +360,7 @@ class MidiView {
   AddDeviceWindow addDevice_;
   std::optional<midi::PortRef> instrumentsFocus_; // the device to highlight there
   void drawInstrumentsWindow();
+  void drawDeviceRow(const midi::PortRef& ref);
   SysexTool sysex_;
   // Imported instruments (sound import): files in Instruments/ next to the rig.
   [[nodiscard]] std::filesystem::path instrumentsDir() const;

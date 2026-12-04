@@ -115,45 +115,8 @@ void MidiView::update() {
   if (started_) {
     // The recorder's audio first: whether the stream is wanted for it, and where it plays.
     deck_->setClockOutputs(rig_.clockOutputs);
-    // Controllers with a profile: their buttons and endless encoders don't play. Pads, knobs,
-    // faders and touch strips do (the MPC's strip sends its CC 33 + 34; its touch note doesn't).
-    // Only when the inputs or the profiles change (it takes the engine's lock).
-    std::vector<midi::PortRef> inputs;
-    for (const auto& in : engine_.inputs()) inputs.push_back(in.ref);
-    if (inputs != controlInputs_ || controllersVersion_ != controlsVersion_) {
-      controlInputs_ = std::move(inputs);
-      controlsVersion_ = controllersVersion_;
-      using CK = midi::ControllerControl::Kind;
-      std::vector<midi::MidiTrigger> controls;
-      for (const auto& in : controlInputs_)
-        for (const auto& p : controllers_) {
-          if (!std::ranges::contains(p.ports, in.name)) continue;
-          for (const auto& c : p.controls)
-            if (c.kind == CK::Button || c.kind == CK::Encoder) controls.push_back({{}, in, c.message, c.channel, c.number, {}});
-        }
-      engine_.setControls(std::move(controls));
-      std::vector<midi::PadBankInput> padBanks;
-      for (const auto& in : controlInputs_)
-        if (const auto* prof = midi::controllerFor(controllers_, in.name))
-          if (auto pb = midi::padBankInput(*prof, in)) padBanks.push_back(std::move(*pb));
-      engine_.setPadBanks(std::move(padBanks));
-    }
-    // A controller's sound knob (the MPC's jog wheel): browse the selected track's sounds;
-    // its push loads the one turned to.
-    for (const auto& [from, m] : engine_.takeControls()) {
-      const auto* prof = midi::controllerFor(controllers_, from.name);
-      if (!prof || prof->soundTurn.empty()) continue;
-      const auto named = [&](const std::string& name, midi::MidiTrigger::Kind kind) {
-        const auto c = std::ranges::find(prof->controls, name, &midi::ControllerControl::name);
-        return c != prof->controls.end() && c->message == kind && c->channel == m.channel() && c->number == m.data1();
-      };
-      if (m.type() == midi::Type::ControlChange && named(prof->soundTurn, midi::MidiTrigger::Kind::Control)) {
-        const int v = m.value();
-        if (v != 0 && v != 64) browseSelectedSound(v < 64 ? v : v - 128);
-      } else if (m.isNoteOn() && !prof->soundPush.empty() && named(prof->soundPush, midi::MidiTrigger::Kind::Note)) {
-        loadSelectedSound();
-      }
-    }
+    updateControlInputs();
+    takeSoundKnob();
     recAudio_.update(*deck_, reelFolder_, {soft_.streamDevice(), soft_.streamInputs(), instrumentsPair(), loopbacks_});
     soft_.setRecorder(&recAudio_.tape(), recAudio_.wanted());
     soft_.update(rig_, engine_, audioTarget_, paused_);
@@ -183,6 +146,51 @@ void MidiView::update() {
       commit();
     }
   if (dirty_ && std::chrono::steady_clock::now() - changedAt_ > kAutosaveDelay) save();
+}
+
+// Controllers with a profile: their buttons and endless encoders don't play. Pads, knobs,
+// faders and touch strips do (the MPC's strip sends its CC 33 + 34; its touch note doesn't).
+// Only when the inputs or the profiles change (it takes the engine's lock).
+void MidiView::updateControlInputs() {
+  std::vector<midi::PortRef> inputs;
+  for (const auto& in : engine_.inputs()) inputs.push_back(in.ref);
+  if (inputs != controlInputs_ || controllersVersion_ != controlsVersion_) {
+    controlInputs_ = std::move(inputs);
+    controlsVersion_ = controllersVersion_;
+    using CK = midi::ControllerControl::Kind;
+    std::vector<midi::MidiTrigger> controls;
+    for (const auto& in : controlInputs_)
+      for (const auto& p : controllers_) {
+        if (!std::ranges::contains(p.ports, in.name)) continue;
+        for (const auto& c : p.controls)
+          if (c.kind == CK::Button || c.kind == CK::Encoder) controls.push_back({{}, in, c.message, c.channel, c.number, {}});
+      }
+    engine_.setControls(std::move(controls));
+    std::vector<midi::PadBankInput> padBanks;
+    for (const auto& in : controlInputs_)
+      if (const auto* prof = midi::controllerFor(controllers_, in.name))
+        if (auto pb = midi::padBankInput(*prof, in)) padBanks.push_back(std::move(*pb));
+    engine_.setPadBanks(std::move(padBanks));
+  }
+}
+
+// A controller's sound knob (the MPC's jog wheel): browse the selected track's sounds;
+// its push loads the one turned to.
+void MidiView::takeSoundKnob() {
+  for (const auto& [from, m] : engine_.takeControls()) {
+    const auto* prof = midi::controllerFor(controllers_, from.name);
+    if (!prof || prof->soundTurn.empty()) continue;
+    const auto named = [&](const std::string& name, midi::MidiTrigger::Kind kind) {
+      const auto c = std::ranges::find(prof->controls, name, &midi::ControllerControl::name);
+      return c != prof->controls.end() && c->message == kind && c->channel == m.channel() && c->number == m.data1();
+    };
+    if (m.type() == midi::Type::ControlChange && named(prof->soundTurn, midi::MidiTrigger::Kind::Control)) {
+      const int v = m.value();
+      if (v != 0 && v != 64) browseSelectedSound(v < 64 ? v : v - 128);
+    } else if (m.isNoteOn() && !prof->soundPush.empty() && named(prof->soundPush, midi::MidiTrigger::Kind::Note)) {
+      loadSelectedSound();
+    }
+  }
 }
 
 void MidiView::learnKeys() {
