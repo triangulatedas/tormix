@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -124,7 +125,13 @@ class RecorderAudio : public midi::TapeAudio {
   std::map<std::string, float> levels_;   // falling meters
   std::map<std::string, float> playLevels_;
   float masterShown_ = 0;
-  std::string playbackKey_;               // what was last published for playback
+  // What was last published for playback (nullopt: publish again).
+  struct Published {
+    int pair = 0;
+    std::vector<audio::AudioTape::Clip> clips;
+    std::vector<std::string> meters;
+  };
+  std::optional<Published> published_;
   std::vector<Capture> capture_;
   bool captureReady_ = false;
   std::set<std::string> captureOpen_;     // capture files not closed yet

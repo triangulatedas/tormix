@@ -142,7 +142,7 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
       if (f.loading.valid()) retired_.push_back(std::move(f.loading));
     files_.clear();
     ++loadedCount_;  // the waveforms shown go too
-    playbackKey_.clear();
+    published_.reset();
   }
   std::erase_if(retired_, [](const auto& f) { return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
   if (stream.device != device_) {
@@ -190,7 +190,7 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
       f.loaded = f.loading.get();
       f.ready = true;
       ++loadedCount_;
-      playbackKey_.clear();  // something more to play
+      published_.reset();  // something more to play
     }
   for (const auto& t : tracks_)
     for (const auto& p : t.pieces) load(p.file);
@@ -220,7 +220,6 @@ void RecorderAudio::publishPlayback(int pair) {
   // What plays: every piece of the tracks not muted and not being recorded, once loaded.
   std::vector<audio::AudioTape::Clip> clips;
   std::vector<std::string> meters;
-  std::string key = std::format("{}|{:.4f}|", pair, masterDb_);
   for (const auto& t : tracks_) {
     meters.push_back(t.id);
     if (t.mute || std::ranges::contains(recording_, t.id)) continue;
@@ -229,11 +228,17 @@ void RecorderAudio::publishPlayback(int pair) {
       if (it == files_.end() || !it->second.ready || !it->second.loaded.sound) continue;
       const auto [l, r] = audio::trackGains(t.volumeDb, t.pan, it->second.loaded.sound->channels, masterDb_);
       clips.push_back({it->second.loaded.sound, p.fileStart, p.from, p.to, l, r, static_cast<int>(meters.size()) - 1});
-      key += std::format("{}@{:.6f}:{:.6f}-{:.6f}x{:.4f}/{:.4f};", p.file, p.fileStart, p.from, p.to, l, r);
     }
   }
-  if (key == playbackKey_) return;
-  playbackKey_ = key;
+  // Published again only when it changed (compared as values: nothing formatted per frame).
+  auto same = [](const audio::AudioTape::Clip& a, const audio::AudioTape::Clip& b) {
+    return a.sound == b.sound && a.fileStart == b.fileStart && a.from == b.from && a.to == b.to && a.left == b.left &&
+           a.right == b.right && a.meter == b.meter;
+  };
+  if (published_ && published_->pair == pair && published_->meters == meters &&
+      std::ranges::equal(published_->clips, clips, same))
+    return;
+  published_ = Published{pair, clips, meters};
   tape_.setPlayback(std::move(clips), pair, std::move(meters));
 }
 

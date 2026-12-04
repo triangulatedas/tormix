@@ -214,75 +214,77 @@ long floorDiv(long a, long b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
 
 }  // namespace
 
-std::vector<TapeTempo::Section> TapeTempo::sections() const {
-  std::vector<Section> out;
-  Section s{{1, std::clamp(bpm, 20.0, 300.0), std::max(1, beats), unit > 0 ? unit : 4}, 0.0, 0, 0.0};
-  out.push_back(s);
-  for (const auto& c : changes) {
-    if (c.bar <= s.mark.bar) continue;
-    const long span = c.bar - s.mark.bar;
-    const long n = span * s.mark.beats;
-    Section next{c, s.start + static_cast<double>(n) * s.mark.beatSeconds(), s.firstBeat + n,
-                 s.firstQuarter + static_cast<double>(n) * 4.0 / s.mark.unit};
-    next.mark.bpm = std::clamp(next.mark.bpm, 20.0, 300.0);
-    next.mark.beats = std::max(1, next.mark.beats);
-    if (next.mark.unit <= 0) next.mark.unit = 4;
-    out.push_back(next);
-    s = next;
-  }
-  return out;
-}
-
 namespace {
 
+TapeTempo::Section firstSection(const TapeTempo& t) {
+  return {{1, std::clamp(t.bpm, 20.0, 300.0), std::max(1, t.beats), t.unit > 0 ? t.unit : 4}, 0.0, 0, 0.0};
+}
+
+// The section a change starts, after section `s`.
+TapeTempo::Section nextSection(const TapeTempo::Section& s, const TempoMark& c) {
+  const long n = (c.bar - s.mark.bar) * s.mark.beats;
+  TapeTempo::Section next{c, s.start + static_cast<double>(n) * s.mark.beatSeconds(), s.firstBeat + n,
+                          s.firstQuarter + static_cast<double>(n) * 4.0 / s.mark.unit};
+  next.mark.bpm = std::clamp(next.mark.bpm, 20.0, 300.0);
+  next.mark.beats = std::max(1, next.mark.beats);
+  if (next.mark.unit <= 0) next.mark.unit = 4;
+  return next;
+}
+
 // The section holding `v`, by one of its starts (time, beat, quarter, bar); before the first:
-// the first (it reaches back before 0:00).
+// the first (it reaches back before 0:00). Walks the map without building it (called for
+// every beat the click, the clock and the ruler place).
 template <class Key>
-const TapeTempo::Section& sectionBy(const std::vector<TapeTempo::Section>& secs, Key key, double v) {
-  std::size_t i = 0;
-  while (i + 1 < secs.size() && key(secs[i + 1]) <= v + 1e-9) ++i;
-  return secs[i];
+TapeTempo::Section sectionBy(const TapeTempo& t, Key key, double v) {
+  auto s = firstSection(t);
+  for (const auto& c : t.changes) {
+    if (c.bar <= s.mark.bar) continue;
+    const auto next = nextSection(s, c);
+    if (key(next) > v + 1e-9) break;
+    s = next;
+  }
+  return s;
 }
 
 }  // namespace
 
+std::vector<TapeTempo::Section> TapeTempo::sections() const {
+  std::vector<Section> out{firstSection(*this)};
+  for (const auto& c : changes)
+    if (c.bar > out.back().mark.bar) out.push_back(nextSection(out.back(), c));
+  return out;
+}
+
 TempoMark TapeTempo::at(double t) const {
-  const auto secs = sections();
-  return sectionBy(secs, [](const Section& s) { return s.start; }, t).mark;
+  return sectionBy(*this, [](const Section& s) { return s.start; }, t).mark;
 }
 
 TempoMark TapeTempo::atBar(int bar) const {
-  const auto secs = sections();
-  return sectionBy(secs, [](const Section& s) { return static_cast<double>(s.mark.bar); }, bar).mark;
+  return sectionBy(*this, [](const Section& s) { return static_cast<double>(s.mark.bar); }, bar).mark;
 }
 
 double TapeTempo::beatAt(double t) const {
-  const auto secs = sections();
-  const auto& s = sectionBy(secs, [](const Section& x) { return x.start; }, t);
+  const auto s = sectionBy(*this, [](const Section& x) { return x.start; }, t);
   return static_cast<double>(s.firstBeat) + (t - s.start) / s.mark.beatSeconds();
 }
 
 double TapeTempo::timeOfBeat(double beat) const {
-  const auto secs = sections();
-  const auto& s = sectionBy(secs, [](const Section& x) { return static_cast<double>(x.firstBeat); }, beat);
+  const auto s = sectionBy(*this, [](const Section& x) { return static_cast<double>(x.firstBeat); }, beat);
   return s.start + (beat - static_cast<double>(s.firstBeat)) * s.mark.beatSeconds();
 }
 
 double TapeTempo::quarterAt(double t) const {
-  const auto secs = sections();
-  const auto& s = sectionBy(secs, [](const Section& x) { return x.start; }, t);
+  const auto s = sectionBy(*this, [](const Section& x) { return x.start; }, t);
   return s.firstQuarter + (t - s.start) * s.mark.bpm / 60.0;
 }
 
 double TapeTempo::timeOfQuarter(double q) const {
-  const auto secs = sections();
-  const auto& s = sectionBy(secs, [](const Section& x) { return x.firstQuarter; }, q);
+  const auto s = sectionBy(*this, [](const Section& x) { return x.firstQuarter; }, q);
   return s.start + (q - s.firstQuarter) * 60.0 / s.mark.bpm;
 }
 
 std::pair<int, int> TapeTempo::barBeatOf(long beat) const {
-  const auto secs = sections();
-  const auto& s = sectionBy(secs, [](const Section& x) { return static_cast<double>(x.firstBeat); }, static_cast<double>(beat));
+  const auto s = sectionBy(*this, [](const Section& x) { return static_cast<double>(x.firstBeat); }, static_cast<double>(beat));
   const long rel = beat - s.firstBeat;
   const long bar = floorDiv(rel, s.mark.beats);
   return {s.mark.bar + static_cast<int>(bar), static_cast<int>(rel - bar * s.mark.beats) + 1};
@@ -291,8 +293,7 @@ std::pair<int, int> TapeTempo::barBeatOf(long beat) const {
 std::pair<int, int> TapeTempo::barBeat(double t) const { return barBeatOf(static_cast<long>(std::floor(beatAt(t) + 1e-9))); }
 
 double TapeTempo::timeOfBar(int bar) const {
-  const auto secs = sections();
-  const auto& s = sectionBy(secs, [](const Section& x) { return static_cast<double>(x.mark.bar); }, bar);
+  const auto s = sectionBy(*this, [](const Section& x) { return static_cast<double>(x.mark.bar); }, bar);
   return s.start + static_cast<double>(bar - s.mark.bar) * s.mark.beats * s.mark.beatSeconds();
 }
 
