@@ -705,7 +705,7 @@ bool MidiView::recallByName(const std::string& name) {
 
 void MidiView::applyTracks(std::vector<midi::Track> tracks) {
   rig_.tracks = std::move(tracks);
-  if (std::ranges::find(rig_.tracks, selected_, &midi::Track::id) == rig_.tracks.end())
+  if (!selectedTrack())
     selected_ = rig_.tracks.empty() ? std::string{} : rig_.tracks.front().id;
   instPending_.clear();
   slotSound_.clear();
@@ -786,8 +786,7 @@ void MidiView::drawPerformances(Toolbar& tb) {
       }
       if (ImGui::MenuItem("Rename...", nullptr, false, cur >= 0)) {
         nameEditMode_ = NameEdit::Rename;
-        perfName_.fill('\0');
-        std::copy_n(curName.begin(), std::min(curName.size(), perfName_.size() - 1), perfName_.begin());
+        copyToBuffer(perfName_, curName);
       }
       // The mixer scene it recalls too (links).
       const auto scenes = mixerScenes.names ? mixerScenes.names() : std::vector<std::string>{};
@@ -1026,19 +1025,16 @@ std::string MidiView::sceneName(const midi::InstrumentProfile& p, int index) con
   return std::format("{} {}", p.scenes.name, index + 1);
 }
 
-const midi::Track* MidiView::slotTrack() const {
-  const auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
-  return it == rig_.tracks.end() ? nullptr : &*it;
-}
+const midi::Track* MidiView::selectedTrack() const { return rig_.track(selected_); }
 
 bool MidiView::soundSlotStored(int slot) const {
-  const auto* t = slotTrack();
+  const auto* t = selectedTrack();
   return t && slot >= 0 && slot < static_cast<int>(t->slots.size()) && t->slots[static_cast<std::size_t>(slot)].stored;
 }
 
 bool MidiView::soundSlotPlaying(int slot) const {
   if (!soundSlotStored(slot)) return false;
-  const auto* t = slotTrack();
+  const auto* t = selectedTrack();
   const auto& s = t->slots[static_cast<std::size_t>(slot)];
   if (s.state.empty()) return t->plays(s);
   const auto it = slotSound_.find(t->id);  // a snapshot: the one loaded last, until the sound changes
@@ -1046,7 +1042,7 @@ bool MidiView::soundSlotPlaying(int slot) const {
 }
 
 std::string MidiView::storeSoundSlot(int slot) {
-  auto* t = slotTrack();
+  auto* t = selectedTrack();
   if (slot < 0 || slot >= 8) return {};
   if (!t) return std::format("Slot {}: select a track first", slot + 1);
   auto& s = t->slots[static_cast<std::size_t>(slot)];
@@ -1087,7 +1083,7 @@ std::string MidiView::storeSoundSlot(int slot) {
 }
 
 std::string MidiView::recallSoundSlot(int slot) {
-  auto* t = slotTrack();
+  auto* t = selectedTrack();
   if (slot < 0 || slot >= 8) return {};
   if (!t) return std::format("Slot {}: select a track first", slot + 1);
   const auto s = t->slots[static_cast<std::size_t>(slot)];
@@ -1164,9 +1160,9 @@ void MidiView::recallFromSurface(int index) {
 
 void MidiView::stepTrack(int by) {
   if (rig_.tracks.empty()) return;
-  auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
+  const auto* sel = selectedTrack();
   const int n = static_cast<int>(rig_.tracks.size());
-  const int i = it == rig_.tracks.end() ? 0 : std::clamp(static_cast<int>(it - rig_.tracks.begin()) + by, 0, n - 1);
+  const int i = !sel ? 0 : std::clamp(static_cast<int>(sel - rig_.tracks.data()) + by, 0, n - 1);
   selectTrack(rig_.tracks[static_cast<std::size_t>(i)].id, false);
   commit();
 }
@@ -1180,8 +1176,8 @@ void MidiView::togglePlayMode() {
 }
 
 void MidiView::toggleMuteSelected() {
-  auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
-  if (it == rig_.tracks.end()) return;
+  auto* it = selectedTrack();
+  if (!it) return;
   it->mute = !it->mute;
   status_ = std::format("{} {}", it->name, it->mute ? "muted" : "playing");
   changed();
@@ -1189,8 +1185,8 @@ void MidiView::toggleMuteSelected() {
 }
 
 void MidiView::toggleSoloSelected() {
-  auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
-  if (it == rig_.tracks.end()) return;
+  auto* it = selectedTrack();
+  if (!it) return;
   it->solo = !it->solo;
   status_ = std::format("{} {}", it->name, it->solo ? "soloed" : "not soloed");
   changed();
@@ -1198,8 +1194,8 @@ void MidiView::toggleSoloSelected() {
 }
 
 void MidiView::transposeSelected(int semitones) {
-  auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
-  if (it == rig_.tracks.end()) return;
+  auto* it = selectedTrack();
+  if (!it) return;
   it->transpose = std::clamp(it->transpose + semitones, -48, 48);
   status_ = std::format("{}: transpose {}", it->name, transposeText(it->transpose));
   changed();
@@ -1286,8 +1282,8 @@ std::vector<MidiView::TrackSummary> MidiView::trackSummaries() const {
 }
 
 std::pair<std::string, std::string> MidiView::selectedSound() const {
-  const auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
-  if (it == rig_.tracks.end()) return {};
+  auto* it = selectedTrack();
+  if (!it) return {};
   const auto steps = soundSteps(*it);
   if (steps.empty()) return {it->name, ""};
   int pos = soundPosition(*it, steps);
@@ -1300,8 +1296,8 @@ std::pair<std::string, std::string> MidiView::selectedSound() const {
 }
 
 void MidiView::browseSelectedSound(int delta) {
-  const auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
-  if (it == rig_.tracks.end()) return;
+  auto* it = selectedTrack();
+  if (!it) return;
   const auto steps = soundSteps(*it);
   if (steps.empty()) return;
   int pos = soundPosition(*it, steps);
@@ -1310,8 +1306,8 @@ void MidiView::browseSelectedSound(int delta) {
 }
 
 void MidiView::loadSelectedSound() {
-  const auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
-  if (it == rig_.tracks.end()) return;
+  auto* it = selectedTrack();
+  if (!it) return;
   if (auto p = instPending_.find(it->id); p != instPending_.end()) {
     const auto steps = soundSteps(*it);
     if (p->second >= 0 && p->second < static_cast<int>(steps.size())) setSound(*it, steps[static_cast<std::size_t>(p->second)]);
@@ -1384,8 +1380,8 @@ void MidiView::drawSupportedControllers(const std::vector<std::string>& connecte
 }
 
 bool MidiView::midiCommandOn(std::string_view command) const {
-  const auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
-  const bool sel = it != rig_.tracks.end();
+  const auto* it = selectedTrack();
+  const bool sel = it != nullptr;
   if (command == "playmode.toggle") return rig_.playMode == midi::Rig::PlayMode::Selected;
   if (command == "track.mute") return sel && it->mute;
   if (command == "track.solo") return sel && it->solo;
@@ -1597,8 +1593,8 @@ void MidiView::drawControllerProfiles() {
             namingName_.fill('\0');
             namingGroup_.fill('\0');
             if (known) {
-              std::copy_n(known->name.begin(), std::min(known->name.size(), namingName_.size() - 1), namingName_.begin());
-              std::copy_n(known->group.begin(), std::min(known->group.size(), namingGroup_.size() - 1), namingGroup_.begin());
+              copyToBuffer(namingName_, known->name);
+              copyToBuffer(namingGroup_, known->group);
               namingKind_ = static_cast<int>(known->kind);
             }
           } else {
@@ -1655,8 +1651,8 @@ void MidiView::drawControllerProfiles() {
 }
 
 void MidiView::openSelectedInstrument() {
-  auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
-  if (it == rig_.tracks.end() || it->out.isPort()) return;
+  const auto* it = selectedTrack();
+  if (!it || it->out.isPort()) return;
   if (const auto* si = rig_.instrument(it->out.instrument)) soft_.openEditor(*si);
 }
 
@@ -1887,9 +1883,9 @@ void MidiView::applySurface(const surface::SurfaceAction& a) {
 void MidiView::drawBody(float height) {
   // Keep a valid selection: the shown track is one of the selected ones.
   std::erase_if(rig_.selected, [&](const std::string& id) { return !rig_.track(id); });
-  if (!rig_.tracks.empty() && !std::ranges::contains(rig_.tracks, selected_, &midi::Track::id))
+  if (!rig_.tracks.empty() && !selectedTrack())
     selected_ = rig_.selected.empty() ? rig_.tracks.front().id : rig_.selected.front();
-  if (!selected_.empty() && rig_.track(selected_) && !std::ranges::contains(rig_.selected, selected_)) {
+  if (!selected_.empty() && selectedTrack() && !std::ranges::contains(rig_.selected, selected_)) {
     rig_.selected = {selected_};
     changed();
   }
@@ -2140,9 +2136,9 @@ void MidiView::drawKeyboard(float height) {
       const float f = std::clamp((m.y - ky0) / (keyBottom - ky0), 0.0f, 1.0f);
       return std::clamp(static_cast<int>(std::lround(30.0f + 97.0f * f)), 1, 127);
     };
-    auto sel = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
+    auto* sel = selectedTrack();
     if (ImGui::IsItemActivated()) {
-      if (ImGui::GetIO().KeyShift && sel != rig_.tracks.end()) {
+      if (ImGui::GetIO().KeyShift && sel) {
         dragFrom_ = n;  // setting a range
         if (learn_.track == sel->id) learn_ = {};
       } else {
@@ -2150,7 +2146,7 @@ void MidiView::drawKeyboard(float height) {
         engine_.playFromScreen(midi::Message::noteOn(1, n, velocity()));
       }
     }
-    if (ImGui::IsItemActive() && dragFrom_ >= 0 && sel != rig_.tracks.end()) {
+    if (ImGui::IsItemActive() && dragFrom_ >= 0 && sel) {
       const int lo = std::min(dragFrom_, n), hi = std::max(dragFrom_, n);
       if (lo != sel->lowNote || hi != sel->highNote) {
         sel->lowNote = lo;
@@ -2211,9 +2207,7 @@ void MidiView::portLabel(midi::Direction d, const midi::PortRef& ref, bool isCon
     ImGui::SetTooltip("%s", tip.c_str());
   }
   if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
-    portNameEdit_.fill('\0');
-    const auto current = rig_.portName(d, ref);
-    std::copy_n(current.begin(), std::min(current.size(), portNameEdit_.size() - 1), portNameEdit_.begin());
+    copyToBuffer(portNameEdit_, rig_.portName(d, ref));
     ImGui::OpenPopup("##portname");
   }
   if (ImGui::BeginPopup("##portname")) {
@@ -2241,8 +2235,8 @@ void MidiView::drawInspector(float height) {
   ImGui::BeginChild("##inspector", ImVec2(kInspectorWidth, height), ImGuiChildFlags_AlwaysUseWindowPadding);
   ImGui::PopStyleColor();
   ImGui::SetWindowFontScale(settingsScale_);
-  auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
-  if (it == rig_.tracks.end()) {
+  auto* it = selectedTrack();
+  if (!it) {
     caption("TRACK SETTINGS");
     ImGui::TextDisabled("%s", rig_.tracks.empty() ? "Add a track to start" : "Click a track to edit it");
   } else {
@@ -2609,10 +2603,9 @@ void MidiView::drawMidiSettings() {
     ImGui::SetNextItemWidth(fieldW);
     const bool typing = ImGui::GetActiveID() == ImGui::GetID("##name");
     if (!typing) {  // its label, else the port's own name
-      buf.fill('\0');
       const auto current = rig_.portName(d, ref);
       const std::string& shown = current.empty() ? ref.label() : current;
-      std::copy_n(shown.begin(), std::min(shown.size(), buf.size() - 1), buf.begin());
+      copyToBuffer(buf, shown);
     }
     ImGui::InputText("##name", buf.data(), buf.size());
     if (ImGui::IsItemDeactivatedAfterEdit()) {
@@ -2949,8 +2942,7 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
     const float hh = ImGui::GetFrameHeight() + 8;
     ImGui::GetWindowDrawList()->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + hh), colors.header, 7.0f);
     ImGui::SetCursorScreenPos(ImVec2(hp.x + 4, hp.y + 4));
-    nameEdit_.fill('\0');
-    std::copy_n(t.name.begin(), std::min(t.name.size(), nameEdit_.size() - 1), nameEdit_.begin());
+    copyToBuffer(nameEdit_, t.name);
     ImGui::PushStyleColor(ImGuiCol_FrameBg, theme::kClear);
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, theme::kNamebarHover);
     ImGui::PushStyleColor(ImGuiCol_Text, colors.text);
@@ -3632,8 +3624,7 @@ void MidiView::drawHeaderMenu(midi::Track& t, std::size_t index, std::size_t cou
   (void)hp;
   if (ImGui::IsWindowHovered() && ImGui::GetMousePos().y < ImGui::GetWindowPos().y + headerHeight() + 4 &&
       ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-    nameEdit_.fill('\0');
-    std::copy_n(t.name.begin(), std::min(t.name.size(), nameEdit_.size() - 1), nameEdit_.begin());
+    copyToBuffer(nameEdit_, t.name);
     ImGui::OpenPopup("##trackmenu");
   }
   if (ImGui::IsWindowHovered() && ImGui::GetMousePos().y < ImGui::GetWindowPos().y + headerHeight() + 4)

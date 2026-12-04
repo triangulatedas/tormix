@@ -1690,7 +1690,7 @@ void RecorderView::drawProjectReel() {
     projectNameFor_ = reelName_;
   }
   std::array<char, 64> buf{};
-  std::copy_n(projectName_.begin(), std::min(projectName_.size(), buf.size() - 1), buf.begin());
+  copyToBuffer(buf, projectName_);
   ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
   ImGui::BeginDisabled(recording_);
   if (ImGui::InputText("##projname", buf.data(), buf.size())) projectName_ = buf.data();

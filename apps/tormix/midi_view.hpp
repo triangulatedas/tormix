@@ -370,8 +370,8 @@ class MidiView {
   // INTEGRA-7 checks, the SysEx utility).
   std::vector<midi::Engine::Received> frameSysex_;
   std::string selected_;       // id of the track shown in the left panel
-  [[nodiscard]] const midi::Track* slotTrack() const;  // the selected track (its sound slots)
-  [[nodiscard]] midi::Track* slotTrack() { return const_cast<midi::Track*>(std::as_const(*this).slotTrack()); }
+  [[nodiscard]] const midi::Track* selectedTrack() const;  // nullptr: none selected
+  [[nodiscard]] midi::Track* selectedTrack() { return const_cast<midi::Track*>(std::as_const(*this).selectedTrack()); }
   std::set<std::string> sceneMode_;  // tracks switched to "Studio Set" before one is chosen
   std::set<std::string> splitMode_;  // tracks switched to "Split" while still on the whole keyboard
   struct KeyLearn {

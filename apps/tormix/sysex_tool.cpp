@@ -59,8 +59,7 @@ std::vector<SysexTool::Device> SysexTool::devices(const midi::Engine& engine, co
 }
 
 void SysexTool::setRequest(const std::string& text) {
-  request_.fill('\0');
-  std::copy_n(text.begin(), std::min(text.size(), request_.size() - 1), request_.begin());
+  copyToBuffer(request_, text);
 }
 
 void SysexTool::capture(std::span<const midi::Engine::Received> incoming, bool windowOpen) {

@@ -3222,7 +3222,7 @@ void App::headerMenu(const char* popupId, ImVec2 hp, float w, const std::string&
         std::string clean;
         for (char c : *s)
           if (!(c == ' ' && (clean.empty() || clean.back() == ' '))) clean.push_back(c);
-        std::copy_n(clean.begin(), std::min(clean.size(), nameEdit_[i].size() - 1), nameEdit_[i].begin());
+        copyToBuffer(nameEdit_[i], clean);
       }
     }
     ImGui::OpenPopup(popupId);
@@ -3480,7 +3480,7 @@ void App::drawChannelWindow(const DeviceModel& m, surface::DeviceLayout& layout)
       ImGui::TableNextColumn();
       std::array<char, 64> buf{};
       const auto& custom = layout.channels[ch.number].label;
-      std::copy_n(custom.begin(), std::min(custom.size(), buf.size() - 1), buf.begin());
+      copyToBuffer(buf, custom);
       ImGui::SetNextItemWidth(-1);
       const std::string hint = ch.userLabel.empty() ? ch.hardwareLabel : ch.userLabel;
       if (ImGui::InputTextWithHint("##label", hint.c_str(), buf.data(), buf.size())) {
@@ -3800,8 +3800,7 @@ void App::drawDevicesPopup() {
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s: gear Tormix has no connection to\nClick to rename or remove it", b.title.c_str());
       if (ImGui::IsItemClicked()) {
         gearEditing_ = b.backend.substr(surface::kGearPrefix.size());
-        gearName_.fill('\0');
-        std::copy_n(b.title.begin(), std::min(b.title.size(), gearName_.size() - 1), gearName_.begin());
+        copyToBuffer(gearName_, b.title);
         ImGui::OpenPopup("##gearedit");
       }
     }
@@ -3858,9 +3857,7 @@ void App::drawDevicesPopup() {
           ImGui::PushID(id.c_str());
           const bool editing = ImGui::GetActiveID() == ImGui::GetID("##name");
           if (!editing) {  // follow the device's name while not typing; the port's own when it has none
-            buf.fill('\0');
-            const std::string& current = r.name.empty() ? r.hw : r.name;
-            std::copy_n(current.begin(), std::min(current.size(), buf.size() - 1), buf.begin());
+            copyToBuffer(buf, r.name.empty() ? r.hw : r.name);
           }
           ImGui::InputText("##name", buf.data(), buf.size());
           if (ImGui::IsItemDeactivatedAfterEdit() && b.device < devices_.size()) {
@@ -4358,9 +4355,8 @@ void App::drawRouterView(const DeviceModel& m, float height) {
     auto& rename = sourceRename_;
     if (ch && (ImGui::IsItemClicked(ImGuiMouseButton_Right) ||
                (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)))) {
-      rename.fill('\0');
       const auto cur = layout.labelFor(*ch);
-      if (cur != ch->hardwareLabel) std::copy_n(cur.begin(), std::min(cur.size(), rename.size() - 1), rename.begin());
+      copyToBuffer(rename, cur != ch->hardwareLabel ? cur : std::string{});
       ImGui::OpenPopup("##rename");
     }
     if (ch && ImGui::BeginPopup("##rename")) {

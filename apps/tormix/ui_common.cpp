@@ -57,6 +57,12 @@ std::string tapeClock(double t, bool tenths) {
   return std::format("{:02}:{:02}.{}", d / 600, (d / 10) % 60, d % 10);
 }
 
+void copyToBuffer(std::span<char> buf, std::string_view text) {
+  if (buf.empty()) return;
+  const auto n = ui::utf8Prefix(text, buf.size() - 1);
+  std::ranges::fill(std::ranges::copy(text.substr(0, n), buf.begin()).out, buf.end(), '\0');
+}
+
 float buttonWidth(const std::string& label) {
   return ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().FramePadding.x * 2;
 }
