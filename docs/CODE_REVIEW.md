@@ -136,7 +136,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] S10 `midi_view.cpp:291` `update()` pushes controls/pad banks to the engine every frame.
 - [ ] S11 `app.cpp:2316` `handleShortcuts` parses all bindings every frame.
 - [x] S12 `xtouch.hpp:216,273` `follow_`/`page_` dead code.
-- [ ] S13 Destruction order: `recorder_` declared before `midi_` (`app.hpp:137,295`).
+- [x] S13 Destruction order: `recorder_` declared before `midi_` (`app.hpp:137,295`).
 
 ## 7. Duplication
 

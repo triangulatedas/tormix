@@ -134,7 +134,6 @@ class App {
   // The mixer's selected channel (the first of a pair shown as one strip; 0 = none): clicked,
   // stepped by the track commands, picked by the X-Touch's SELECT, shown on the MPC.
   int selectedInput_ = 0;
-  RecorderView recorder_;
   std::chrono::steady_clock::time_point lastFrame_{};
   void stripSelection(int n);  // at the end of a strip: click to select, the outline
   int selectedStrip(const DeviceModel& m, const surface::DeviceLayout& layout);
@@ -314,6 +313,8 @@ class App {
   std::set<std::string> matrixShown_;        // source groups shown besides inputs ("Playback", "Mix")
   std::pair<int, int> matrixHover_{-1, -1};  // row, source of the cell under the mouse last frame
   std::unique_ptr<MidiView> midi_;
+  // After midi_: destroyed first, as it points at midi_'s deck and its hooks reach into it.
+  RecorderView recorder_;
   surface::LayoutStore layouts_;
   std::filesystem::path layoutFile_;
   bool layoutDirty_ = false;
