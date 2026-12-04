@@ -462,13 +462,11 @@ std::string safeName(std::string s) { return platform::safeFileName(std::move(s)
 
 }  // namespace
 
-std::filesystem::path RecorderView::exportFolder() {
+std::filesystem::path RecorderView::exportFolder() const {
   std::error_code ec;
-  if (exportDir_.empty() || !std::filesystem::is_directory(exportDir_, ec)) {
-    const auto home = tormix::platform::homeDir();
-    exportDir_ = !home.empty() ? home / "Music" : reelFolder();
-  }
-  return exportDir_;
+  if (!exportDir_.empty() && std::filesystem::is_directory(exportDir_, ec)) return exportDir_;
+  const auto home = tormix::platform::homeDir();
+  return !home.empty() ? home / "Music" : reelFolder();
 }
 
 std::filesystem::path RecorderView::chooseExport(const std::string& title, const std::string& name, const std::string& extension) {
@@ -531,7 +529,7 @@ std::string applyLoudness(audio::Sound& s, std::optional<double> target, bool in
 std::filesystem::path RecorderView::exportTarget() const {
   // What the user chose for this kind, else in the last folder, numbered past what is there.
   if (!exportChosen_.empty()) return exportChosen_;
-  const auto dir = const_cast<RecorderView*>(this)->exportFolder();
+  const auto dir = exportFolder();
   const std::string ext = exportKind_ == ExportKind::Midi      ? ".mid"
                           : exportKind_ == ExportKind::Mix || exportKind_ == ExportKind::Master ? "." + audio::extension(encoding_.format)
                           : exportKind_ == ExportKind::Project ? ".dawproject"

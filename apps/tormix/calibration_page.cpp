@@ -8,6 +8,7 @@
 #include <cmath>
 #include <ctime>
 #include <format>
+#include <numbers>
 
 #include "app.hpp"
 #include "tormix/platform/text.hpp"
@@ -115,7 +116,7 @@ bool miniDial(const char* id, float* v, bool solid, ImU32 arc) {
   auto* dl = ImGui::GetWindowDrawList();
   const ImVec2 c(a.x + d * 0.5f, a.y + d * 0.5f);
   const float r = d * 0.36f;
-  constexpr float kPi = 3.14159265f;
+  constexpr float kPi = std::numbers::pi_v<float>;
   // Clock angle: 0 = 7 o'clock (210 degrees from 12), 1 = 5 o'clock; screen angle = clock - 90.
   auto ang = [&](float t) { return (210.0f + t * 300.0f - 90.0f) * kPi / 180.0f; };
   const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();

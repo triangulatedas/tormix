@@ -60,15 +60,20 @@ float captionSize();
 float captionWidth(const char* text);
 void caption(const char* text, float width = 0);
 
-// A recessed panel behind the items emitted between construction and end().
+// A recessed panel behind the items emitted between construction and end() (or the end of
+// its scope: an early return still closes it).
 class Inset {
  public:
   explicit Inset(float width);
+  ~Inset() { end(); }
+  Inset(const Inset&) = delete;
+  Inset& operator=(const Inset&) = delete;
   void end();
 
  private:
   ImDrawList* dl_;
   float width_;
+  bool open_ = true;
 };
 
 // Palette buttons; returns true and sets *picked when one is clicked.

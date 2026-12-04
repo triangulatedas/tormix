@@ -156,7 +156,6 @@ class MidiView {
   [[nodiscard]] std::string controllerTag(const midi::PortRef& port) const;
   // Settings > Controller: the controllers Tormix knows, connected or not.
   void drawSupportedControllers(const std::vector<std::string>& connectedSurfaces);  // surface model ids
-  std::array<char, 40> supportedSearch_{};
   // Lights on profiled controllers: a control with a learned command glows dim, lit when its
   // command is on (the app answers for its own commands; MIDI ones here).
   std::function<bool(std::string_view command)> commandIsOn;
@@ -181,8 +180,52 @@ class MidiView {
   // Which tracks the surfaces show: (first, count) per surface on the MIDI tracks page.
   void setSurfaceRanges(std::vector<std::pair<int, int>> ranges) { surfaceRanges_ = std::move(ranges); }
 
+  // Sound slots (the KeyLab's select buttons in slot mode, in the MIDI view and the
+  // recorder): the selected track's 8 sounds (a performance stores them with its tracks);
+  // a software instrument's as a snapshot of its sound. Store (the same again clears),
+  // recall; each returns a status line.
+  [[nodiscard]] bool soundSlotStored(int slot) const;
+  [[nodiscard]] bool soundSlotPlaying(int slot) const;  // the selected track plays the slot's sound now
+  std::string storeSoundSlot(int slot);
+  std::string recallSoundSlot(int slot);
+  // A program's name on a track's instrument (its sound list), else "Prog 13".
+  [[nodiscard]] std::string programName(const std::string& track, int bankMsb, int bankLsb, int program) const;
+  // Where a recorder track plays, for the master export (docs/EXPORT_PLAN.md, step 3): a
+  // software instrument (its id) or a MIDI output (a hardware device), on which channel, and
+  // what sets its sound up first (bank, program, volume, pan).
+  struct TrackSound {
+    std::string instrument;  // a software instrument's id
+    std::string device;      // else the MIDI output's name; both "" = it plays nowhere
+    std::string deviceName;  // the user's name for that output, else its own
+    int channel = 0;         // 1-16: every message on it; 0 = as recorded
+    std::vector<midi::Message> setup;
+  };
+  [[nodiscard]] TrackSound trackSound(const std::string& track) const;
+  // A private copy of a software instrument, loaded offline with its sound as it is now. Main
+  // thread (also to free it).
+  std::expected<std::unique_ptr<audio::Instrument>, std::string> loadOffline(const std::string& instrument, unsigned rate);
+  [[nodiscard]] unsigned audioRate() const { return soft_.streamRate(); }
+  // Where a hardware device (by its MIDI output's name) comes back into the interface.
+  // Levels devices take over MIDI where documented (today the INTEGRA-7's Master Level), for
+  // the calibration: the port, the value once read, and where its sound comes back.
+  struct MidiLevel {
+    std::string port, name;
+    std::optional<int> value;  // nullopt until the device has answered
+    int max = 127;
+    std::string returnChannel;  // "in:<device id>:<n>", "" = not set (Recorder > track > return)
+  };
+  [[nodiscard]] std::vector<MidiLevel> midiLevels() const;
+  void setMidiLevel(const std::string& port, int value);
+  void readMidiLevels();  // ask again (it may have been turned on the device)
+  [[nodiscard]] midi::DeviceReturn deviceReturn(const std::string& port) const {
+    const auto* r = rig_.deviceReturn(port);
+    return r ? *r : midi::DeviceReturn{port, {}, {}};
+  }
+  void setDeviceReturn(midi::DeviceReturn r);
+
  private:
   void drawInspector(float height);  // the left panel: the selected track's settings
+  std::array<char, 40> supportedSearch_{};  // Settings > Controller: the search box
   void drawTrackSettings(midi::Track& t, float width);
 
   // The port's name, right-click to rename; greyed when not connected.
@@ -295,50 +338,6 @@ class MidiView {
   // Studio Sets), where it is, and a sound turned to but not loaded yet (when loading
   // waits for a push).
   [[nodiscard]] std::vector<int> soundSteps(const midi::Track& t) const;  // patch indexes or scene numbers
- public:
-  // Sound slots (the KeyLab's select buttons in slot mode, in the MIDI view and the
-  // recorder): the selected track's 8 sounds (a performance stores them with its tracks);
-  // a software instrument's as a snapshot of its sound. Store (the same again clears),
-  // recall; each returns a status line.
-  [[nodiscard]] bool soundSlotStored(int slot) const;
-  [[nodiscard]] bool soundSlotPlaying(int slot) const;  // the selected track plays the slot's sound now
-  std::string storeSoundSlot(int slot);
-  std::string recallSoundSlot(int slot);
-  // A program's name on a track's instrument (its sound list), else "Prog 13".
-  [[nodiscard]] std::string programName(const std::string& track, int bankMsb, int bankLsb, int program) const;
-  // Where a recorder track plays, for the master export (docs/EXPORT_PLAN.md, step 3): a
-  // software instrument (its id) or a MIDI output (a hardware device), on which channel, and
-  // what sets its sound up first (bank, program, volume, pan).
-  struct TrackSound {
-    std::string instrument;  // a software instrument's id
-    std::string device;      // else the MIDI output's name; both "" = it plays nowhere
-    std::string deviceName;  // the user's name for that output, else its own
-    int channel = 0;         // 1-16: every message on it; 0 = as recorded
-    std::vector<midi::Message> setup;
-  };
-  [[nodiscard]] TrackSound trackSound(const std::string& track) const;
-  // A private copy of a software instrument, loaded offline with its sound as it is now. Main
-  // thread (also to free it).
-  std::expected<std::unique_ptr<audio::Instrument>, std::string> loadOffline(const std::string& instrument, unsigned rate);
-  [[nodiscard]] unsigned audioRate() const { return soft_.streamRate(); }
-  // Where a hardware device (by its MIDI output's name) comes back into the interface.
-  // Levels devices take over MIDI where documented (today the INTEGRA-7's Master Level), for
-  // the calibration: the port, the value once read, and where its sound comes back.
-  struct MidiLevel {
-    std::string port, name;
-    std::optional<int> value;  // nullopt until the device has answered
-    int max = 127;
-    std::string returnChannel;  // "in:<device id>:<n>", "" = not set (Recorder > track > return)
-  };
-  [[nodiscard]] std::vector<MidiLevel> midiLevels() const;
-  void setMidiLevel(const std::string& port, int value);
-  void readMidiLevels();  // ask again (it may have been turned on the device)
-  [[nodiscard]] midi::DeviceReturn deviceReturn(const std::string& port) const {
-    const auto* r = rig_.deviceReturn(port);
-    return r ? *r : midi::DeviceReturn{port, {}, {}};
-  }
-  void setDeviceReturn(midi::DeviceReturn r);
- private:
   [[nodiscard]] int soundPosition(const midi::Track& t, const std::vector<int>& steps) const;
   [[nodiscard]] std::string soundName(const midi::Track& t, int step) const;
   void setSound(midi::Track& t, int step);

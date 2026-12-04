@@ -215,7 +215,6 @@ void SysexTool::pump(midi::Engine& engine) {
     else if (s.firmware) status_ = std::format("Update sent: {} messages. The device should now restart by itself", sent);
     else status_ = std::format("Sent {}: {} messages", s.what, sent);
   }
-  (void)engine;
 }
 
 void SysexTool::stopAsking(std::string why) {
@@ -309,11 +308,6 @@ void SysexTool::draw(bool* open, midi::Engine& engine, const PortName& portName)
   if (ImGui::CollapsingHeader("Advanced")) drawDetails(engine);
   ImGui::End();
 }
-
-namespace {
-
-
-}  // namespace
 
 namespace {
 // The device type at `index` in soundimport::deviceTypes(); nullopt for -1 (unlisted).

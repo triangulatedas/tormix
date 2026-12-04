@@ -419,7 +419,7 @@ class RecorderView {
   bool showExport_ = false;
   std::filesystem::path exportChosen_;  // where the user chose to save ("" = a name in the last folder)
   std::string exportResult_;            // what the last export did
-  std::filesystem::path exportFolder();  // the last export's folder, else ~/Music
+  [[nodiscard]] std::filesystem::path exportFolder() const;  // the last export's folder, else ~/Music
   [[nodiscard]] std::filesystem::path exportTarget() const;
   void drawExportWindow();
   // Where to write: the save panel, starting where the last export went; "" = cancelled.

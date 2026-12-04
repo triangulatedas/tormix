@@ -952,12 +952,10 @@ SoftSynths::RackResult SoftSynths::drawRack(midi::Rig& rig, const AudioTarget& t
   return res;
 }
 
-}  // namespace tormix::desktop
-
-namespace tormix::desktop {
 std::string SoftSynths::latencyText() const {
   return std::format("Switched off: {} takes {:.0f} ms from a key to the sound, more than the {:.0f} ms limit "
                      "(Settings > Audio: a larger limit, a smaller buffer, or Play anyway)",
                      rack_.output().device(), latency_.outputMs, limitMs_);
 }
+
 }  // namespace tormix::desktop

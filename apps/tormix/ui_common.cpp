@@ -100,6 +100,8 @@ Inset::Inset(float width) : dl_(ImGui::GetWindowDrawList()), width_(width) {
 }
 
 void Inset::end() {
+  if (!open_) return;
+  open_ = false;
   ImGui::EndGroup();
   const ImVec2 a = ImGui::GetItemRectMin();
   const ImVec2 b = ImGui::GetItemRectMax();

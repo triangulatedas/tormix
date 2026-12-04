@@ -506,7 +506,8 @@ AudioTarget App::audioTarget() const {
     const std::string modeText = mode ? formatValue(*mode) : std::string{};
     auto disabled = [&](const Channel* c) {
       const auto* p = m->find(c->id + ".x.disabled");
-      return p && std::holds_alternative<float>(p->value) && std::get<float>(p->value) > 0.5f;
+      const auto* v = p ? std::get_if<float>(&p->value) : nullptr;
+      return v && *v > 0.5f;
     };
     for (std::size_t i = 0; i + 1 < usb.size(); i += 2) {
       AudioPair pair;
@@ -618,8 +619,10 @@ void App::draw() {
     } else {
       drawDeviceSwitcher(tb);
       if (model) {
-        if (!model->mixes.empty() && std::ranges::none_of(model->mixes, [&](const Mix& x) { return x.id == layout->mix; }))
+        if (!model->mixes.empty() && std::ranges::none_of(model->mixes, [&](const Mix& x) { return x.id == layout->mix; })) {
           layout->mix = model->mixes.front().id;  // a mixer without "main" (Scarlett): its first mix
+          markLayoutDirty();
+        }
         if (!model->mixes.empty() && model->caps.routing) drawPageSwitch(tb, *model, *layout);
         if (pageOf(*model, *layout) == "mixer") drawToolbar(tb, *model, *layout);  // strip options
       }
@@ -1974,7 +1977,6 @@ void App::drawPageSwitch(Toolbar& tb, const DeviceModel& m, surface::DeviceLayou
 }
 
 void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& layout) {
-  auto beginGroup = [&](const char* title, float width) { tb.beginGroup(title, width); };
   auto popupBelowItem = [] { Toolbar::popupBelowItem(); };
 
   // FADERS: what the faders control, Main L/R or one of the chosen aux mixes.
@@ -1990,7 +1992,7 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
     // One dropdown: the mix the faders control, then the aux mixes you use; the list of
     // aux mixes to use is in it too.
     const float w = std::round(ImGui::GetFrameHeight() * 7.0f);
-    beginGroup("", w);
+    tb.beginGroup("", w);
     const auto curIt = std::ranges::find(m.mixes, layout.mix, &Mix::id);
     const Mix* cur = curIt != m.mixes.end() ? &*curIt : faderMixes.front();
     auto swatchOf = [&](const Mix& mix) { return mix.id == "main" ? theme::kControlOn : mixColor(mix.id); };
@@ -2034,7 +2036,7 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
   {
     const bool hasScenes = m.caps.scenes;
     const float w = std::round(ImGui::GetFrameHeight() * 6.5f);
-    beginGroup("", w + 1.0f + ui::iconSegmentWidth());
+    tb.beginGroup("", w + 1.0f + ui::iconSegmentWidth());
     const std::string current = !hasScenes                ? std::string("Channels")
                                 : layout.activeScene.empty() ? std::string("No scene")
                                                              : layout.activeScene + (layout.sceneModified ? " *" : "");
@@ -2097,7 +2099,7 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip(layout.showAll ? "All channels: on. Click to show the scene's channels again"
                                        : "All channels: show every channel for a moment (changes and recalls nothing)");
-    ImGui::EndGroup();
+    tb.endGroup();
   }
 
   if (showNewScene_) {
@@ -2147,7 +2149,7 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
 
   // SHOW: optional strip sections.
   if (hasMixes) {
-    beginGroup("", ui::jackSegmentWidth() * 2.0f + 1.0f);
+    tb.beginGroup("", ui::jackSegmentWidth() * 2.0f + 1.0f);
     const std::array items{std::tuple{"Aux sends##show", &layout.showSends, "Aux sends: a knob per aux mix on every channel strip"},
                            std::tuple{"Aux masters##show", &layout.showReturns,
                                       "Aux masters: a strip per aux mix beside Main L/R, its output level"}};
@@ -2160,7 +2162,7 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
       }
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
     }
-    ImGui::EndGroup();
+    tb.endGroup();
   }
 
 }
@@ -4109,13 +4111,19 @@ std::vector<std::string> App::deviceProblems() const {
       if (d.wasConnected) out.push_back(std::format("{} lost", deviceName(d)));
       continue;
     }
-    if (const auto* p = m->find("device.clock.locked"); p && std::get<float>(p->value) < 0.5f)
+    auto low = [&](const char* id) {
+      const auto* p = m->find(id);
+      const auto* v = p ? std::get_if<float>(&p->value) : nullptr;
+      return v && *v < 0.5f;
+    };
+    if (low("device.clock.locked"))
       out.push_back(std::format("{}: clock not locked", m->info.name));
     // A software mixer whose inputs are too slow to hear (docs/AUDIO_DEVICES_PLAN.md).
-    if (const auto* p = m->find("device.inputsHeard"); p && std::get<float>(p->value) < 0.5f && on(*d.session, "device.mixInTormix")) {
+    if (low("device.inputsHeard") && on(*d.session, "device.mixInTormix")) {
       const auto* lat = m->find("device.latency");
+      const auto* latText = lat ? std::get_if<std::string>(&lat->value) : nullptr;
       out.push_back(std::format("{}: inputs not heard, input to output takes {} (Settings > Audio: latency limit)", m->info.name,
-                                lat ? std::get<std::string>(lat->value) : std::string("too long")));
+                                latText ? *latText : std::string("too long")));
     }
   }
   // A linked output with nothing routed to it cuts the receiving channel off.

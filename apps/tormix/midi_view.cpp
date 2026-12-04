@@ -1348,7 +1348,7 @@ void MidiView::drawSupportedControllers(const std::vector<std::string>& connecte
   }
   // On the page: only what is connected now (a handful); all that Tormix knows behind a
   // searchable dropdown, however many there are.
-  auto row = [](const Known& k) {
+  auto knownRow = [](const Known& k) {
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
     ImGui::AlignTextToFramePadding();
@@ -1360,7 +1360,7 @@ void MidiView::drawSupportedControllers(const std::vector<std::string>& connecte
   const bool anyConnected = std::ranges::any_of(known, &Known::connected);
   if (anyConnected && ImGui::BeginTable("##connected", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
     for (const auto& k : known)
-      if (k.connected) row(k);
+      if (k.connected) knownRow(k);
     ImGui::EndTable();
   }
   if (!anyConnected) ImGui::TextDisabled("None of the controllers Tormix knows is connected");
@@ -1378,7 +1378,7 @@ void MidiView::drawSupportedControllers(const std::vector<std::string>& connecte
     if (ImGui::BeginTable("##all", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY,
                           ImVec2(0, std::min(360.0f, ImGui::GetFrameHeightWithSpacing() * static_cast<float>(known.size() + 1))))) {
       for (const auto& k : known)
-        if (platform::containsNoCase(k.name, want)) row(k);
+        if (platform::containsNoCase(k.name, want)) knownRow(k);
       ImGui::EndTable();
     }
     ImGui::EndPopup();
@@ -2567,7 +2567,7 @@ void MidiView::drawMidiSettings() {
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ticked inputs make up \"All MIDI In\", the input new tracks listen to");
     }
   };
-  auto row = [&](midi::Direction d, const midi::PortRef& ref, bool isConnected, bool* member) {
+  auto portRow = [&](midi::Direction d, const midi::PortRef& ref, bool isConnected, bool* member) {
     const bool in = d == midi::Direction::In;
     ImGui::PushID(((in ? "in" : "out") + ref.label()).c_str());
     ImGui::SetCursorPosX(x0);
@@ -2633,7 +2633,7 @@ void MidiView::drawMidiSettings() {
       header(true);
       for (const auto& ref : ins) {
         bool member = all && all->members.contains(ref);
-        row(midi::Direction::In, ref, connected(ref, engine_.inputs()), &member);
+        portRow(midi::Direction::In, ref, connected(ref, engine_.inputs()), &member);
       }
       if (ins.empty()) ImGui::TextDisabled("No MIDI inputs connected");
     }
@@ -2642,7 +2642,7 @@ void MidiView::drawMidiSettings() {
     Card card("midiouts", "MIDI outputs", std::format("{} ports", outs.size()), cardW, true, ui::Icon::Out);
     if (card.open()) {
       header(false);
-      for (const auto& ref : outs) row(midi::Direction::Out, ref, connected(ref, engine_.outputs()), nullptr);
+      for (const auto& ref : outs) portRow(midi::Direction::Out, ref, connected(ref, engine_.outputs()), nullptr);
       if (outs.empty()) ImGui::TextDisabled("No MIDI outputs connected");
     }
   }
@@ -3539,7 +3539,7 @@ void MidiView::drawPatchPopup(midi::Track& t, const midi::InstrumentProfile* pro
   const auto* current = currentPatch(profile, t);
   auto hidden = [&](const midi::Patch& p) { return loadedOnly_ && patchUnavailable(profile, p); };
   ImGui::BeginChild("##patches", ImVec2(0, 420));
-  auto row = [&](const midi::Patch& p, bool showGroup) {
+  auto patchRow = [&](const midi::Patch& p, bool showGroup) {
     ImGui::PushID(&p);
     const bool unavailable = patchUnavailable(profile, p);
     std::string label = p.name;
@@ -3567,7 +3567,7 @@ void MidiView::drawPatchPopup(midi::Track& t, const midi::InstrumentProfile* pro
         ImGui::TextDisabled("More matches: type more of the name");
         break;
       }
-      row(p, true);
+      patchRow(p, true);
     }
     if (shown == 0) ImGui::TextDisabled("Nothing matches");
   } else {
@@ -3587,7 +3587,7 @@ void MidiView::drawPatchPopup(midi::Track& t, const midi::InstrumentProfile* pro
                                groupUnavailable ? "   not loaded" : "");
       }();
       if (open) {
-        for (std::size_t k = i; k < end; ++k) row(profile->patches[k], false);
+        for (std::size_t k = i; k < end; ++k) patchRow(profile->patches[k], false);
         if (!group.empty()) ImGui::TreePop();
       }
       i = end;
@@ -3614,8 +3614,6 @@ void MidiView::drawFilterList(midi::Track& t) {
 }
 
 void MidiView::drawHeaderMenu(midi::Track& t, std::size_t index, std::size_t count) {
-  const ImVec2 hp = ImGui::GetItemRectMin();  // (unused: the whole header row is the hover area)
-  (void)hp;
   if (ImGui::IsWindowHovered() && ImGui::GetMousePos().y < ImGui::GetWindowPos().y + headerHeight() + 4 &&
       ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
     copyToBuffer(nameEdit_, t.name);
