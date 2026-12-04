@@ -54,45 +54,9 @@ class DenormalsOff {
 }  // namespace
 
 std::vector<std::string> inputNames(std::string_view device) {
-  std::vector<std::string> out;
-#ifdef __APPLE__
-  auto text = [](AudioObjectID id, AudioObjectPropertySelector sel, AudioObjectPropertyScope scope, UInt32 element) {
-    AudioObjectPropertyAddress a{sel, scope, element};
-    CFStringRef s = nullptr;
-    UInt32 size = sizeof(s);
-    std::string r;
-    if (AudioObjectGetPropertyData(id, &a, 0, nullptr, &size, &s) == noErr && s) {
-      char buf[256];
-      if (CFStringGetCString(s, buf, sizeof buf, kCFStringEncodingUTF8)) r = buf;
-      CFRelease(s);
-    }
-    return r;
-  };
-  AudioObjectPropertyAddress all{kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
-  UInt32 size = 0;
-  if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &all, 0, nullptr, &size) != noErr) return out;
-  std::vector<AudioObjectID> ids(size / sizeof(AudioObjectID));
-  if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &all, 0, nullptr, &size, ids.data()) != noErr) return out;
-  for (const auto id : ids) {
-    const std::string name = text(id, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, 0);
-    // RtAudio names a device "<maker>: <name>"; Settings may hold either, or part of it.
-    if (device.empty() || !(platform::containsNoCase(device, name) || platform::containsNoCase(name, device))) continue;
-    AudioObjectPropertyAddress cfg{kAudioDevicePropertyStreamConfiguration, kAudioDevicePropertyScopeInput, kAudioObjectPropertyElementMain};
-    if (AudioObjectGetPropertyDataSize(id, &cfg, 0, nullptr, &size) != noErr || size == 0) continue;
-    std::vector<std::byte> raw(size);
-    auto* list = reinterpret_cast<AudioBufferList*>(raw.data());
-    if (AudioObjectGetPropertyData(id, &cfg, 0, nullptr, &size, list) != noErr) continue;
-    UInt32 n = 0;
-    for (UInt32 b = 0; b < list->mNumberBuffers; ++b) n += list->mBuffers[b].mNumberChannels;
-    if (n == 0) continue;
-    for (UInt32 ch = 1; ch <= n; ++ch) out.push_back(text(id, kAudioObjectPropertyElementName, kAudioDevicePropertyScopeInput, ch));
-    if (std::ranges::all_of(out, &std::string::empty)) out.clear();
-    break;
-  }
-#else
-  (void)device;
-#endif
-  return out;
+  auto d = findSystemDevice(device);
+  if (!d || std::ranges::all_of(d->inputNames, &std::string::empty)) return {};
+  return std::move(d->inputNames);
 }
 
 std::string pairName(int first) { return std::format("{}/{}", first + 1, first + 2); }
@@ -197,7 +161,7 @@ std::expected<void, std::string> Output::open(const Settings& settings, Render r
       if (i.outputChannels == 0 && !(settings.inputs && !settings.device.empty() && i.inputChannels > 0)) continue;
       const bool match = settings.device.empty() ? i.isDefaultOutput
                          : exact                 ? i.name == settings.device
-                                                 : platform::containsNoCase(i.name, settings.device);
+                                                 : matchDevice(i.name, settings.device);
       if (match) {
         id = d;
         info = std::move(i);

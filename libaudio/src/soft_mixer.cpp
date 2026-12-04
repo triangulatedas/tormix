@@ -1,4 +1,5 @@
 #include "tormix/audio/soft_mixer.hpp"
+#include "tormix/audio/devices.hpp"
 #include "tormix/platform/text.hpp"
 
 #include <algorithm>
@@ -150,7 +151,6 @@ std::atomic<double> limit{20.0};
 std::atomic<unsigned> frames{128};
 std::vector<std::string> anyway;
 
-using platform::lower;
 }  // namespace
 
 void attach(const std::string& device, std::shared_ptr<SoftMixer> mixer, bool isDefaultOutput) {
@@ -175,7 +175,7 @@ bool wantsInputs(std::string_view setting) {
   for (const auto& [name, e] : entries) {
     if (!e.mixer || !e.mixer->mixing()) continue;
     // As Output::open() picks: the system output, the exact name, or part of it.
-    const bool match = setting.empty() ? e.isDefault : name == setting || lower(name).contains(lower(setting));
+    const bool match = setting.empty() ? e.isDefault : matchDevice(name, setting);
     if (match) return true;
   }
   return false;

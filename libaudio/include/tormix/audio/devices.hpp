@@ -29,7 +29,12 @@ struct SystemDevice {
 };
 // Every audio device with inputs or outputs.
 std::vector<SystemDevice> systemDevices();
-std::optional<SystemDevice> findSystemDevice(std::string_view name);
+// Whether the device called `name` is the one a setting means: that name, or one containing
+// it (case ignored; a setting may hold part of it, "INTEGRA-7" for "Roland: INTEGRA-7 48kHz").
+// Every place that looks a device up by its setting uses this, so they all find the same one.
+bool matchDevice(std::string_view name, std::string_view setting);
+// The device a setting means: the one of that very name, else the first matchDevice() finds.
+std::optional<SystemDevice> findSystemDevice(std::string_view setting);
 
 // The time sound takes through a device, at `frames` per block: from a key press (or the
 // moment Tormix makes it) until it leaves the outputs, and from an input to the outputs

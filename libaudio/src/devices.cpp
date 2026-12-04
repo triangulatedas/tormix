@@ -1,4 +1,5 @@
 #include "tormix/audio/devices.hpp"
+#include "tormix/platform/text.hpp"
 
 #ifdef __APPLE__
 #include <mutex>
@@ -11,6 +12,7 @@
 #include <RtAudio.h>
 #endif
 
+#include <algorithm>
 #include <cstddef>
 #include <format>
 #include <vector>
@@ -255,9 +257,15 @@ bool setMuted(std::string_view, bool, int, bool) { return false; }
 
 #endif
 
-std::optional<SystemDevice> findSystemDevice(std::string_view name) {
-  for (auto& d : systemDevices())
-    if (d.name == name) return std::move(d);
+bool matchDevice(std::string_view name, std::string_view setting) {
+  return name == setting || platform::containsNoCase(name, setting);
+}
+
+std::optional<SystemDevice> findSystemDevice(std::string_view setting) {
+  auto all = systemDevices();
+  if (auto it = std::ranges::find(all, setting, &SystemDevice::name); it != all.end()) return std::move(*it);
+  if (auto it = std::ranges::find_if(all, [&](const SystemDevice& d) { return matchDevice(d.name, setting); }); it != all.end())
+    return std::move(*it);
   return std::nullopt;
 }
 
