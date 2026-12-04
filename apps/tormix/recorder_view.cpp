@@ -59,10 +59,14 @@ ImU32 withAlpha(ImU32 c, float a) {
 }
 
 std::string clock(double t, bool tenths = true) {
+  // In whole tenths (or seconds) first, so 59.97 shows as 01:00.0 and not 00:60.0.
   t = std::max(0.0, t);
-  const int m = static_cast<int>(t / 60.0);
-  const double s = t - m * 60.0;
-  return tenths ? std::format("{:02}:{:04.1f}", m, s) : std::format("{}:{:02}", m, static_cast<int>(s));
+  if (!tenths) {
+    const auto whole = static_cast<long long>(t);
+    return std::format("{}:{:02}", whole / 60, whole % 60);
+  }
+  const auto d = std::llround(t * 10.0);
+  return std::format("{:02}:{:02}.{}", d / 600, (d / 10) % 60, d % 10);
 }
 
 // A tempo marker's chip on the ruler: its text ("96 3/4") and width.
@@ -470,8 +474,11 @@ namespace {
 
 // Opens Finder with the file selected.
 void reveal(const std::filesystem::path& p) {
-  const auto cmd = std::format("open -R \"{}\"", p.string());
-  (void)std::system(cmd.c_str());
+#ifdef __APPLE__
+  showInFinder(p.string(), true);
+#else
+  (void)p;
+#endif
 }
 
 std::string safeName(std::string s) {
@@ -1399,8 +1406,7 @@ std::string RecorderView::renderMaster(MasterJob job) {
     auto& snd = sounds[c.file];
     if (!snd) snd = audio::loadWav(job.folder / c.file);
     if (!snd) return std::format("Export: cannot read {}", c.file);
-    if (snd->rate != job.rate)
-      return std::format("Export: {} was recorded at {} Hz, the instruments play at {} Hz", c.file, snd->rate, job.rate);
+    // Another rate than the export's: read between its samples, as playback does.
     const auto [l, r] = audio::trackGains(c.volumeDb, c.pan, snd->channels, c.masterDb);
     tapeClips.push_back({snd, c.fileStart, c.from, c.to, l, r});
   }
@@ -1985,7 +1991,7 @@ std::string RecorderView::renameReel(const std::string& wanted) {
   if (name.find_first_of("/\\:") != std::string::npos || name.front() == '.') return "No / \\ : or leading dot, please";
   if (name == reelName_) return {};
   if (recording_) return "Not while recording";
-  if (exporting_.valid()) return "Not while exporting";
+  if (exporting_.valid() || livePass_.phase != LivePass::Phase::None) return "Not while exporting";  // its files go into this folder
   // A different name only in upper/lower case is the same folder on macOS: allowed.
   const auto from = reelsDir_ / reelName_, to = reelsDir_ / name;
   std::error_code ec;
@@ -2742,8 +2748,9 @@ void RecorderView::drawReelMenu() {
     if (ImGui::MenuItem("Undo the last take", "Cmd+Z", false, canUndo_)) undo();
     if (ImGui::MenuItem("Show in Finder", nullptr, false, std::filesystem::exists(reelsDir_ / reelName_))) {
       saveNow();
-      const auto cmd = std::format("open \"{}\"", (reelsDir_ / reelName_).string());
-      (void)std::system(cmd.c_str());
+#ifdef __APPLE__
+      showInFinder((reelsDir_ / reelName_).string(), false);
+#endif
     }
     if (ImGui::MenuItem("Export...", "Cmd+E", false, !recording_)) showExport_ = true;
     if (ImGui::MenuItem("Project settings...", "name, tempo, click")) openProject("reel");
@@ -3073,13 +3080,17 @@ void RecorderView::drawTempoMarks(ImDrawList* dl, ImVec2 a, ImVec2 b) {
   auto t = tempo_;
   bool anyHot = false;
   dl->PushClipRect(a, b, true);
-  for (const auto& sec : t.sections()) {
+  const auto sections = t.sections();
+  for (std::size_t i = 0; i < sections.size(); ++i) {
+    const auto& sec = sections[i];
     const float x = timeToX(sec.start, a.x);
     const std::string text = chipText(sec.mark);
     const float fs = ImGui::GetFontSize() * 0.85f, w = chipWidth(sec.mark);
     if (x + w < a.x || x > b.x) continue;
     ImGui::SetCursorScreenPos(ImVec2(x, a.y));
-    ImGui::InvisibleButton(std::format("##tm{}", sec.mark.bar).c_str(), ImVec2(w, b.y - a.y));
+    // By its place among the markers, not its bar: the bar changes while it is dragged (the
+    // drag keeps it between its neighbours), and the button must stay the same one.
+    ImGui::InvisibleButton(std::format("##tm{}", i).c_str(), ImVec2(w, b.y - a.y));
     const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
     anyHot = anyHot || ImGui::IsItemHovered();
     if (ImGui::IsItemActivated()) markDrag_ = sec.mark.bar, markMoved_ = false;

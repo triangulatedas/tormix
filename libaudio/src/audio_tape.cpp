@@ -17,6 +17,29 @@ namespace tormix::audio {
 
 namespace {
 
+// A file's left and right at `seconds` into it; false outside it. At the stream's rate the
+// sample at or before that point (as recorded); a file of another rate is read between its
+// samples (linear), so playback and the export both play it at its own speed.
+bool frameAt(const Sound& snd, double seconds, double rate, float& l, float& r) {
+  const auto frames = static_cast<std::int64_t>(snd.frames());
+  const double pos = seconds * snd.rate;
+  auto at = [&](std::int64_t i, float& a, float& b) {
+    const float* s = &snd.samples[static_cast<std::size_t>(i * snd.channels)];
+    a = s[0];
+    b = snd.channels > 1 ? s[1] : s[0];
+  };
+  const auto i = static_cast<std::int64_t>(std::floor(pos));
+  if (i < 0 || i >= frames) return false;
+  at(i, l, r);
+  if (snd.rate == rate || i + 1 >= frames) return true;
+  const auto f = static_cast<float>(pos - static_cast<double>(i));
+  float l2 = 0, r2 = 0;
+  at(i + 1, l2, r2);
+  l += (l2 - l) * f;
+  r += (r2 - r) * f;
+  return true;
+}
+
 double wallNow() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -657,8 +680,6 @@ void AudioTape::process(const float* in, int inChannels, float* out, int channel
         const double from = at + start / rate;
         if (!clip.sound || clip.to <= from || clip.from >= from + n / rate) continue;
         const auto& snd = *clip.sound;
-        const double srate = snd.rate;
-        const auto sframes = static_cast<std::int64_t>(snd.frames());
         const bool ramped = clip.meter >= 0 && clip.meter < kRamped;
         float gl = clip.left, gr = clip.right;
         if (ramped && gainSet_[clip.meter]) {
@@ -669,13 +690,12 @@ void AudioTape::process(const float* in, int inChannels, float* out, int channel
         for (int f = 0; f < n; ++f) {
           const double t = from + f / rate;
           if (t < clip.from || t >= clip.to) continue;
-          const auto i = static_cast<std::int64_t>((t - clip.fileStart) * srate);
-          if (i < 0 || i >= sframes) continue;
+          float sl = 0, sr = 0;
+          if (!frameAt(snd, t - clip.fileStart, rate, sl, sr)) continue;
           gl += (clip.left - gl) * ramp;
           gr += (clip.right - gr) * ramp;
-          const float* smp = &snd.samples[static_cast<std::size_t>(i * snd.channels)];
           const float env = fadeAt(clip, t);  // no clicks at the piece's ends
-          const float l = smp[0] * gl * env, r = (snd.channels > 1 ? smp[1] : smp[0]) * gr * env;
+          const float l = sl * gl * env, r = sr * gr * env;
           mix[2 * f] += l;
           mix[2 * f + 1] += r;
           peak = std::max({peak, std::fabs(l), std::fabs(r)});
@@ -841,17 +861,15 @@ Sound render(const std::vector<AudioTape::Clip>& clips, unsigned rate, double fr
   for (const auto& clip : clips) {
     if (!clip.sound || clip.to <= from || clip.from >= to) continue;
     const auto& snd = *clip.sound;
-    const auto sframes = static_cast<std::int64_t>(snd.frames());
     const auto first = static_cast<std::size_t>(std::max(0.0, std::floor((clip.from - from) * rate)));
     const auto last = std::min(frames, static_cast<std::size_t>(std::ceil((clip.to - from) * rate)) + 1);
     for (std::size_t f = first; f < last; ++f) {
       const double t = from + static_cast<double>(f) / rate;
       if (t < clip.from || t >= clip.to) continue;
-      const auto i = static_cast<std::int64_t>((t - clip.fileStart) * snd.rate);
-      if (i < 0 || i >= sframes) continue;
+      float sl = 0, sr = 0;
+      if (!frameAt(snd, t - clip.fileStart, rate, sl, sr)) continue;
       const float env = AudioTape::fadeAt(clip, t);
-      const float* smp = &snd.samples[static_cast<std::size_t>(i * snd.channels)];
-      const float l = smp[0] * clip.left * env, r = (snd.channels > 1 ? smp[1] : smp[0]) * clip.right * env;
+      const float l = sl * clip.left * env, r = sr * clip.right * env;
       if (out.channels == 1) {
         out.samples[f] += (l + r) / 2;
       } else {

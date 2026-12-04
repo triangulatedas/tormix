@@ -145,6 +145,14 @@ void onReopen(std::function<void()> reopen) {
   class_addMethod(object_getClass(delegate), @selector(applicationShouldHandleReopen:hasVisibleWindows:), imp, "c@:@c");
 }
 
+void showInFinder(const std::string& path, bool select) {
+  @autoreleasepool {
+    NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path.c_str()]];
+    if (select) [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[ url ]];
+    else [[NSWorkspace sharedWorkspace] openURL:url];
+  }
+}
+
 bool startsAtLogin() { return SMAppService.mainAppService.status == SMAppServiceStatusEnabled; }
 
 std::string setStartAtLogin(bool on) {

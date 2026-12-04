@@ -64,12 +64,12 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] L13 `main.cpp:281` + `mac_app.mm:266` Late ScreenCaptureKit completion writes to a dead stack frame.
 - [x] L14 `recorder_view.cpp:377-420` / `audio_tape.cpp:377` `start()` while recording replaces writers without closing them.
 - [x] L15 `tape.cpp:511-519,562` Reel shift doesn't move L/R markers and tempo grid. (markers move; the tempo grid has no offset — bar 1 is 0:00 — won't fix)
-- [ ] L16 `recorder_view.cpp:1966` `renameReel` allowed during the live pass.
-- [ ] L17 `recorder_view.cpp:3030` Tempo-marker chip ID contains its bar: drag moves one bar only.
-- [ ] L18 `recorder_view.cpp:459,2693` `std::system("open -R …")` with user names: shell injection. Use NSWorkspace.
-- [ ] L19 `audio_tape.cpp:632,810`, `recorder_view.cpp:1060,1389` Rate mismatch: nearest-sample playback vs export refusal.
+- [x] L16 `recorder_view.cpp:1966` `renameReel` allowed during the live pass.
+- [x] L17 `recorder_view.cpp:3030` Tempo-marker chip ID contains its bar: drag moves one bar only.
+- [x] L18 `recorder_view.cpp:459,2693` `std::system("open -R …")` with user names: shell injection. Use NSWorkspace.
+- [x] L19 `audio_tape.cpp:632,810`, `recorder_view.cpp:1060,1389` Rate mismatch: nearest-sample playback vs export refusal.
 - [x] L20 `recorder_view.cpp:3588`, `tape.cpp:189,662` "Remove and delete recording" deletes no WAVs; undo resurrects the track.
-- [ ] L21 `recorder_view.cpp:61` Time text rounds 59.97 → "00:60.0".
+- [x] L21 `recorder_view.cpp:61` Time text rounds 59.97 → "00:60.0".
 
 ## 4. Other bugs — libraries and backends
 

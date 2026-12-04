@@ -286,6 +286,17 @@ TEST_CASE("audio tape: render (export) mixes clips with gains and fades, faster 
   CHECK(trackGains(-6, 0, 2, -6).first == doctest::Approx(0.251).epsilon(0.01));
 }
 
+TEST_CASE("audio tape: a take of another rate renders at its own speed, read between its samples") {
+  auto snd = std::make_shared<Sound>();
+  snd->rate = 1000;
+  snd->channels = 1;
+  for (int i = 0; i < 1000; ++i) snd->samples.push_back(static_cast<float>(i) / 1000.0f);  // a ramp
+  const auto mix = render({{.sound = snd, .fileStart = 0, .from = 0, .to = 1, .left = 1, .right = 1}}, 2000, 0, 1, 1);
+  REQUIRE(mix.frames() == 2000);
+  CHECK(mix.samples[1000] == doctest::Approx(0.5).epsilon(0.001));    // half a second in: the ramp's middle
+  CHECK(mix.samples[1001] == doctest::Approx(0.5005).epsilon(0.001)); // between two of its samples
+}
+
 TEST_CASE("audio tape: records inputs to a file, shifted by the latency; plays it back") {
   const auto dir = std::filesystem::temp_directory_path() / "tormix-test-audio-tape";
   std::filesystem::remove_all(dir);

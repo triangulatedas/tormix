@@ -27,6 +27,10 @@ bool isDoubleClick();
 // What double-clicking a title bar does in System Settings (zoom, minimise, or nothing).
 void titleBarDoubleClick(SDL_Window* window);
 
+// Finder: a folder opened, or (select) the folder holding a file with the file selected.
+// The path goes to Finder as it is: no shell in between.
+void showInFinder(const std::string& path, bool select);
+
 // Running in the menu bar: without a window Tormix has no Dock icon and no app menu.
 void showInDock(bool shown);
 // Called when the user opens Tormix again while it runs (Finder, Spotlight, the Dock).
