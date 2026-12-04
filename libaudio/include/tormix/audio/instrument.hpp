@@ -90,7 +90,6 @@ class Instrument {
   // The plug-in's own window (its editor), drawn into a native view the caller made: an
   // NSView* on macOS, an HWND on Windows. `resize` is called when the plug-in wants another
   // size (points). Main thread. One editor at a time per instrument.
-  [[nodiscard]] bool hasEditor() const;
   struct Size {
     int width = 0, height = 0;
   };

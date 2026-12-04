@@ -575,11 +575,18 @@ std::expected<void, std::string> Instrument::savePreset(const std::filesystem::p
   {
     IPtr<IBStream> stream = owned(FileStream::open(tmp.string().c_str(), "wb"));
     if (!stream) return std::unexpected(std::format("can't write {}", tmp.string()));
-    if (!PresetFile::savePreset(stream, d.classId, d.component, d.controller))
+    if (!PresetFile::savePreset(stream, d.classId, d.component, d.controller)) {
+      stream = nullptr;  // closed before it is removed
+      std::filesystem::remove(tmp, ec);
       return std::unexpected(std::format("{} didn't give its settings", d.name));
+    }
   }
   std::filesystem::rename(tmp, file, ec);
-  if (ec) return std::unexpected(std::format("can't write {}: {}", file.string(), ec.message()));
+  if (ec) {
+    const auto why = ec.message();
+    std::filesystem::remove(tmp, ec);
+    return std::unexpected(std::format("can't write {}: {}", file.string(), why));
+  }
   return {};
 }
 
@@ -648,14 +655,6 @@ bool Instrument::send(std::span<const std::uint8_t> bytes) {
   if (impl_->queue.push(m)) return true;
   impl_->dropped.fetch_add(1, std::memory_order_relaxed);
   return false;
-}
-
-bool Instrument::hasEditor() const {
-  auto& d = *impl_;
-  if (!d.controller) return false;
-  if (d.view) return true;
-  IPtr<IPlugView> v = owned(d.controller->createView(ViewType::kEditor));
-  return v && v->isPlatformTypeSupported(kPlatformView) == kResultTrue;
 }
 
 std::expected<Instrument::Size, std::string> Instrument::openEditor(void* parent, std::function<void(Size)> resize) {

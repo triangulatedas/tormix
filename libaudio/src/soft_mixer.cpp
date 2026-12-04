@@ -80,7 +80,7 @@ bool SoftMixer::process(const float* in, int inChannels, const float* play, floa
   if (!mixing_.load(std::memory_order_relaxed) || frames > kMaxFrames) {
     // No mixer: what Tormix plays goes out as it is.
     if (play) std::memcpy(out, play, sizeof(float) * f * oc);
-    // The gains stay where they are: when mixing comes back, it starts from silence.
+    // The ramped gains stay where they were: when mixing comes back, it ramps on from them.
     busy_.store(false, std::memory_order_release);
     return true;
   }
@@ -120,14 +120,16 @@ bool SoftMixer::process(const float* in, int inChannels, const float* play, floa
       const float dg = (target - g) * step;
       for (std::size_t i = 0; i < f; ++i, g += dg) {
         const float a = scratch_[i * 2] * g, b = scratch_[i * 2 + 1] * g;
-        out[i * oc + static_cast<std::size_t>(l)] = a;
-        peakL = std::max(peakL, std::abs(a));
         if (r < outChannels) {
+          out[i * oc + static_cast<std::size_t>(l)] = a;
+          peakL = std::max(peakL, std::abs(a));
           out[i * oc + static_cast<std::size_t>(r)] = b;
           peakR = std::max(peakR, std::abs(b));
         } else {
-          // A mono last output: both sides.
-          out[i * oc + static_cast<std::size_t>(l)] = 0.5f * (a + b);
+          // A mono last output: both sides, and its meter reads what is written.
+          const float mono = 0.5f * (a + b);
+          out[i * oc + static_cast<std::size_t>(l)] = mono;
+          peakL = std::max(peakL, std::abs(mono));
         }
       }
     }

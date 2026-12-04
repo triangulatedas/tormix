@@ -88,13 +88,8 @@ class Engine {
   // Program changes from the performance switch (see Rig::performanceSwitch) since the
   // last call: the program numbers, 0-based. The UI recalls the performance.
   std::vector<int> takePerformanceRequests();
-  // MIDI learn: while learning, the next message from any input that can be a trigger (see
-  // triggerFrom) is kept for takeLearned() instead of being played. Learned triggers
-  // (Rig::triggers) run commands: takeCommandRequests() gives their ids; their messages,
-  // press and release, never reach the tracks.
   // A note played on the on-screen keyboard: routed like any input (see kScreenKeyboard).
   void playFromScreen(const Message& m);
-  void setLearning(bool on);
   // A controller's own controls (buttons, knobs, its touch strip, but not its pads): their
   // messages never reach the tracks, so an input with pads plays only the pads. Learning and
   // learned triggers still see them.
@@ -117,6 +112,11 @@ class Engine {
   };
   void setInspecting(bool on);
   std::vector<Inspected> takeInspected();
+  // MIDI learn: while learning, the next message from any input that can be a trigger (see
+  // triggerFrom) is kept for takeLearned() instead of being played. Learned triggers
+  // (Rig::triggers) run commands: takeCommandRequests() gives their ids; their messages,
+  // press and release, never reach the tracks.
+  void setLearning(bool on);
   [[nodiscard]] bool learning() const;
   std::optional<MidiTrigger> takeLearned();
   std::vector<std::string> takeCommandRequests();
