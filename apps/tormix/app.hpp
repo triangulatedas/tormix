@@ -1,35 +1,41 @@
 #pragma once
 // The desktop mixer surface: every device in use has its own session; the mixer view, the
 // X-Touch and the keyboard shortcuts work on the focused one. Drawn with Dear ImGui.
+//
+// App holds the parts (the devices, the MIDI view, the recorder, the control surfaces, the
+// controller help, the reels' links ...) and the glue between them. Its methods are in a file
+// per area: app.cpp (the frame, the layout, the devices), app_toolbar.cpp, app_mixer_page.cpp,
+// app_devices_page.cpp, app_settings.cpp, calibration_page.cpp, app_surface.cpp,
+// app_commands.cpp and app_recorder.cpp.
 
+#include <array>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
-#include <initializer_list>
 #include <map>
-#include <vector>
-#include <array>
-#include <cstdint>
 #include <memory>
 #include <optional>
 #include <set>
-#include <string_view>
 #include <span>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 #include "tormix/midi/rig_file.hpp"
 #include "tormix/mixer/session.hpp"
+#include "tormix/surface/calibration.hpp"
 #include "tormix/surface/commands.hpp"
-#include "tormix/surface/help.hpp"
 #include "tormix/surface/layout.hpp"
 #include "tormix/surface/xtouch.hpp"
 #include "controller_help.hpp"
 #include "controller_screen.hpp"
 #include "daw_watch.hpp"
-#include "meter_smoothing.hpp"
 #include "device_set.hpp"
 #include "key_bindings.hpp"
 #include "loopback_sends.hpp"
+#include "meter_smoothing.hpp"
 #include "recorder_view.hpp"
 #include "reel_links.hpp"
 #include "soft_synths.hpp"
@@ -79,13 +85,70 @@ class App {
   // part of the toolbar, where dragging moves the window? From the last frame drawn.
   [[nodiscard]] bool titleBarAt(float x, float y) const;
   ToolbarBand& toolbarBand() { return toolbarBand_; }  // main.cpp places the window buttons in it
+  bool unfoldRigSections = false;  // screenshots: every section of the devices picture open
 
  private:
+  // ---- the parts (declared in this order: built and torn down in it) ----
+  DeviceSet devices_;  // destroyed after midi_ and the recorder: the sessions outlive them
+  bool fixedDevices_ = false;  // devices given on the command line: the list can't change
+  std::unique_ptr<MidiView> midi_;
+  // After midi_: destroyed first, as it points at midi_'s deck and its hooks reach into it.
+  RecorderView recorder_;
+  surface::LayoutStore layouts_;
+  std::filesystem::path layoutFile_;
+  ControllerHelp help_;      // after midi_: it inspects its inputs
+  ReelLinks reels_;          // after midi_, devices_ and layouts_
+  SurfaceBridge surfaces_;   // the control surfaces
+  KeyBindings keys_;         // the keys bound to commands
+  MeterSmoothing meters_;    // the meters' fall and peak hold
+  LoopbackSends loopbacks_;  // the recorder's USB tracks of other apps, sent to loopbacks
+  DawWatch dawWatch_;        // a running DAW takes the controllers and the MIDI routing
+
+  // ---- app.cpp: the frame, the layout, the devices, floating windows ----
   [[nodiscard]] bool midiView() const { return layouts_.view == surface::AppView::Midi; }
   [[nodiscard]] bool recorderView() const { return layouts_.view == surface::AppView::Recorder; }
+  [[nodiscard]] MixerSession& session() { return devices_.session(); }  // the focused device's
+  [[nodiscard]] const MixerSession& session() const { return devices_.session(); }
+  void syncDevices();  // sessions for layouts_.devices
+  void applyFocus(std::size_t i);  // a focus request, applied in update()
+  void markLayoutDirty();
+  // A parameter change on a device; a failure (not connected, refused) shows in the status line.
+  bool setParam(MixerSession& s, std::string_view id, ParamValue value);
+  bool setParam(std::string_view id, ParamValue value) { return setParam(session(), id, value); }
+  // Floating windows open under the toolbar button that opened them.
+  void anchorWindow(const bool* flag);  // after drawing the button
+  void placeWindow(const bool* flag);   // before the window's Begin
+  void liftFloatingWindows();
+  std::string status_;
+  bool devicesChanged_ = false;  // Settings > Devices changed the list: syncDevices() at the next update()
+  bool layoutDirty_ = false;
+  std::chrono::steady_clock::time_point layoutChanged_{};
+  std::chrono::steady_clock::time_point lastFrame_{};
+  WindowRequest windowRequest_ = WindowRequest::None;
+  bool showAbout_ = false;
+  std::map<const bool*, std::pair<ImVec2, ImVec2>> anchors_;  // flag -> position, pivot
+  // The main window (drawn beneath everything) and its draw list, for liftFloatingWindows().
+  ImDrawList* mainDrawList_ = nullptr;
+  ::ImGuiWindow* mainWindow_ = nullptr;
+
+  // ---- app_toolbar.cpp: the toolbar and the status bar ----
   void drawViewSwitch(Toolbar& tb);
-  void drawOutputsSection(float width);
   void drawPageSwitch(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& layout);
+  void drawRightGroup(Toolbar& tb, const DeviceModel* m);
+  void drawControllerButtons();  // "Paused for ..." and the controller icon
+  [[nodiscard]] float controllerButtonsWidth() const;
+  [[nodiscard]] bool dawHolds() const;  // a DAW runs and the user hasn't taken over
+  void drawStatusBar();
+  ToolbarBand toolbarBand_;
+  bool toolbarEmptyHovered_ = false;  // last frame: mouse over the toolbar band, on no control
+  bool helpMenu_ = false;             // the ? button was clicked: open its menu
+  bool toolsMenu_ = false;            // the Tools button was clicked
+  bool deviceSettings_ = false;       // the gear: the shown device's own settings
+  std::string dawOverride_;           // "take over anyway" for this DAW (until it quits)
+  bool midiPaused_ = false;           // the MIDI routing is paused while a DAW runs
+
+  // ---- app_mixer_page.cpp: the strips of the focused device ----
+  // Options above the strips: the mix on the faders, scenes, the channels shown, the sections.
   void drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& layout);
   void drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float height);
   void drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& ch, float height);
@@ -110,9 +173,8 @@ class App {
   // Aux master strip ("return") for an active route.
   void drawReturnStrip(surface::DeviceLayout& layout, const Mix& mix, float height);
   [[nodiscard]] std::vector<const Mix*> activeRoutes(const DeviceModel& m, const surface::DeviceLayout& layout) const;
-
   void drawMonitorStrip(float height);  // main out, mute/dim, speakers, phones (device.* params)
-
+  void drawOutputsSection(float width);
   // A scene: the device's mix (on the device) and the channels shown (in the layout).
   void recallScene(const DeviceModel& m, surface::DeviceLayout& layout, const std::string& name);
   void storeScene(const DeviceModel& m, surface::DeviceLayout& layout, const std::string& name);
@@ -124,44 +186,12 @@ class App {
                   const std::function<void()>& extra = {});
   void enumCombo(const std::string& id, float width);
   void volumeKnob(const std::string& id, const char* label, float width);
-  // `m`/`layout` are null when no mixer is connected (mixer commands are skipped then).
-  void handleShortcuts(const DeviceModel* m, surface::DeviceLayout* layout);
-  KeyBindings keys_;
-  void run(surface::Command command, const DeviceModel* m, surface::DeviceLayout* layout);
-  [[nodiscard]] ImU32 mixColor(const std::string& mixId) const;
   void drawChannelWindow(const DeviceModel& m, surface::DeviceLayout& layout);
   // The mixer strips in the order shown: the first channel of each (a pair is one strip).
   [[nodiscard]] std::vector<const Channel*> shownStrips(const DeviceModel& m, const surface::DeviceLayout& layout) const;
-  // X-Touch: messages from it, its feedback, and the strips it shows.
-  void updateSurface();
-  void applySurface(const surface::SurfaceAction& a);
-  [[nodiscard]] surface::SurfaceSnapshot surfaceSnapshot(const surface::XTouch& unit);
-  // The aux mix for Flip and an aux encoder: the one on the faders, the last shown, or the first ticked.
-  [[nodiscard]] static std::string auxMix(const DeviceModel& m, const surface::DeviceLayout& layout);
-  void markOnSurface();
-  // The mixer's selected channel (the first of a pair shown as one strip; 0 = none): clicked,
-  // stepped by the track commands, picked by the X-Touch's SELECT, shown on the MPC.
-  int selectedInput_ = 0;
-  std::chrono::steady_clock::time_point lastFrame_{};
   void stripSelection(int n);  // at the end of a strip: click to select, the outline
-  int selectedStrip(const DeviceModel& m, const surface::DeviceLayout& layout);
-  void stepInput(const DeviceModel& m, const surface::DeviceLayout& layout, int by);
-  void toggleSelectedInput(const DeviceModel& m, const surface::DeviceLayout& layout, const char* what);
-  NowPlaying mixerScreen();
-  NowPlaying recorderScreen();
-  // Mixer channels marked to record (audio tracks in the recorder), by "in:<device>:<n>".
-  static std::string recordId(const DeviceModel& m, int n);
-  void toggleChannelRecord(const DeviceModel& m, const surface::DeviceLayout& layout, int n);
-  void recordMenuItem(const DeviceModel& m, const surface::DeviceLayout& layout, int n);
-  // Where reels are kept: the user's choice, else ~/Music/Tormix (with the real settings
-  // folder; another one, e.g. screenshots, keeps its own Reels/).
-  [[nodiscard]] std::filesystem::path defaultProjectsFolder() const;
-  [[nodiscard]] std::filesystem::path projectsFolder() const;
-  std::optional<RecorderView::AudioSide::ChannelMix> channelMix(const std::string& channel);  // the master export
-  std::vector<RecorderView::AudioChoice> audioChoices();
-  bool applyRecorderSurface(const surface::SurfaceAction& a);  // a strip in the recorder view
-  void recordButton(const DeviceModel& m, const surface::DeviceLayout& layout, int n, float width);  // inside a strip's child window: the "on the X-Touch" bar
-  void drawStatusBar();
+  void markOnSurface();        // at the top of a strip on the controllers' faders: the mark
+  [[nodiscard]] ImU32 mixColor(const std::string& mixId) const;
   [[nodiscard]] std::optional<std::uint32_t> channelColor(int channel) const;  // 0xRRGGBB set on the device
   // Smoothed meter for a device meter id (fast attack, slow fall, peak hold); nullopt if the device has none.
   std::optional<ui::MeterView> meterView(const std::string& id);
@@ -177,7 +207,6 @@ class App {
                                        std::span<const std::string> meterIds, bool disabled = false, bool record = false);
   // A mix bus's fader (mix strip, return strips): "<base>.level", its L/R meters and value line.
   void busFader(const char* id, const std::string& base, float w, ImU32 accent);
-
   // Widget helpers that wire ImGui items to the session with edit ownership.
   void floatControl(const std::string& id, bool changed, float value);
   void floatControl(std::span<const std::string> ids, bool changed, float value);  // the same value into each
@@ -193,18 +222,48 @@ class App {
                    float value);
   void linkedToggle(const DeviceModel& m, const surface::DeviceLayout& layout, const std::string& id, const char* label,
                     float width, unsigned int color, std::optional<ui::Icon> icon = std::nullopt);
-  void markLayoutDirty();
-  // A parameter change on a device; a failure (not connected, refused) shows in the status line.
-  bool setParam(MixerSession& s, std::string_view id, ParamValue value);
-  bool setParam(std::string_view id, ParamValue value) { return setParam(session(), id, value); }
-  // The audio interface for software instruments: its USB pairs from the mixer model.
-  [[nodiscard]] AudioTarget audioTarget() const;
+  bool showChannels_ = false;     // the Channels window
+  bool showNewScene_ = false;     // "Store as a new scene..." was chosen
+  bool showDeleteScene_ = false;
+  bool openRoutes_ = false;       // a strip asked to open the "Aux mixes" checklist
+  bool markStrip_ = false;        // the strip being drawn is on the X-Touch
+  std::array<char, 64> sceneName_{};               // a new scene's name
+  std::array<std::array<char, 32>, 2> nameEdit_{};  // header menu text fields
+
+  // ---- app_devices_page.cpp: the device switcher, Settings > Devices, a device's settings, routing ----
+  void drawDeviceSwitcher(Toolbar& tb);
+  void drawDevicesPopup();
+  void drawAddGear();  // "+ Other gear..." under Devices
+  void drawHardwarePrefs(std::size_t device);
+  // A device without a mixer (an interface that only routes): a routing matrix, sources
+  // (with levels) across, outputs down, a lit cell where they connect. Instead of strips.
+  void drawRouterView(const DeviceModel& m, float height);
+  std::vector<audio::SystemDevice> systemDevices_;  // the devices list's plain interfaces, read now and then
+  double systemDevicesAt_ = -10.0;
+  std::array<char, 48> gearName_{};
+  int gearOutput_ = 0, gearCount_ = 8;
+  std::string gearEditing_;
+  std::optional<std::pair<std::string, std::string>> cableDrag_;  // a cable being drawn: backend, output prefix
+  std::size_t cableEditing_ = 0;                                  // the cable whose menu is open
+  std::array<char, 32> sourceRename_{};                           // a routing source's name being typed
+  std::set<std::string> openRigSections_;                         // "backend/Inputs" ... folded out in the devices picture
+  std::map<std::string, std::array<char, 48>> rigNameBufs_;       // their name fields, by "backend/port"
+  std::set<std::string> matrixShown_;        // source groups shown besides inputs ("Playback", "Mix")
+  std::pair<int, int> matrixHover_{-1, -1};  // row, source of the cell under the mouse last frame
+
+  // ---- app_settings.cpp: the Settings window ----
   void drawPrefsWindow();
   void drawGeneralPrefs();
   void drawControllerPrefs();
   void drawDawPrefs();
   void drawShortcutsTable();
-  // Settings > Calibration (calibration_page.cpp): the interface's input levels by name.
+  bool showPrefs_ = false;
+  Prefs prefsPage_ = Prefs::General;
+  std::string prefsDevice_;       // Prefs::Hardware: whose settings (its backend id: indexes change)
+  std::string capturingCommand_;  // shortcuts window: command waiting for a key
+  std::string learningCommand_;   // ... command waiting for a MIDI message (learn)
+
+  // ---- calibration_page.cpp: Settings > Calibration, the interface's input levels by name ----
   void drawCalibrationPrefs();
   void stepCalibrationJob();  // apply to scenes, a step per frame
   // The knobs only hands turn on the way into an input: a linked Scarlett's or gear's gain,
@@ -229,92 +288,46 @@ class App {
     int changed = 0;
   };
   std::optional<CalibrationJob> calJob_;
-  bool showPrefs_ = false;
-  WindowRequest windowRequest_ = WindowRequest::None;
-  bool deviceSettings_ = false;  // the toolbar's gear: the shown device's own settings
-  Prefs prefsPage_ = Prefs::General;
-  std::string prefsDevice_;  // Prefs::Hardware: whose settings (its backend id: indexes change)
-  void drawHardwarePrefs(std::size_t device);
-  void drawAddGear();  // "+ Other gear..." under Devices
-  std::array<char, 48> gearName_{};
-  int gearOutput_ = 0, gearCount_ = 8;
-  std::string gearEditing_;
-  std::optional<std::pair<std::string, std::string>> cableDrag_;  // a cable being drawn: backend, output prefix
-  std::size_t cableEditing_ = 0;                                  // the cable whose menu is open
-  std::array<char, 32> sourceRename_{};                           // a routing source's name being typed
-  std::set<std::string> openRigSections_;  // "backend/Inputs" ... folded out in the devices picture
- public:
-  bool unfoldRigSections = false;  // screenshots: every section open
- private:
-  std::map<std::string, std::array<char, 48>> rigNameBufs_;  // their name fields, by "backend/port"
-  // Floating windows open under the toolbar button that opened them.
-  void anchorWindow(const bool* flag);  // after drawing the button
-  void placeWindow(const bool* flag);   // before the window's Begin
-  std::map<const bool*, std::pair<ImVec2, ImVec2>> anchors_;  // flag -> position, pivot
 
-  // ---- devices ----
-  DeviceSet devices_;
-  bool fixedDevices_ = false;
-  [[nodiscard]] MixerSession& session() { return devices_.session(); }
-  [[nodiscard]] const MixerSession& session() const { return devices_.session(); }
-  void syncDevices();  // sessions for layouts_.devices
-  bool devicesChanged_ = false;  // Settings > Devices changed the list: syncDevices() at the next update()
-  LoopbackSends loopbacks_;  // the recorder's USB tracks of other apps, sent to loopbacks
-  void focusDevice(std::size_t i);
-  void applyFocus(std::size_t i);  // a focus request, applied in update()
-  void drawDeviceSwitcher(Toolbar& tb);
-  void drawDevicesPopup();
-  std::vector<audio::SystemDevice> systemDevices_;  // the devices list's plain interfaces, read now and then
-  double systemDevicesAt_ = -10.0;
-  void drawRightGroup(Toolbar& tb, const DeviceModel* m);
-  // A device without a mixer (an interface that only routes): a routing matrix, sources
-  // (with levels) across, outputs down, a lit cell where they connect. Instead of strips.
-  void drawRouterView(const DeviceModel& m, float height);
-  std::set<std::string> matrixShown_;        // source groups shown besides inputs ("Playback", "Mix")
-  std::pair<int, int> matrixHover_{-1, -1};  // row, source of the cell under the mouse last frame
-  std::unique_ptr<MidiView> midi_;
-  // After midi_: destroyed first, as it points at midi_'s deck and its hooks reach into it.
-  RecorderView recorder_;
-  surface::LayoutStore layouts_;
-  std::filesystem::path layoutFile_;
-  ControllerHelp help_;  // after midi_: it inspects its inputs
-  ReelLinks reels_;      // after midi_, devices_ and layouts_
-  bool layoutDirty_ = false;
-  std::chrono::steady_clock::time_point layoutChanged_{};
-  bool showChannels_ = false;
-  bool showNewScene_ = false;     // "Store as a new scene..." was chosen
-  bool showDeleteScene_ = false;
-  bool showAbout_ = false;
-  // The main window (drawn beneath everything) and its draw list, for liftFloatingWindows().
-  ImDrawList* mainDrawList_ = nullptr;
-  ::ImGuiWindow* mainWindow_ = nullptr;
-  void liftFloatingWindows();
-  ToolbarBand toolbarBand_;
-  bool toolbarEmptyHovered_ = false;  // last frame: mouse over the toolbar band, on no control
-  bool helpMenu_ = false;  // the ? button was clicked: open its menu
-  bool toolsMenu_ = false;  // the Tools button was clicked
-  bool openRoutes_ = false;  // a strip asked to open the "Aux mixes" checklist
-  void showMix(surface::DeviceLayout& layout, const std::string& mixId);  // what the faders control
-  std::array<char, 64> sceneName_{};  // a new scene's name
-  std::array<std::array<char, 32>, 2> nameEdit_{};  // header menu text fields
-  std::string capturingCommand_;     // shortcuts window: command waiting for a key
-  std::string learningCommand_;      // ... command waiting for a MIDI message (learn)
-  std::string status_;
-  MeterSmoothing meters_;
-  SurfaceBridge surfaces_;
+  // ---- app_surface.cpp: what the control surfaces show and what their actions do ----
+  void updateSurface();  // a frame on the surfaces, working on the controller's device
+  void applySurface(const surface::SurfaceAction& a);
+  bool applyRecorderSurface(const surface::SurfaceAction& a);  // a strip in the recorder view
+  [[nodiscard]] surface::SurfaceSnapshot surfaceSnapshot(const surface::XTouch& unit);
   // What a message from a surface would do, as a card in the controller help.
   void explainSurface(const std::string& port, const surface::XTouch& unit, const midi::Message& msg);
-  bool markStrip_ = false;                   // the strip being drawn is on the X-Touch
-  std::string sendAux_;                      // SEND encoder mode: the aux mix it sends to
-  // Controller and DAW: who has the devices.
-  DawWatch dawWatch_;
-  std::string dawOverride_;                  // "take over anyway" for this DAW (until it quits)
-  bool midiPaused_ = false;
-  [[nodiscard]] bool dawHolds() const;      // a DAW runs and the user hasn't taken over
-
-  void drawControllerButtons();             // toolbar: "Paused for ..." and the controller icon
-  [[nodiscard]] float controllerButtonsWidth() const;
+  // The aux mix for Flip and an aux encoder: the one on the faders, the last shown, or the first ticked.
+  [[nodiscard]] static std::string auxMix(const DeviceModel& m, const surface::DeviceLayout& layout);
   [[nodiscard]] const Mix* sendAux(const DeviceModel& m, const surface::DeviceLayout& layout);
+  NowPlaying mixerScreen();  // the MPC's screen in the mixer view
+  std::string sendAux_;      // SEND encoder mode: the aux mix it sends to
+
+  // ---- app_commands.cpp: commands and the mixer's selected channel ----
+  // `m`/`layout` are null when no mixer is connected (mixer commands are skipped then).
+  void handleShortcuts(const DeviceModel* m, surface::DeviceLayout* layout);
+  void run(surface::Command command, const DeviceModel* m, surface::DeviceLayout* layout);
+  void showMix(surface::DeviceLayout& layout, const std::string& mixId);  // what the faders control
+  int selectedStrip(const DeviceModel& m, const surface::DeviceLayout& layout);
+  void stepInput(const DeviceModel& m, const surface::DeviceLayout& layout, int by);
+  void toggleSelectedInput(const DeviceModel& m, const surface::DeviceLayout& layout, const char* what);
+  // The mixer's selected channel (the first of a pair shown as one strip; 0 = none): clicked,
+  // stepped by the track commands, picked by the X-Touch's SELECT, shown on the MPC.
+  int selectedInput_ = 0;
+
+  // ---- app_recorder.cpp: the mixer's side of the recorder ----
+  // Mixer channels marked to record (audio tracks in the recorder), by "in:<device>:<n>".
+  static std::string recordId(const DeviceModel& m, int n);
+  void toggleChannelRecord(const DeviceModel& m, const surface::DeviceLayout& layout, int n);
+  void recordMenuItem(const DeviceModel& m, const surface::DeviceLayout& layout, int n);
+  // A strip's Record button, a third of its width.
+  void recordButton(const DeviceModel& m, const surface::DeviceLayout& layout, int n, float width);
+  // Where reels are kept: the user's choice, else ~/Music/Tormix (with the real settings
+  // folder; another one, e.g. screenshots, keeps its own Reels/).
+  [[nodiscard]] std::filesystem::path defaultProjectsFolder() const;
+  [[nodiscard]] std::filesystem::path projectsFolder() const;
+  std::optional<RecorderView::AudioSide::ChannelMix> channelMix(const std::string& channel);  // the master export
+  std::vector<RecorderView::AudioChoice> audioChoices();
+  NowPlaying recorderScreen();  // the MPC's screen in the recorder view
 };
 
 }  // namespace tormix::desktop
