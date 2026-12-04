@@ -12,6 +12,8 @@
 #include <format>
 #include <fstream>
 #include <numbers>
+#include <optional>
+#include <span>
 #include <utility>
 
 #include "wav.hpp"
@@ -57,46 +59,65 @@ std::uint32_t le32(const unsigned char* p) {
 std::uint16_t le16(const unsigned char* p) { return static_cast<std::uint16_t>(p[0] | (p[1] << 8)); }
 std::uint64_t le64(const unsigned char* p) { return le32(p) | (static_cast<std::uint64_t>(le32(p + 4)) << 32); }
 
+// A WAV file's layout, from its first `bytes` (all of it, or only its start) and its full size.
+struct WavLayout {
+  int format = 0, channels = 0, bits = 0;
+  unsigned rate = 0;
+  std::size_t dataOffset = 0;
+  std::uint64_t dataSize = 0;  // as far as the file goes: one cut short reads what's there
+};
+
+std::optional<WavLayout> scanWav(std::span<const unsigned char> bytes, std::uint64_t fileSize) {
+  if (bytes.size() < 12 || (std::memcmp(bytes.data(), "RIFF", 4) != 0 && std::memcmp(bytes.data(), "RF64", 4) != 0) ||
+      std::memcmp(bytes.data() + 8, "WAVE", 4) != 0)
+    return std::nullopt;
+  WavLayout w;
+  bool hasData = false;
+  std::uint64_t ds64Data = 0;  // RF64: the data chunk's real size
+  for (std::size_t at = 12; at + 8 <= bytes.size();) {
+    std::uint64_t size = le32(&bytes[at + 4]);
+    const unsigned char* body = &bytes[at + 8];
+    const std::uint64_t room = fileSize - at - 8;
+    const std::size_t inHand = bytes.size() - at - 8;
+    const bool isData = std::memcmp(&bytes[at], "data", 4) == 0;
+    // A data chunk sized 0xFFFFFFFF is RF64's (the size is in ds64); one sized 0 or still
+    // 0xFFFFFFFF without it was never closed (a crash while recording): it runs to the end.
+    if (isData && size == 0xFFFFFFFFull && ds64Data > 0) size = ds64Data;
+    else if (isData && (size == 0 || size == 0xFFFFFFFFull)) size = room;
+    const std::uint64_t have = std::min(size, room);
+    if (std::memcmp(&bytes[at], "ds64", 4) == 0 && have >= 16 && inHand >= 16) {
+      ds64Data = le64(body + 8);
+    } else if (std::memcmp(&bytes[at], "fmt ", 4) == 0 && have >= 16 && inHand >= 16) {
+      w.format = le16(body);
+      w.channels = le16(body + 2);
+      w.rate = le32(body + 4);
+      w.bits = le16(body + 14);
+      if (w.format == 0xFFFE && have >= 26 && inHand >= 26) w.format = le16(body + 24);  // extensible: its sub-format
+    } else if (isData) {
+      hasData = true;
+      w.dataOffset = at + 8;
+      w.dataSize = have;
+    }
+    if (size >= room) break;
+    const std::uint64_t next = at + 8 + size + (size & 1);
+    if (next > bytes.size()) break;
+    at = static_cast<std::size_t>(next);
+  }
+  if (!hasData || w.channels <= 0 || w.rate == 0) return std::nullopt;
+  return w;
+}
+
 }  // namespace
 
 std::shared_ptr<const Sound> loadWav(const std::filesystem::path& file) {
   const auto read = platform::readFile(file);
   if (!read) return nullptr;
   const auto bytes = platform::asBytes(*read);
-  if (bytes.size() < 12 || (std::memcmp(bytes.data(), "RIFF", 4) != 0 && std::memcmp(bytes.data(), "RF64", 4) != 0) ||
-      std::memcmp(bytes.data() + 8, "WAVE", 4) != 0)
-    return nullptr;
-  int format = 0, channels = 0, bits = 0;
-  unsigned rate = 0;
-  const unsigned char* data = nullptr;
-  std::size_t dataSize = 0;
-  std::uint64_t ds64Data = 0;  // RF64: the data chunk's real size
-  for (std::size_t at = 12; at + 8 <= bytes.size();) {
-    std::uint64_t size = le32(&bytes[at + 4]);
-    const unsigned char* body = &bytes[at + 8];
-    const std::size_t room = bytes.size() - at - 8;
-    const bool isData = std::memcmp(&bytes[at], "data", 4) == 0;
-    // A data chunk sized 0xFFFFFFFF is RF64's (the size is in ds64); one sized 0 or still
-    // 0xFFFFFFFF without it was never closed (a crash while recording): it runs to the end.
-    if (isData && size == 0xFFFFFFFFull && ds64Data > 0) size = ds64Data;
-    else if (isData && (size == 0 || size == 0xFFFFFFFFull)) size = room;
-    const std::size_t have = static_cast<std::size_t>(std::min<std::uint64_t>(size, room));
-    if (std::memcmp(&bytes[at], "ds64", 4) == 0 && have >= 16) {
-      ds64Data = le64(body + 8);
-    } else if (std::memcmp(&bytes[at], "fmt ", 4) == 0 && have >= 16) {
-      format = le16(body);
-      channels = le16(body + 2);
-      rate = le32(body + 4);
-      bits = le16(body + 14);
-      if (format == 0xFFFE && have >= 26) format = le16(body + 24);  // extensible: its sub-format
-    } else if (isData) {
-      data = body;
-      dataSize = have;  // a file cut short (or still being written) reads what's there
-    }
-    if (size >= room) break;
-    at += 8 + static_cast<std::size_t>(size) + static_cast<std::size_t>(size & 1);
-  }
-  if (!data || channels <= 0 || rate == 0) return nullptr;
+  const auto layout = scanWav(bytes, bytes.size());
+  if (!layout) return nullptr;
+  const auto [format, channels, bits, rate, dataOffset, dataBytes] = *layout;
+  const unsigned char* data = bytes.data() + dataOffset;
+  const auto dataSize = static_cast<std::size_t>(dataBytes);
   auto sound = std::make_shared<Sound>();
   sound->channels = channels;
   sound->rate = rate;
@@ -123,6 +144,21 @@ std::shared_ptr<const Sound> loadWav(const std::filesystem::path& file) {
     sound->samples[i] = v;
   }
   return sound;
+}
+
+std::optional<WavInfo> wavInfo(const std::filesystem::path& file) {
+  // The chunks before the audio are small; 1 MiB covers any header worth reading.
+  constexpr std::size_t kHead = 1 << 20;
+  std::error_code ec;
+  const auto fileSize = std::filesystem::file_size(file, ec);
+  if (ec) return std::nullopt;
+  std::ifstream in(file, std::ios::binary);
+  std::vector<unsigned char> head(static_cast<std::size_t>(std::min<std::uint64_t>(fileSize, kHead)));
+  if (!in.read(reinterpret_cast<char*>(head.data()), static_cast<std::streamsize>(head.size()))) return std::nullopt;
+  const auto w = scanWav(head, fileSize);
+  if (!w || w->bits < 8) return std::nullopt;
+  const auto frameBytes = static_cast<std::uint64_t>(w->channels) * static_cast<std::uint64_t>(w->bits / 8);
+  return WavInfo{w->channels, w->rate, w->dataSize / frameBytes};
 }
 
 std::expected<void, std::string> saveWav(const std::filesystem::path& file, const Sound& sound) {

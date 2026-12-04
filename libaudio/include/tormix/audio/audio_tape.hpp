@@ -23,6 +23,7 @@
 #include <cmath>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <thread>
@@ -42,6 +43,14 @@ struct Sound {
 };
 // WAV files: 32-bit float when written; 16/24-bit PCM and 32-bit float when read.
 std::shared_ptr<const Sound> loadWav(const std::filesystem::path& file);
+// A WAV file's format and length, read from its header only (loadWav reads it all).
+struct WavInfo {
+  int channels = 0;
+  unsigned rate = 0;
+  std::uint64_t frames = 0;
+  [[nodiscard]] double seconds() const { return rate > 0 ? static_cast<double>(frames) / rate : 0.0; }
+};
+std::optional<WavInfo> wavInfo(const std::filesystem::path& file);
 // saveWav's error says what failed, with the file's path.
 [[nodiscard]] std::expected<void, std::string> saveWav(const std::filesystem::path& file, const Sound& sound);
 // The loudest level per 1/`perSecond` s (0..1), for drawing a waveform.

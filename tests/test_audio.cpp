@@ -173,6 +173,17 @@ TEST_CASE("audio: WAV files, written as float and read back - 16-bit read") {
   REQUIRE(b->samples.size() == 2);
   CHECK(b->samples[0] == doctest::Approx(0.5));
   CHECK(b->samples[1] == doctest::Approx(-1.0));
+  // The header alone tells the format and length.
+  const auto infoA = wavInfo(dir / "a.wav");
+  REQUIRE(infoA);
+  CHECK(infoA->channels == 2);
+  CHECK(infoA->rate == 44100);
+  CHECK(infoA->frames == 2);
+  const auto infoB = wavInfo(dir / "b.wav");
+  REQUIRE(infoB);
+  CHECK(infoB->frames == 2);
+  CHECK(infoB->seconds() == doctest::Approx(2.0 / 48000));
+  CHECK_FALSE(wavInfo(dir / "missing.wav"));
   CHECK(peaks(*back, 1.0) == std::vector<float>{1.0f});
   if (!std::getenv("TORMIX_KEEP_ENCODED")) std::filesystem::remove_all(dir);
 }
@@ -691,6 +702,8 @@ TEST_CASE("wav: a file cut short while being written reads to its end - RF64 rea
   const auto c = loadWav(dir / "crashed.wav");
   REQUIRE(c);
   CHECK(c->samples == s.samples);
+  REQUIRE(wavInfo(dir / "crashed.wav"));
+  CHECK(wavInfo(dir / "crashed.wav")->frames == 3);
   // RF64: the sizes in ds64 (bytes 12..47), 0xFFFFFFFF in the RIFF and data headers.
   auto rf = bytes;
   std::memcpy(rf.data(), "RF64", 4);
@@ -702,5 +715,7 @@ TEST_CASE("wav: a file cut short while being written reads to its end - RF64 rea
   const auto r = loadWav(dir / "rf64.wav");
   REQUIRE(r);
   CHECK(r->samples == s.samples);
+  REQUIRE(wavInfo(dir / "rf64.wav"));
+  CHECK(wavInfo(dir / "rf64.wav")->frames == 3);
   std::filesystem::remove_all(dir);
 }

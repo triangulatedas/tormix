@@ -1417,9 +1417,9 @@ void RecorderView::exportProject(const std::filesystem::path& file) {
   e.colorOf = [names](const std::string& id) { return names.at(id).second; };
   e.folder = reelFolder();
   e.audioFile = [folder = e.folder](const std::string& f) -> std::optional<midi::DawAudioFile> {
-    const auto s = audio::loadWav(folder / f);
-    if (!s) return std::nullopt;
-    return midi::DawAudioFile{s->channels, s->rate, static_cast<double>(s->frames()) / s->rate};
+    const auto w = audio::wavInfo(folder / f);
+    if (!w) return std::nullopt;
+    return midi::DawAudioFile{w->channels, w->rate, w->seconds()};
   };
   status_ = "Exporting the project...";
   exporting_ = std::async(std::launch::async, [e = std::move(e), file]() -> std::string {
