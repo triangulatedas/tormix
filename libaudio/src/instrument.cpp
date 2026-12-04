@@ -220,8 +220,17 @@ struct Instrument::Impl {
   // the output. Audio thread only. Gains ramp over a block (no zipper noise).
   float gainL = 1.0f, gainR = 1.0f;          // now
   float targetL = 1.0f, targetR = 1.0f;      // wanted
-  int volume = 100, pan = 64;                // last CC 7 / CC 10 seen
+  int volume = 100, pan = 64;                // last CC 7 / CC 10 seen (while one channel plays it)
+  // Channels notes came on. Played on two or more (a multitimbral plug-in, one part per
+  // track), one track's volume must not move the others: CC 7 / 10 then go to the plug-in on
+  // their channel, and Tormix's own level goes back to unity.
+  std::bitset<16> noteChannels{};
+  [[nodiscard]] bool multi() const { return noteChannels.count() > 1; }
   void hostLevels() {
+    if (multi()) {
+      targetL = targetR = 1.0f;
+      return;
+    }
     // General MIDI: 40 log10(volume / 127) dB; 100 (the usual default) is about -4.7 dB, so
     // 100 plays at unity here: the plug-in sounds as it does elsewhere at the default volume.
     const float v = volume <= 0 ? 0.0f : std::pow(static_cast<float>(volume) / 100.0f, 2.0f);
@@ -283,6 +292,10 @@ struct Instrument::Impl {
           addEvent(e);
           held[ch].set(m.data1);
           notes.fetch_add(1, std::memory_order_relaxed);
+          if (!noteChannels.test(static_cast<std::size_t>(ch))) {
+            noteChannels.set(static_cast<std::size_t>(ch));
+            hostLevels();  // a second channel: unity from now on
+          }
           break;
         }
         [[fallthrough]];
@@ -303,13 +316,8 @@ struct Instrument::Impl {
         }
         // Volume and pan are the host's, like a DAW's channel fader: applied to the output,
         // not passed on (plug-ins that "map" CC 7 often map it to nothing audible).
-        if (m.data1 == 7) {
-          volume = m.data2;
-          hostLevels();
-          break;
-        }
-        if (m.data1 == 10) {
-          pan = m.data2;
+        if ((m.data1 == 7 || m.data1 == 10) && !multi()) {
+          (m.data1 == 7 ? volume : pan) = m.data2;
           hostLevels();
           break;
         }
