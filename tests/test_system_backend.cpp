@@ -1,12 +1,20 @@
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
 #include <format>
+#include <fstream>
+#include <string>
 #include <vector>
 
 #include "tormix/audio/soft_mixer.hpp"
 #include "tormix/mixer/taper.hpp"
+#include "tormix/platform/files.hpp"
 #include "tormix/system/system_backend.hpp"
+#include "temp_dir.hpp"
+#include "wait_event.hpp"
 
 using namespace tormix;
 
@@ -153,4 +161,81 @@ TEST_CASE("system: the INTEGRA-7's inputs carry its own output: always blocked")
   set(m, "mix.main.input.1.level", static_cast<float>(dbToFader(0.0)));
   CHECK(system::gainsOf(m, 2).channel[0][0].first == 0.0f);
   CHECK(system::gainsOf(m, 2).channel[0][2].first > 0.5f);  // Play 1 still plays
+}
+
+TEST_CASE("system backend: without its device, set and scenes say so - no device named is refused") {
+  CHECK(system::createSystemBackend({})->start().error().code == Error::Code::InvalidArgument);
+  auto b = system::createSystemBackend({.device = "Tormix test: a device that isn't there"});
+  CHECK(b->name() == "system");
+  REQUIRE(b->start());
+  std::vector<BackendEvent> seen;
+  const auto warn = tormix::test::waitEvent<LogEvent>(*b, seen);
+  REQUIRE(warn);
+  CHECK(warn->message.find("isn't connected") != std::string::npos);
+  CHECK(b->set("", "mix.main.level", 0.5f).error().code == Error::Code::NotConnected);
+  CHECK(b->storeScene("A").error().code == Error::Code::NotConnected);
+  CHECK(b->recallScene("A").error().code == Error::Code::NotConnected);
+  CHECK(b->deleteScene("A").error().code == Error::Code::NotFound);
+  b->stop();
+  b->stop();  // twice is fine
+}
+
+// On a real interface (it plays nothing but the silence of its mixer): opt in with the device's
+// name, as `tormix-cli` lists it, e.g. TORMIX_TEST_SYSTEM_DEVICE="Apple Inc.: MacBook Pro Speakers".
+TEST_CASE("system backend: set on a real device - links, refusals, saved state" *
+          doctest::skip(std::getenv("TORMIX_TEST_SYSTEM_DEVICE") == nullptr)) {
+  const std::string device = std::getenv("TORMIX_TEST_SYSTEM_DEVICE");
+  const auto dir = tormix::test::tempPath("tormix-test-system-state");
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  // A broken state file from before: ignored, not a crash.
+  { std::ofstream(dir / (system::systemDeviceId(device) + ".json")) << R"({"params": [1], "scenes": {"x": 5, "y": [1]}})"; }
+
+  auto b = system::createSystemBackend({.device = device, .stateDir = dir});
+  REQUIRE(b->start());
+  std::vector<BackendEvent> seen;
+  const auto connected = tormix::test::waitEvent<ConnectedEvent>(*b, seen, std::chrono::seconds(5));
+  REQUIRE(connected);
+  const auto& m = connected->model;
+  const auto id = m.info.id;
+  CHECK(id == system::systemDeviceId(device));
+  const auto play = std::ranges::find(m.inputs, ChannelKind::Playback, &Channel::kind);
+  REQUIRE(play != m.inputs.end());
+  const int p1 = play->number;
+  REQUIRE(play->stereoPartner == p1 + 1);  // playback pairs start linked
+
+  // A linked pair's fader moves both; pan doesn't.
+  REQUIRE(b->set(id, std::format("mix.main.input.{}.level", p1), 0.25f));
+  const auto partner = tormix::test::waitEvent<ValueChangedEvent>(*b, seen, [&](const ValueChangedEvent& e) {
+    return e.paramId == std::format("mix.main.input.{}.level", p1 + 1);
+  });
+  REQUIRE(partner);
+  CHECK(std::get<float>(partner->value) == doctest::Approx(0.25f));
+  // Clamped to 0..1.
+  REQUIRE(b->set("", std::format("mix.main.input.{}.mute", p1), 7.0f));
+  CHECK(tormix::test::waitEvent<ValueChangedEvent>(*b, seen, [&](const ValueChangedEvent& e) {
+    return e.paramId == std::format("mix.main.input.{}.mute", p1) && std::get<float>(e.value) == 1.0f;
+  }));
+  // Unlinking: both channels unlinked and centred.
+  REQUIRE(b->set(id, std::format("input.{}.link", p1), 0.0f));
+  CHECK(tormix::test::waitEvent<ValueChangedEvent>(*b, seen, [&](const ValueChangedEvent& e) {
+    return e.paramId == std::format("input.{}.link", p1 + 1) && std::get<float>(e.value) == 0.0f;
+  }));
+  CHECK(tormix::test::waitEvent<ValueChangedEvent>(*b, seen, [&](const ValueChangedEvent& e) {
+    return e.paramId == std::format("mix.main.input.{}.pan", p1) && std::get<float>(e.value) == 0.5f;
+  }));
+
+  CHECK(b->set(id, "device.latency", std::string("0")).error().code == Error::Code::InvalidArgument);  // read-only
+  CHECK(b->set(id, "mix.main.level", std::string("loud")).error().code == Error::Code::InvalidArgument);  // a value of another kind
+  CHECK(b->set(id, "no.such.param", 0.5f).error().code == Error::Code::NotFound);
+  CHECK(b->set("system-another", "mix.main.level", 0.5f).error().code == Error::Code::NotFound);
+
+  REQUIRE(b->storeScene("Test"));
+  CHECK(tormix::test::waitEvent<SceneEvent>(*b, seen));
+  b->stop();  // saves what changed
+  const auto state = tormix::platform::readFile(dir / (system::systemDeviceId(device) + ".json"));
+  REQUIRE(state);
+  CHECK(state->find("\"Test\"") != std::string::npos);
+  CHECK(state->find(std::format("mix.main.input.{}.level", p1)) != std::string::npos);
+  std::filesystem::remove_all(dir);
 }

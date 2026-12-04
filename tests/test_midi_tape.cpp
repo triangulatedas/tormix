@@ -1156,3 +1156,50 @@ TEST_CASE("tempo change: MIDI takes keep their place in the bars - audio, undo a
   tape.setTempo(t120);
   CHECK(tape.track("piano")->events[0].time == doctest::Approx(before[0].time));
 }
+
+TEST_CASE("reel: an ARMED recording's caught first note, at the very start of the reel, survives saving and loading") {
+  Tape tape;
+  tape.ensure("piano").record = true;
+  std::vector<TapeOut> out;
+  tape.locate(1.0, 0.0, out);
+  tape.setArmed(true, 0.0);
+  tape.input("piano", Message::noteOn(1, 72, 100), 10.0);  // caught before Record: 3 s back
+  tape.input("piano", Message::noteOff(1, 72), 10.5);
+  tape.record(13.0, out);  // 2 s more than the tape has before 1 s: the reel moves later
+  tape.input("piano", Message::noteOn(1, 64, 90), 13.5);
+  tape.input("piano", Message::noteOff(1, 64), 14.0);
+  tape.pause(15.0, out);
+  const auto& recorded = *tape.track("piano");
+  REQUIRE(recorded.takes.size() == 1);
+  REQUIRE(recorded.events.size() == 4);
+  REQUIRE(recorded.events.front().time == doctest::Approx(0.0));
+
+  const auto dir = tormix::test::tempPath("tormix-test-reel-armed");
+  std::filesystem::remove_all(dir);
+  REQUIRE(saveReel(dir, tape.tracks(), [](const std::string&) { return std::string("Piano"); }));
+  const auto reel = loadReel(dir);
+  REQUIRE(reel);
+  CHECK(reel->problems.empty());
+  REQUIRE(reel->tracks.size() == 1);
+  const auto& t = reel->tracks[0];
+  CHECK(t.record);
+  REQUIRE(t.takes.size() == 1);
+  CHECK(t.takes[0].begin == doctest::Approx(recorded.takes[0].begin).epsilon(0.001));
+  CHECK(t.takes[0].pre == doctest::Approx(recorded.takes[0].pre).epsilon(0.001));
+  CHECK(t.takes[0].end == doctest::Approx(recorded.takes[0].end).epsilon(0.001));
+  REQUIRE(t.events.size() == recorded.events.size());
+  CHECK(t.events.front().msg == Message::noteOn(1, 72, 100));
+  CHECK(t.events.front().time == doctest::Approx(0.0));
+  for (std::size_t i = 0; i < t.events.size(); ++i) {
+    CAPTURE(i);
+    CHECK(t.events[i].msg == recorded.events[i].msg);
+    CHECK(std::abs(t.events[i].time - recorded.events[i].time) <= 0.001);  // ticks are milliseconds
+  }
+  // Loaded into a tape it plays the caught note first, and its pre-recording can still go.
+  Tape back;
+  back.ensure("piano") = t;
+  CHECK(pitchesPlayed(back) == std::vector<int>{72, 64});
+  REQUIRE(back.deletePre("piano", t.takes[0].id));
+  CHECK(pitchesPlayed(back) == std::vector<int>{64});
+  std::filesystem::remove_all(dir);
+}

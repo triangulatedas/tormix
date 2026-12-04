@@ -1162,3 +1162,43 @@ TEST_CASE("controller profile: lights and suggestions survive a round trip - wro
   CHECK_FALSE(controllerFromJson(R"({"id":"x","padBanks":{"pads":["a"],"notes":[["c"]]}})"));
   CHECK_FALSE(controllerFromJson(R"({"id":5})"));
 }
+
+TEST_CASE("controllers: pad banks - a held pad's aftertouch and its Note On 0 follow its note, two MPCs bank on their own") {
+  auto all = builtinControllers();
+  const PortRef one{"MPC Studio MPC Public", 0, 1}, two{"MPC Studio MPC Public", 1, 2};
+  const auto* mpc = controllerFor(all, one.name);
+  REQUIRE(mpc);
+  auto a = padBankInput(*mpc, one), b = padBankInput(*mpc, two);
+  REQUIRE(a);
+  REQUIRE(b);
+  PadBanker banker;
+  banker.set({*a, *b});
+  Message out;
+  banker.process(one, Message::noteOn(1, 36, 127), out);  // Pad Bank B/F on the first one only
+  CHECK(banker.bank(one) == 1);
+  CHECK(banker.bank(two) == 0);
+  CHECK(banker.process(two, Message::noteOn(10, 37, 100), out) == PadBanker::Result::Play);
+  CHECK(out.note() == 37);
+  CHECK(banker.process(one, Message::noteOn(10, 37, 100), out) == PadBanker::Result::Play);
+  CHECK(out.note() == 54);
+
+  banker.process(one, Message::noteOn(1, 37, 127), out);  // Pad Bank C/G while pad 1 is held
+  // Pressure on the held pad: still its note.
+  Message pressure{0xA9, 37, 50};
+  CHECK(banker.process(one, pressure, out) == PadBanker::Result::Play);
+  CHECK(out.note() == 54);
+  CHECK(out.bytes[2] == 50);
+  // Released as Note On with velocity 0 (running status devices do that): the note it started.
+  CHECK(banker.process(one, Message::noteOn(10, 37, 0), out) == PadBanker::Result::Play);
+  CHECK(out.note() == 54);
+  CHECK(out.type() == Type::NoteOff);
+  // Pressed again: the new bank's note; the other MPC's pad 1 still plays bank A.
+  CHECK(banker.process(one, Message::noteOn(10, 37, 100), out) == PadBanker::Result::Play);
+  CHECK(out.note() != 54);
+  CHECK(banker.process(two, Message::noteOff(10, 37), out) == PadBanker::Result::Play);
+  CHECK(out.note() == 37);
+  // Nothing at all set: everything passes.
+  banker.set({});
+  CHECK(banker.process(one, Message::noteOn(10, 37, 100), out) == PadBanker::Result::Pass);
+  CHECK(banker.bank(one) == 2);  // the bank chosen is kept per port
+}

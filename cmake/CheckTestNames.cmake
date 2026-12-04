@@ -1,0 +1,20 @@
+# Fails when a test case's name can't be a ctest test of its own (doctest_discover_tests): CMake
+# splits lists on ';', so such a test would run nothing. Run by ctest as "test_names".
+#   cmake -DTESTS=<tormix_tests> -P CheckTestNames.cmake
+execute_process(COMMAND "${TESTS}" --list-test-cases --no-version OUTPUT_VARIABLE out RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "${TESTS} --list-test-cases failed (${rc})")
+endif()
+string(REPLACE ";" "<SEMICOLON>" out "${out}")
+string(REPLACE "\n" ";" lines "${out}")
+set(bad "")
+foreach(l IN LISTS lines)
+  if(l MATCHES "<SEMICOLON>")
+    string(REPLACE "<SEMICOLON>" ";" l "${l}")
+    string(APPEND bad "  ${l}\n")
+  endif()
+endforeach()
+if(bad)
+  message(FATAL_ERROR "Test names with ';' (use ' - '):\n${bad}")
+endif()
+message(STATUS "test names: none with ';'")

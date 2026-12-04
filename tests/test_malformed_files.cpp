@@ -1,0 +1,202 @@
+// Files Tormix reads that are broken (cut short, hand-edited, another version's): every loader
+// answers with an error or skips the bad part, never throws or crashes. And saving where it
+// can't write is an error that leaves the old file as it was.
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <expected>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "tormix/midi/controllers.hpp"
+#include "tormix/midi/reel.hpp"
+#include "tormix/midi/rig_file.hpp"
+#include "tormix/surface/layout.hpp"
+#include "temp_dir.hpp"
+
+using namespace tormix::midi;
+namespace fs = std::filesystem;
+
+namespace {
+
+void write(const fs::path& file, const std::string& text) {
+  fs::create_directories(file.parent_path());
+  std::ofstream(file, std::ios::binary) << text;
+}
+
+// Not JSON, or JSON of the wrong shape at the top: always an error.
+const std::vector<std::string> kNotADocument{
+    "", " ", "{", "{\"tracks\": [", "[]", "null", "42", "\"text\"", "true", "{\"a\":1}}", std::string("\0\x01\x02", 3),
+    "\xEF\xBB\xBF", "{\"a\": \"\xFF\xFE\"}",
+};
+
+// An object, but fields of the wrong type or shape: an error or a partial result, never a throw.
+const std::vector<std::string> kWrongTypes{
+    R"({"version": "two"})",
+    R"({"version": 1e400})",
+    R"({"tracks": 5})",
+    R"({"tracks": [1, "x", null, [], {"id": 7}]})",
+    R"({"tracks": [{"id": "t", "takes": 3}]})",
+    R"({"tracks": [{"id": "t", "takes": [{"id": "x", "begin": "a"}]}]})",
+    R"({"tracks": [{"id": "t", "takes": [null, 1, {"events": {}}]}]})",
+    R"({"tracks": [{"id": "t", "in": {"kind": 99}, "out": "nowhere", "volume": "loud", "transpose": 1e9}]})",
+    R"({"groups": {"id": "all"}, "portNames": [{"port": 5}], "triggers": [{"port": []}]})",
+    R"({"groups": [{"id": "all", "members": [1, {"name": 2}, null]}]})",
+    R"({"instruments": [{"id": null}], "performances": [{"name": 1, "slots": "x"}]})",
+    R"({"markers": [], "master": "loud", "tempo": {"bpm": "fast", "changes": [1, {"bar": "x"}]}})",
+    R"({"tempo": {"bpm": 0, "beats": 0, "unit": 0, "changes": [{"bar": -5, "bpm": -1, "unit": 0}]}})",
+    R"({"id": "x", "ports": "MPC", "controls": [1, {"name": 5}], "padBanks": {"banks": "A"}, "suggest": [{}]})",
+    R"({"id": "x", "controls": [{"name": "Pad", "kind": "nope", "channel": 99, "number": -4}]})",
+    R"({"devices": [], "shortcuts": [], "controller": 5, "links": {}, "calibrations": [1]})",
+};
+
+}  // namespace
+
+TEST_CASE("broken files: a rig file that isn't one is an error, not a crash") {
+  const auto file = tormix::test::tempPath("tormix-test-broken-rig.json");
+  for (const auto& text : kNotADocument) {
+    CAPTURE(text);
+    write(file, text);
+    std::expected<Rig, std::string> r;
+    CHECK_NOTHROW(r = loadRig(file));
+    CHECK_FALSE(r);
+  }
+  for (const auto& text : kWrongTypes) {
+    CAPTURE(text);
+    write(file, text);
+    CHECK_NOTHROW((void)loadRig(file));
+  }
+  CHECK_FALSE(loadRig(file.parent_path() / "tormix-test-no-such-rig.json"));
+  fs::remove(file);
+}
+
+TEST_CASE("broken files: a controller profile that isn't one is an error - the folder's others still load") {
+  for (const auto& text : kNotADocument) {
+    CAPTURE(text);
+    std::expected<ControllerProfile, std::string> p;
+    CHECK_NOTHROW(p = controllerFromJson(text));
+    CHECK_FALSE(p);
+  }
+  for (const auto& text : kWrongTypes) {
+    CAPTURE(text);
+    CHECK_NOTHROW((void)controllerFromJson(text));
+  }
+
+  const auto dir = tormix::test::tempPath("tormix-test-broken-controllers");
+  fs::remove_all(dir);
+  ControllerProfile good;
+  good.id = "good";
+  good.name = "Good";
+  REQUIRE(saveController(dir, good));
+  int n = 0;
+  for (const auto& text : kNotADocument) write(dir / std::format("bad-{}.json", n++), text);
+  for (const auto& text : kWrongTypes) write(dir / std::format("bad-{}.json", n++), text);
+  fs::create_directories(dir / "folder.json");  // not a file
+  std::vector<ControllerProfile> loaded;
+  CHECK_NOTHROW(loaded = loadControllers(dir));
+  CHECK(std::ranges::count(loaded, std::string("good"), &ControllerProfile::id) == 1);
+  CHECK(loadControllers(dir / "missing").empty());
+  fs::remove_all(dir);
+}
+
+TEST_CASE("broken files: a reel.json that isn't one is an error - a broken MIDI file is a problem, not a crash") {
+  const auto dir = tormix::test::tempPath("tormix-test-broken-reel");
+  fs::remove_all(dir);
+  for (const auto& text : kNotADocument) {
+    CAPTURE(text);
+    write(dir / "reel.json", text);
+    std::expected<Reel, std::string> r;
+    CHECK_NOTHROW(r = loadReel(dir));
+    CHECK_FALSE(r);
+  }
+  for (const auto& text : kWrongTypes) {
+    CAPTURE(text);
+    write(dir / "reel.json", text);
+    CHECK_NOTHROW((void)loadReel(dir));
+  }
+
+  // A good reel whose MIDI file is garbage (or cut short): loads, the take's file is a problem.
+  std::vector<TapeTrack> tracks(1);
+  tracks[0].id = "t1";
+  tracks[0].takes = {{1, 1.0, 2.0, 1.0, {{1.0, Message::noteOn(1, 60, 100)}, {1.5, Message::noteOff(1, 60)}}}};
+  flatten(tracks[0]);
+  fs::remove_all(dir);
+  REQUIRE(saveReel(dir, tracks, [](const std::string&) { return std::string("Piano"); }));
+  std::vector<fs::path> mids;
+  for (const auto& e : fs::directory_iterator(dir))
+    if (e.path().extension() == ".mid") mids.push_back(e.path());
+  REQUIRE_FALSE(mids.empty());
+  for (const std::string& garbage : {std::string("MThd"), std::string("MThd\0\0\0\x06\0\x01\0\x01\x01\xF4MTrk\0\0\xFF\xFF", 26),
+                                    std::string(1000, '\xFF')}) {
+    for (const auto& m : mids) write(m, garbage);
+    std::expected<Reel, std::string> r;
+    CHECK_NOTHROW(r = loadReel(dir));
+    if (r) CHECK_FALSE(r->problems.empty());
+  }
+  CHECK_FALSE(loadReel(dir / "missing"));
+  fs::remove_all(dir);
+}
+
+TEST_CASE("broken files: readSmf on bytes that aren't a MIDI file is an error") {
+  const std::vector<std::vector<std::uint8_t>> cases{
+      {},
+      {'M', 'T', 'h', 'd'},
+      {'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 1, 0, 1, 0x01, 0xF4},                                  // no track
+      {'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 1, 0, 1, 0x01, 0xF4, 'M', 'T', 'r', 'k', 0x7F, 0, 0, 0},  // track longer than the file
+      {'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xF4, 'M', 'T', 'r', 'k', 0, 0, 0, 4, 0x00, 0x90, 60},  // cut off
+      {'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xF4, 'M', 'T', 'r', 'k', 0, 0, 0, 6, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF},  // endless delta
+  };
+  for (const auto& bytes : cases) {
+    CAPTURE(bytes.size());
+    CHECK_NOTHROW((void)readSmf(bytes));
+  }
+  CHECK_FALSE(readSmf(cases[0]));
+  CHECK_FALSE(readSmf(cases[1]));
+}
+
+TEST_CASE("layout store: saving where it can't write is an error - the file there stays as it was") {
+  using tormix::surface::LayoutStore;
+  const auto dir = tormix::test::tempPath("tormix-test-layout-save");
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  LayoutStore store;
+  store.view = "midi";
+
+  // Its folder is a file.
+  write(dir / "file", "x");
+  CHECK_FALSE(store.save(dir / "file" / "layout.json"));
+
+  // A read-only folder: the old file stays whole.
+  const auto file = dir / "ro" / "layout.json";
+  LayoutStore old;
+  old.view = "mixer";
+  fs::create_directories(file.parent_path());
+  REQUIRE(old.save(file));
+  fs::permissions(file.parent_path(), fs::perms::owner_read | fs::perms::owner_exec);
+  const auto r = store.save(file);
+  fs::permissions(file.parent_path(), fs::perms::owner_all);
+  CHECK_FALSE(r);
+  if (!r) CHECK(r.error().code == tormix::Error::Code::Io);
+  const auto back = LayoutStore::load(file);
+  REQUIRE(back);
+  CHECK(back->view == "mixer");
+  CHECK(std::ranges::distance(fs::directory_iterator(file.parent_path()), fs::directory_iterator{}) == 1);  // no temp file left
+
+  // A broken file there: loading it is an error, not a crash or an empty store taken for it.
+  for (const auto& text : kNotADocument) {
+    CAPTURE(text);
+    write(file, text);
+    std::expected<LayoutStore, tormix::Error> l;
+    CHECK_NOTHROW(l = LayoutStore::load(file));
+    CHECK_FALSE(l);
+  }
+  for (const auto& text : kWrongTypes) {
+    CAPTURE(text);
+    write(file, text);
+    CHECK_NOTHROW((void)LayoutStore::load(file));
+  }
+  fs::remove_all(dir);
+}
