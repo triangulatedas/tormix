@@ -25,6 +25,7 @@
 #include "tormix/surface/xtouch.hpp"
 #include "controller_screen.hpp"
 #include "daw_watch.hpp"
+#include "device_set.hpp"
 #include "recorder_view.hpp"
 #include "soft_synths.hpp"
 #include "ui_common.hpp"
@@ -256,31 +257,10 @@ class App {
   std::map<const bool*, std::pair<ImVec2, ImVec2>> anchors_;  // flag -> position, pivot
 
   // ---- devices ----
-  struct Device {
-    std::string backend;  // registry id
-    std::unique_ptr<MixerSession> session;
-    bool wasConnected = false;  // lost = was connected, isn't now
-  };
-  std::vector<Device> devices_;
-  std::size_t focus_ = 0;
-  BackendOptions backendOptions_;
+  DeviceSet devices_;
   bool fixedDevices_ = false;
-  std::set<std::string> prepared_;  // device ids whose layout defaults were ensured
-  // The device the X-Touch controls: the one on screen if it has a mixer, else the last one
-  // that had (a routing-only interface has nothing for faders).
-  std::string surfaceDevice_;  // its backend id (indexes change when the device list does)
-  std::size_t controllerDevice();
-  [[nodiscard]] std::optional<std::size_t> deviceIndex(std::string_view backend) const;
-  [[nodiscard]] MixerSession& session() { return *devices_[focus_].session; }
-  [[nodiscard]] const MixerSession& session() const { return *devices_[focus_].session; }
-  // The session of the device on this backend (nullptr: none).
-  [[nodiscard]] const MixerSession* sessionFor(std::string_view backend) const;
-  [[nodiscard]] MixerSession* sessionFor(std::string_view backend);
-  // The session of the first connected device whose model `match`es; with this model id; the
-  // first one with scenes (links).
-  [[nodiscard]] MixerSession* sessionWhere(const std::function<bool(const DeviceModel&)>& match);
-  [[nodiscard]] MixerSession* sessionOf(const std::string& modelId);
-  [[nodiscard]] MixerSession* sceneSession();
+  [[nodiscard]] MixerSession& session() { return devices_.session(); }
+  [[nodiscard]] const MixerSession& session() const { return devices_.session(); }
   // Links (docs/SCENES_PLAN.md): a reel notes what it is recorded with; opening it loads the
   // performance and, when something changed since, asks: as recorded, or as now.
   void noteRecordedWith(const std::filesystem::path& reelDir);
@@ -296,7 +276,6 @@ class App {
     bool ask = false;
   };
   std::optional<ReelLink> reelLink_;
-  [[nodiscard]] std::string deviceName(const Device& d) const;  // model name, else the backend's short name
   void syncDevices();  // sessions for layouts_.devices
   bool devicesChanged_ = false;  // Settings > Devices changed the list: syncDevices() at the next update()
   // The recorder's USB tracks of other apps: each sent to a free loopback of its interface
@@ -307,38 +286,12 @@ class App {
   std::map<std::string, std::pair<std::uint32_t, double>> midiSeen_;  // activity count, when it last changed
   std::set<std::pair<std::string, std::string>> loopbackSends_;  // {device id, send param} turned on by Tormix
   void focusDevice(std::size_t i);
-  void applyFocus(std::size_t i);  // focusDevice's request, applied in update()
-  static constexpr std::size_t kNextDevice = ~std::size_t{0};
-  std::optional<std::size_t> focusRequest_;  // a device (or kNextDevice) to focus at the next update()
-  // session() reads the focused device: points it at another one for a scope, and back.
-  struct FocusOn {
-    std::size_t& focus;
-    std::size_t was;
-    FocusOn(std::size_t& f, std::size_t to) : focus(f), was(std::exchange(f, to)) {}
-    ~FocusOn() { focus = was; }
-    FocusOn(const FocusOn&) = delete;
-    FocusOn& operator=(const FocusOn&) = delete;
-  };
+  void applyFocus(std::size_t i);  // a focus request, applied in update()
   void drawDeviceSwitcher(Toolbar& tb);
   void drawDevicesPopup();
   std::vector<audio::SystemDevice> systemDevices_;  // the devices list's plain interfaces, read now and then
   double systemDevicesAt_ = -10.0;
   void drawRightGroup(Toolbar& tb, const DeviceModel* m);
-  // Problems worth a glance (lost device, clock, a linked output fed nothing); first = shown.
-  [[nodiscard]] std::vector<std::string> deviceProblems() const;
-  struct LinkedSource {
-    const MixerSession* session = nullptr;
-    std::string paramId;  // the sending device's routing param ("route.adat.3")
-    std::string device;   // its name
-  };
-  [[nodiscard]] std::optional<LinkedSource> linkedSource(const Channel& ch) const;
-  // Where the focused device's routing param arrives over a link: {device short name, channel}.
-  struct Arrival {
-    std::string device;
-    std::string label;     // the channel's name there
-    std::string hardware;  // its hardware label
-  };
-  [[nodiscard]] std::optional<Arrival> linkArrival(const std::string& paramId);
   // A device without a mixer (an interface that only routes): a routing matrix, sources
   // (with levels) across, outputs down, a lit cell where they connect. Instead of strips.
   void drawRouterView(const DeviceModel& m, float height);

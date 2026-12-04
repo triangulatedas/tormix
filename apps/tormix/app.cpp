@@ -234,7 +234,7 @@ constexpr const char* kSoloTip = "Solo: in the main mix only the soloed channels
 
 App::App(std::vector<std::string> backends, BackendOptions options, std::filesystem::path layoutFile,
          std::filesystem::path rigFile, bool midi)
-    : backendOptions_(std::move(options)), fixedDevices_(!backends.empty()),
+    : devices_(std::move(options)), fixedDevices_(!backends.empty()),
       midi_(std::make_unique<MidiView>(std::move(rigFile), midi)), layoutFile_(std::move(layoutFile)) {
   // What lights up on a controller: the app's own commands here, MIDI ones in the MIDI view.
   midi_->commandIsOn = [this](std::string_view command) {
@@ -314,7 +314,7 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
   recorder_.midiSide.instrumentsDb = [this] { return midi_->instrumentsLevelDb(); };
   recorder_.audio.problem = [this](const std::string& track) { return midi_->recorderAudio().problem(track); };
   midi_->mixerScenes.names = [this, askedAt = -10.0]() mutable {
-    auto* s = sceneSession();
+    auto* s = devices_.sceneSession();
     if (!s) return std::vector<std::string>{};
     if (s->scenes().empty() && ImGui::GetTime() - askedAt > 3.0) {  // not answered yet: ask now and then
       askedAt = ImGui::GetTime();
@@ -323,7 +323,7 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
     return s->scenes();
   };
   midi_->mixerScenes.recall = [this](const std::string& name) {
-    if (auto* s = sceneSession()) recallScene(*s->model(), layouts_.forDevice(s->model()->info.id), name);
+    if (auto* s = devices_.sceneSession()) recallScene(*s->model(), layouts_.forDevice(s->model()->info.id), name);
   };
   recorder_.links.recordingStarted = [this](const std::filesystem::path& dir) { noteRecordedWith(dir); };
   recorder_.links.opened = [this](const std::filesystem::path& dir) { openedReel(dir); };
@@ -372,62 +372,18 @@ App::~App() {
 // ---- Devices -----------------------------------------------------------------------------
 
 void App::syncDevices() {
-  auto& wanted = layouts_.devices;
-  std::erase_if(wanted, [](const std::string& id) {
-    const auto* d = backends::findBackend(id);
-    return !d || !d->create;
-  });
-  if (wanted.empty()) wanted.emplace_back("quantum");
-  const std::string focused = devices_.empty() ? layouts_.focus : devices_[focus_].backend;
-  std::vector<Device> next;
-  for (const auto& id : wanted) {
-    auto it = std::ranges::find(devices_, id, &Device::backend);
-    if (it != devices_.end()) {
-      next.push_back(std::move(*it));
-      continue;
-    }
-    auto options = backends::optionsFor(id, backendOptions_);
-    // What a plain interface can't store (its names, mix and scenes) Tormix keeps.
-    if (const auto dir = midi_->settingsDir(); !dir.empty()) options.stateDir = dir / "Devices";
-    Device d{id, std::make_unique<MixerSession>(backends::findBackend(id)->create(std::move(options))), false};
-    if (auto r = d.session->start(); !r) status_ = std::format("{} failed to start: {}", id, r.error().message);
-    next.push_back(std::move(d));
-  }
-  devices_ = std::move(next);  // sessions no longer wanted stop with their destructor
-  auto f = std::ranges::find(devices_, focused, &Device::backend);
-  focus_ = f == devices_.end() ? 0 : static_cast<std::size_t>(f - devices_.begin());
-  layouts_.focus = devices_[focus_].backend;
+  const auto dir = midi_->settingsDir();
+  if (auto failed = devices_.sync(layouts_.devices, layouts_.focus, dir.empty() ? std::filesystem::path{} : dir / "Devices");
+      !failed.empty())
+    status_ = std::move(failed);
+  layouts_.focus = devices_.focused().backend;
 }
 
-void App::focusDevice(std::size_t i) { focusRequest_ = i; }
-
 void App::applyFocus(std::size_t i) {
-  if (i >= devices_.size() || i == focus_) return;
-  focus_ = i;
+  if (!devices_.setFocus(i)) return;
   layouts_.focus = devices_[i].backend;
   sendAux_.clear();
   markLayoutDirty();
-}
-
-std::optional<std::size_t> App::deviceIndex(std::string_view backend) const {
-  auto it = std::ranges::find(devices_, backend, &Device::backend);
-  return it == devices_.end() ? std::nullopt : std::optional<std::size_t>(static_cast<std::size_t>(it - devices_.begin()));
-}
-
-const MixerSession* App::sessionFor(std::string_view backend) const {
-  const auto i = deviceIndex(backend);
-  return i ? devices_[*i].session.get() : nullptr;
-}
-
-MixerSession* App::sessionFor(std::string_view backend) {
-  const auto i = deviceIndex(backend);
-  return i ? devices_[*i].session.get() : nullptr;
-}
-
-std::string App::deviceName(const Device& d) const {
-  if (const auto& m = d.session->model()) return m->info.name;
-  const auto* desc = backends::findBackend(d.backend);
-  return desc && !desc->shortName.empty() ? desc->shortName : d.backend;
 }
 
 std::string App::windowTitle() const {
@@ -441,15 +397,8 @@ void App::update() {
     syncDevices();
   }
   // Between frames: nothing holds the old device's model now.
-  if (const auto req = std::exchange(focusRequest_, std::nullopt); req && !devices_.empty())
-    applyFocus(*req == kNextDevice ? (focus_ + 1) % devices_.size() : *req);
-  for (auto& d : devices_) {
-    d.session->update();
-    if (const auto& m = d.session->model()) {
-      d.wasConnected = true;
-      if (prepared_.insert(m->info.id).second) layouts_.forDevice(m->info.id).ensureDefaults(*m);
-    }
-  }
+  if (const auto req = devices_.takeFocusRequest()) applyFocus(*req);
+  devices_.update([&](const DeviceModel& m) { layouts_.forDevice(m.info.id).ensureDefaults(m); });
   {
     const auto now = std::chrono::steady_clock::now();
     midi_->setReelFolder(recorder_.reelFolder());
@@ -464,7 +413,7 @@ void App::update() {
   }
   midi_->setScreen(recorderView() ? std::optional(recorderScreen()) : midiView() ? std::nullopt : std::optional(mixerScreen()));
   midi_->update();
-  midi_->setAudioTarget(audioTarget());
+  midi_->setAudioTarget(devices_.audioTarget());
   // Who has the devices: a running DAW takes the controller and the MIDI routing (unless
   // the user switched that off, or took over).
   dawWatch_.poll();
@@ -488,64 +437,6 @@ void App::update() {
   }
   stepCalibrationJob();
   if (layoutDirty_ && std::chrono::steady_clock::now() - layoutChanged_ > kAutosaveDelay) saveLayout();
-}
-
-AudioTarget App::audioTarget() const {
-  // Software instruments play into the audio interface whose mixer Tormix shows: its USB
-  // playback channels, in pairs, named like their strips. A pair the interface doesn't mix
-  // (the Quantum in Analog + ADAT mode mixes only USB 1-4) is offered but marked.
-  AudioTarget t;
-  for (const auto& d : devices_) {
-    const auto& m = d.session->model();
-    if (!m || d.backend != "quantum") continue;
-    t.device = m->info.name;
-    std::vector<const Channel*> usb;
-    for (const auto& c : m->inputs)
-      if (c.kind == ChannelKind::Playback) usb.push_back(&c);
-    std::ranges::sort(usb, {}, &Channel::number);
-    const auto* mode = m->find("device.mixerMode");
-    const std::string modeText = mode ? formatValue(*mode) : std::string{};
-    auto disabled = [&](const Channel* c) {
-      const auto* p = m->find(c->id + ".x.disabled");
-      const auto* v = p ? std::get_if<float>(&p->value) : nullptr;
-      return v && *v > 0.5f;
-    };
-    for (std::size_t i = 0; i + 1 < usb.size(); i += 2) {
-      AudioPair pair;
-      pair.first = static_cast<int>(i);
-      std::string name = usb[i]->userLabel;
-      for (const char* tail : {" L", " l", " 1"})
-        if (name.ends_with(tail)) name.resize(name.size() - 2);
-      pair.name = name;
-      pair.usable = !disabled(usb[i]) && !disabled(usb[i + 1]);
-      if (!pair.usable)
-        pair.why = modeText.empty() ? std::string("The interface's mixer has these channels switched off")
-                                    : std::format("Not mixed in the Quantum's \"{}\" mode (only USB 1-4 are)", modeText);
-      t.pairs.push_back(std::move(pair));
-    }
-    break;
-  }
-  if (!t.device.empty()) return t;
-  // Else a plain interface with Tormix's software mixer: the shown one, else the first.
-  const Device* plain = nullptr;
-  for (std::size_t i = 0; i < devices_.size(); ++i) {
-    const auto& d = devices_[i];
-    if (backends::kindOf(d.backend) != "system" || !d.session->model()) continue;
-    if (!plain || i == focus_) plain = &d;
-  }
-  if (!plain) return t;
-  const auto& m = *plain->session->model();
-  t.device = backends::optionsFor(plain->backend, {}).device;
-  std::vector<const Channel*> play;
-  for (const auto& c : m.inputs)
-    if (c.kind == ChannelKind::Playback) play.push_back(&c);
-  for (std::size_t i = 0; i + 1 < play.size(); i += 2) {
-    AudioPair pair;
-    pair.first = static_cast<int>(i);
-    pair.name = play[i]->userLabel.empty() ? std::format("Play {}/{}", i + 1, i + 2) : play[i]->userLabel;
-    t.pairs.push_back(std::move(pair));
-  }
-  return t;
 }
 
 void App::saveLayout() {
@@ -648,9 +539,9 @@ void App::draw() {
   } else if (model) {
     drawStrips(*model, *layout, ImGui::GetContentRegionAvail().y - statusH);
   } else {
-    const auto& d = devices_[focus_];
+    const auto& d = devices_.focused();
     const auto* desc = backends::findBackend(d.backend);
-    ImGui::TextUnformatted(std::format("{}: {}", deviceName(d), d.wasConnected ? "lost, looking for it again..."
+    ImGui::TextUnformatted(std::format("{}: {}", DeviceSet::nameOf(d), d.wasConnected ? "lost, looking for it again..."
                                                                                : "connecting...").c_str());
     if (desc) ImGui::TextDisabled("%s", desc->displayName.c_str());
     if (!session().log().empty()) ImGui::TextDisabled("%s", session().log().back().text.c_str());
@@ -792,7 +683,7 @@ void App::connectLoopbacks() {
       continue;
     }
     const auto deviceId = t.id.substr(3, colon - 3);
-    MixerSession* session = sessionOf(deviceId);
+    MixerSession* session = devices_.sessionOf(deviceId);
     if (!session) {
       out.why = std::format("The interface with {} isn't connected", t.source);
       continue;
@@ -841,7 +732,7 @@ void App::connectLoopbacks() {
   // Sends Tormix turned on that no track needs now: off again.
   for (const auto& [deviceId, id] : loopbackSends_) {
     if (keep.contains({deviceId, id})) continue;
-    if (auto* s = sessionOf(deviceId)) setParam(*s, id, 0.0f);
+    if (auto* s = devices_.sessionOf(deviceId)) setParam(*s, id, 0.0f);
   }
   loopbackSends_ = std::move(keep);
   midi_->setLoopbacks(std::move(result));
@@ -881,7 +772,7 @@ std::optional<RecorderView::AudioSide::ChannelMix> App::channelMix(const std::st
   // "in:<device>:<n>": the device it was recorded from, focused or not.
   const auto colon = channel.rfind(':');
   if (!channel.starts_with("in:") || colon == std::string::npos || colon < 3) return std::nullopt;
-  auto* s = sessionOf(channel.substr(3, colon - 3));
+  auto* s = devices_.sessionOf(channel.substr(3, colon - 3));
   if (!s || !s->model()) return std::nullopt;
   MixerSession& session = *s;
   const auto& m = *session.model();
@@ -1454,28 +1345,9 @@ const Mix* App::sendAux(const DeviceModel& m, const surface::DeviceLayout& layou
   return routes.front();
 }
 
-std::size_t App::controllerDevice() {
-  auto hasMixer = [&](std::size_t i) {
-    const auto& m = devices_[i].session->model();
-    return m && !m->mixes.empty();
-  };
-  if (devices_.empty()) return 0;
-  auto take = [&](std::size_t i) {
-    surfaceDevice_ = devices_[i].backend;
-    return i;
-  };
-  if (hasMixer(focus_)) return take(focus_);
-  const auto last = deviceIndex(surfaceDevice_);
-  if (last && hasMixer(*last)) return *last;
-  for (std::size_t i = 0; i < devices_.size(); ++i)
-    if (hasMixer(i)) return take(i);
-  // None has a mixer right now (e.g. the mixer is reconnecting): keep the last one.
-  return last.value_or(focus_);
-}
-
 void App::updateSurface() {
   // Everything below works on session(): point it at the controller's device meanwhile.
-  const FocusOn focusOn(focus_, controllerDevice());
+  const DeviceSet::FocusOn focusOn(devices_, devices_.controllerDevice());
   // While a firmware update is sent (it may be the X-Touch's own), send it nothing.
   if (midi_ && midi_->updatingFirmware()) return;
   const double now = platform::steadySeconds();
@@ -1583,7 +1455,7 @@ bool App::dawHolds() const { return !dawWatch_.running().empty() && dawOverride_
 
 float App::controllerButtonsWidth() const {
   float w = ui::iconSegmentWidth();  // the controller
-  if (const auto p = deviceProblems(); !p.empty())
+  if (const auto p = devices_.problems(layouts_); !p.empty())
     w += ImGui::CalcTextSize(p.front().c_str()).x + ImGui::GetStyle().ItemSpacing.x;
   const auto& cs = layouts_.controller;
   const bool anyOn = std::ranges::any_of(cs.surfaces, &surface::SurfaceSettings::enabled);
@@ -1611,7 +1483,7 @@ void App::drawControllerButtons() {
                         dawWatch_.running().c_str());
     ImGui::SameLine();
   }
-  if (const auto problems = deviceProblems(); !problems.empty()) {
+  if (const auto problems = devices_.problems(layouts_); !problems.empty()) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", problems.front().c_str());
     if (ImGui::IsItemHovered()) {
@@ -1917,7 +1789,7 @@ void App::drawPrefsWindow() {
     for (std::size_t i = 0; i < devices_.size(); ++i) {
       const auto& m = devices_[i].session->model();
       if (!m || settingRows(*m).empty()) continue;
-      if (pageRow(std::format("##hw{}", i).c_str(), std::nullopt, deviceName(devices_[i]),
+      if (pageRow(std::format("##hw{}", i).c_str(), std::nullopt, DeviceSet::nameOf(devices_[i]),
                   prefsPage_ == Prefs::Hardware && prefsDevice_ == devices_[i].backend, 0.0f)) {
         prefsPage_ = Prefs::Hardware;
         prefsDevice_ = devices_[i].backend;
@@ -1931,7 +1803,7 @@ void App::drawPrefsWindow() {
   switch (prefsPage_) {
     case Prefs::General: drawGeneralPrefs(); break;
     case Prefs::Devices: drawDevicesPopup(); break;
-    case Prefs::Hardware: drawHardwarePrefs(deviceIndex(prefsDevice_).value_or(devices_.size())); break;
+    case Prefs::Hardware: drawHardwarePrefs(devices_.indexOf(prefsDevice_).value_or(devices_.size())); break;
     case Prefs::Midi: midi_->drawMidiSettings(); break;
     case Prefs::Audio:
       caption("SOFTWARE INSTRUMENTS");
@@ -2192,7 +2064,7 @@ void App::drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float 
   int shown = 0;
   for (const auto* ch : shownStrips(m, layout)) {
     if (shown > 0) ImGui::SameLine();
-    markStrip_ = devices_[focus_].backend == surfaceDevice_ && std::ranges::any_of(surfaceRanges_, [&](const auto& r) {
+    markStrip_ = devices_.focused().backend == devices_.controllerBackend() && std::ranges::any_of(surfaceRanges_, [&](const auto& r) {
                    return shown >= r.first && shown < r.first + r.second;
                  });
     drawInputStrip(m, layout, *ch, stripH);
@@ -2595,7 +2467,7 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
       break;
     }
     case surface::Command::DeviceNext:
-      focusDevice(kNextDevice);  // after the screen's focus is back (focus_ is the controller's device here)
+      devices_.requestFocus(DeviceSet::kNextDevice);  // after the screen's focus is back (the focus is the controller's device here)
       break;
     case surface::Command::ToggleTrackPanel: midi_->toggleTrackPanel(); break;
     case surface::Command::ToggleRack: midi_->toggleRack(); break;
@@ -3158,10 +3030,10 @@ void App::drawMonitorStrip(float height) {
 void App::drawHardwarePrefs(std::size_t device) {
   if (device >= devices_.size()) return;
   // The controls below work on the focused device's session: point it at this one meanwhile.
-  const FocusOn focusOn(focus_, device);
+  const DeviceSet::FocusOn focusOn(devices_, device);
   const auto& model = session().model();
   if (!model) {
-    caption(deviceName(devices_[device]).c_str());
+    caption(DeviceSet::nameOf(devices_[device]).c_str());
     ImGui::TextDisabled("Not connected");
     return;
   }
@@ -3247,20 +3119,6 @@ void App::headerMenu(const char* popupId, ImVec2 hp, float w, const std::string&
   ImGui::EndPopup();
 }
 
-MixerSession* App::sessionWhere(const std::function<bool(const DeviceModel&)>& match) {
-  for (auto& d : devices_)
-    if (d.session && d.session->model() && match(*d.session->model())) return d.session.get();
-  return nullptr;
-}
-
-MixerSession* App::sessionOf(const std::string& modelId) {
-  return sessionWhere([&](const DeviceModel& m) { return m.info.id == modelId; });
-}
-
-MixerSession* App::sceneSession() {
-  return sessionWhere([](const DeviceModel& m) { return m.caps.scenes; });
-}
-
 // ---------- links: what a reel was recorded with ----------
 
 void App::noteRecordedWith(const std::filesystem::path& reelDir) {
@@ -3270,7 +3128,7 @@ void App::noteRecordedWith(const std::filesystem::path& reelDir) {
   if (rig.currentPerformance >= 0 && rig.currentPerformance < static_cast<int>(rig.performances.size()))
     w.performance = rig.performances[static_cast<std::size_t>(rig.currentPerformance)].name;
   w.tracks = rig.tracks;
-  if (auto* s = sceneSession()) {
+  if (auto* s = devices_.sceneSession()) {
     const auto& m = *s->model();
     w.scene = layouts_.forDevice(m.info.id).activeScene;
     w.mixDevice = m.info.id;
@@ -3334,7 +3192,7 @@ std::vector<std::string> App::reelChanges(const midi::RecordedWith& w) {
   }
   for (const auto& t : rig.tracks)
     if (!std::ranges::contains(w.tracks, t.id, &midi::Track::id)) out.push_back(std::format("{}: added since", t.name));
-  if (auto* s = sessionOf(w.mixDevice)) {
+  if (auto* s = devices_.sessionOf(w.mixDevice)) {
     const auto& now = layouts_.forDevice(w.mixDevice).activeScene;
     if (now != w.scene)
       out.push_back(std::format("Mixer scene: \"{}\" then, \"{}\" now", w.scene.empty() ? "none" : w.scene, now.empty() ? "none" : now));
@@ -3364,7 +3222,7 @@ void App::applyRecorded(const std::filesystem::path& reelDir, const midi::Record
   for (const auto& [id, file] : w.sounds)
     if (midi_->instrumentLoaded(id))
       if (auto r = midi_->loadInstrumentSound(id, reelDir / file); !r) problems += std::format(" {}: {}.", id, r.error());
-  if (auto* s = sessionOf(w.mixDevice))
+  if (auto* s = devices_.sessionOf(w.mixDevice))
     for (const auto& [id, v] : w.mix)
       if (const auto cur = s->getFloat(id); cur && std::abs(*cur - v) > 0.005f) setParam(*s, id, v);
   status_ = problems.empty() ? std::string("As recorded: the tracks, sounds and mix of the recording (the performance shows *)")
@@ -3412,7 +3270,7 @@ void App::drawReelLink() {
 }
 
 void App::recallScene(const DeviceModel& m, surface::DeviceLayout& layout, const std::string& name) {
-  auto* s = sessionOf(m.info.id);
+  auto* s = devices_.sessionOf(m.info.id);
   if (!s) return;
   if (auto r = s->recallScene(name); !r) {
     status_ = "Scene recall failed: " + r.error().message;
@@ -3425,7 +3283,7 @@ void App::recallScene(const DeviceModel& m, surface::DeviceLayout& layout, const
 }
 
 void App::storeScene(const DeviceModel& m, surface::DeviceLayout& layout, const std::string& name) {
-  auto* s = sessionOf(m.info.id);
+  auto* s = devices_.sessionOf(m.info.id);
   if (!s) return;
   if (auto r = s->storeScene(name); !r) {
     status_ = "Storing the scene failed: " + r.error().message;
@@ -3517,22 +3375,22 @@ void App::drawDeviceSwitcher(Toolbar& tb) {
   // mark when it controls it.
   const float w = std::round(ImGui::GetFrameHeight() * 7.5f);
   tb.beginGroup("", w);
-  auto dotOf = [](const Device& d) {
+  auto dotOf = [](const DeviceSet::Device& d) {
     return d.session->connected() ? theme::kStateOn : d.wasConnected ? theme::kStateWarning : theme::kStateDim;
   };
-  auto statusOf = [](const Device& d) {
+  auto statusOf = [](const DeviceSet::Device& d) {
     return std::string(d.session->connected() ? "connected" : d.wasConnected ? "lost" : "not connected");
   };
-  auto onController = [&](std::size_t i) { return anySurfaceConnected() && devices_[i].backend == surfaceDevice_; };
-  const auto& cur = devices_[focus_];
-  if (ui::dropButton("##devdrop", deviceName(cur), w,
-                     {ui::Icon::Interface, dotOf(cur), 0, onController(focus_) ? theme::kSurfaceMark : 0}))
+  auto onController = [&](std::size_t i) { return anySurfaceConnected() && devices_[i].backend == devices_.controllerBackend(); };
+  const auto& cur = devices_.focused();
+  if (ui::dropButton("##devdrop", DeviceSet::nameOf(cur), w,
+                     {ui::Icon::Interface, dotOf(cur), 0, onController(devices_.focus()) ? theme::kSurfaceMark : 0}))
     ImGui::OpenPopup("##devlist");
   if (ImGui::IsItemHovered()) {
     const auto* desc = backends::findBackend(cur.backend);
     std::string tip = std::format("{}: {}", desc ? desc->displayName : cur.backend, statusOf(cur));
     if (!cur.session->log().empty()) tip += "\n" + cur.session->log().back().text;
-    if (onController(focus_)) tip += "\nThe X-Touch controls this device";
+    if (onController(devices_.focus())) tip += "\nThe X-Touch controls this device";
     ImGui::SetTooltip("%s", tip.c_str());
   }
   Toolbar::popupBelowItem();
@@ -3540,9 +3398,9 @@ void App::drawDeviceSwitcher(Toolbar& tb) {
     caption("DEVICES");
     for (std::size_t i = 0; i < devices_.size(); ++i) {
       const auto& d = devices_[i];
-      if (ui::dropItem(std::format("##dev{}", i).c_str(), deviceName(d), statusOf(d), i == focus_, dotOf(d), 0,
+      if (ui::dropItem(std::format("##dev{}", i).c_str(), DeviceSet::nameOf(d), statusOf(d), i == devices_.focus(), dotOf(d), 0,
                        onController(i) ? theme::kSurfaceMark : 0)) {
-        focusDevice(i);
+        devices_.requestFocus(i);
         ImGui::CloseCurrentPopup();
       }
     }
@@ -3664,7 +3522,7 @@ void App::drawDevicesPopup() {
   for (const auto i : shown) {
     const auto& d = devices_[i];
     const auto& m = *d.session->model();
-    Box box{i, d.backend, {}, {}, {}, {}, deviceName(d), false, {}, 0.0f};
+    Box box{i, d.backend, {}, {}, {}, {}, DeviceSet::nameOf(d), false, {}, 0.0f};
     // Outputs: groups of numbered routing outputs ("route.adat.1".."route.adat.8").
     std::map<std::string, std::vector<std::string>> groups;
     // Only sockets a cable plugs into: not the routes to an internal mixer or to the computer.
@@ -3988,7 +3846,7 @@ void App::drawDevicesPopup() {
       ImGui::TextUnformatted("Starting at");
       ImGui::SameLine();
       ImGui::SetNextItemWidth(140);
-      if (const auto* dst = sessionFor(l.to); dst && dst->model() && ImGui::BeginCombo("##first", l.toFirst.c_str())) {
+      if (const auto* dst = devices_.sessionFor(l.to); dst && dst->model() && ImGui::BeginCombo("##first", l.toFirst.c_str())) {
         for (const auto& ch : dst->model()->inputs)
           if (ch.kind != ChannelKind::Playback && ImGui::Selectable(ch.hardwareLabel.c_str(), ch.hardwareLabel == l.toFirst)) {
             l.toFirst = ch.hardwareLabel;
@@ -4082,7 +3940,7 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
       *it.flag = !*it.flag;
       anchorWindow(it.flag);
       if (std::exchange(deviceSettings_, false)) {  // the shown device's own settings
-        prefsDevice_ = devices_[focus_].backend;
+        prefsDevice_ = devices_.focused().backend;
         openPrefs(Prefs::Hardware);
       }
     }
@@ -4113,68 +3971,12 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
   tb.endGroup();
 }
 
-std::vector<std::string> App::deviceProblems() const {
-  std::vector<std::string> out;
-  for (const auto& d : devices_) {
-    const auto& m = d.session->model();
-    if (!m) {
-      if (d.wasConnected) out.push_back(std::format("{} lost", deviceName(d)));
-      continue;
-    }
-    auto low = [&](const char* id) {
-      const auto* p = m->find(id);
-      const auto* v = p ? std::get_if<float>(&p->value) : nullptr;
-      return v && *v < 0.5f;
-    };
-    if (low("device.clock.locked"))
-      out.push_back(std::format("{}: clock not locked", m->info.name));
-    // A software mixer whose inputs are too slow to hear (docs/AUDIO_DEVICES_PLAN.md).
-    if (low("device.inputsHeard") && on(*d.session, "device.mixInTormix")) {
-      const auto* lat = m->find("device.latency");
-      const auto* latText = lat ? std::get_if<std::string>(&lat->value) : nullptr;
-      out.push_back(std::format("{}: inputs not heard, input to output takes {} (Settings > Audio: latency limit)", m->info.name,
-                                latText ? *latText : std::string("too long")));
-    }
-  }
-  // A linked output with nothing routed to it cuts the receiving channel off.
-  for (const auto& l : layouts_.links) {
-    const auto* src = sessionFor(l.from);
-    if (!src || !src->model() || !sessionFor(l.to)) continue;
-    for (int k = 1; k <= l.count; ++k) {
-      const auto* p = src->param(l.fromPrefix + std::to_string(k));
-      if (p && enumIndex(*p) == 0)
-        out.push_back(std::format("{}: {} gets nothing", src->model()->info.name, p->info.label.empty() ? p->info.id : p->info.label));
-    }
-  }
-  return out;
-}
-
-std::optional<App::LinkedSource> App::linkedSource(const Channel& ch) const {
-  const auto& model = session().model();
-  if (!model) return std::nullopt;
-  const auto& ins = model->inputs;
-  for (const auto& l : layouts_.links) {
-    if (l.to != devices_[focus_].backend) continue;
-    const auto first = std::ranges::find(ins, l.toFirst, &Channel::hardwareLabel);
-    const auto self = std::ranges::find(ins, ch.number, &Channel::number);
-    if (first == ins.end() || self == ins.end()) continue;
-    const auto k = self - first;
-    if (k < 0 || k >= l.count) continue;
-    if (const auto* g = layouts_.gearFor(l.from))  // gear Tormix can't read: just where it comes from
-      return LinkedSource{nullptr, std::format("{} {}", l.fromPrefix, k + 1), g->name};
-    const auto* src = sessionFor(l.from);
-    if (!src || !src->model()) continue;
-    return LinkedSource{src, l.fromPrefix + std::to_string(k + 1), src->model()->info.name};
-  }
-  return std::nullopt;
-}
-
 void App::drawLinkMeters(const Channel& ch, const Channel* partner, float w) {
   const float h = ImGui::GetFrameHeight();
-  std::vector<LinkedSource> sources;
+  std::vector<DeviceSet::LinkedSource> sources;
   for (const Channel* c : {&ch, partner})
     if (c)
-      if (auto l = linkedSource(*c)) sources.push_back(std::move(*l));
+      if (auto l = devices_.linkedSource(layouts_, *c)) sources.push_back(std::move(*l));
   if (sources.empty()) {
     ImGui::Dummy(ImVec2(w, h));
     return;
@@ -4222,25 +4024,6 @@ void App::drawLinkMeters(const Channel& ch, const Channel* partner, float w) {
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n\nSet up under Settings > Devices.", tip.c_str());
 }
 
-std::optional<App::Arrival> App::linkArrival(const std::string& id) {
-  const std::string& self = devices_[focus_].backend;
-  for (const auto& l : layouts_.links) {
-    if (l.from != self || !id.starts_with(l.fromPrefix)) continue;
-    const int k = trailingNumber(id);
-    if (k < 1 || k > l.count) continue;
-    const auto* dst = sessionFor(l.to);
-    if (!dst || !dst->model()) return std::nullopt;
-    const auto& ins = dst->model()->inputs;
-    const auto first = std::ranges::find(ins, l.toFirst, &Channel::hardwareLabel);
-    if (first == ins.end() || std::distance(first, ins.end()) < k) return std::nullopt;
-    const Channel& ch = *(first + (k - 1));
-    const auto* desc = backends::findBackend(l.to);
-    return Arrival{desc && !desc->shortName.empty() ? desc->shortName : l.to,
-                   layouts_.forDevice(dst->model()->info.id).labelFor(ch), ch.hardwareLabel};
-  }
-  return std::nullopt;
-}
-
 void App::drawRouterView(const DeviceModel& m, float height) {
   auto& layout = layouts_.forDevice(m.info.id);
   // Rows: routing params by group; groups with a linked output first.
@@ -4254,7 +4037,7 @@ void App::drawRouterView(const DeviceModel& m, float height) {
   for (auto& [g, ps] : groups) std::ranges::sort(ps, {}, [](const Param* p) { return trailingNumber(p->info.id); });
   std::vector<std::pair<std::string, bool>> order;  // group, linked
   for (const auto& [g, ps] : groups)
-    order.emplace_back(g, std::ranges::any_of(ps, [&](const Param* p) { return linkArrival(p->info.id).has_value(); }));
+    order.emplace_back(g, std::ranges::any_of(ps, [&](const Param* p) { return devices_.linkArrival(layouts_, p->info.id).has_value(); }));
   std::ranges::stable_sort(order, [](const auto& a, const auto& b) { return a.second && !b.second; });
 
   // Columns: the sources every routing param offers (its enum labels; 0 = Off). Physical inputs
@@ -4400,7 +4183,7 @@ void App::drawRouterView(const DeviceModel& m, float height) {
       // Where these outputs are cabled to (a rig link), as a hint: the device, not its channels.
       std::string dev, first, last;
       for (const auto* q : ps)
-        if (auto a = linkArrival(q->info.id)) {
+        if (auto a = devices_.linkArrival(layouts_, q->info.id)) {
           if (dev.empty()) dev = a->device, first = q->info.label;
           last = q->info.label;
         }
@@ -4420,7 +4203,7 @@ void App::drawRouterView(const DeviceModel& m, float height) {
       const int r = row++;
       const std::string& id = p->info.id;
       const auto cur = static_cast<int>(enumIndex(*p).value_or(0));
-      const auto to = linkArrival(id);
+      const auto to = devices_.linkArrival(layouts_, id);
       ImGui::PushID(id.c_str());
       ImGui::TableNextRow(0, rowH);
       if (r == hoverRow) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, theme::kSurfaceCardHover);

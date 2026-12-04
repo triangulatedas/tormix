@@ -158,7 +158,7 @@ std::vector<surface::HandKnob> App::suggestedKnobs(const std::string& backend, c
     if (k < 0 || k >= l.count) continue;
     if (const auto* g = layouts_.gearFor(l.from)) {
       out.push_back({g->name, std::format("Gain {}", k + 1), 0.5f, ch.number});
-    } else if (const auto* src = sessionFor(l.from); src && src->model()) {
+    } else if (const auto* src = devices_.sessionFor(l.from); src && src->model()) {
       if (const auto* p = src->param(l.fromPrefix + std::to_string(k + 1))) {
         const auto from = formatValue(*p);  // "Analogue in 3"
         const auto at = from.find(" in ");
@@ -189,7 +189,7 @@ void App::drawCalibrationPrefs() {
         backend = d.backend;
         break;
       }
-  MixerSession* s = sessionFor(backend);
+  MixerSession* s = devices_.sessionFor(backend);
   const DeviceModel* m = s && s->model() ? &*s->model() : nullptr;
 
   // Store: the interface's levels, and the levels devices take over MIDI that come back on it.
@@ -631,7 +631,7 @@ void App::drawCalibrationPrefs() {
 void App::stepCalibrationJob() {
   if (!calJob_) return;
   auto& job = *calJob_;
-  MixerSession* s = sessionFor(job.device);
+  MixerSession* s = devices_.sessionFor(job.device);
   auto cal = std::ranges::find(layouts_.calibrations, job.calibration, &Calibration::name);
   if (!s || !s->connected() || cal == layouts_.calibrations.end()) {
     status_ = "Applying the calibration to scenes stopped: the interface or the calibration is gone";
