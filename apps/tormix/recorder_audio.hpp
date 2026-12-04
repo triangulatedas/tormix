@@ -81,6 +81,7 @@ class RecorderAudio : public midi::TapeAudio {
   [[nodiscard]] float playLevel(const std::string& track) const;
   [[nodiscard]] float masterLevel() const { return masterShown_; }
   [[nodiscard]] const std::vector<float>* peaks(const std::string& file) const;
+  [[nodiscard]] std::uint64_t loadedCount() const { return loadedCount_; }  // goes up as files finish loading
   [[nodiscard]] const audio::Sound* sound(const std::string& file) const;  // null until loaded
   [[nodiscard]] std::string problem(const std::string& track) const;
 
@@ -117,6 +118,7 @@ class RecorderAudio : public midi::TapeAudio {
   std::vector<std::string> inputNames_;  // the device's inputs, as Core Audio names them
   std::map<std::string, std::string> problems_;
   std::map<std::filesystem::path, File> files_;  // by path: a file of another reel never stands in
+  std::uint64_t loadedCount_ = 0;
   std::vector<std::future<Loaded>> retired_;      // loads of a reel no longer open, left to finish
   std::map<std::string, float> levels_;   // falling meters
   std::map<std::string, float> playLevels_;

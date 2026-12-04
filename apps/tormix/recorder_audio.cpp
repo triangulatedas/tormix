@@ -141,6 +141,7 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
     for (auto& [path, f] : files_)
       if (f.loading.valid()) retired_.push_back(std::move(f.loading));
     files_.clear();
+    ++loadedCount_;  // the waveforms shown go too
     playbackKey_.clear();
   }
   std::erase_if(retired_, [](const auto& f) { return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
@@ -182,11 +183,13 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
       writing_.erase(name);
     }
     files_.erase(path);  // loaded again, whole
+    ++loadedCount_;
   }
   for (auto& [name, f] : files_)
     if (!f.ready && f.loading.valid() && f.loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
       f.loaded = f.loading.get();
       f.ready = true;
+      ++loadedCount_;
       playbackKey_.clear();  // something more to play
     }
   for (const auto& t : tracks_)

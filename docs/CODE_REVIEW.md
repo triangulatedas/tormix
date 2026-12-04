@@ -48,7 +48,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] M12 `recorder_audio.cpp:116,136-148,185` `files_.clear()` blocks on pending futures; cache keyed by bare name serves another reel's audio.
 - [x] M13 `recorder_view.cpp:3381,2133` + `tape.cpp:189,601` Audio track removable while recording → recreated as MIDI track, take file dropped.
 - [x] M14 `tape.cpp:509-545` + `audio_tape.cpp:417,523` ARMED record with reel shift: `startAudio` before `tellClock` → take off by `by`.
-- [ ] M15 `recorder_view.cpp:2672,161-381` `rebuildLanes()` every frame incl. full-reel `audioPeaks` allocations.
+- [x] M15 `recorder_view.cpp:2672,161-381` `rebuildLanes()` every frame incl. full-reel `audioPeaks` allocations.
 - [ ] L1 `midi_view.cpp:2097-2124` On-screen key stuck if the keyboard stops being drawn while held.
 - [ ] L2 `midi_view.cpp:344,831` Performance pedal during the "Unsaved changes" dialog, then the dialog recalls the old index.
 - [ ] L3 `sysex_tool.cpp:793,65,184` Restore pace down to 0 ms; capture ignores input while closed (stalls handshake dumps).

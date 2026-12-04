@@ -35,6 +35,7 @@ class RecorderView {
   struct MidiTrackRef {
     std::string id, name, output;  // output: where it plays ("INTEGRA-7 part 1", "The Grand 3")
     std::uint32_t color = 0;       // 0xRRGGBB, 0 = none
+    bool operator==(const MidiTrackRef&) const = default;
   };
   void setMidiTracks(const std::vector<MidiTrackRef>& tracks);
   // The tape machine, and where reels are kept. Without a deck the view shows nothing.
@@ -144,6 +145,7 @@ class RecorderView {
   // null until loaded), a track's input level (0..1), why a track can't record ("" = it can).
   struct AudioSide {
     std::function<const std::vector<float>*(const std::string& file)> peaks;
+    std::function<std::uint64_t()> loadedCount;  // goes up as take files finish loading (their waveforms)
     std::function<float(const std::string& track)> level;
     std::function<std::string(const std::string& track)> problem;
     // A take file's samples (interleaved), for drawing the wave itself when zoomed in.
@@ -288,6 +290,8 @@ class RecorderView {
   std::vector<MidiTrackRef> refs_;       // the rig's MIDI tracks     // the rig's MIDI tracks
   std::vector<Track> tracks_;          // the lanes shown
   bool lanesDirty_ = true;
+  bool relane_ = true;             // only the lanes to draw again (names, colours, waveforms), nothing to save
+  std::uint64_t lanesLoaded_ = ~0ull;  // audio.loadedCount() the lanes were drawn with
   int hiddenCount_ = 0;
   std::string selected_;
   std::string status_;

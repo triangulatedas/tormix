@@ -251,6 +251,7 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
   midi_->toggleRecordMark = [this](const std::string& id) { recorder_.toggleRecordMark(id); };
   recorder_.audioChoices = [this] { return audioChoices(); };
   recorder_.audio.peaks = [this](const std::string& file) { return midi_->recorderAudio().peaks(file); };
+  recorder_.audio.loadedCount = [this] { return midi_->recorderAudio().loadedCount(); };
   recorder_.audio.level = [this](const std::string& track) { return midi_->recorderAudio().level(track); };
   recorder_.audio.samples = [this](const std::string& file) {
     RecorderView::AudioSide::Samples out;

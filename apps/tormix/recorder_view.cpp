@@ -149,7 +149,9 @@ std::string RecorderView::moveReels(const std::filesystem::path& to) {
 }
 
 void RecorderView::setMidiTracks(const std::vector<MidiTrackRef>& refs) {
+  if (refs == refs_) return;
   refs_ = refs;
+  relane_ = true;
   if (!deck_) return;
   // Every MIDI track of the rig is on the tape (the MIDI view decides which exist).
   deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
@@ -2713,7 +2715,13 @@ void RecorderView::update(double) {
   for (const auto& tt : tape_)
     if (tt.audio && audio.level) meters_[tt.id] = audio.level(tt.id);
   followLive();
-  rebuildLanes();  // names and colours follow the MIDI view
+  // Drawn again when something they show changed: names and colours from the MIDI view, a take
+  // file that finished loading, or (while recording) the take and its waveform as they grow.
+  const auto loaded = audio.loadedCount ? audio.loadedCount() : 0;
+  if (std::exchange(relane_, false) || loaded != lanesLoaded_ || recording_ || !recAudio_.empty()) {
+    lanesLoaded_ = loaded;
+    rebuildLanes();
+  }
   if (saveAt_ != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= saveAt_) {
     saveAt_ = {};
     saveNow();
