@@ -18,14 +18,15 @@
 #include "tormix/midi/controllers.hpp"
 #include "tormix/midi/input_help.hpp"
 #include "tormix/midi/deck.hpp"
-#include "tormix/midi/cubase.hpp"
 #include "tormix/midi/engine.hpp"
 #include "add_device.hpp"
+#include "controller_feedback.hpp"
+#include "integra_link.hpp"
 #include "controller_screen.hpp"
+#include "cubase_names.hpp"
 #include "recorder_audio.hpp"
 #include "soft_synths.hpp"
 #include "sysex_tool.hpp"
-#include "tormix/midi/integra.hpp"
 #include "tormix/midi/rig.hpp"
 #include "tormix/midi/screen.hpp"
 #include "tormix/surface/xtouch.hpp"
@@ -74,7 +75,7 @@ class MidiView {
   }
   // What controller screens show instead of the MIDI tracks (the mixer view's); nullopt:
   // the performance, the selected track and its sound.
-  void setScreen(std::optional<NowPlaying> s) { screenOverride_ = std::move(s); }
+  void setScreen(std::optional<NowPlaying> s) { feedback_.setScreen(std::move(s)); }
   // The audio interface as the mixer knows it: which USB pairs instruments can play into.
   void setAudioTarget(AudioTarget target) { audioTarget_ = std::move(target); }
 
@@ -224,33 +225,55 @@ class MidiView {
   void setDeviceReturn(midi::DeviceReturn r);
 
  private:
-  void drawInspector(float height);  // the left panel: the selected track's settings
-  std::array<char, 40> supportedSearch_{};  // Settings > Controller: the search box
-  void drawTrackSettings(midi::Track& t, float width);
-
-  // The port's name, right-click to rename; greyed when not connected.
-  void portLabel(midi::Direction d, const midi::PortRef& ref, bool isConnected, const std::string& extraTip);
-  void drawCubaseFrom();  // popup: take the port names from Cubase (with undo)
-  void drawCubaseTo();    // popup: write Tormix's port names into Cubase
-  std::optional<std::vector<midi::PortName>> namesBeforeImport_;  // to undo the last import
+  // ---- Drawing: the MIDI page (midi_page.cpp) ----
+  // Performances (saved setups) in the toolbar.
+  void drawPerformances(Toolbar& tb);
+  void drawPerformanceMenu(int cur, bool modified);
+  void drawPerformanceName();
   void drawTrack(midi::Track& t, std::size_t index, std::size_t count, float height);
+  // Its parts, top to bottom, then what goes over it.
+  void drawStripHeader(midi::Track& t, std::size_t index, std::size_t count, float width);
+  void drawStripButtons(midi::Track& t, float width);
+  void drawStripMix(midi::Track& t, float width);
+  void drawStripOverlays(const midi::Track& t, std::size_t index);
+  void drawHeaderMenu(midi::Track& t, std::size_t index, std::size_t count);
   void drawAddStrip(float height);
   void drawKeyboard(float height);  // shared 88-key keyboard with each track's key range
+  void drawKeyBars(float x0, float width, float height);  // x0, width: the keys'
+  void drawKeys(float x0, float width);
   float keyboardHeight() const;
+
+  // ---- Drawing: the track panel (midi_track_panel.cpp) ----
+  void drawInspector(float height);  // the left panel: the selected track's settings
+  void drawTrackSettings(midi::Track& t, float width);
+  // Its parts, top to bottom.
+  void drawTrackNameBar(midi::Track& t, float width);
+  void drawInputCard(midi::Track& t, float width);
+  void drawOutputCard(midi::Track& t, float width);
   void drawSoundSection(midi::Track& t, float width);
+  void drawInstrumentSound(midi::Track& t, float width);  // the Sound card of a software instrument
+  void drawStudioSet(midi::Track& t, const midi::InstrumentProfile& profile, float width);
+  void drawLoadedParts(midi::Track& t, const midi::InstrumentProfile& profile, float width);
   void drawPatchPopup(midi::Track& t, const midi::InstrumentProfile* profile);
+  void drawExpansions();
+  void drawKeysCard(midi::Track& t, float width);
+  void drawVelocityCard(midi::Track& t, float width);
   void drawFilterList(midi::Track& t);  // the Messages section: which kinds of message pass
-  void drawHeaderMenu(midi::Track& t, std::size_t index, std::size_t count);
+
+  // ---- Drawing: Settings sections and windows (midi_settings.cpp) ----
+  void drawUnsavedChanges();
+  void drawPerformanceSwitch();  // in Settings > MIDI
+  void drawClockOut();           // in Settings > MIDI
+  void drawInstrumentsWindow();
+  void drawDeviceRow(const midi::PortRef& ref);
+  void drawNamingDialog();
+  std::array<char, 40> supportedSearch_{};  // Settings > Controller: the search box
+
+  // ---- The state (midi_view.cpp) ----
   void addTrack();
   // Click: select only this track. Cmd-click (additive): add or remove it, for a layer.
   // In play mode "Selected" the selection is what plays.
   void selectTrack(const std::string& id, bool additive);
-  // INTEGRA-7: find out which expansions are loaded (a few seconds, in the background).
-  void runIntegraCheck();
-  void startIntegraCheck();
-  void readIntegraParts();  // asks for the loaded Studio Set's name and its 16 parts
-  void drawStudioSet(midi::Track& t, const midi::InstrumentProfile& profile, float width);
-  [[nodiscard]] bool patchUnavailable(const midi::InstrumentProfile* profile, const midi::Patch& p) const;
   // Lit for a moment after `counter` changes; `key` names the light.
   bool lit(const std::string& key, std::uint32_t counter);
   void changed() { changed_ = true; }
@@ -265,6 +288,8 @@ class MidiView {
   midi::Engine engine_;
   std::unique_ptr<midi::Deck> deck_ = std::make_unique<midi::Deck>(engine_);  // the recorder's tape; after the engine
   midi::Rig rig_;  // the UI's copy; the engine has its own
+  IntegraLink integra_{engine_};  // the INTEGRA-7's expansions, Studio Sets, parts and level
+  CubaseNames cubase_{rig_, engine_};  // Settings > MIDI: port labels to and from Cubase
   // Software instruments (VST3); after the engine, so they go first (detached in ~MidiView).
   SoftSynths soft_;
   AudioTarget audioTarget_;
@@ -286,17 +311,16 @@ class MidiView {
   enum class Op { None, Duplicate, Delete, MoveLeft, MoveRight };
   Op pendingOp_ = Op::None;
   std::size_t pendingIndex_ = 0;
+  void applyPendingOp();
 
   struct Light {
     std::uint32_t count = 0;
     double changedAt = -10.0;
   };
   std::map<std::string, Light> lights_;
-  std::vector<midi::CubaseSetup> cubaseSetups_;  // found when a From/To Cubase menu opens
   void forgetGoneTracks();  // per-track state of tracks no longer in rig_
   std::array<char, 64> search_{};
   std::array<char, 32> nameEdit_{};
-  std::array<char, 40> portNameEdit_{};
   std::map<std::string, std::array<char, 40>> portNameBufs_;  // Settings > MIDI: the name fields
   // Controller profiles: built in, then the user's (Controllers/ next to the rig).
   std::vector<midi::ControllerProfile> controllers_;
@@ -305,6 +329,10 @@ class MidiView {
   std::vector<midi::PortRef> controlInputs_;  // the inputs they were built for
   [[nodiscard]] std::filesystem::path controllersDir() const;
   void loadControllerProfiles();
+  void updateControlInputs();  // every frame: what the engine keeps from playing, per controller
+  void takeSoundKnob();        // every frame: a controller's sound knob and its push
+  ControllerFeedback feedback_{engine_, controllers_};  // lights and screens on profiled controllers
+  [[nodiscard]] NowPlaying nowPlaying() const;  // for controller screens: the performance, the selected track and its sound
   // The naming assistant.
   bool naming_ = false;
   midi::PortRef namingPort_;
@@ -312,26 +340,6 @@ class MidiView {
   std::array<char, 40> namingName_{}, namingGroup_{};
   int namingKind_ = 0;
   void saveControlName();
-  struct LitControl {
-    midi::PortRef out;
-    midi::MidiTrigger trigger;
-    midi::Light level = midi::Light::Off;
-  };
-  std::map<std::string, LitControl> lit_;  // lights Tormix set, by port/message
-  void updateLights();
-  void lightsOff();
-  // Controller screens (the MPC's): what plays, by output port name. Drawn when it changes,
-  // at most every kScreenInterval; forgotten while a DAW has the devices.
-  struct ControllerScreen {
-    midi::PortRef out;
-    midi::screen::Bitmap shown;
-    std::chrono::steady_clock::time_point nextAt{};
-  };
-  static constexpr auto kScreenInterval = std::chrono::milliseconds(100);
-  std::map<std::string, ControllerScreen> screens_;
-  std::optional<NowPlaying> screenOverride_;
-  void updateScreens();
-  void screensOff();
   void useSuggested(const midi::ControllerProfile& p, const midi::PortRef& in);
   std::vector<std::pair<int, int>> surfaceRanges_;
   // INST encoder: the sounds a track steps through (patches whose expansion is loaded, or
@@ -366,7 +374,6 @@ class MidiView {
   bool showAddDevice_ = false;                    // its "Add a device" window
   AddDeviceWindow addDevice_;
   std::optional<midi::PortRef> instrumentsFocus_; // the device to highlight there
-  void drawInstrumentsWindow();
   SysexTool sysex_;
   // Imported instruments (sound import): files in Instruments/ next to the rig.
   [[nodiscard]] std::filesystem::path instrumentsDir() const;
@@ -374,9 +381,6 @@ class MidiView {
   // A scene's name: imported, read from the device (INTEGRA-7 Studio Sets), else numbered.
   [[nodiscard]] std::string sceneName(const midi::InstrumentProfile& p, int index) const;
   std::string importInstrument(midi::InstrumentProfile profile, const std::string& devicePort);
-  // This frame's incoming SysEx, taken once from the engine and shared by its users (the
-  // INTEGRA-7 checks, the SysEx utility).
-  std::vector<midi::Engine::Received> frameSysex_;
   std::string selected_;       // id of the track shown in the left panel
   [[nodiscard]] const midi::Track* selectedTrack() const;  // nullptr: none selected
   [[nodiscard]] midi::Track* selectedTrack() { return const_cast<midi::Track*>(std::as_const(*this).selectedTrack()); }
@@ -389,37 +393,14 @@ class MidiView {
   int dragFrom_ = -1;   // keyboard: the key a range drag started on
   void learnKeys();     // every frame: notes played while learning a key range
 
-  // Performances (saved setups). requestRecall asks first when there are unsaved changes.
-  void drawPerformances(Toolbar& tb);
+  // Performances: requestRecall asks first when there are unsaved changes.
   void requestRecall(std::size_t index);
   void recallPerformance(std::size_t index);
-  void drawPerformanceSwitch();  // in the MIDI ports window
-  void drawClockOut();           // in the MIDI ports window
-  void drawUnsavedChanges();
   std::map<std::string, std::string> slotSound_;  // track id -> the slot snapshot it plays (until its sound changes)
   int pendingRecall_ = -1;       // waiting for "unsaved changes" answer
   enum class NameEdit { None, SaveNew, Rename } nameEditMode_ = NameEdit::None;
-  std::array<char, 48> perfName_{};  // the key-range keyboard under the strips
+  std::array<char, 48> perfName_{};  // the name being typed (save as new, rename)
   bool loadedOnly_ = true;  // patch browser: hide patches of expansions that aren't loaded
-
-  struct IntegraCheck {
-    enum class State { NotConnected, Waiting, Checking, Done } state = State::NotConnected;
-    midi::PortRef in, out;
-    std::size_t next = 0;           // expansion being asked about
-    double askedAt = 0;
-    std::set<std::string> loaded;   // expansion ids
-    std::set<std::string> found;    // while checking
-    // Studio Sets: names (read once), and the loaded one's parts (read again after a change).
-    std::vector<std::string> studioSets;               // 64 once read; empty until then
-    std::string currentSet;                            // name of the loaded Studio Set
-    std::array<std::optional<midi::integra::Part>, 16> parts{};
-    double partsDueAt = -1;                            // when to read the parts; -1 = not due
-    std::vector<midi::Message> outbox;                 // requests, sent a few ms apart (it drops bursts)
-    double levelSetAt = -10.0;                         // when the Master Level was last set (ImGui time)
-    std::optional<int> masterLevel;                    // System Master Level, once read
-    bool masterAsked = false;
-    double sentAt = 0;
-  } integra_;
 };
 
 }  // namespace tormix::desktop
