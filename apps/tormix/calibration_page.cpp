@@ -606,7 +606,7 @@ void App::drawCalibrationPrefs() {
                                        c->movedDb > 0 ? "down" : "up", std::abs(c->movedDb));
           if (iconButton("##fix", ui::Icon::Tools, tip.c_str(), true, ImGui::GetFrameHeight())) {
             for (const auto* x : chans)
-              (void)s->set(std::format("{}.{}", x->id, c->key), c->to);
+              setParam(*s, std::format("{}.{}", x->id, c->key), c->to);
             peak = -120.0f;
           }
         } else if (midiLevel && midiLevel->value && keys.empty()) {
@@ -673,10 +673,14 @@ void App::stepCalibrationJob() {
       job.step = CalibrationJob::Step::Recall;
       break;
     case CalibrationJob::Step::Return:
-      if (!job.returnTo.empty() && job.returnTo != job.scenes.back()) (void)s->recallScene(job.returnTo);
-      status_ = std::format("Calibration \"{}\" applied to {} scene{} ({} settings changed){}", job.calibration, job.scenes.size(),
-                            job.scenes.size() == 1 ? "" : "s", job.changed,
-                            job.returnTo.empty() ? "" : std::format("; back on \"{}\"", job.returnTo));
+      {
+        std::string back = job.returnTo.empty() ? "" : std::format("; back on \"{}\"", job.returnTo);
+        if (!job.returnTo.empty() && job.returnTo != job.scenes.back())
+          if (auto r = s->recallScene(job.returnTo); !r)
+            back = std::format("; \"{}\" not recalled: {}", job.returnTo, r.error().message);
+        status_ = std::format("Calibration \"{}\" applied to {} scene{} ({} settings changed){}", job.calibration, job.scenes.size(),
+                              job.scenes.size() == 1 ? "" : "s", job.changed, back);
+      }
       calJob_.reset();
       return;
     case CalibrationJob::Step::Done: calJob_.reset(); return;

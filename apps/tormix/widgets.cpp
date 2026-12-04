@@ -1044,13 +1044,12 @@ bool iconSegment(const char* id, Icon icon, const char* value, bool on, ImU32 on
 
 float jackSegmentWidth() { return std::round(ImGui::GetFrameHeight() * 1.7f); }
 
-bool jackSegment(const char* id, bool plugLeft, bool on, ImU32 onColor, Seg pos) {
+bool jackSegment(const char* id, bool plugLeft, bool on, Seg pos) {
   const ImVec2 size(jackSegmentWidth(), ImGui::GetFrameHeight());
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const bool clicked = ImGui::InvisibleButton(id, size);
   auto* dl = ImGui::GetWindowDrawList();
   // Always dark: on = the cable in full colour, off = dimmed.
-  (void)onColor;
   const ImU32 bg = ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_ButtonHovered : ImGuiCol_FrameBg);
   segFrame(dl, p, size, bg, pos);
   auto dim = [on](ImU32 c) { return on ? c : setAlpha(c, 0x55); };

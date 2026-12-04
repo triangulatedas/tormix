@@ -318,7 +318,7 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
     if (!s) return std::vector<std::string>{};
     if (s->scenes().empty() && ImGui::GetTime() - askedAt > 3.0) {  // not answered yet: ask now and then
       askedAt = ImGui::GetTime();
-      (void)s->requestScenes();
+      (void)s->requestScenes();  // the list comes as an event; not connected: asked again in 3 s
     }
     return s->scenes();
   };
@@ -565,7 +565,7 @@ void App::floatControl(std::span<const std::string> ids, bool changed, float val
   if (ImGui::IsItemActivated())
     for (const auto& i : ids) session().beginEdit(i);
   if (changed)
-    for (const auto& i : ids) (void)session().set(i, value);
+    for (const auto& i : ids) setParam(i, value);
   if (ImGui::IsItemDeactivated())
     for (const auto& i : ids) session().endEdit(i);
 }
@@ -585,9 +585,17 @@ bool App::toggleWidget(const std::string& id, const char* label, float width, un
   return clicked;
 }
 
+bool App::setParam(MixerSession& s, std::string_view id, ParamValue value) {
+  if (auto r = s.set(id, value); !r) {
+    status_ = std::format("{} not set: {}", id, r.error().message);
+    return false;
+  }
+  return true;
+}
+
 void App::toggleControl(const std::string& id, const char* label, float width, unsigned int color,
                         std::optional<ui::Icon> icon) {
-  if (bool wasOn = false; toggleWidget(id, label, width, color, icon, &wasOn)) (void)session().set(id, wasOn ? 0.0f : 1.0f);
+  if (bool wasOn = false; toggleWidget(id, label, width, color, icon, &wasOn)) setParam(id, wasOn ? 0.0f : 1.0f);
 }
 
 void App::draw() {
@@ -820,20 +828,20 @@ void App::connectLoopbacks() {
     for (const int c : channels) {
       const auto id = sendId(chosen->id, c);
       if (!session->param(id)) continue;
-      if (auto v = session->getFloat(id); !v || std::abs(*v - unity) > 0.002f) (void)session->set(id, unity);
+      if (auto v = session->getFloat(id); !v || std::abs(*v - unity) > 0.002f) setParam(*session, id, unity);
       keep.insert({deviceId, id});
     }
     if (fresh) {
       // A loopback just taken: its own level at 0 dB and on, so it records what plays.
-      if (session->param("mix." + chosen->id + ".level")) (void)session->set("mix." + chosen->id + ".level", unity);
-      if (session->param("mix." + chosen->id + ".mute")) (void)session->set("mix." + chosen->id + ".mute", 0.0f);
+      if (session->param("mix." + chosen->id + ".level")) setParam(*session, "mix." + chosen->id + ".level", unity);
+      if (session->param("mix." + chosen->id + ".mute")) setParam(*session, "mix." + chosen->id + ".mute", 0.0f);
     }
     out.input = chosen->hardwareLabel;
   }
   // Sends Tormix turned on that no track needs now: off again.
   for (const auto& [deviceId, id] : loopbackSends_) {
     if (keep.contains({deviceId, id})) continue;
-    if (auto* s = sessionOf(deviceId)) (void)s->set(id, 0.0f);
+    if (auto* s = sessionOf(deviceId)) setParam(*s, id, 0.0f);
   }
   loopbackSends_ = std::move(keep);
   midi_->setLoopbacks(std::move(result));
@@ -970,7 +978,7 @@ void App::toggleSelectedInput(const DeviceModel& m, const surface::DeviceLayout&
   const auto id = std::format("mix.main.input.{}.{}", n, what);
   if (!session().param(id)) return;
   const float v = on(session(), id) ? 0.0f : 1.0f;
-  for (const auto& i : surface::linkedTargets(layout, m, id)) (void)session().set(i, v);
+  for (const auto& i : surface::linkedTargets(layout, m, id)) setParam(i, v);
 }
 
 NowPlaying App::recorderScreen() {
@@ -1299,7 +1307,7 @@ void App::applySurface(const surface::SurfaceAction& a) {
     const auto id = std::format("mix.{}.level", aux);
     if (!session().param(id)) return;
     const float v = std::clamp(session().getFloat(id).value_or(0.0f) + 0.01f * static_cast<float>(a.delta), 0.0f, 1.0f);
-    (void)session().set(id, v);
+    setParam(id, v);
     return;
   }
   if (a.kind == K::RecallPerformance) {
@@ -1319,7 +1327,7 @@ void App::applySurface(const surface::SurfaceAction& a) {
     if (!model || !model->caps.scenes) {
       status_ = std::format("F{}: {} has no scenes", a.delta + 1, model ? model->info.name : std::string("no mixer connected"));
     } else if (scenes.empty()) {
-      (void)session().requestScenes();
+      (void)session().requestScenes();  // the list comes as an event
       status_ = "Reading the mixer's scenes ... press again";
     } else if (a.delta < static_cast<int>(scenes.size())) {
       recallScene(*model, *layout, scenes[static_cast<std::size_t>(a.delta)]);
@@ -1338,7 +1346,7 @@ void App::applySurface(const surface::SurfaceAction& a) {
     for (const auto& i : ids) {
       if (k == K::FaderTouch || k == K::MasterTouch) session().beginEdit(i);
       else if (k == K::FaderRelease || k == K::MasterRelease) session().endEdit(i);
-      else (void)session().set(i, v);
+      else setParam(i, v);
     }
   };
   switch (a.kind) {
@@ -1371,7 +1379,7 @@ void App::applySurface(const surface::SurfaceAction& a) {
       auto nudge = [&](const std::string& id, float step, float pushTo) {
         if (!session().param(id)) return;
         const float v = push ? pushTo : std::clamp(session().getFloat(id).value_or(0.0f) + step * static_cast<float>(a.delta), 0.0f, 1.0f);
-        for (const auto& i : surface::linkedTargets(*layout, m, id)) (void)session().set(i, v);
+        for (const auto& i : surface::linkedTargets(*layout, m, id)) setParam(i, v);
       };
       switch (a.mode) {
         case surface::EncoderMode::Pan: {
@@ -1384,7 +1392,7 @@ void App::applySurface(const surface::SurfaceAction& a) {
           if (!partner) {
             if (session().param(panA)) {
               const float v = push ? 0.5f : std::clamp(session().getFloat(panA).value_or(0.5f) + 0.01f * static_cast<float>(a.delta), 0.0f, 1.0f);
-              (void)session().set(panA, v);
+              setParam(panA, v);
             }
             break;
           }
@@ -1394,16 +1402,16 @@ void App::applySurface(const surface::SurfaceAction& a) {
           const float w0 = surface::widthFromPans(session().getFloat(panL).value_or(0.0f), session().getFloat(panR).value_or(1.0f));
           const float w = push ? 1.0f : std::clamp(w0 + 0.02f * static_cast<float>(a.delta), 0.0f, 1.0f);
           const auto [l, r] = surface::pansForWidth(w);
-          (void)session().set(panL, l);
-          (void)session().set(panR, r);
+          setParam(panL, l);
+          setParam(panR, r);
           for (const int c : {first, second})
-            if (const auto id = std::format("input.{}.x.stereopan", c); session().param(id)) (void)session().set(id, w);
+            if (const auto id = std::format("input.{}.x.stereopan", c); session().param(id)) setParam(id, w);
           break;
         }
         case surface::EncoderMode::Track: {
           const std::string in = std::format("input.{}", ch);
           if (hasPreamp(ch, channel->kind)) {
-            if (!push) (void)session().set(in + ".gain", std::clamp(session().getFloat(in + ".gain").value_or(0.0f) +
+            if (!push) setParam(in + ".gain", std::clamp(session().getFloat(in + ".gain").value_or(0.0f) +
                                                                        static_cast<float>(a.delta) / 150.0f, 0.0f, 1.0f));
           } else if (hasTrim(ch, channel->kind)) {
             nudge(in + ".trim", 1.0f / 96.0f, 0.5f);  // trim: push = 0 dB
@@ -2044,7 +2052,7 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
                                                              : layout.activeScene + (layout.sceneModified ? " *" : "");
     if (ui::dropButton("##scenedrop", current, w, {ui::Icon::Scenes})) {
       ImGui::OpenPopup("##scenelist");
-      if (hasScenes) (void)session().requestScenes();
+      if (hasScenes) (void)session().requestScenes();  // the list comes as an event; the popup shows it then
     }
     anchorWindow(&showChannels_);
     if (ImGui::IsItemHovered()) {
@@ -2158,7 +2166,7 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
     for (std::size_t i = 0; i < items.size(); ++i) {
       auto [label, flag, tip] = items[i];
       if (i) ImGui::SameLine(0, 1);
-      if (ui::jackSegment(label, i == 0, *flag, kNeutralOn, segPos(i, items.size()))) {
+      if (ui::jackSegment(label, i == 0, *flag, segPos(i, items.size()))) {
         *flag = !*flag;
         markLayoutDirty();
       }
@@ -2216,7 +2224,7 @@ void App::linkedFloat(const DeviceModel& m, const surface::DeviceLayout& layout,
 void App::linkedToggle(const DeviceModel& m, const surface::DeviceLayout& layout, const std::string& id,
                        const char* label, float width, unsigned int color, std::optional<ui::Icon> icon) {
   if (bool wasOn = false; toggleWidget(id, label, width, color, icon, &wasOn))
-    for (const auto& i : surface::linkedTargets(layout, m, id)) (void)session().set(i, wasOn ? 0.0f : 1.0f);
+    for (const auto& i : surface::linkedTargets(layout, m, id)) setParam(i, wasOn ? 0.0f : 1.0f);
 }
 
 std::optional<std::uint32_t> App::channelColor(int channel) const {
@@ -2567,14 +2575,14 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
     case surface::Command::MainMute:
     case surface::Command::Dim: {
       const char* id = command == surface::Command::MainMute ? "device.mute" : "device.dim";
-      if (session().param(id)) (void)session().set(id, session().getFloat(id).value_or(0.0f) >= 0.5f ? 0.0f : 1.0f);
+      if (session().param(id)) setParam(id, session().getFloat(id).value_or(0.0f) >= 0.5f ? 0.0f : 1.0f);
       break;
     }
     case surface::Command::ClearSolos:
       if (midiView()) midi_->clearSolos();
       else if (mp)
         for (const auto& [id, p] : mp->params)
-          if (id.ends_with(".solo") && session().getFloat(id).value_or(0.0f) >= 0.5f) (void)session().set(id, 0.0f);
+          if (id.ends_with(".solo") && session().getFloat(id).value_or(0.0f) >= 0.5f) setParam(id, 0.0f);
       break;
     case surface::Command::ViewNext:
     case surface::Command::ViewPrev: {
@@ -2743,11 +2751,11 @@ void App::drawWidth(const Channel& ch, float w, bool enabled) {
     }
     if (changed) {
       const auto [l, r] = surface::pansForWidth(width);
-      (void)session().set(panL, l);
-      (void)session().set(panR, r);
+      setParam(panL, l);
+      setParam(panR, r);
       // Universal Control also sends the width itself, as stereopan on both channels.
       for (const int n : {first, second})
-        if (const auto id = std::format("input.{}.x.stereopan", n); session().param(id)) (void)session().set(id, width);
+        if (const auto id = std::format("input.{}.x.stereopan", n); session().param(id)) setParam(id, width);
     }
     if (ImGui::IsItemDeactivated()) {
       session().endEdit(panL);
@@ -2784,22 +2792,22 @@ void App::drawLinkButton(const DeviceModel& m, surface::DeviceLayout& layout, co
     ImGui::Separator();
     if (ImGui::MenuItem("Hardware link", "device", hw, canHardware && !hw)) {
       layout.setSoftLink(first, false);
-      (void)session().set(linkId, 1.0f);
+      setParam(linkId, 1.0f);
       markLayoutDirty();
     }
     if (ImGui::MenuItem("Software link", "this app", sw, !sw)) {
-      if (hw) (void)session().set(linkId, 0.0f);  // device unlinks; pans become free
+      if (hw) setParam(linkId, 0.0f);  // device unlinks; pans become free
       layout.setSoftLink(first, true);
       // Start from a normal stereo image; each pan can then be moved freely.
       const auto panA = std::format("mix.main.input.{}.pan", first);
       const auto panB = std::format("mix.main.input.{}.pan", second);
-      if (session().param(panA)) (void)session().set(panA, 0.0f);
-      if (session().param(panB)) (void)session().set(panB, 1.0f);
+      if (session().param(panA)) setParam(panA, 0.0f);
+      if (session().param(panB)) setParam(panB, 1.0f);
       markLayoutDirty();
     }
     if (ImGui::MenuItem("Unlink", nullptr, false, hw || sw)) {
       layout.setSoftLink(first, false);
-      if (hw) (void)session().set(linkId, 0.0f);
+      if (hw) setParam(linkId, 0.0f);
       markLayoutDirty();
     }
     ImGui::EndPopup();
@@ -2985,8 +2993,8 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
     // In the mixer or not, for both (Scarlett).
     const bool in = on(session(), inMixA) && on(session(), inMixB);
     if (ui::toggle("In mix", in, ImVec2(w - third - sp, ImGui::GetFrameHeight()), kNeutralOn)) {
-      (void)session().set(inMixA, in ? 0.0f : 1.0f);
-      (void)session().set(inMixB, in ? 0.0f : 1.0f);
+      setParam(inMixA, in ? 0.0f : 1.0f);
+      setParam(inMixB, in ? 0.0f : 1.0f);
     }
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip(in ? "Both in the mixer. Click to take them out" : "Not both in the mixer. Click to add them");
@@ -3059,7 +3067,7 @@ void App::enumCombo(const std::string& id, float width) {
   if (ImGui::BeginCombo(std::format("##{}", id).c_str(), labels[current].c_str())) {
     for (std::size_t i = 0; i < n; ++i)
       if (ImGui::Selectable(labels[i].c_str(), i == current) && i != current && n > 1)
-        (void)session().set(id, enumValue(i, n));
+        setParam(id, enumValue(i, n));
     ImGui::EndCombo();
   }
 }
@@ -3183,7 +3191,7 @@ void App::drawHardwarePrefs(std::size_t device) {
         enumCombo(id, -1);
       } else if (p->info.kind == ParamKind::Toggle) {
         bool b = session().getFloat(id).value_or(0.0f) >= 0.5f;
-        if (ImGui::Checkbox("##v", &b)) (void)session().set(id, b ? 1.0f : 0.0f);
+        if (ImGui::Checkbox("##v", &b)) setParam(id, b ? 1.0f : 0.0f);
       } else {
         float v = session().getFloat(id).value_or(0.0f);
         std::string text = formatValue(*p);  // shown on the slider; '%' must be doubled for ImGui
@@ -3223,7 +3231,7 @@ void App::headerMenu(const char* popupId, ImVec2 hp, float w, const std::string&
     ImGui::SetNextItemWidth(200);
     const bool enter = ImGui::InputText(nameIds.size() > 1 ? (i == 0 ? "L name" : "R name") : "Name", nameEdit_[i].data(),
                                         nameEdit_[i].size(), ImGuiInputTextFlags_EnterReturnsTrue);
-    if (enter || ImGui::IsItemDeactivatedAfterEdit()) (void)session().set(nameIds[i], std::string(nameEdit_[i].data()));
+    if (enter || ImGui::IsItemDeactivatedAfterEdit()) setParam(nameIds[i], std::string(nameEdit_[i].data()));
     ImGui::PopID();
   }
   if (!colorIds.empty() && session().param(colorIds.front())) {
@@ -3231,9 +3239,9 @@ void App::headerMenu(const char* popupId, ImVec2 hp, float w, const std::string&
     ImGui::TextUnformatted("Color");
     std::uint32_t rgb = 0;
     if (colorPalette(colorOf(session().param(colorIds.front())), &rgb))
-      for (const auto& id : colorIds) (void)session().set(id, std::format("#{:06X}", rgb));
+      for (const auto& id : colorIds) setParam(id, std::format("#{:06X}", rgb));
     if (ImGui::Button("No color"))
-      for (const auto& id : colorIds) (void)session().set(id, std::string{});
+      for (const auto& id : colorIds) setParam(id, std::string{});
   }
   if (extra) extra();
   ImGui::EndPopup();
@@ -3358,7 +3366,7 @@ void App::applyRecorded(const std::filesystem::path& reelDir, const midi::Record
       if (auto r = midi_->loadInstrumentSound(id, reelDir / file); !r) problems += std::format(" {}: {}.", id, r.error());
   if (auto* s = sessionOf(w.mixDevice))
     for (const auto& [id, v] : w.mix)
-      if (const auto cur = s->getFloat(id); cur && std::abs(*cur - v) > 0.005f) (void)s->set(id, v);
+      if (const auto cur = s->getFloat(id); cur && std::abs(*cur - v) > 0.005f) setParam(*s, id, v);
   status_ = problems.empty() ? std::string("As recorded: the tracks, sounds and mix of the recording (the performance shows *)")
                              : "As recorded, but:" + problems;
 }
@@ -3861,7 +3869,7 @@ void App::drawDevicesPopup() {
             const bool pair = r.nameIds.size() == 2 || r.channels.size() == 2;
             auto named = [&](std::size_t i) { return pair && !name.empty() ? name + (i == 0 ? " L" : " R") : name; };
             if (onDevice) {
-              for (std::size_t i = 0; i < r.nameIds.size(); ++i) (void)ses.set(r.nameIds[i], named(i));
+              for (std::size_t i = 0; i < r.nameIds.size(); ++i) setParam(ses, r.nameIds[i], named(i));
             } else if (const auto& md = ses.model()) {
               auto& lay = layouts_.forDevice(md->info.id);
               if (!r.mixId.empty()) lay.mixLabels[r.mixId] = name;
@@ -4459,7 +4467,7 @@ void App::drawRouterView(const DeviceModel& m, float height) {
           else ImGui::SetTooltip("Click: %s gets %s\n(now: %s)", label.c_str(), src.c_str(), cur == 0 ? "nothing" : sourceTitle(cur).c_str());
         }
         if (ImGui::IsItemClicked() && why.empty())
-          (void)session().set(id, enumValue(lit ? 0 : si, nLabels));
+          setParam(id, enumValue(lit ? 0 : si, nLabels));
       }
 
       // Its level, and its source when that column is hidden.

@@ -302,7 +302,7 @@ class RecorderView {
   enum class MarkerDrag : std::uint8_t { None, Left, Right };
   MarkerDrag markerDrag_ = MarkerDrag::None;
   double rulerMenuAt_ = 0;
-  void drawMarkers(ImDrawList* dl, ImVec2 a, ImVec2 b, float lanesBottom);
+  void drawMarkers(ImDrawList* dl, ImVec2 a, ImVec2 b);
   bool playing_ = false, recording_ = false, armed_ = false, canUndo_ = false;
   double armedSeconds_ = 15;
   double preRoll_ = 0, countdown_ = 0;
@@ -388,7 +388,7 @@ class RecorderView {
   midi::TapeTempo tempo_;              // as of the last sync()
   std::optional<midi::TapeTempo> pendingTempo_;  // dragged, applied when let go
   std::vector<double> taps_;           // tap tempo: the last taps (steady-clock seconds)
-  void drawTempo(Toolbar& tb);  // into the current toolbar group
+  void drawTempo();  // into the current toolbar group
   // Project settings (the toolbar's gear and tempo value): the reel, tempo and markers, click.
   enum class ProjectPage : std::uint8_t { Reel, Tempo, Click } projectPage_ = ProjectPage::Tempo;
   bool showProject_ = false;

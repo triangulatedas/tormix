@@ -1478,10 +1478,9 @@ void RecorderView::tapTempo(int bar) {
   status_ = m.bar > 1 ? std::format("Tap tempo: {:g} BPM from bar {}", m.bpm, m.bar) : std::format("Tap tempo: {:g} BPM", m.bpm);
 }
 
-void RecorderView::drawTempo(Toolbar& tb) {
+void RecorderView::drawTempo() {
   const auto here = tempo_.at(std::max(0.0, playhead_));  // the tempo where the playhead is
   const std::string value = std::format("{:g} {}/{}", here.bpm, here.beats, here.unit);
-  (void)tb;
   const float valueW = tempoValueWidth();
   if (ui::iconSegment("##click", ui::Icon::Metronome, tempo_.click, theme::kStateOn, ui::Seg::First)) toggleClick();
   if (ImGui::IsItemHovered())
@@ -2777,7 +2776,7 @@ void RecorderView::drawToolbar(Toolbar& tb) {
                                                  : std::string();
   tb.beginGroup("TEMPO", ui::iconSegmentWidth() + 1.0f + tempoValueWidth() + 6.0f + ui::iconSegmentWidth(armedValue.c_str()) +
                              (countValue.empty() ? ui::iconSegmentWidth() : ui::iconSegmentWidth(countValue.c_str())) + 6.0f);
-  drawTempo(tb);
+  drawTempo();
   ImGui::SameLine(0, 6);
   if (ui::iconSegment("##preroll", ui::Icon::PreRoll, countValue.c_str(), countdown_ > 0, theme::kStateRecord, ui::Seg::Only))
     ImGui::OpenPopup("##preroll");
@@ -2956,8 +2955,7 @@ void RecorderView::handleTimeArea(const char* id, ImVec2 a, ImVec2 b, float x0, 
 
 // The left and right markers on the ruler: flags to drag, and the range between them as a
 // bar along the ruler's foot (blue while looping).
-void RecorderView::drawMarkers(ImDrawList* dl, ImVec2 a, ImVec2 b, float lanesBottom) {
-  (void)lanesBottom;
+void RecorderView::drawMarkers(ImDrawList* dl, ImVec2 a, ImVec2 b) {
   const float x0 = a.x;
   const auto& io = ImGui::GetIO();
   const bool any = markers_.left > 0 || markers_.right > 0;
@@ -3681,7 +3679,7 @@ void RecorderView::drawBody(float height) {
   drawRuler(dl, ImVec2(x0, origin.y), ImVec2(x1, origin.y + rulerHeight()));
   // The L/R flags on the time row; the tempo markers on the bar row below it, next to the tracks.
   const float timeBottom = origin.y + rulerHeight() - (tempo_.bars ? kRulerBars : 0.0f);
-  drawMarkers(dl, ImVec2(x0, origin.y), ImVec2(x1, timeBottom), origin.y + topH - kTimeBar);
+  drawMarkers(dl, ImVec2(x0, origin.y), ImVec2(x1, timeBottom));
   if (tempo_.bars) drawTempoMarks(dl, ImVec2(x0, timeBottom), ImVec2(x1, origin.y + rulerHeight()));
   handleTimeArea("##ruler", ImVec2(x0, origin.y), ImVec2(x1, origin.y + rulerHeight()), x0, nullptr);
   if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {

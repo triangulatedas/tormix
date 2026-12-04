@@ -197,6 +197,9 @@ class App {
   void linkedToggle(const DeviceModel& m, const surface::DeviceLayout& layout, const std::string& id, const char* label,
                     float width, unsigned int color, std::optional<ui::Icon> icon = std::nullopt);
   void markLayoutDirty();
+  // A parameter change on a device; a failure (not connected, refused) shows in the status line.
+  bool setParam(MixerSession& s, std::string_view id, ParamValue value);
+  bool setParam(std::string_view id, ParamValue value) { return setParam(session(), id, value); }
   // The audio interface for software instruments: its USB pairs from the mixer model.
   [[nodiscard]] AudioTarget audioTarget() const;
   void drawPrefsWindow();
