@@ -678,11 +678,11 @@ TEST_CASE("router: the same key again many times, held once - one Note Off at th
   CHECK(f.send(Message::noteOff(1, 36), kPads).empty());  // a second release: nothing held, nothing sent
 }
 
-TEST_CASE("router: the same key again on two layered tracks of one part starts the note once" * doctest::may_fail()) {
+TEST_CASE("router: the same key again on two layered tracks of one part starts the note once") {
   // As "two layered tracks on one part ... start the note once", but pressed again with no
   // release: the module must again get one Note On per press, or the single Note Off at the
-  // end leaves a voice ringing. Fails today: each layer re-sends its own Note On (their
-  // velocities differ, so emit() doesn't fold them) - see the report for B6.
+  // end leaves a voice ringing (each layer's Note On differs in velocity, so emit() alone
+  // wouldn't fold them).
   Fixture f;
   f.add("piano").velCurve = 40;
   auto& s = f.add("strings");

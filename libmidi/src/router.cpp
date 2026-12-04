@@ -94,6 +94,14 @@ void Router::route(const Rig& rig, const PortRef& from, const Message& m, std::v
           return h.from == from && h.inChannel == m.channel() && h.inNote == m.note() && h.track == t.id;
         });
         if (again) {
+          // Another layer on this module and channel restarted it already for this press:
+          // once is enough (else each layer's own Note On would stack a voice).
+          const bool restarted = std::ranges::any_of(out.begin() + static_cast<std::ptrdiff_t>(start), out.end(),
+                                                     [&](const Routed& r) {
+                                                       return r.sink == t.out && r.msg.isNoteOn() && r.msg.channel() == ch &&
+                                                              r.msg.note() == note;
+                                                     });
+          if (restarted) continue;
           emit(out, start, t.out, Message::noteOff(ch, note), t.id);
         } else {
           const bool sounding = this->sounding(t.out, ch, note) > 0;

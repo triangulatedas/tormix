@@ -175,7 +175,7 @@ TEST_CASE("system backend: without its device, set and scenes say so - no device
   CHECK(b->set("", "mix.main.level", 0.5f).error().code == Error::Code::NotConnected);
   CHECK(b->storeScene("A").error().code == Error::Code::NotConnected);
   CHECK(b->recallScene("A").error().code == Error::Code::NotConnected);
-  CHECK(b->deleteScene("A").error().code == Error::Code::NotFound);
+  CHECK(b->deleteScene("A").error().code == Error::Code::NotConnected);
   b->stop();
   b->stop();  // twice is fine
 }
