@@ -62,8 +62,18 @@ struct UsbSource {
 // Why In 1/2 are blocked with choice `index`; "" when they aren't.
 std::string_view blockedWhy(const UsbSource& u, std::size_t index) {
   return index == u.loops ? "The mixer sends its main mix to In 1/2, with what Tormix plays in it: hearing them here "
-                            "would feed back. Choose another USB source in the device's settings"
+                            "would feed back. Choose another USB source in the device's settings. They still record"
                           : "";
+}
+// Interfaces whose inputs always carry their own output, with what Tormix plays into them:
+// the INTEGRA-7 sends its whole output to the computer, and plays USB audio in its Ext part
+// (System > Sound > Ext Part Source Select = USB AUDIO; not in its SysEx map, so Tormix
+// can't tell). Their inputs record but are never heard through the mixer.
+std::string_view loopWhy(std::string_view device) {
+  if (device.starts_with("Roland: INTEGRA-7"))
+    return "The INTEGRA-7 sends its whole output to In 1/2, with what Tormix plays in it: hearing them here would "
+           "feed back. They still record";
+  return {};
 }
 const UsbSource* usbSourceOf(std::string_view device) {
   static const std::vector<UsbSource> known{
@@ -180,6 +190,9 @@ DeviceModel makeSystemModel(const DeviceShape& d) {
   addParam(m, "device.dim", ParamKind::Toggle, 0.0f);
   addParam(m, "device.latency", ParamKind::Text, std::string("—"), 0, 1, {}, Curve::Linear, "Input to output", "Device", true);
   addParam(m, "device.inputsHeard", ParamKind::Toggle, 1.0f, 0, 1, {}, Curve::Linear, {}, {}, true);
+  if (const auto why = loopWhy(d.name); !why.empty())
+    for (int n = 1; n <= ins; ++n)
+      addParam(m, std::format("input.{}.blocked", n), ParamKind::Text, std::string(why), 0, 1, {}, Curve::Linear, {}, {}, true);
   if (const auto* u = usbSourceOf(d.name)) {
     addParam(m, "device.usbSource", ParamKind::Enum, 0.0f, 0, 1, {}, Curve::Linear, "USB source", "Device");
     auto& labels = m.find("device.usbSource")->info.enumLabels;

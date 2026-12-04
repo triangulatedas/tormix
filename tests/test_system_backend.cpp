@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <format>
 #include <vector>
 
 #include "tormix/audio/soft_mixer.hpp"
@@ -139,4 +140,17 @@ TEST_CASE("system: the Notepad-8FX: its USB source, and In 1/2 blocked while it 
   // Other devices have neither.
   CHECK_FALSE(system::makeSystemModel(shape()).find("device.usbSource"));
   CHECK_FALSE(system::makeSystemModel(shape()).find("input.1.blocked"));
+}
+
+TEST_CASE("system: the INTEGRA-7's inputs carry its own output: always blocked") {
+  auto m = system::makeSystemModel({"Roland: INTEGRA-7 48kHz", "INTEGRA-7 48kHz", "uid", {"", ""}, {"", ""}});
+  for (const int n : {1, 2}) {
+    const auto* b = m.find(std::format("input.{}.blocked", n));
+    REQUIRE(b);
+    CHECK_FALSE(std::get<std::string>(b->value).empty());
+  }
+  CHECK_FALSE(m.find("device.usbSource"));
+  set(m, "mix.main.input.1.level", static_cast<float>(dbToFader(0.0)));
+  CHECK(system::gainsOf(m, 2).channel[0][0].first == 0.0f);
+  CHECK(system::gainsOf(m, 2).channel[0][2].first > 0.5f);  // Play 1 still plays
 }
