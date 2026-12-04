@@ -175,7 +175,8 @@ def main():
         st, _, p = call(ono, 1, 5)  # OcaRoot.GetRole
         role = R(p).string() if st == 0 else f"<status {st}>"
         tree.append({"ono": ono, "class": cid, "classVersion": cver, "container": container, "role": role})
-    json.dump(tree, open(os.path.join(a.out, "tree.json"), "w"), indent=1)
+    with open(os.path.join(a.out, "tree.json"), "w", encoding="utf-8") as f:
+        json.dump(tree, f, indent=1)
 
     children = {}
     for t in tree:

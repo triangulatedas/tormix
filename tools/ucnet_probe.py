@@ -129,11 +129,20 @@ def main():
     ap.add_argument("--internal-name", default="tormix")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
+    with open(os.path.join(a.out, "stream.bin"), "wb") as raw_log, \
+         open(os.path.join(a.out, "udp.bin"), "ab") as udp_log:
+        probe(a, raw_log, udp_log)
 
+
+def write_file(path, data, mode="wb"):
+    with open(path, mode) as f:
+        f.write(data)
+
+
+def probe(a, raw_log, udp_log):
     s = socket.create_connection((a.host, a.port), timeout=5)
     s.settimeout(0.25)
     buf = bytearray()
-    raw_log = open(os.path.join(a.out, "stream.bin"), "wb")
     summary = []
     zb_n = 0
 
@@ -171,12 +180,12 @@ def main():
                 raw, obj = try_decode_zb(payload)
                 zb_n += 1
                 base = os.path.join(a.out, f"{ptype.decode().lower()}_{zb_n}")
-                open(base + ".compressed.bin", "wb").write(payload)
+                write_file(base + ".compressed.bin", payload)
                 if raw is not None:
-                    open(base + ".raw.bin", "wb").write(raw)
+                    write_file(base + ".raw.bin", raw)
                     line += f" -> decompressed {len(raw)} bytes"
                 if obj is not None:
-                    json.dump(obj, open(base + ".json", "w"), indent=1)
+                    write_file(base + ".json", json.dumps(obj, indent=1), "w")
                     line += f" -> parsed, saved {base}.json"
             else:
                 line += " " + payload[:48].hex()
@@ -205,7 +214,6 @@ def main():
         "clientOptions": "perm users levl redu rtan",
         "clientEncoding": 23106,
     }))
-    udp_log = open(os.path.join(a.out, "udp.bin"), "ab")
     t_end = time.time() + a.active
     next_ka = 0.0
     udp_n = [0]
@@ -232,9 +240,7 @@ def main():
         print(f"!! {e}")
         summary.append(f"!! {e}")
     s.close()
-    raw_log.close()
-    udp_log.close()
-    open(os.path.join(a.out, "summary.txt"), "w").write("\n".join(summary) + "\n")
+    write_file(os.path.join(a.out, "summary.txt"), "\n".join(summary) + "\n", "w")
     print(f"UDP datagrams: {udp_n[0]}")
     print(f"done: {len(summary)} packets/lines, {zb_n} ZB blobs, see {a.out}/")
 
