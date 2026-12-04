@@ -75,6 +75,12 @@ struct Handshake {
 // not 0x80); roland7() packs a plain count.
 [[nodiscard]] Message rolandRequest(int device, std::span<const std::uint8_t> model, std::uint32_t address,
                                     std::uint32_t size);
+// A DT1 setting `data` at `address` (four 7-bit bytes, as rolandRequest).
+[[nodiscard]] Message rolandSet(int device, std::span<const std::uint8_t> model, std::uint32_t address,
+                                std::span<const std::uint8_t> data);
+// A name stored as `n` fixed-width ASCII bytes from `from` (patch and set names in dumps):
+// unprintable bytes read as spaces, the padding at the end dropped. Stops at the data's end.
+[[nodiscard]] std::string nameAt(std::span<const std::uint8_t> bytes, std::size_t from, std::size_t n);
 // A plain number in Roland's 7-bit bytes: 128 -> 0x00000100.
 [[nodiscard]] constexpr std::uint32_t roland7(std::uint32_t n) {
   return (n & 0x7F) | ((n >> 7) & 0x7F) << 8 | ((n >> 14) & 0x7F) << 16 | ((n >> 21) & 0x7F) << 24;

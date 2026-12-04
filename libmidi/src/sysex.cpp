@@ -229,6 +229,29 @@ Message rolandRequest(int device, std::span<const std::uint8_t> model, std::uint
   return m;
 }
 
+std::string nameAt(std::span<const std::uint8_t> bytes, std::size_t from, std::size_t n) {
+  std::string s;
+  for (std::size_t i = from; i < from + n && i < bytes.size(); ++i)
+    s += bytes[i] >= 0x20 && bytes[i] < 0x7F ? static_cast<char>(bytes[i]) : ' ';
+  while (!s.empty() && s.back() == ' ') s.pop_back();
+  return s;
+}
+
+Message rolandSet(int device, std::span<const std::uint8_t> model, std::uint32_t address, std::span<const std::uint8_t> data) {
+  assert(isRoland7(address) && "Roland addresses come in 7-bit bytes: roland7()");
+  std::vector<std::uint8_t> body;
+  for (int shift : {24, 16, 8, 0}) body.push_back(static_cast<std::uint8_t>((address >> shift) & 0x7F));
+  body.insert(body.end(), data.begin(), data.end());
+  Message m;
+  m.bytes = {0xF0, 0x41, static_cast<std::uint8_t>(device & 0x7F)};
+  m.bytes.insert(m.bytes.end(), model.begin(), model.end());
+  m.bytes.push_back(0x12);
+  m.bytes.insert(m.bytes.end(), body.begin(), body.end());
+  m.bytes.push_back(rolandChecksum(body));
+  m.bytes.push_back(0xF7);
+  return m;
+}
+
 Info describe(const Message& m) {
   Info info;
   const auto& b = m.bytes;

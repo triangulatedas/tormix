@@ -1,4 +1,6 @@
 #include "tormix/midi/cubase.hpp"
+#include "xml.hpp"
+#include "tormix/platform/paths.hpp"
 #include "tormix/platform/text.hpp"
 #include "tormix/platform/files.hpp"
 
@@ -15,15 +17,6 @@
 namespace tormix::midi {
 
 namespace {
-
-std::string decodeEntities(std::string s) {
-  static const std::pair<std::string_view, std::string_view> kEntities[] = {
-      {"&lt;", "<"}, {"&gt;", ">"}, {"&quot;", "\""}, {"&apos;", "'"}, {"&amp;", "&"}};
-  for (auto [from, to] : kEntities)
-    for (auto pos = s.find(from); pos != std::string::npos; pos = s.find(from, pos + to.size()))
-      s.replace(pos, from.size(), to);
-  return s;
-}
 
 std::string encodeEntities(std::string_view s) {
   std::string out;
@@ -50,44 +43,63 @@ int cubaseVersion(std::string_view app) {
   return v;
 }
 
-std::vector<CubaseSetup> findCubaseSetups() {
-  std::vector<std::filesystem::path> roots;
+std::vector<CubaseSetup> cubasePrefFolders() {
+  std::filesystem::path root;
 #if defined(_WIN32)
-  if (const char* appData = std::getenv("APPDATA")) roots.push_back(std::filesystem::path(appData) / "Steinberg");
+  if (const char* appData = std::getenv("APPDATA")) root = std::filesystem::path(appData) / "Steinberg";
 #elif defined(__APPLE__)
-  if (const char* home = std::getenv("HOME")) roots.push_back(std::filesystem::path(home) / "Library" / "Preferences");
+  if (const auto home = platform::homeDir(); !home.empty()) root = home / "Library" / "Preferences";
 #endif
   std::vector<CubaseSetup> out;
   std::error_code ec;
-  for (const auto& root : roots) {
-    for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
-      std::string name = entry.path().filename().string();
-      if (!name.starts_with("Cubase ") && !name.starts_with("Nuendo ")) continue;
-      const auto file = entry.path() / "Port Setup.xml";
-      if (!std::filesystem::exists(file, ec)) continue;
-      if (name.ends_with("_64")) name.resize(name.size() - 3);  // Windows: "Cubase 13_64"
-      out.push_back({name, file});
-    }
+  if (root.empty()) return out;
+  for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
+    std::string name = entry.path().filename().string();
+    if (!name.starts_with("Cubase ") && !name.starts_with("Nuendo ")) continue;
+    if (name.ends_with("_64")) name.resize(name.size() - 3);  // Windows: "Cubase 13_64"
+    out.push_back({name, entry.path()});
   }
+  return out;
+}
+
+std::vector<CubaseSetup> findCubaseSetups() {
+  std::vector<CubaseSetup> out;
+  std::error_code ec;
+  for (auto& [app, folder] : cubasePrefFolders())
+    if (auto file = folder / "Port Setup.xml"; std::filesystem::exists(file, ec)) out.push_back({app, std::move(file)});
   std::ranges::sort(out, [](const CubaseSetup& a, const CubaseSetup& b) {
     return cubaseVersion(a.app) != cubaseVersion(b.app) ? cubaseVersion(a.app) > cubaseVersion(b.app) : a.app < b.app;
   });
   return out;
 }
 
-std::vector<CubasePortName> parseCubasePortSetup(std::string_view xml) {
-  // A tiny reader for this one file: <item> blocks of <string|int name="..." value="..."/>.
+namespace {
+// Every <item> under `n`, depth first.
+void items(const xml::Node& n, std::vector<const xml::Node*>& out) {
+  for (const auto& k : n.kids) {
+    if (k.name == "item") out.push_back(&k);
+    else items(k, out);
+  }
+}
+// Its <string|int name=".." value=".."/> fields, at any depth (the first of each name wins).
+void fields(const xml::Node& n, std::map<std::string, std::string>& f) {
+  for (const auto& k : n.kids) {
+    if (k.name == "string" || k.name == "int") f.try_emplace(k.get("name"), k.get("value"));
+    fields(k, f);
+  }
+}
+}  // namespace
+
+std::vector<CubasePortName> parseCubasePortSetup(std::string_view text) {
+  // <item> blocks of <string|int name="..." value="..."/>.
   std::vector<CubasePortName> out;
-  static const std::regex kField(R"re(<(?:string|int)\s+name="([^"]*)"\s+value="([^"]*)")re");
-  std::size_t pos = 0;
-  while ((pos = xml.find("<item>", pos)) != std::string_view::npos) {
-    const auto end = xml.find("</item>", pos);
-    if (end == std::string_view::npos) break;
-    const std::string block(xml.substr(pos, end - pos));
-    pos = end;
+  const auto doc = xml::parse(text);
+  if (!doc) return out;
+  std::vector<const xml::Node*> found;
+  items(*doc, found);
+  for (const auto* item : found) {
     std::map<std::string, std::string> f;
-    for (std::sregex_iterator it(block.begin(), block.end(), kField), last; it != last; ++it)
-      f[(*it)[1].str()] = decodeEntities((*it)[2].str());
+    fields(*item, f);
     // ID: "I|MIDI System|837604492" (in) or "O|MIDI System|-1932135858" (out). Cubase 14
     // writes some MIDI ports with only ID and UserName (no Type or SysName).
     const auto& id = f["ID"];

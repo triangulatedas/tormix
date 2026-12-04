@@ -1,6 +1,7 @@
 #include "tormix/midi/sound_files.hpp"
 #include "tormix/platform/text.hpp"
 #include "tormix/midi/cubase.hpp"
+#include "xml.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -444,109 +445,8 @@ namespace {
 
 // A tiny XML reader, enough for MIDNAM: elements, attributes, text, entities; comments,
 // <?...?> and <!DOCTYPE> skipped.
-struct Xml {
-  std::string name;
-  std::map<std::string, std::string> attr;
-  std::vector<Xml> kids;
-  std::string text;
-  [[nodiscard]] const Xml* child(std::string_view n) const {
-    for (const auto& k : kids)
-      if (k.name == n) return &k;
-    return nullptr;
-  }
-  [[nodiscard]] std::string get(const std::string& a) const {
-    const auto it = attr.find(a);
-    return it == attr.end() ? std::string{} : it->second;
-  }
-};
-
-std::string entities(std::string_view s) {
-  std::string out;
-  for (std::size_t i = 0; i < s.size(); ++i) {
-    if (s[i] != '&') {
-      out += s[i];
-      continue;
-    }
-    const auto semi = s.find(';', i);
-    if (semi == std::string_view::npos) {
-      out += s[i];
-      continue;
-    }
-    const auto e = s.substr(i + 1, semi - i - 1);
-    if (e == "amp") out += '&';
-    else if (e == "lt") out += '<';
-    else if (e == "gt") out += '>';
-    else if (e == "quot") out += '"';
-    else if (e == "apos") out += '\'';
-    else if (e.starts_with('#')) {
-      unsigned cp = 0;
-      const bool hex = e.size() > 1 && (e[1] == 'x' || e[1] == 'X');
-      const auto digits = e.substr(hex ? 2 : 1);
-      std::from_chars(digits.data(), digits.data() + digits.size(), cp, hex ? 16 : 10);
-      if (cp < 0x80) out += static_cast<char>(cp);
-      else if (cp < 0x800) {
-        out += static_cast<char>(0xC0 | (cp >> 6));
-        out += static_cast<char>(0x80 | (cp & 0x3F));
-      } else {
-        out += static_cast<char>(0xE0 | (cp >> 12));
-        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-        out += static_cast<char>(0x80 | (cp & 0x3F));
-      }
-    } else out.append(s.substr(i, semi - i + 1));
-    i = semi;
-  }
-  return out;
-}
-
-std::optional<Xml> parseXml(std::string_view s) {
-  Xml root;
-  std::vector<Xml*> stack{&root};
-  std::size_t i = 0;
-  while (i < s.size()) {
-    const auto lt = s.find('<', i);
-    if (lt == std::string_view::npos) break;
-    stack.back()->text += entities(s.substr(i, lt - i));
-    if (s.substr(lt, 4) == "<!--") {
-      const auto end = s.find("-->", lt);
-      i = end == std::string_view::npos ? s.size() : end + 3;
-      continue;
-    }
-    if (s.substr(lt, 2) == "<?" || s.substr(lt, 2) == "<!") {
-      const auto end = s.find('>', lt);
-      i = end == std::string_view::npos ? s.size() : end + 1;
-      continue;
-    }
-    const auto gt = s.find('>', lt);
-    if (gt == std::string_view::npos) return std::nullopt;
-    auto tag = s.substr(lt + 1, gt - lt - 1);
-    i = gt + 1;
-    if (tag.starts_with('/')) {  // closing tag
-      if (stack.size() > 1) stack.pop_back();
-      continue;
-    }
-    const bool selfClosing = tag.ends_with('/');
-    if (selfClosing) tag.remove_suffix(1);
-    Xml node;
-    const auto sp = tag.find_first_of(" \t\r\n");
-    node.name = std::string(tag.substr(0, sp));
-    // Attributes: name="value" or name='value'.
-    std::size_t a = sp == std::string_view::npos ? tag.size() : sp;
-    while (a < tag.size()) {
-      const auto eq = tag.find('=', a);
-      if (eq == std::string_view::npos) break;
-      const auto key = trim(tag.substr(a, eq - a));
-      const auto q = tag.find_first_of("\"'", eq);
-      if (q == std::string_view::npos) break;
-      const auto qe = tag.find(tag[q], q + 1);
-      if (qe == std::string_view::npos) break;
-      node.attr[key] = entities(tag.substr(q + 1, qe - q - 1));
-      a = qe + 1;
-    }
-    stack.back()->kids.push_back(std::move(node));
-    if (!selfClosing) stack.push_back(&stack.back()->kids.back());
-  }
-  return root;
-}
+using Xml = xml::Node;
+using xml::parse;
 
 void bankCommands(const Xml* cmds, int& msb, int& lsb) {
   if (!cmds) return;
@@ -561,7 +461,7 @@ void bankCommands(const Xml* cmds, int& msb, int& lsb) {
 }  // namespace
 
 std::expected<std::vector<InstrumentProfile>, std::string> readMidnam(std::string_view text, std::string_view fileName) {
-  const auto doc = parseXml(text);
+  const auto doc = parse(text);
   const Xml* top = doc ? doc->child("MIDINameDocument") : nullptr;
   if (!top) return std::unexpected("not a MIDNAM file (no <MIDINameDocument>)");
   std::vector<InstrumentProfile> out;
@@ -685,26 +585,17 @@ std::vector<Script> cubaseLibrary() {
     if ((n.starts_with("Cubase ") || n.starts_with("Nuendo ")) && e.path().extension() == ".app")
       roots.push_back({n, e.path() / "Contents" / "Scripts" / "patchnames"});
   }
-  if (const char* home = std::getenv("HOME"))
-    for (const auto& e : std::filesystem::directory_iterator(std::filesystem::path(home) / "Library" / "Preferences", ec)) {
-      const auto n = e.path().filename().string();
-      if (n.starts_with("Cubase ") || n.starts_with("Nuendo ")) roots.push_back({n, e.path() / "Scripts" / "Patchnames"});
-    }
 #elif defined(_WIN32)
   for (const char* base : {"C:\\Program Files\\Steinberg"})
     for (const auto& e : std::filesystem::directory_iterator(base, ec)) {
       const auto n = e.path().filename().string();
       if (n.starts_with("Cubase ") || n.starts_with("Nuendo ")) roots.push_back({n, e.path() / "Scripts" / "Patchnames"});
     }
-  if (const char* appData = std::getenv("APPDATA"))
-    for (const auto& e : std::filesystem::directory_iterator(std::filesystem::path(appData) / "Steinberg", ec)) {
-      auto n = e.path().filename().string();
-      if (n.starts_with("Cubase ") || n.starts_with("Nuendo ")) {
-        if (n.ends_with("_64")) n.resize(n.size() - 3);
-        roots.push_back({n, e.path() / "Scripts" / "Patchnames"});
-      }
-    }
 #endif
+  // The user's own folders first: the stable sort below keeps them before the app's.
+  std::vector<std::pair<std::string, std::filesystem::path>> own;
+  for (const auto& [app, folder] : cubasePrefFolders()) own.push_back({app, folder / "Scripts" / "Patchnames"});
+  roots.insert(roots.begin(), own.begin(), own.end());
   // Newest version first; within one, the user's own folder (Preferences) before the app's.
   std::ranges::stable_sort(roots, [&](const auto& a, const auto& b) { return cubaseVersion(a.first) > cubaseVersion(b.first); });
   std::vector<Script> out;

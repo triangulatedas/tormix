@@ -146,7 +146,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] D4 Plug-in cache load/scan/save + lookup-by-name (different match rules) → libaudio `plugins::loadCache/saveCache/findInstrument`.
 - [x] D5 Rig instrument → `Rack::Spec` + pair fallback (CLI vs GUI).
 - [x] D6 Device-name matching ×4 → `matchDevice`; `inputNames` re-implements devices.cpp.
-- [ ] D7 Roland checksum/RQ1/DT1 in integra vs sysex; name-trim loops ×5; GM drum names ×2; note-name table; Cubase folder discovery ×2; two XML readers.
+- [x] D7 Roland checksum/RQ1/DT1 in integra vs sysex; name-trim loops ×5; GM drum names ×2; note-name table; Cubase folder discovery ×2; two XML readers.
 - [ ] D8 mock vs system backend (splitInputParam, link mirroring, scenes, addParam) → `SoftModel`.
 - [ ] D9 Byte helpers ucnet vs scarlett2; `makeParamValue` vs `putPath`.
 - [ ] D10 Backend thread patterns → `jthread` + `stop_token` everywhere.

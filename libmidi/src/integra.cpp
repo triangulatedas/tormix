@@ -1,7 +1,6 @@
 #include "tormix/midi/integra.hpp"
 #include "tormix/midi/sysex.hpp"
 
-#include <cassert>
 #include <algorithm>
 #include <array>
 
@@ -77,8 +76,7 @@ std::optional<std::string> probeReply(const Message& m, const Expansion& e) {
   const auto& b = m.bytes;
   if (b.size() < 33 || b[0] != 0xF0 || b[1] != 0x41 || b[4] != 0x00 || b[5] != 0x64 || b[6] != 0x12) return std::nullopt;
   if (b[11] != e.probeMsb || b[12] != e.probeLsb) return std::nullopt;  // zeros: not loaded
-  std::string name(b.begin() + 16, b.begin() + 32);
-  while (!name.empty() && name.back() == ' ') name.pop_back();
+  const auto name = sysex::nameAt(b, 16, 16);
   return name.empty() ? std::string("?") : name;
 }
 
@@ -105,25 +103,9 @@ bool isCatalogReply(const Message& m) { return isDt1(m) && m.bytes[7] == 0x0F; }
 
 namespace {
 
-std::string trimmed(const std::vector<std::uint8_t>& b, std::size_t from, std::size_t n) {
-  std::string s;
-  for (std::size_t i = from; i < from + n && i < b.size(); ++i) s += static_cast<char>(b[i] >= 0x20 && b[i] < 0x7F ? b[i] : ' ');
-  while (!s.empty() && s.back() == ' ') s.pop_back();
-  return s;
-}
+constexpr int kDevice = 0x10;  // the INTEGRA-7's default device id (17)
 
-// RQ1 with a proper checksum: address 4 bytes, size 4 bytes.
-Message rq1(std::uint32_t address, std::uint32_t size) {
-  assert(sysex::isRoland7(address) && sysex::isRoland7(size) && "Roland addresses and sizes come in 7-bit bytes");
-  std::vector<std::uint8_t> body;
-  for (int shift : {24, 16, 8, 0}) body.push_back(static_cast<std::uint8_t>((address >> shift) & 0x7F));
-  for (int shift : {24, 16, 8, 0}) body.push_back(static_cast<std::uint8_t>((size >> shift) & 0x7F));
-  Message m{0xF0, 0x41, 0x10, kModel[0], kModel[1], kModel[2], 0x11};
-  m.bytes.insert(m.bytes.end(), body.begin(), body.end());
-  m.bytes.push_back(checksum(body));
-  m.bytes.push_back(0xF7);
-  return m;
-}
+Message rq1(std::uint32_t address, std::uint32_t size) { return sysex::rolandRequest(kDevice, kModel, address, size); }
 
 std::uint32_t addressOf(const Message& m) {
   const auto& b = m.bytes;
@@ -137,12 +119,6 @@ constexpr std::uint32_t kPartBytes = 0x0A;             // receive channel .. par
 
 }  // namespace
 
-std::uint8_t checksum(std::span<const std::uint8_t> bytes) {
-  unsigned sum = 0;
-  for (auto b : bytes) sum += b;
-  return static_cast<std::uint8_t>((128 - sum % 128) % 128);
-}
-
 Message studioSetNamesRequest() {
   // Same form as probeRequest: catalog at 0F 00 03 02, from bank 85/0 program 0, 64 entries.
   return {0xF0, 0x41, 0x10, 0x00, 0x00, 0x64, 0x11, 0x0F, 0x00, 0x03, 0x02, 0x55, 0x00, 0x00, 0x40, 0x7F, 0xF7};
@@ -153,7 +129,7 @@ std::optional<StudioSetName> studioSetNameReply(const Message& m) {
   const auto& b = m.bytes;
   if (!isDt1(m) || b.size() < 33 || addressOf(m) != 0x0F000302 || b[11] != 0x55 || b[12] != 0x00) return std::nullopt;
   if (b[13] >= kStudioSets) return std::nullopt;
-  return StudioSetName{b[13], trimmed(b, 16, 16)};
+  return StudioSetName{b[13], sysex::nameAt(b, 16, 16)};
 }
 
 Message partRequest(int number) {
@@ -183,18 +159,14 @@ Message studioSetCurrentNameRequest() { return rq1(kStudioSetCommon, 16); }
 
 std::optional<std::string> studioSetCurrentNameReply(const Message& m) {
   if (!isWholeDt1(m) || m.bytes.size() < 11 + 16 + 2 || addressOf(m) != kStudioSetCommon) return std::nullopt;
-  return trimmed(m.bytes, 11, 16);
+  return sysex::nameAt(m.bytes, 11, 16);
 }
 
 Message masterLevelRequest() { return rq1(kMasterLevel, 1); }
 
 Message masterLevelSet(int level) {
-  const std::vector<std::uint8_t> body{0x02, 0x00, 0x00, 0x05, static_cast<std::uint8_t>(std::clamp(level, 0, kMasterLevelMax))};
-  Message m{0xF0, 0x41, 0x10, kModel[0], kModel[1], kModel[2], 0x12};
-  m.bytes.insert(m.bytes.end(), body.begin(), body.end());
-  m.bytes.push_back(checksum(body));
-  m.bytes.push_back(0xF7);
-  return m;
+  const std::array<std::uint8_t, 1> data{static_cast<std::uint8_t>(std::clamp(level, 0, kMasterLevelMax))};
+  return sysex::rolandSet(kDevice, kModel, kMasterLevel, data);
 }
 
 std::optional<int> masterLevelReply(const Message& m) {

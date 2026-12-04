@@ -35,11 +35,7 @@ std::map<int, std::vector<std::uint8_t>> u110Patches(std::span<const Message> me
 }
 
 std::string u110Name(const std::vector<std::uint8_t>& bytes) {
-  std::string name;
-  for (std::size_t i = kU110NameAt; i < kU110NameAt + kU110NameLen && i < bytes.size(); ++i)
-    name += bytes[i] >= 0x20 && bytes[i] < 0x7F ? static_cast<char>(bytes[i]) : ' ';
-  while (!name.empty() && name.back() == ' ') name.pop_back();
-  return name;
+  return sysex::nameAt(bytes, kU110NameAt, kU110NameLen);
 }
 
 // ---- Roland D-05 / D-50 -----------------------------------------------------------------
@@ -130,11 +126,7 @@ Gx700Dump gx700(std::span<const Message> messages) {
     const int pp = static_cast<int>((r->address >> 16) & 0x7F);
     if ((area == 0 || area == 1) && pp < kGx700User && (r->address & 0xFFFF) == 0 &&
         r->data.size() >= kGx700NameAt + kGx700NameLen) {
-      std::string name;
-      for (std::size_t i = kGx700NameAt; i < kGx700NameAt + kGx700NameLen; ++i)
-        name += r->data[i] >= 0x20 && r->data[i] < 0x7F ? static_cast<char>(r->data[i]) : ' ';
-      while (!name.empty() && name.back() == ' ') name.pop_back();
-      d.names[area * kGx700User + pp + 1] = name;
+      d.names[area * kGx700User + pp + 1] = sysex::nameAt(r->data, kGx700NameAt, kGx700NameLen);
     } else if (area == 2 && ((r->address >> 16) & 0x7F) == 0) {
       // System block: keep what falls in the map (02 00 01 00 - 02 00 02 7F).
       const auto at = linear(r->address & 0xFFFFFF);
@@ -182,11 +174,7 @@ std::map<int, std::string> gr55Names(std::span<const Message> messages) {
     if (a1 < 0x20 || index >= kGr55User || (r->address & 0xFFFF) > 1) continue;
     const std::size_t at = 1 - (r->address & 0xFFFF);  // the name starts at offset 00 01
     if (r->data.size() < at + kGr55NameLen) continue;
-    std::string name;
-    for (std::size_t i = at; i < at + kGr55NameLen; ++i)
-      name += r->data[i] >= 0x20 && r->data[i] < 0x7F ? static_cast<char>(r->data[i]) : ' ';
-    while (!name.empty() && name.back() == ' ') name.pop_back();
-    out[index] = name;
+    out[index] = sysex::nameAt(r->data, at, kGr55NameLen);
   }
   return out;
 }

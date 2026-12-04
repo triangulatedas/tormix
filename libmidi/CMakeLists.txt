@@ -52,6 +52,7 @@ add_library(tormix_midi STATIC
   src/input_help.cpp
   src/rig_file.cpp
   src/cubase.cpp
+  src/xml.cpp
   src/integra.cpp
   src/sysex.cpp
   src/sound_import.cpp

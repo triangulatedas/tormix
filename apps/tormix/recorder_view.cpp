@@ -82,11 +82,6 @@ std::string tempoText(const tormix::midi::TapeTempo& t) {
   return s;
 }
 
-std::string noteName(int pitch) {
-  static constexpr const char* kNames[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-  return std::format("{}{}", kNames[pitch % 12], pitch / 12 - 1);  // C4 = 60, as Cubase and Roland
-}
-
 // A waveform's height for a level (0..1): on a dB scale, -48 dB at the middle line and 0 dB
 // at the edge, so quiet playing shows as well as the peaks.
 float waveHeight(float level) {
@@ -1923,7 +1918,7 @@ void RecorderView::drawProjectClick() {
   auto soundLabel = [&](int i) -> std::string {
     if (builtIn) return i >= 0 && i < static_cast<int>(names.size()) ? names[static_cast<std::size_t>(i)] : names[0];
     const std::string gm = midi::gmDrumName(i);
-    return gm.empty() ? std::format("Note {}", noteName(i)) : gm;
+    return gm.empty() ? std::format("Note {}", midi::noteName(i)) : gm;
   };
   auto soundPicker = [&](const char* label, const char* id, int& sound, int& note, const char* tip) {
     ImGui::AlignTextToFramePadding();
@@ -1940,7 +1935,7 @@ void RecorderView::drawProjectClick() {
           if (ui::dropItem(std::format("##s{}", i).c_str(), names[static_cast<std::size_t>(i)], "", i == v)) v = i, ImGui::CloseCurrentPopup();
       } else {
         for (int n = 24; n <= 96; ++n) {
-          if (ui::dropItem(std::format("##n{}", n).c_str(), soundLabel(n), std::format("{}  {}", noteName(n), n), n == v))
+          if (ui::dropItem(std::format("##n{}", n).c_str(), soundLabel(n), std::format("{}  {}", midi::noteName(n), n), n == v))
             v = n, ImGui::CloseCurrentPopup();
           if (n == v && ImGui::IsWindowAppearing()) ImGui::SetScrollHereY(0.5f);
         }
@@ -3305,7 +3300,7 @@ void RecorderView::drawPianoKeys(ImDrawList* dl, const Track& t, ImVec2 a, ImVec
     if (blackKey(p)) dl->AddRectFilled(ImVec2(keyX, y0), ImVec2(keyX + (b.x - keyX) * 0.6f, y1), theme::kKeyBlack);
     else if (p % 12 == 0 || p % 12 == 5) dl->AddLine(ImVec2(keyX, y1), ImVec2(b.x, y1), theme::kKeyOutline);  // B|C, E|F
     if (p % 12 == 0) {
-      const auto name = noteName(p);
+      const auto name = midi::noteName(p);
       dl->AddText(ImVec2(keyX - ImGui::CalcTextSize(name.c_str()).x - 6.0f, y1 - ImGui::GetFontSize() * 0.5f - rowH * 0.5f),
                   theme::kTextCaption, name.c_str());
     }

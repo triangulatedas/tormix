@@ -1,4 +1,5 @@
 #include "tormix/midi/profiles.hpp"
+#include "tormix/midi/midi_clock.hpp"
 
 #include <algorithm>
 #include <array>
@@ -55,17 +56,6 @@ constexpr std::array<std::string_view, 128> kGmPrograms{
     "Guitar Fret Noise", "Breath Noise", "Seashore", "Bird Tweet", "Telephone Ring", "Helicopter", "Applause",
     "Gunshot"};
 
-// GM percussion key map, notes 35..81 on channel 10.
-constexpr std::array<std::string_view, 47> kGmDrums{
-    "Acoustic Bass Drum", "Bass Drum 1", "Side Stick", "Acoustic Snare", "Hand Clap", "Electric Snare",
-    "Low Floor Tom", "Closed Hi Hat", "High Floor Tom", "Pedal Hi-Hat", "Low Tom", "Open Hi-Hat",
-    "Low-Mid Tom", "Hi-Mid Tom", "Crash Cymbal 1", "High Tom", "Ride Cymbal 1", "Chinese Cymbal",
-    "Ride Bell", "Tambourine", "Splash Cymbal", "Cowbell", "Crash Cymbal 2", "Vibraslap",
-    "Ride Cymbal 2", "Hi Bongo", "Low Bongo", "Mute Hi Conga", "Open Hi Conga", "Low Conga",
-    "High Timbale", "Low Timbale", "High Agogo", "Low Agogo", "Cabasa", "Maracas",
-    "Short Whistle", "Long Whistle", "Short Guiro", "Long Guiro", "Claves", "Hi Wood Block",
-    "Low Wood Block", "Mute Cuica", "Open Cuica", "Mute Triangle", "Open Triangle"};
-
 std::vector<Patch> gmPatches(int msb, int lsb) {
   std::vector<Patch> out;
   for (std::size_t i = 0; i < kGmPrograms.size(); ++i)
@@ -75,7 +65,7 @@ std::vector<Patch> gmPatches(int msb, int lsb) {
 
 std::map<int, std::string> gmDrums() {
   std::map<int, std::string> out;
-  for (std::size_t i = 0; i < kGmDrums.size(); ++i) out[35 + static_cast<int>(i)] = kGmDrums[i];
+  for (int note = 35; note <= 81; ++note) out[note] = gmDrumName(note);
   return out;
 }
 

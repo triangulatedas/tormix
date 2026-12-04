@@ -28,9 +28,12 @@ struct CubaseSetup {
   std::filesystem::path file;
 };
 
-// Installed Cubase/Nuendo versions with a Port Setup.xml, newest first.
 // "Cubase 15" -> 15, "Cubase 9.5" -> 9: the major version, for sorting newest first.
 int cubaseVersion(std::string_view app);
+// Each Cubase/Nuendo version's own settings folder (macOS ~/Library/Preferences/Cubase 15,
+// Windows %APPDATA%\Steinberg\Cubase 15_64), as {"Cubase 15", folder}; in no order.
+std::vector<CubaseSetup> cubasePrefFolders();
+// Installed Cubase/Nuendo versions with a Port Setup.xml, newest first.
 std::vector<CubaseSetup> findCubaseSetups();
 
 std::vector<CubasePortName> parseCubasePortSetup(std::string_view xml);

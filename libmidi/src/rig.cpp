@@ -270,14 +270,13 @@ TriggerHit hit(const MidiTrigger& t, const PortRef& from, const Message& m) {
 }
 
 std::string triggerText(const MidiTrigger& t, std::string_view portName) {
-  static constexpr std::array kNames{"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
   std::string what;
   switch (t.kind) {
-    case MidiTrigger::Kind::Note: what = std::format("note {}{}", kNames[static_cast<std::size_t>(t.number % 12)], t.number / 12 - 1); break;
+    case MidiTrigger::Kind::Note: what = "note " + noteName(t.number); break;
     case MidiTrigger::Kind::Control: what = std::format("CC {}", t.number); break;
     case MidiTrigger::Kind::Program: what = std::format("program {}", t.number + 1); break;
   }
-  if (t.with) what = std::format("{} held + {}", t.with->kind == MidiTrigger::Kind::Note ? std::format("note {}{}", kNames[static_cast<std::size_t>(t.with->number % 12)], t.with->number / 12 - 1) : std::format("CC {}", t.with->number), what);
+  if (t.with) what = std::format("{} held + {}", t.with->kind == MidiTrigger::Kind::Note ? "note " + noteName(t.with->number) : std::format("CC {}", t.with->number), what);
   if (portName.empty()) return std::format("{} · ch {}", t.kind == MidiTrigger::Kind::Note && !t.with ? what.substr(5) : what, t.channel);
   return std::format("{} · ch {} · {}", portName, t.channel, what);
 }

@@ -74,7 +74,5 @@ Message masterLevelRequest();         // RQ1, one byte
 Message masterLevelSet(int level);    // DT1
 std::optional<int> masterLevelReply(const Message& m);
 
-// Roland checksum over address and data bytes.
-std::uint8_t checksum(std::span<const std::uint8_t> bytes);
 
 }  // namespace tormix::midi::integra
