@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "tormix/midi/input_help.hpp"
+#include "temp_dir.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -105,7 +106,7 @@ TEST_CASE("rig file: old velocity scale/offset become min/max") {
 }
 
 TEST_CASE("rig file: save and load") {
-  const auto file = std::filesystem::temp_directory_path() / "tormix_test_rig.json";
+  const auto file = tormix::test::tempPath("tormix_test_rig.json");
   REQUIRE(saveRig(sampleRig(), file));
   auto back = loadRig(file);
   REQUIRE(back);
@@ -370,7 +371,7 @@ TEST_CASE("every embedded device profile loads") {
   CHECK(mc101->bank == InstrumentProfile::Bank::None);
 }
 
-TEST_CASE("device channels: the user's per port, else the sound list's; saved") {
+TEST_CASE("device channels: the user's per port, else the sound list's - saved") {
   Rig rig;
   const PortRef td25{"TD-25", 0, 3}, other{"MIDISPORT 1 B", 0, 4};
   CHECK(rig.channelFor(td25) == 10);   // the built-in TD-25 list (by port name)
@@ -596,7 +597,7 @@ TEST_CASE("INTEGRA-7 Studio Set: track setup loads it on the control channel") {
   CHECK(out.back() == Routed{t.out, Message::programChange(1, 10)});
 }
 
-TEST_CASE("INTEGRA-7 Studio Set: changing it sends it again; saved in the rig") {
+TEST_CASE("INTEGRA-7 Studio Set: changing it sends it again - saved in the rig") {
   Rig before;
   Track t;
   t.id = "a";
@@ -753,7 +754,7 @@ TEST_CASE("rig: software instruments in the file, ids and names") {
   CHECK(moved.tracks[1].out.port.location == 9);
 }
 
-TEST_CASE("rig: audio settings in the file; older files get the defaults") {
+TEST_CASE("rig: audio settings in the file - older files get the defaults") {
   Rig rig;
   CHECK_FALSE(rigToJson(rig).contains("\"audio\""));  // defaults aren't written
   const auto old = rigFromJson(R"({"version": 1, "tracks": []})");
@@ -856,7 +857,7 @@ TEST_CASE("sound slots: 8 per track, saved with the track and with a performance
   CHECK(back->tracks[1].slots[7] == SoundSlot{.stored = true, .scene = 3});
 }
 
-TEST_CASE("sound slots: a software instrument's are snapshots; the files in use are known") {
+TEST_CASE("sound slots: a software instrument's are snapshots - the files in use are known") {
   Rig rig;
   Track synth;
   synth.id = "synth";
@@ -886,7 +887,7 @@ TEST_CASE("sound slots: an older rig's slots for all tracks go to each track") {
   CHECK_FALSE(rig->tracks[0].slots[0].stored);
 }
 
-TEST_CASE("rig: where hardware comes back (the master export), saved; set again replaces, empty forgets") {
+TEST_CASE("rig: where hardware comes back (the master export), saved - set again replaces, empty forgets") {
   Rig rig;
   rig.setDeviceReturn({"INTEGRA-7", "in:quantum-1:5", "In 5/6"});
   rig.setDeviceReturn({"GR-55", "in:quantum-1:3", "In 3"});
@@ -1086,7 +1087,7 @@ TEST_CASE("help: what an input's message would do (learned, pad bank, free, the 
   CHECK(h->tracks == std::vector<std::string>{"piano"});
 }
 
-TEST_CASE("links: a performance names a mixer scene; Update keeps it") {
+TEST_CASE("links: a performance names a mixer scene - Update keeps it") {
   Rig rig;
   Track piano;
   piano.id = "piano";
@@ -1105,7 +1106,7 @@ TEST_CASE("links: a performance names a mixer scene; Update keeps it") {
 }
 
 TEST_CASE("links: what a reel was recorded with, in its folder") {
-  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-recorded";
+  const auto dir = tormix::test::tempPath("tormix-test-recorded");
   std::filesystem::remove_all(dir);
   CHECK_FALSE(loadRecordedWith(dir));  // none yet
   RecordedWith w;
@@ -1145,7 +1146,7 @@ TEST_CASE("rig file: a wrong-typed field, a non-object track or a repeated id co
   CHECK(rig->audio.bufferFrames == 128);
 }
 
-TEST_CASE("controller profile: lights and suggestions survive a round trip; wrong types are an error, not a crash") {
+TEST_CASE("controller profile: lights and suggestions survive a round trip - wrong types are an error, not a crash") {
   ControllerProfile p;
   p.id = "pad";
   p.name = "Pad";

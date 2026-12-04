@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include "tormix/midi/tape.hpp"
+#include "temp_dir.hpp"
 
 using namespace tormix::midi;
 
@@ -54,7 +55,7 @@ TEST_CASE("tape: record a track, play it back where it points") {
   CHECK(out[0] == TapeOut{"piano", Message::noteOff(1, 60)});
 }
 
-TEST_CASE("tape: recording replaces from in to out, like tape; undo brings it back") {
+TEST_CASE("tape: recording replaces from in to out, like tape - undo brings it back") {
   Tape tape;
   auto& t = tape.ensure("piano");
   t.events = {{1.0, Message::noteOn(1, 60, 100)}, {1.5, Message::noteOff(1, 60)},  // before
@@ -189,7 +190,7 @@ std::vector<int> pitchesPlayed(const Tape& tape) {
 }
 }  // namespace
 
-TEST_CASE("takes: the newest plays on top; deleting it brings back what was underneath") {
+TEST_CASE("takes: the newest plays on top - deleting it brings back what was underneath") {
   Tape tape;
   tape.ensure("piano");
   recordNotes(tape, 0.0, {{1.0, 1.5, 60}, {5.0, 5.5, 62}, {9.0, 9.5, 64}}, 10.0);
@@ -242,7 +243,7 @@ TEST_CASE("takes: move, trim (nothing lost), cut a held note into two") {
   CHECK(tape.track("piano")->events.front().time == doctest::Approx(4.0));
 }
 
-TEST_CASE("takes: ARMED goes back in time; its pre-recording can be deleted on its own") {
+TEST_CASE("takes: ARMED goes back in time - its pre-recording can be deleted on its own") {
   Tape tape;
   tape.ensure("piano").record = true;
   std::vector<TapeOut> out;
@@ -426,7 +427,7 @@ TEST_CASE("reel: a MIDI file from elsewhere: running status, another tempo, form
 }
 
 TEST_CASE("reel: saved and loaded, files named after the tracks") {
-  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-reel";
+  const auto dir = tormix::test::tempPath("tormix-test-reel");
   std::filesystem::remove_all(dir);
   std::vector<TapeTrack> tracks;
   tracks.push_back({.id = "t1", .record = true, .events = {{1.0, Message::noteOn(1, 60, 100)}, {2.0, Message::noteOff(1, 60)}}});
@@ -464,8 +465,8 @@ TEST_CASE("reel: saved and loaded, files named after the tracks") {
   std::filesystem::remove_all(dir);
 }
 
-TEST_CASE("reel: a take's first note at its very start survives saving (ARMED, pre-roll); a missing take file costs that take") {
-  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-reel-grid";
+TEST_CASE("reel: a take's first note at its very start survives saving (ARMED, pre-roll) - a missing take file costs that take") {
+  const auto dir = tormix::test::tempPath("tormix-test-reel-grid");
   std::filesystem::remove_all(dir);
   std::vector<TapeTrack> tracks(1);
   tracks[0].id = "t1";
@@ -509,7 +510,7 @@ TEST_CASE("loop: play goes round between the markers") {
   CHECK(noteOns(out) == 1);
 }
 
-TEST_CASE("loop: markers swap when set the wrong way round; loop off without a range") {
+TEST_CASE("loop: markers swap when set the wrong way round - loop off without a range") {
   Tape tape;
   tape.setRight(2.0);
   tape.setLeft(5.0);
@@ -549,7 +550,7 @@ TEST_CASE("loop: recording in a loop makes a take each time round") {
 }
 
 TEST_CASE("reel: markers and loop are saved with the reel") {
-  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-reel-markers";
+  const auto dir = tormix::test::tempPath("tormix-test-reel-markers");
   std::filesystem::remove_all(dir);
   std::vector<TapeTrack> tracks{{.id = "t1", .events = {{1.0, Message::noteOn(1, 60, 100)}, {2.0, Message::noteOff(1, 60)}}}};
   REQUIRE(saveReel(dir, tracks, {}, TapeMarkers{1.5, 4.0, true}));
@@ -587,7 +588,7 @@ struct FakeAudio : TapeAudio {
 };
 }  // namespace
 
-TEST_CASE("audio: an audio track records a take with its file; newer takes cover older ones") {
+TEST_CASE("audio: an audio track records a take with its file - newer takes cover older ones") {
   Tape tape;
   FakeAudio audio;
   tape.setAudio(&audio);
@@ -716,7 +717,7 @@ TEST_CASE("smf: every MIDI track in one format 1 file (export)") {
 }
 
 TEST_CASE("reel: audio takes are saved with their files") {
-  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-reel-audio";
+  const auto dir = tormix::test::tempPath("tormix-test-reel-audio");
   std::filesystem::remove_all(dir);
   std::vector<TapeTrack> tracks{{.id = "in:q:1", .audio = true, .name = "Vocal", .volumeDb = -6.5, .pan = 0.25}};
   TapeTake take{.id = 1, .begin = 1.0, .end = 3.0, .pre = 1.0};
@@ -736,7 +737,7 @@ TEST_CASE("reel: audio takes are saved with their files") {
 }
 
 TEST_CASE("dawproject: MIDI and audio tracks, lined up, in a zip Cubase reads") {
-  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-dawproject";
+  const auto dir = tormix::test::tempPath("tormix-test-dawproject");
   std::filesystem::remove_all(dir);
   std::filesystem::create_directories(dir);
   { std::ofstream(dir / "Vocal-1.wav", std::ios::binary) << std::string(1000, 'x'); }
@@ -807,7 +808,7 @@ TEST_CASE("tempo: a guide for bars, beats and exports") {
   CHECK((*back)[1].time == doctest::Approx(2.0).epsilon(0.001));
 
   // Saved with the reel.
-  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-reel-tempo";
+  const auto dir = tormix::test::tempPath("tormix-test-reel-tempo");
   std::filesystem::remove_all(dir);
   std::vector<TapeTrack> tracks{{.id = "p", .events = {{0.5, {{0x90, 60, 100}}}, {0.6, {{0x80, 60, 0}}}}}};
   const TapeTempo saved{.bpm = 97.5, .beats = 7, .unit = 8, .changes = {{5, 140, 4, 4}}, .bars = true, .click = true, .clickTrack = "drums",
@@ -880,7 +881,7 @@ TEST_CASE("midi clock: started later, Song Position then Continue on the next 16
   CHECK(count(got, 0xFA) == 0);
 }
 
-TEST_CASE("midi clock: a jump stops, moves and continues; a count-in before bar 1") {
+TEST_CASE("midi clock: a jump stops, moves and continues - a count-in before bar 1") {
   MidiClock c;
   TapeTempo tempo;
   runClock(c, tempo, 4.0, 4.5);
@@ -1065,7 +1066,7 @@ TEST_CASE("tape: control lanes, chasing, range delete") {
 }
 
 TEST_CASE("reel: a track's control lane is saved") {
-  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-reel-lanes";
+  const auto dir = tormix::test::tempPath("tormix-test-reel-lanes");
   std::filesystem::remove_all(dir);
   std::vector<TapeTrack> tracks{{.id = "t1",
                                  .controlLane = true,
@@ -1106,7 +1107,7 @@ TEST_CASE("tape: play stops just past the end, unless told to run on (the master
   CHECK(tape.position(305.0) == doctest::Approx(5.0));
 }
 
-TEST_CASE("tempo change: MIDI takes keep their place in the bars; audio, undo and markers follow") {
+TEST_CASE("tempo change: MIDI takes keep their place in the bars - audio, undo and markers follow") {
   Tape tape;
   TapeTempo t80;
   t80.bpm = 80;  // a quarter: 0.75 s

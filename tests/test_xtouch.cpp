@@ -113,7 +113,7 @@ TEST_CASE("xtouch: faders, buttons and banking act on the right strip") {
   CHECK(x.handle(Message::noteOn(1, note::Mute + 5, 127)).empty());
 }
 
-TEST_CASE("xtouch: a touched fader isn't moved by the app; release puts it back") {
+TEST_CASE("xtouch: a touched fader isn't moved by the app - release puts it back") {
   XTouch x;
   x.setTime(0.0);
   x.update(inputs(8));
@@ -129,7 +129,7 @@ TEST_CASE("xtouch: a touched fader isn't moved by the app; release puts it back"
   CHECK(contains(x.update(s), mackie::fader(0, 0.9f)));
 }
 
-TEST_CASE("xtouch: a fader moved without touch isn't fought; its position is sent once it is still") {
+TEST_CASE("xtouch: a fader moved without touch isn't fought - its position is sent once it is still") {
   XTouch x;
   x.setTime(0.0);
   x.update(inputs(8));
@@ -559,7 +559,7 @@ TEST_CASE("xtouch: the transport, REC on the strips, and the tape counter") {
   CHECK(contains(out, Message::cc(1, 65, mackie::segmentChar('3'))));
 }
 
-TEST_CASE("xtouch: punch in/out on DROP; the KeyLab's own Punch In and Punch Out") {
+TEST_CASE("xtouch: punch in/out on DROP - the KeyLab's own Punch In and Punch Out") {
   XTouch x;
   x.setTime(0.0);
   x.update(inputs(8));
@@ -592,7 +592,7 @@ TEST_CASE("xtouch: the time display counts to the punch-in during a pre-roll") {
   CHECK(contains(out, Message::cc(1, 65, mackie::segmentChar('4'))));
 }
 
-TEST_CASE("xtouch: in the recorder the jog wheel moves the playhead; Shift: fine") {
+TEST_CASE("xtouch: in the recorder the jog wheel moves the playhead - Shift: fine") {
   XTouch x;
   x.setTime(0.0);
   auto s = inputs(8);
@@ -655,7 +655,7 @@ TEST_CASE("keylab: in the recorder the jog moves the playhead and its push switc
   CHECK(k.handle(Message::noteOn(1, 84, 127))[0].kind == SurfaceAction::Kind::SoundLoad);
 }
 
-TEST_CASE("xtouch: MARKER sets the left marker, Shift+MARKER the right; CYCLE loops") {
+TEST_CASE("xtouch: MARKER sets the left marker, Shift+MARKER the right - CYCLE loops") {
   XTouch x;
   x.setTime(0.0);
   auto s = inputs(8);
@@ -949,7 +949,7 @@ TEST_CASE("help: a surface's button says what it would do, without doing it") {
   }
 }
 
-TEST_CASE("help: the KeyLab's buttons by their own labels; a free one says so") {
+TEST_CASE("help: the KeyLab's buttons by their own labels - a free one says so") {
   XTouch x;
   x.setModel(*surfaceModel("keylab-mk2"));
   (void)x.update(inputs(4));

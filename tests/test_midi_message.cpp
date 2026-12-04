@@ -72,7 +72,7 @@ TEST_CASE("midi port labels") {
   CHECK(PortRef{"A", 0} < PortRef{"A", 1});
 }
 
-TEST_CASE("stream decoder: clock inside a SysEx comes out on its own; a cut-off SysEx doesn't swallow notes") {
+TEST_CASE("stream decoder: clock inside a SysEx comes out on its own - a cut-off SysEx doesn't swallow notes") {
   StreamDecoder d;
   std::vector<Message> got;
   auto feed = [&](std::vector<std::uint8_t> b) { d.feed(b, 0, [&](Message&& m) { got.push_back(std::move(m)); }); };

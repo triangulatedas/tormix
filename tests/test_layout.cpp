@@ -24,7 +24,7 @@ DeviceModel model3() {
 
 }  // namespace
 
-TEST_CASE("scenes: a scene shows its channels; hiding one changes the scene") {
+TEST_CASE("scenes: a scene shows its channels - hiding one changes the scene") {
   const auto m = model3();
   DeviceLayout l;
   l.ensureDefaults(m);

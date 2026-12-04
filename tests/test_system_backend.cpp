@@ -102,7 +102,7 @@ TEST_CASE("system: faders, pan, mute, solo and the mix level") {
   CHECK(system::gainsOf(m, 2).mix[0] == 0.0f);
 }
 
-TEST_CASE("system: without monitoring the inputs are only metered; without mixing Tormix plays straight out") {
+TEST_CASE("system: without monitoring the inputs are only metered - without mixing Tormix plays straight out") {
   auto m = system::makeSystemModel(shape());
   set(m, "mix.main.input.1.level", static_cast<float>(dbToFader(0.0)));
   audio::SoftMixer mx(2, 4);

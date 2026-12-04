@@ -537,7 +537,7 @@ TEST_CASE("performance switch: program changes from the pedal switch, not the mo
   CHECK(back->clockOutputs == f.rig.clockOutputs);
 }
 
-TEST_CASE("router: a track with no input plays nothing; one with no output sends nothing") {
+TEST_CASE("router: a track with no input plays nothing - one with no output sends nothing") {
   Fixture f;
   auto& a = f.add("a");
   a.in = {Source::Kind::None, {}, {}};
