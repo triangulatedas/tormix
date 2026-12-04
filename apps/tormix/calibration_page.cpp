@@ -177,11 +177,65 @@ std::vector<surface::HandKnob> App::suggestedKnobs(const std::string& backend, c
   return out;
 }
 
-void App::drawCalibrationPrefs() {
-  auto& cals = layouts_.calibrations;
-  if (calIndex_ >= cals.size()) calIndex_ = cals.empty() ? 0 : cals.size() - 1;
-  Calibration* cal = cals.empty() ? nullptr : &cals[calIndex_];
-  // The interface: the calibration's own, else the first with gains or trims (the Quantum).
+namespace {
+
+// Store: the interface's levels, and the levels devices take over MIDI that come back on it.
+Calibration captureCalibration(const MidiView& midi, MixerSession& s, const DeviceModel& m, const Calibration& base) {
+  auto c = surface::capture(s, base, nowText());
+  c.levels.clear();
+  for (const auto& l : midi.midiLevels()) {
+    const auto prefix = std::format("in:{}:", m.info.id);
+    if (!l.value || !l.returnChannel.starts_with(prefix)) continue;
+    int channel = 0;
+    const std::string_view rest = std::string_view(l.returnChannel).substr(prefix.size());
+    if (std::from_chars(rest.data(), rest.data() + rest.size(), channel).ec != std::errc{}) continue;
+    c.levels.push_back({l.port, l.name, *l.value, l.max, channel});
+  }
+  return c;
+}
+
+// Stored device levels that differ from the device now (known values only): {port, stored value}.
+std::vector<std::pair<std::string, int>> midiLevelDiffs(const MidiView& midi, const Calibration& c) {
+  std::vector<std::pair<std::string, int>> out;
+  for (const auto& l : midi.midiLevels())
+    for (const auto& st : c.levels)
+      if (st.port == l.port && l.value && *l.value != st.value) out.emplace_back(st.port, st.value);
+  return out;
+}
+
+// The name popup ("##calname"), opened with `start` in its field.
+void openNamePopup(std::array<char, 48>& name, const std::string& start) {
+  name.fill(0);
+  start.copy(name.data(), name.size() - 1);
+  ImGui::OpenPopup("##calname");
+}
+
+}  // namespace
+
+struct App::DeviceLevelList {
+  std::vector<MidiView::MidiLevel> list;
+};
+
+// A row of the inputs table: an input or stereo pair, and what sets its level.
+struct App::CalibrationRow {
+  const Channel* ch = nullptr;
+  const Channel* partner = nullptr;   // a stereo pair's second half
+  std::vector<const Channel*> chans;  // ch, and the partner
+  surface::CalibratedInput* in = nullptr;  // in the calibration; nullptr: not yet
+  double target = surface::kDefaultTargetDb;
+  std::vector<std::string> keys;                      // what Tormix sets on the interface ("gain", "trim", "pad")
+  const MidiView::MidiLevel* midiLevel = nullptr;     // a device's level over MIDI that comes back on it
+  std::string name;
+  // The knobs only a hand can turn on the way in: suggested ones (`knob`), and as noted in the
+  // calibration (`stored`).
+  struct Knob {
+    surface::HandKnob knob;
+    surface::HandKnob* stored = nullptr;
+  };
+  std::vector<Knob> knobs;
+};
+
+std::string App::calibrationDevice(const Calibration* cal) const {
   std::string backend = cal ? cal->device : std::string{};
   if (backend.empty())
     for (const auto& d : devices_)
@@ -189,31 +243,17 @@ void App::drawCalibrationPrefs() {
         backend = d.backend;
         break;
       }
+  return backend;
+}
+
+void App::drawCalibrationPrefs() {
+  auto& cals = layouts_.calibrations;
+  if (calIndex_ >= cals.size()) calIndex_ = cals.empty() ? 0 : cals.size() - 1;
+  Calibration* cal = cals.empty() ? nullptr : &cals[calIndex_];
+  // The interface: the calibration's own, else the first with gains or trims (the Quantum).
+  const std::string backend = calibrationDevice(cal);
   MixerSession* s = devices_.sessionFor(backend);
   const DeviceModel* m = s && s->model() ? &*s->model() : nullptr;
-
-  // Store: the interface's levels, and the levels devices take over MIDI that come back on it.
-  auto captureAll = [&](const Calibration& base) {
-    auto c = surface::capture(*s, base, nowText());
-    c.levels.clear();
-    for (const auto& l : midi_->midiLevels()) {
-      const auto prefix = std::format("in:{}:", m->info.id);
-      if (!l.value || !l.returnChannel.starts_with(prefix)) continue;
-      int channel = 0;
-      const std::string_view rest = std::string_view(l.returnChannel).substr(prefix.size());
-      if (std::from_chars(rest.data(), rest.data() + rest.size(), channel).ec != std::errc{}) continue;
-      c.levels.push_back({l.port, l.name, *l.value, l.max, channel});
-    }
-    return c;
-  };
-  // Stored device levels that differ from the device now (known values only).
-  auto midiDiffs = [&](const Calibration& c) {
-    std::vector<std::pair<std::string, int>> out;
-    for (const auto& l : midi_->midiLevels())
-      for (const auto& st : c.levels)
-        if (st.port == l.port && l.value && *l.value != st.value) out.emplace_back(st.port, st.value);
-    return out;
-  };
   if (ImGui::IsWindowAppearing() || calReadAt_ < 0 || ImGui::GetTime() - calReadAt_ > 5.0) {  // turned on the device?
     midi_->readMidiLevels();
     calReadAt_ = ImGui::GetTime();
@@ -225,6 +265,23 @@ void App::drawCalibrationPrefs() {
   ImGui::PopStyleColor();
   ImGui::Spacing();
 
+  drawCalibrationPicker(cal, backend, s, m);
+  const bool ready = cal && m;
+  const auto diff = ready ? surface::differences(*cal, *s) : std::vector<surface::LevelChange>{};
+  const auto mdiff = ready ? midiLevelDiffs(*midi_, *cal) : std::vector<std::pair<std::string, int>>{};
+  drawCalibrationActions(cal, backend, s, m, diff, mdiff);
+
+  if (!m) {
+    ImGui::Spacing();
+    ImGui::TextDisabled("No audio interface with input levels is connected.");
+    return;
+  }
+  drawCalibrationStatus(cal, *m, diff.size() + mdiff.size());
+  drawCalibrationTable(cal, backend, *s, *m, diff);
+}
+
+void App::drawCalibrationPicker(Calibration*& cal, const std::string& backend, MixerSession* s, const DeviceModel* m) {
+  auto& cals = layouts_.calibrations;
   // Which calibration, and what to do with it.
   if (ui::dropButton("##calpick", cal ? cal->name : std::string("None yet"), 180, {.icon = ui::Icon::Calibrate}))
     ImGui::OpenPopup("##calpicklist");
@@ -238,11 +295,6 @@ void App::drawCalibrationPrefs() {
     if (cals.empty()) ImGui::TextDisabled("No calibration yet: + reads the interface");
     ImGui::EndPopup();
   }
-  auto openName = [&](const std::string& start) {
-    calName_.fill(0);
-    start.copy(calName_.data(), calName_.size() - 1);
-    ImGui::OpenPopup("##calname");
-  };
   ImGui::SameLine();
   if (iconButton("##calnew", ui::Icon::Plus, "New calibration\nReads the interface's input levels now", m != nullptr)) {
     Calibration c{.name = cals.empty() ? "Studio" : std::format("Calibration {}", cals.size() + 1), .device = backend};
@@ -250,19 +302,23 @@ void App::drawCalibrationPrefs() {
       for (const auto& in : cal->inputs) c.inputs.push_back({.number = in.number, .targetDb = in.targetDb});
       c.knobs = cal->knobs;
     }
-    cals.push_back(captureAll(c));
+    cals.push_back(captureCalibration(*midi_, *s, *m, c));
     calIndex_ = cals.size() - 1;
     cal = &cals.back();
     markLayoutDirty();
     status_ = std::format("Calibration \"{}\" stored from {}", cal->name, m->info.name);
-    openName(cal->name);
+    openNamePopup(calName_, cal->name);
   }
+}
+
+void App::drawCalibrationActions(Calibration*& cal, const std::string& backend, MixerSession* s, const DeviceModel* m,
+                                 const std::vector<surface::LevelChange>& diff,
+                                 const std::vector<std::pair<std::string, int>>& mdiff) {
+  auto& cals = layouts_.calibrations;
   const bool ready = cal && m;
-  const auto diff = ready ? surface::differences(*cal, *s) : std::vector<surface::LevelChange>{};
-  const auto mdiff = ready ? midiDiffs(*cal) : std::vector<std::pair<std::string, int>>{};
   ImGui::SameLine();
   if (iconButton("##calstore", ui::Icon::Backup, "Store\nRead the interface's input levels into this calibration now", ready)) {
-    *cal = captureAll(*cal);
+    *cal = captureCalibration(*midi_, *s, *m, *cal);
     markLayoutDirty();
     status_ = std::format("Calibration \"{}\" stored", cal->name);
   }
@@ -284,7 +340,7 @@ void App::drawCalibrationPrefs() {
                  ready && hasScenes && !calJob_))
     ImGui::OpenPopup("##calscenelist");
   ImGui::SameLine();
-  if (iconButton("##calrename", ui::Icon::Names, "Rename", cal != nullptr)) openName(cal->name);
+  if (iconButton("##calrename", ui::Icon::Names, "Rename", cal != nullptr)) openNamePopup(calName_, cal->name);
   ImGui::SameLine();
   if (iconButton("##caldelete", ui::Icon::Trash, "Delete this calibration", cal != nullptr && !calJob_)) ImGui::OpenPopup("##caldel");
   ImGui::SameLine();
@@ -343,12 +399,9 @@ void App::drawCalibrationPrefs() {
     ImGui::TextDisabled("%zu ticked", picked.size());
     ImGui::EndPopup();
   }
+}
 
-  if (!m) {
-    ImGui::Spacing();
-    ImGui::TextDisabled("No audio interface with input levels is connected.");
-    return;
-  }
+void App::drawCalibrationStatus(const Calibration* cal, const DeviceModel& m, std::size_t differences) {
   // Where it stands.
   ImGui::Spacing();
   if (calJob_) {
@@ -356,9 +409,9 @@ void App::drawCalibrationPrefs() {
                        std::min(calJob_->next + 1, calJob_->scenes.size()), calJob_->scenes.size(),
                        calJob_->next < calJob_->scenes.size() ? calJob_->scenes[calJob_->next].c_str() : "returning");
   } else if (cal) {
-    ImGui::TextDisabled("Stored %s on %s.", cal->stored.c_str(), m->info.name.c_str());
+    ImGui::TextDisabled("Stored %s on %s.", cal->stored.c_str(), m.info.name.c_str());
     ImGui::SameLine();
-    const std::size_t n = diff.size() + mdiff.size();
+    const std::size_t n = differences;
     if (n == 0) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kMeterGreen), "The rig matches it.");
     else
       ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%zu setting%s differ%s from it now.", n,
@@ -367,262 +420,294 @@ void App::drawCalibrationPrefs() {
     ImGui::TextDisabled("Set each input so its loudest playing peaks near -10 dBFS, then + stores the levels.");
   }
   ImGui::Spacing();
+}
 
-  // The instruments: a row per input or stereo pair, what sets its level, the target and the check.
-  const auto& layout = layouts_.forDevice(m->info.id);
-  const auto midiLevels = midi_->midiLevels();
+App::CalibrationRow App::calibrationRow(const Channel& ch, Calibration* cal, const std::string& backend, const MixerSession& s,
+                                        const DeviceModel& m, const DeviceLevelList& levels) const {
   auto midiLevelOn = [&](int number) -> const MidiView::MidiLevel* {
-    const auto ch = std::format("in:{}:{}", m->info.id, number);
-    for (const auto& l : midiLevels)
-      if (l.returnChannel == ch) return &l;
+    const auto id = std::format("in:{}:{}", m.info.id, number);
+    for (const auto& l : levels.list)
+      if (l.returnChannel == id) return &l;
     return nullptr;
   };
+  CalibrationRow row;
+  row.ch = &ch;
+  if (ch.stereoPartner)
+    for (const auto& c : m.inputs)
+      if (c.number == *ch.stereoPartner) row.partner = &c;
+  const Channel* partner = row.partner;
+  row.chans = {&ch};
+  if (partner) row.chans.push_back(partner);
+  row.in = cal ? cal->input(ch.number) : nullptr;
+  row.target = row.in ? row.in->targetDb : surface::kDefaultTargetDb;
+  row.keys = surface::levelKeys(s, ch);
+  row.midiLevel = midiLevelOn(ch.number) ? midiLevelOn(ch.number) : partner ? midiLevelOn(partner->number) : nullptr;
+  row.name = channelName(ch);
+  if (partner)
+    for (const char* tail : {" L", " l", " 1"})
+      if (row.name.size() > 2 && row.name.ends_with(tail)) row.name.resize(row.name.size() - 2);
+  // The knobs only a hand can turn on the way in: the ones Tormix knows of (the Scarlett's
+  // or the Ultragain's gain, from the links and routing; the instrument's own output), as
+  // noted in the calibration, plus any the user added.
+  auto& knobs = row.knobs;
+  const auto& name = row.name;
+  for (auto& k : suggestedKnobs(backend, m, ch, row.midiLevel || !row.keys.empty() ? std::string{} : name))
+    knobs.push_back({std::move(k)});
+  if (partner)  // the pair's other half: its own gain knob, when it has another
+    for (auto& k : suggestedKnobs(backend, m, *partner, {}))
+      if (std::ranges::none_of(knobs, [&](const CalibrationRow::Knob& r) { return r.knob.device == k.device && r.knob.knob == k.knob; }))
+        knobs.insert(knobs.begin() + 1, {std::move(k)});
+  if (!row.keys.empty() && name.find("Mic") == std::string::npos && name.find("mic") == std::string::npos)
+    knobs.push_back({{name, "Output", 0.5f, ch.number}});  // a line input: the instrument's own output
+  if (cal)
+    for (auto& k : cal->knobs) {
+      if (k.input != ch.number && !(partner && k.input == partner->number)) continue;
+      auto it = std::ranges::find_if(knobs, [&](const CalibrationRow::Knob& r) { return !r.stored && r.knob.device == k.device && r.knob.knob == k.knob; });
+      if (it != knobs.end()) it->stored = &k;
+      else knobs.push_back({k, &k});
+    }
+  return row;
+}
+
+void App::drawCalibrationTable(Calibration* cal, const std::string& backend, MixerSession& s, const DeviceModel& m,
+                               const std::vector<surface::LevelChange>& diff) {
+  // The instruments: a row per input or stereo pair, what sets its level, the target and the check.
+  const auto& layout = layouts_.forDevice(m.info.id);
+  const DeviceLevelList midiLevels{midi_->midiLevels()};
   constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY |
                                      ImGuiTableFlags_BordersInnerH;
-  if (ImGui::BeginTable("##calinputs", 7, kFlags, ImVec2(0, std::max(150.0f, ImGui::GetContentRegionAvail().y - 4.0f)))) {
-    ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Input", ImGuiTableColumnFlags_WidthFixed, 84);
-    ImGui::TableSetupColumn("Tormix sets", ImGuiTableColumnFlags_WidthFixed, 120);
-    ImGui::TableSetupColumn("By hand", ImGuiTableColumnFlags_WidthFixed);  // fits its widest row
-    ImGui::TableSetupColumn("Target", ImGuiTableColumnFlags_WidthFixed, 56);
-    ImGui::TableSetupColumn("Peak", ImGuiTableColumnFlags_WidthFixed, 128);
-    ImGui::TableSetupColumn("Check", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn("##fix", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight() * 1.3f);
-    ImGui::TableHeadersRow();
-    for (const auto& ch : m->inputs) {
-      if (ch.kind == ChannelKind::Playback) continue;
-      if (ch.stereoPartner && *ch.stereoPartner < ch.number) continue;  // the pair's second half: in the first's row
-      auto lc = layout.channels.find(ch.number);
-      if (lc != layout.channels.end() && !lc->second.visible) continue;  // hidden in the mixer: not in use
-      const Channel* partner = nullptr;
-      if (ch.stereoPartner)
-        for (const auto& c : m->inputs)
-          if (c.number == *ch.stereoPartner) partner = &c;
-      std::vector<const Channel*> chans{&ch};
-      if (partner) chans.push_back(partner);
-      auto* in = cal ? cal->input(ch.number) : nullptr;
-      const double target = in ? in->targetDb : surface::kDefaultTargetDb;
-      const auto keys = surface::levelKeys(*s, ch);
-      const auto* midiLevel = midiLevelOn(ch.number) ? midiLevelOn(ch.number) : partner ? midiLevelOn(partner->number) : nullptr;
-      std::string name = channelName(ch);
-      if (partner)
-        for (const char* tail : {" L", " l", " 1"})
-          if (name.size() > 2 && name.ends_with(tail)) name.resize(name.size() - 2);
-      // The knobs only a hand can turn on the way in: the ones Tormix knows of (the Scarlett's
-      // or the Ultragain's gain, from the links and routing; the instrument's own output), as
-      // noted in the calibration, plus any the user added.
-      struct RowKnob {
-        surface::HandKnob knob;
-        surface::HandKnob* stored = nullptr;
-      };
-      std::vector<RowKnob> knobs;
-      for (auto& k : suggestedKnobs(backend, *m, ch, midiLevel || !keys.empty() ? std::string{} : name))
-        knobs.push_back({std::move(k)});
-      if (partner)  // the pair's other half: its own gain knob, when it has another
-        for (auto& k : suggestedKnobs(backend, *m, *partner, {}))
-          if (std::ranges::none_of(knobs, [&](const RowKnob& r) { return r.knob.device == k.device && r.knob.knob == k.knob; }))
-            knobs.insert(knobs.begin() + 1, {std::move(k)});
-      if (!keys.empty() && name.find("Mic") == std::string::npos && name.find("mic") == std::string::npos)
-        knobs.push_back({{name, "Output", 0.5f, ch.number}});  // a line input: the instrument's own output
-      if (cal)
-        for (auto& k : cal->knobs) {
-          if (k.input != ch.number && !(partner && k.input == partner->number)) continue;
-          auto it = std::ranges::find_if(knobs, [&](const RowKnob& r) { return !r.stored && r.knob.device == k.device && r.knob.knob == k.knob; });
-          if (it != knobs.end()) it->stored = &k;
-          else knobs.push_back({k, &k});
-        }
-      ImGui::PushID(ch.number);
-      ImGui::TableNextRow();
-      ImGui::TableNextColumn();
-      ImGui::AlignTextToFramePadding();
-      ImGui::TextUnformatted(fitText(name, 82).c_str());
-      if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s (%s%s)", name.c_str(), ch.hardwareLabel.c_str(), partner ? std::format(" + {}", partner->hardwareLabel).c_str() : "");
+  if (!ImGui::BeginTable("##calinputs", 7, kFlags, ImVec2(0, std::max(150.0f, ImGui::GetContentRegionAvail().y - 4.0f)))) return;
+  ImGui::TableSetupScrollFreeze(0, 1);
+  ImGui::TableSetupColumn("Input", ImGuiTableColumnFlags_WidthFixed, 84);
+  ImGui::TableSetupColumn("Tormix sets", ImGuiTableColumnFlags_WidthFixed, 120);
+  ImGui::TableSetupColumn("By hand", ImGuiTableColumnFlags_WidthFixed);  // fits its widest row
+  ImGui::TableSetupColumn("Target", ImGuiTableColumnFlags_WidthFixed, 56);
+  ImGui::TableSetupColumn("Peak", ImGuiTableColumnFlags_WidthFixed, 128);
+  ImGui::TableSetupColumn("Check", ImGuiTableColumnFlags_WidthStretch);
+  ImGui::TableSetupColumn("##fix", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight() * 1.3f);
+  ImGui::TableHeadersRow();
+  for (const auto& ch : m.inputs) {
+    if (ch.kind == ChannelKind::Playback) continue;
+    if (ch.stereoPartner && *ch.stereoPartner < ch.number) continue;  // the pair's second half: in the first's row
+    auto lc = layout.channels.find(ch.number);
+    if (lc != layout.channels.end() && !lc->second.visible) continue;  // hidden in the mixer: not in use
+    auto row = calibrationRow(ch, cal, backend, s, m, midiLevels);
+    ImGui::PushID(ch.number);
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(fitText(row.name, 82).c_str());
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("%s (%s%s)", row.name.c_str(), ch.hardwareLabel.c_str(),
+                        row.partner ? std::format(" + {}", row.partner->hardwareLabel).c_str() : "");
+    ImGui::TableNextColumn();
+    drawLevelSetters(row, cal, s, m, diff);
+    ImGui::TableNextColumn();
+    drawHandKnobs(row, cal);
+    drawCalibrationCheck(row, cal, s);
+    ImGui::PopID();
+  }
+  ImGui::EndTable();
+}
 
-      // What sets its level, on one line: Tormix's own gain/trim, the device's level over MIDI,
-      // and the knobs only a hand turns, each a small dial with its name.
-      ImGui::TableNextColumn();
-      bool first = true;
-      auto next = [&] {
-        if (!first) ImGui::SameLine(0, 12);
-        first = false;
-      };
-      if (!keys.empty()) {
-        next();
-        ImGui::AlignTextToFramePadding();
-        const bool differs = std::ranges::any_of(diff, [&](const auto& d) {
-          return d.number == ch.number || (partner && d.number == partner->number);
-        });
-        const auto now = levelText(*s, ch, currentValues(*s, ch));
-        const auto stored = in ? levelText(*s, ch, in->values) : std::string{};
-        if (differs) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", stored.c_str());
-        else ImGui::TextUnformatted((in ? stored : now).c_str());
-        if (ImGui::IsItemHovered()) {
-          const auto tip = differs ? std::format("Stored: {} dB\nNow: {} dB\nApply now sets it back", stored, now)
-                           : in    ? std::format("{} dB on the {}: Tormix sets it", stored, m->info.name)
-                                   : std::format("Not in this calibration yet ({} dB now): Store reads it", now);
-          ImGui::SetTooltip("%s", tip.c_str());
-        }
-      }
-      if (midiLevel) {
-        next();
-        const auto* stored = cal ? cal->levelFor(ch.number) : nullptr;
-        if (!stored && cal && partner) stored = cal->levelFor(partner->number);
-        if (midiLevel->value) {
-          const bool dragging = calDialPort_ == midiLevel->port;
-          float v = dragging ? calDial_ : static_cast<float>(*midiLevel->value) / static_cast<float>(midiLevel->max);
-          const bool differs = stored && stored->value != *midiLevel->value;
-          const bool turned = miniDial("##lvl", &v, true, differs ? theme::kStateWarning : theme::kKnobArc);
-          const bool hovered = ImGui::IsItemHovered();
-          if (ImGui::IsItemActive()) {
-            calDialPort_ = midiLevel->port;
-            calDial_ = v;
-          } else if (dragging) {
-            calDialPort_.clear();
-          }
-          if (turned) midi_->setMidiLevel(midiLevel->port, static_cast<int>(std::lround(v * static_cast<float>(midiLevel->max))));
-          ImGui::SameLine(0, 4);
-          ImGui::AlignTextToFramePadding();
-          ImGui::Text("%d", *midiLevel->value);
-          if (hovered || ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s %s: %d of %d\nTormix sets it over MIDI; drag to turn it%s", midiLevel->port.c_str(), midiLevel->name.c_str(),
-                              *midiLevel->value, midiLevel->max, stored ? std::format("\nStored: {}", stored->value).c_str() : "\nStore keeps it");
-        } else {
-          ImGui::AlignTextToFramePadding();
-          ImGui::TextDisabled("...");
-          if (ImGui::IsItemHovered()) ImGui::SetTooltip("Reading the %s's %s", midiLevel->port.c_str(), midiLevel->name.c_str());
-        }
-      }
-      ImGui::TableNextColumn();
-      first = true;
-      // The hand knobs: hollow until noted; turning one notes where it points. Right-click: rename or forget.
-      bool listChanged = false;  // cal->knobs grew or shrank: the rest waits for the next frame
-      for (std::size_t i = 0; i < knobs.size() && i < 3 && !listChanged; ++i) {
-        auto& rk = knobs[i];
-        auto& k = rk.stored ? *rk.stored : rk.knob;
-        next();
-        std::string shortName = k.device == name ? k.knob : k.device;
-        if (k.device != name && k.knob.starts_with("Gain ")) shortName += " " + k.knob.substr(5);
-        ImGui::PushID(static_cast<int>(i));
-        float pos = k.position;
-        const bool turned = miniDial("##hand", &pos, rk.stored != nullptr, theme::kTextMuted);
-        bool hovered = ImGui::IsItemHovered();
-        const bool rightClick = ImGui::IsItemClicked(ImGuiMouseButton_Right);
-        ImGui::SameLine(0, 4);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", shortName.c_str());
-        hovered = hovered || ImGui::IsItemHovered();
-        if (hovered)
-          ImGui::SetTooltip("%s %s, turned by hand: %s\nDrag the dial to note where it points (Shift = fine)\nRight-click to rename or forget",
-                            k.device.c_str(), k.knob.c_str(), rk.stored ? surface::clockText(k.position).c_str() : "not noted yet");
-        if (turned && cal) {
-          if (!rk.stored) {
-            auto noted = k;
-            noted.position = pos;
-            cal->knobs.push_back(std::move(noted));
-            listChanged = true;
-          } else {
-            rk.stored->position = pos;
-          }
-          markLayoutDirty();
-        }
-        if (rightClick && cal) {
-          if (!rk.stored) {
-            cal->knobs.push_back(k);
-            markLayoutDirty();
-            listChanged = true;
-          }
-          ImGui::OpenPopup("##knobedit");
-        }
-        if (rk.stored && !listChanged && ImGui::BeginPopup("##knobedit")) {
-          caption("THE KNOB");
-          if (editText("##dev", "Device", rk.stored->device, 160)) markLayoutDirty();
-          if (editText("##knob", "Knob", rk.stored->knob, 160)) markLayoutDirty();
-          if (iconButton("##knobdel", ui::Icon::Trash, "Forget this knob")) {
-            const auto* gone = rk.stored;
-            std::erase_if(cal->knobs, [&](const surface::HandKnob& x) { return &x == gone; });
-            markLayoutDirty();
-            listChanged = true;
-            ImGui::CloseCurrentPopup();
-          }
-          ImGui::EndPopup();
-        }
-        ImGui::PopID();
-      }
-      if (first && cal && keys.empty() && !midiLevel) {  // nothing known: a knob can be noted
-        if (iconButton("##knobadd", ui::Icon::Plus, "Note the knob that sets this level by hand", true, ImGui::GetFrameHeight())) {
-          cal->knobs.push_back({"Device", "Level", 0.5f, ch.number});
-          markLayoutDirty();
-        }
-      }
-
-
-      ImGui::TableNextColumn();
-      if (in) {
-        float t = static_cast<float>(in->targetDb);
-        ImGui::SetNextItemWidth(52);
-        if (ImGui::DragFloat("##target", &t, 0.1f, -30.0f, -1.0f, "%.1f")) {
-          in->targetDb = std::round(t * 10.0f) / 10.0f;
-          if (partner)
-            if (auto* p = cal->input(partner->number)) p->targetDb = in->targetDb;
-          markLayoutDirty();
-        }
-        if (ImGui::IsItemHovered())
-          ImGui::SetTooltip("Target (dBFS): what the loudest playing should peak at.\nDouble-click to type; -10 is the rig's level.");
-      } else {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%.1f", target);
-      }
-      // The live check: the louder side now, and the peak held since the last reset.
-      ImGui::TableNextColumn();
-      float nowDb = -120.0f;
-      for (const auto* c : chans) {
-        const float lin = s->meter(c->id).value_or(0.0f);
-        nowDb = std::max(nowDb, platform::gainToDb(lin));
-      }
-      float& peak = calPeak_.try_emplace(ch.number, -120.0f).first->second;
-      peak = std::max(peak, nowDb);
-      if (peakBar("##peak", nowDb, peak, target, 88)) peak = -120.0f;
-      ImGui::SameLine(0, 4);
-      if (peak > ui::kMeterFloorDb) ImGui::Text("%.1f", peak);
-      ImGui::TableNextColumn();
-      ImGui::AlignTextToFramePadding();
-      std::string what;
-      if (std::ranges::contains(keys, "gain")) what = "the gain";
-      else if (std::ranges::contains(keys, "trim")) what = "the trim";
-      else if (midiLevel) what = std::format("the {}'s {}", midiLevel->port, midiLevel->name);
-      else if (!knobs.empty()) what = std::format("the {}'s {}", knobs.front().knob.device, knobs.front().knob.knob);
-      const auto advice = surface::advise(peak, target, what);
-      if (advice.verdict != Advice::Verdict::Nothing) {  // silent rows stay empty: play to see
-        ImGui::PushStyleColor(ImGuiCol_Text, verdictColor(advice.verdict));
-        ImGui::TextWrapped("%s", advice.text.c_str());
-        ImGui::PopStyleColor();
-      }
-      ImGui::TableNextColumn();
-      // Tormix turns it itself where it can (not from a clipped peak: that one is unknown).
-      if (advice.verdict == Advice::Verdict::High || advice.verdict == Advice::Verdict::Low) {
-        if (auto c = surface::correction(*s, ch, advice.offDb)) {
-          const auto tip = std::format("Set the {} {} {:.1f} dB\nThen play again; Store keeps it", c->key,
-                                       c->movedDb > 0 ? "down" : "up", std::abs(c->movedDb));
-          if (iconButton("##fix", ui::Icon::Tools, tip.c_str(), true, ImGui::GetFrameHeight())) {
-            for (const auto* x : chans)
-              setParam(*s, std::format("{}.{}", x->id, c->key), c->to);
-            peak = -120.0f;
-          }
-        } else if (midiLevel && midiLevel->value && keys.empty()) {
-          if (auto to = surface::levelCorrection(*midiLevel->value, midiLevel->max, advice.offDb)) {
-            const auto tip = std::format("Set the {}'s {} to {} (now {})\nAbout {:.0f} dB; then play again, Store keeps it", midiLevel->port,
-                                         midiLevel->name, *to, *midiLevel->value, -advice.offDb);
-            if (iconButton("##fix", ui::Icon::Tools, tip.c_str(), true, ImGui::GetFrameHeight())) {
-              midi_->setMidiLevel(midiLevel->port, *to);
-              peak = -120.0f;
-            }
-          }
-        }
-      }
-      ImGui::PopID();
+void App::drawLevelSetters(const CalibrationRow& row, const Calibration* cal, const MixerSession& s, const DeviceModel& m,
+                           const std::vector<surface::LevelChange>& diff) {
+  // What Tormix sets of its level, on one line: the interface's own gain/trim (as text), and the
+  // device's level over MIDI (a small dial).
+  const Channel& ch = *row.ch;
+  const Channel* partner = row.partner;
+  const auto* in = row.in;
+  const auto* midiLevel = row.midiLevel;
+  bool first = true;
+  auto next = [&] {
+    if (!first) ImGui::SameLine(0, 12);
+    first = false;
+  };
+  if (!row.keys.empty()) {
+    next();
+    ImGui::AlignTextToFramePadding();
+    const bool differs = std::ranges::any_of(diff, [&](const auto& d) {
+      return d.number == ch.number || (partner && d.number == partner->number);
+    });
+    const auto now = levelText(s, ch, currentValues(s, ch));
+    const auto stored = in ? levelText(s, ch, in->values) : std::string{};
+    if (differs) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", stored.c_str());
+    else ImGui::TextUnformatted((in ? stored : now).c_str());
+    if (ImGui::IsItemHovered()) {
+      const auto tip = differs ? std::format("Stored: {} dB\nNow: {} dB\nApply now sets it back", stored, now)
+                       : in    ? std::format("{} dB on the {}: Tormix sets it", stored, m.info.name)
+                               : std::format("Not in this calibration yet ({} dB now): Store reads it", now);
+      ImGui::SetTooltip("%s", tip.c_str());
     }
-    ImGui::EndTable();
+  }
+  if (midiLevel) {
+    next();
+    const auto* stored = cal ? cal->levelFor(ch.number) : nullptr;
+    if (!stored && cal && partner) stored = cal->levelFor(partner->number);
+    if (midiLevel->value) {
+      const bool dragging = calDialPort_ == midiLevel->port;
+      float v = dragging ? calDial_ : static_cast<float>(*midiLevel->value) / static_cast<float>(midiLevel->max);
+      const bool differs = stored && stored->value != *midiLevel->value;
+      const bool turned = miniDial("##lvl", &v, true, differs ? theme::kStateWarning : theme::kKnobArc);
+      const bool hovered = ImGui::IsItemHovered();
+      if (ImGui::IsItemActive()) {
+        calDialPort_ = midiLevel->port;
+        calDial_ = v;
+      } else if (dragging) {
+        calDialPort_.clear();
+      }
+      if (turned) midi_->setMidiLevel(midiLevel->port, static_cast<int>(std::lround(v * static_cast<float>(midiLevel->max))));
+      ImGui::SameLine(0, 4);
+      ImGui::AlignTextToFramePadding();
+      ImGui::Text("%d", *midiLevel->value);
+      if (hovered || ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s %s: %d of %d\nTormix sets it over MIDI; drag to turn it%s", midiLevel->port.c_str(), midiLevel->name.c_str(),
+                          *midiLevel->value, midiLevel->max, stored ? std::format("\nStored: {}", stored->value).c_str() : "\nStore keeps it");
+    } else {
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextDisabled("...");
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Reading the %s's %s", midiLevel->port.c_str(), midiLevel->name.c_str());
+    }
+  }
+}
+
+void App::drawHandKnobs(CalibrationRow& row, Calibration* cal) {
+  // The hand knobs: hollow until noted; turning one notes where it points. Right-click: rename or forget.
+  const auto& name = row.name;
+  auto& knobs = row.knobs;
+  bool first = true;
+  auto next = [&] {
+    if (!first) ImGui::SameLine(0, 12);
+    first = false;
+  };
+  bool listChanged = false;  // cal->knobs grew or shrank: the rest waits for the next frame
+  for (std::size_t i = 0; i < knobs.size() && i < 3 && !listChanged; ++i) {
+    auto& rk = knobs[i];
+    auto& k = rk.stored ? *rk.stored : rk.knob;
+    next();
+    std::string shortName = k.device == name ? k.knob : k.device;
+    if (k.device != name && k.knob.starts_with("Gain ")) shortName += " " + k.knob.substr(5);
+    ImGui::PushID(static_cast<int>(i));
+    float pos = k.position;
+    const bool turned = miniDial("##hand", &pos, rk.stored != nullptr, theme::kTextMuted);
+    bool hovered = ImGui::IsItemHovered();
+    const bool rightClick = ImGui::IsItemClicked(ImGuiMouseButton_Right);
+    ImGui::SameLine(0, 4);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s", shortName.c_str());
+    hovered = hovered || ImGui::IsItemHovered();
+    if (hovered)
+      ImGui::SetTooltip("%s %s, turned by hand: %s\nDrag the dial to note where it points (Shift = fine)\nRight-click to rename or forget",
+                        k.device.c_str(), k.knob.c_str(), rk.stored ? surface::clockText(k.position).c_str() : "not noted yet");
+    if (turned && cal) {
+      if (!rk.stored) {
+        auto noted = k;
+        noted.position = pos;
+        cal->knobs.push_back(std::move(noted));
+        listChanged = true;
+      } else {
+        rk.stored->position = pos;
+      }
+      markLayoutDirty();
+    }
+    if (rightClick && cal) {
+      if (!rk.stored) {
+        cal->knobs.push_back(k);
+        markLayoutDirty();
+        listChanged = true;
+      }
+      ImGui::OpenPopup("##knobedit");
+    }
+    if (rk.stored && !listChanged && ImGui::BeginPopup("##knobedit")) {
+      caption("THE KNOB");
+      if (editText("##dev", "Device", rk.stored->device, 160)) markLayoutDirty();
+      if (editText("##knob", "Knob", rk.stored->knob, 160)) markLayoutDirty();
+      if (iconButton("##knobdel", ui::Icon::Trash, "Forget this knob")) {
+        const auto* gone = rk.stored;
+        std::erase_if(cal->knobs, [&](const surface::HandKnob& x) { return &x == gone; });
+        markLayoutDirty();
+        listChanged = true;
+        ImGui::CloseCurrentPopup();
+      }
+      ImGui::EndPopup();
+    }
+    ImGui::PopID();
+  }
+  if (first && cal && row.keys.empty() && !row.midiLevel) {  // nothing known: a knob can be noted
+    if (iconButton("##knobadd", ui::Icon::Plus, "Note the knob that sets this level by hand", true, ImGui::GetFrameHeight())) {
+      cal->knobs.push_back({"Device", "Level", 0.5f, row.ch->number});
+      markLayoutDirty();
+    }
+  }
+}
+
+void App::drawCalibrationCheck(const CalibrationRow& row, Calibration* cal, MixerSession& s) {
+  const Channel& ch = *row.ch;
+  auto* in = row.in;
+  const double target = row.target;
+  const auto* midiLevel = row.midiLevel;
+  ImGui::TableNextColumn();
+  if (in) {
+    float t = static_cast<float>(in->targetDb);
+    ImGui::SetNextItemWidth(52);
+    if (ImGui::DragFloat("##target", &t, 0.1f, -30.0f, -1.0f, "%.1f")) {
+      in->targetDb = std::round(t * 10.0f) / 10.0f;
+      if (row.partner)
+        if (auto* p = cal->input(row.partner->number)) p->targetDb = in->targetDb;
+      markLayoutDirty();
+    }
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("Target (dBFS): what the loudest playing should peak at.\nDouble-click to type; -10 is the rig's level.");
+  } else {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%.1f", target);
+  }
+  // The live check: the louder side now, and the peak held since the last reset.
+  ImGui::TableNextColumn();
+  float nowDb = -120.0f;
+  for (const auto* c : row.chans) {
+    const float lin = s.meter(c->id).value_or(0.0f);
+    nowDb = std::max(nowDb, platform::gainToDb(lin));
+  }
+  float& peak = calPeak_.try_emplace(ch.number, -120.0f).first->second;
+  peak = std::max(peak, nowDb);
+  if (peakBar("##peak", nowDb, peak, target, 88)) peak = -120.0f;
+  ImGui::SameLine(0, 4);
+  if (peak > ui::kMeterFloorDb) ImGui::Text("%.1f", peak);
+  ImGui::TableNextColumn();
+  ImGui::AlignTextToFramePadding();
+  std::string what;
+  if (std::ranges::contains(row.keys, "gain")) what = "the gain";
+  else if (std::ranges::contains(row.keys, "trim")) what = "the trim";
+  else if (midiLevel) what = std::format("the {}'s {}", midiLevel->port, midiLevel->name);
+  else if (!row.knobs.empty()) what = std::format("the {}'s {}", row.knobs.front().knob.device, row.knobs.front().knob.knob);
+  const auto advice = surface::advise(peak, target, what);
+  if (advice.verdict != Advice::Verdict::Nothing) {  // silent rows stay empty: play to see
+    ImGui::PushStyleColor(ImGuiCol_Text, verdictColor(advice.verdict));
+    ImGui::TextWrapped("%s", advice.text.c_str());
+    ImGui::PopStyleColor();
+  }
+  ImGui::TableNextColumn();
+  // Tormix turns it itself where it can (not from a clipped peak: that one is unknown).
+  if (advice.verdict == Advice::Verdict::High || advice.verdict == Advice::Verdict::Low) {
+    if (auto c = surface::correction(s, ch, advice.offDb)) {
+      const auto tip = std::format("Set the {} {} {:.1f} dB\nThen play again; Store keeps it", c->key,
+                                   c->movedDb > 0 ? "down" : "up", std::abs(c->movedDb));
+      if (iconButton("##fix", ui::Icon::Tools, tip.c_str(), true, ImGui::GetFrameHeight())) {
+        for (const auto* x : row.chans)
+          setParam(s, std::format("{}.{}", x->id, c->key), c->to);
+        peak = -120.0f;
+      }
+    } else if (midiLevel && midiLevel->value && row.keys.empty()) {
+      if (auto to = surface::levelCorrection(*midiLevel->value, midiLevel->max, advice.offDb)) {
+        const auto tip = std::format("Set the {}'s {} to {} (now {})\nAbout {:.0f} dB; then play again, Store keeps it", midiLevel->port,
+                                     midiLevel->name, *to, *midiLevel->value, -advice.offDb);
+        if (iconButton("##fix", ui::Icon::Tools, tip.c_str(), true, ImGui::GetFrameHeight())) {
+          midi_->setMidiLevel(midiLevel->port, *to);
+          peak = -120.0f;
+        }
+      }
+    }
   }
 }
 
