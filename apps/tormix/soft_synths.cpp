@@ -162,14 +162,17 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
                !std::ranges::contains(rig.audio.playAnyway, rack_.output().device());
   limitMs_ = rig.audio.latencyLimitMs;
   rack_.setInstrumentsOn(!overLimit_);
+  // A pair the device doesn't have (USB 3/4 on a box with two outputs): play on 1/2.
+  const int outs = rack_.output().channels();
+  const auto pairOf = [&](const midi::SoftInstrument& si) { return si.outputPair >= 0 && si.outputPair + 1 < outs ? si.outputPair : 0; };
   for (const auto& si : rig.instruments) {
     if (rack_.has(si.id)) {
-      rack_.setPair(si.id, si.outputPair);
+      rack_.setPair(si.id, pairOf(si));
       continue;
     }
     const auto key = specKey(si);
     if (auto f = failed_.find(si.id); f != failed_.end() && f->second.key == key) continue;
-    audio::Rack::Spec spec{si.id, si.file, si.pluginId, si.outputPair,
+    audio::Rack::Spec spec{si.id, si.file, si.pluginId, pairOf(si),
                            si.state.empty() ? std::filesystem::path{} : rigFolder_ / si.state, si.preset};
     if (auto s = reloadState_.find(si.id); s != reloadState_.end()) {
       spec.state = s->second;  // as it was a moment ago
