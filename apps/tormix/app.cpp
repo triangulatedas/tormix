@@ -219,7 +219,10 @@ constexpr const char* kSoloTip = "Solo: in the main mix only the soloed channels
 App::App(std::vector<std::string> backends, BackendOptions options, std::filesystem::path layoutFile,
          std::filesystem::path rigFile, bool midi)
     : devices_(std::move(options)), fixedDevices_(!backends.empty()),
-      midi_(std::make_unique<MidiView>(std::move(rigFile), midi)), layoutFile_(std::move(layoutFile)), help_(*midi_) {
+      midi_(std::make_unique<MidiView>(std::move(rigFile), midi)), layoutFile_(std::move(layoutFile)), help_(*midi_),
+      reels_(*midi_, devices_, layouts_,
+             {.status = [this](std::string text) { status_ = std::move(text); },
+              .setParam = [this](MixerSession& s, std::string_view id, ParamValue v) { return setParam(s, id, v); }}) {
   // What lights up on a controller: the app's own commands here, MIDI ones in the MIDI view.
   midi_->commandIsOn = [this](std::string_view command) {
     if (command == "main.mute" || command == "main.dim") {
@@ -309,8 +312,8 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
   midi_->mixerScenes.recall = [this](const std::string& name) {
     if (auto* s = devices_.sceneSession()) recallScene(*s->model(), layouts_.forDevice(s->model()->info.id), name);
   };
-  recorder_.links.recordingStarted = [this](const std::filesystem::path& dir) { noteRecordedWith(dir); };
-  recorder_.links.opened = [this](const std::filesystem::path& dir) { openedReel(dir); };
+  recorder_.links.recordingStarted = [this](const std::filesystem::path& dir) { reels_.recordingStarted(dir); };
+  recorder_.links.opened = [this](const std::filesystem::path& dir) { reels_.opened(dir); };
   midi_->openSettings = [this](MidiView::SettingsPage p) {
     openPrefs(p == MidiView::SettingsPage::Midi ? Prefs::Midi : Prefs::Audio);
   };
@@ -541,7 +544,7 @@ void App::draw() {
   handleShortcuts(model ? &*model : nullptr, layout);
   if (showPrefs_) drawPrefsWindow();
   help_.draw();
-  drawReelLink();
+  reels_.draw();
   // ⌘, opens Settings, as everywhere on macOS.
   if (ImGui::GetIO().KeySuper && ImGui::IsKeyPressed(ImGuiKey_Comma, false)) openPrefs(prefsPage_);
   if (showAbout_) {
@@ -3051,156 +3054,6 @@ void App::headerMenu(const char* popupId, ImVec2 hp, float w, const std::string&
   }
   if (extra) extra();
   ImGui::EndPopup();
-}
-
-// ---------- links: what a reel was recorded with ----------
-
-void App::noteRecordedWith(const std::filesystem::path& reelDir) {
-  if (reelDir.empty()) return;
-  midi::RecordedWith w;
-  const auto& rig = midi_->rig();
-  if (rig.currentPerformance >= 0 && rig.currentPerformance < static_cast<int>(rig.performances.size()))
-    w.performance = rig.performances[static_cast<std::size_t>(rig.currentPerformance)].name;
-  w.tracks = rig.tracks;
-  if (auto* s = devices_.sceneSession()) {
-    const auto& m = *s->model();
-    w.scene = layouts_.forDevice(m.info.id).activeScene;
-    w.mixDevice = m.info.id;
-    for (const auto& [id, p] : m.params)
-      if (id.starts_with("mix."))
-        if (const auto v = s->getFloat(id)) w.mix[id] = *v;
-  }
-  // The software instruments' sounds, as they are now (only those a track plays).
-  std::error_code ec;
-  std::filesystem::create_directories(reelDir / midi::kRecordedSounds, ec);
-  for (const auto& si : rig.instruments) {
-    if (std::ranges::none_of(rig.tracks, [&](const midi::Track& t) { return !t.out.isPort() && t.out.instrument == si.id; })) continue;
-    const std::string file = std::format("{}/{}.vstpreset", midi::kRecordedSounds, si.id);
-    if (midi_->saveInstrumentSound(si.id, reelDir / file)) w.sounds[si.id] = file;
-  }
-  // The tracks' stored slot sounds: the rig tidies away the ones it no longer uses, the reel
-  // keeps its own copy (As recorded puts them back).
-  for (const auto& t : w.tracks)
-    for (const auto& slot : t.slots)
-      if (slot.stored && !slot.state.empty()) {
-        const auto from = midi_->settingsDir() / slot.state;
-        const auto to = reelDir / midi::kRecordedSounds / std::filesystem::path(slot.state).filename();
-        std::filesystem::copy_file(from, to, std::filesystem::copy_options::skip_existing, ec);
-      }
-  if (auto r = midi::saveRecordedWith(w, reelDir); !r) status_ = r.error();
-}
-
-void App::openedReel(const std::filesystem::path& reelDir) {
-  reelLink_.reset();
-  auto w = midi::loadRecordedWith(reelDir);
-  if (!w) return;  // recorded before there were links
-  ReelLink l{.dir = reelDir, .with = std::move(*w)};
-  const bool found = !l.with.performance.empty() && midi_->recallByName(l.with.performance);
-  l.checkAt = ImGui::GetTime() + (found ? 1.5 : 0.2);  // its scene answers first
-  reelLink_ = std::move(l);
-}
-
-std::vector<std::string> App::reelChanges(const midi::RecordedWith& w) {
-  std::vector<std::string> out;
-  const auto& rig = midi_->rig();
-  const bool exists = std::ranges::contains(rig.performances, w.performance, &midi::Performance::name);
-  if (!w.performance.empty() && !exists) out.push_back(std::format("Performance \"{}\" no longer exists", w.performance));
-  for (const auto& t : w.tracks) {
-    const auto it = std::ranges::find(rig.tracks, t.id, &midi::Track::id);
-    if (it == rig.tracks.end()) {
-      out.push_back(std::format("{}: not in the rig now", t.name));
-      continue;
-    }
-    std::vector<std::string> what;
-    if (it->program != t.program || it->bankMsb != t.bankMsb || it->bankLsb != t.bankLsb || it->scene != t.scene) what.emplace_back("sound");
-    if (it->volume != t.volume) what.emplace_back("volume");
-    if (it->pan != t.pan) what.emplace_back("pan");
-    if (it->transpose != t.transpose) what.emplace_back("transpose");
-    if (it->out != t.out || it->outChannel != t.outChannel) what.emplace_back("output");
-    if (it->lowNote != t.lowNote || it->highNote != t.highNote) what.emplace_back("key range");
-    if (!what.empty()) {
-      std::string list;
-      for (const auto& x : what) list += (list.empty() ? "" : ", ") + x;
-      out.push_back(std::format("{}: {}", t.name, list));
-    }
-  }
-  for (const auto& t : rig.tracks)
-    if (!std::ranges::contains(w.tracks, t.id, &midi::Track::id)) out.push_back(std::format("{}: added since", t.name));
-  if (auto* s = devices_.sessionOf(w.mixDevice)) {
-    const auto& now = layouts_.forDevice(w.mixDevice).activeScene;
-    if (now != w.scene)
-      out.push_back(std::format("Mixer scene: \"{}\" then, \"{}\" now", w.scene.empty() ? "none" : w.scene, now.empty() ? "none" : now));
-    int differ = 0;
-    for (const auto& [id, v] : w.mix)
-      if (const auto cur = s->getFloat(id); cur && std::abs(*cur - v) > 0.005f) ++differ;
-    if (differ > 0) out.push_back(std::format("Mixer: {} setting{} (levels, pans, mutes, sends) differ", differ, differ == 1 ? "" : "s"));
-  }
-  return out;
-}
-
-void App::applyRecorded(const std::filesystem::path& reelDir, const midi::RecordedWith& w) {
-  // Slot sounds the rig has tidied away since: back from the reel's copy.
-  std::error_code ec;
-  for (const auto& t : w.tracks)
-    for (const auto& slot : t.slots)
-      if (slot.stored && !slot.state.empty()) {
-        const auto to = midi_->settingsDir() / slot.state;
-        const auto from = reelDir / midi::kRecordedSounds / std::filesystem::path(slot.state).filename();
-        if (!std::filesystem::exists(to, ec) && std::filesystem::exists(from, ec)) {
-          std::filesystem::create_directories(to.parent_path(), ec);
-          std::filesystem::copy_file(from, to, ec);
-        }
-      }
-  midi_->applyTracks(w.tracks);
-  std::string problems;
-  for (const auto& [id, file] : w.sounds)
-    if (midi_->instrumentLoaded(id))
-      if (auto r = midi_->loadInstrumentSound(id, reelDir / file); !r) problems += std::format(" {}: {}.", id, r.error());
-  if (auto* s = devices_.sessionOf(w.mixDevice))
-    for (const auto& [id, v] : w.mix)
-      if (const auto cur = s->getFloat(id); cur && std::abs(*cur - v) > 0.005f) setParam(*s, id, v);
-  status_ = problems.empty() ? std::string("As recorded: the tracks, sounds and mix of the recording (the performance shows *)")
-                             : "As recorded, but:" + problems;
-}
-
-void App::drawReelLink() {
-  if (!reelLink_) return;
-  auto& l = *reelLink_;
-  if (!l.ask) {
-    if (ImGui::GetTime() < l.checkAt || midi_->recallPending()) return;
-    l.changes = reelChanges(l.with);
-    if (l.changes.empty()) {
-      status_ = l.with.performance.empty() ? std::string("Reel: everything as it was recorded")
-                                           : std::format("Reel: \"{}\", as it was recorded", l.with.performance);
-      reelLink_.reset();
-      return;
-    }
-    l.ask = true;
-    ImGui::OpenPopup("Recorded with");
-  }
-  if (!ImGui::IsPopupOpen("Recorded with")) ImGui::OpenPopup("Recorded with");
-  if (ImGui::BeginPopupModal("Recorded with", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-    ImGui::TextUnformatted(l.with.performance.empty() ? "Changed since this reel was recorded:"
-                                                       : std::format("Changed since this reel was recorded with \"{}\":", l.with.performance).c_str());
-    for (const auto& c : l.changes) ImGui::BulletText("%s", c.c_str());
-    if (!l.with.sounds.empty()) ImGui::TextDisabled("Software instruments' sounds can't be compared; As recorded loads them too.");
-    ImGui::Spacing();
-    bool done = false;
-    if (ImGui::Button("As recorded")) {
-      applyRecorded(l.dir, l.with);
-      done = true;
-    }
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("The tracks, sounds and mixer as they were when it was recorded.\nThe performance shows as changed (*): update it, or load it again to go back.");
-    ImGui::SameLine();
-    if (ImGui::Button("As now") || ImGui::IsKeyPressed(ImGuiKey_Escape)) done = true;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keep the rig and the mixer as they are now");
-    if (done) {
-      ImGui::CloseCurrentPopup();
-      reelLink_.reset();
-    }
-    ImGui::EndPopup();
-  }
 }
 
 void App::recallScene(const DeviceModel& m, surface::DeviceLayout& layout, const std::string& name) {

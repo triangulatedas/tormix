@@ -29,6 +29,7 @@
 #include "device_set.hpp"
 #include "key_bindings.hpp"
 #include "recorder_view.hpp"
+#include "reel_links.hpp"
 #include "soft_synths.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
@@ -255,21 +256,6 @@ class App {
   bool fixedDevices_ = false;
   [[nodiscard]] MixerSession& session() { return devices_.session(); }
   [[nodiscard]] const MixerSession& session() const { return devices_.session(); }
-  // Links (docs/SCENES_PLAN.md): a reel notes what it is recorded with; opening it loads the
-  // performance and, when something changed since, asks: as recorded, or as now.
-  void noteRecordedWith(const std::filesystem::path& reelDir);
-  void openedReel(const std::filesystem::path& reelDir);
-  void drawReelLink();
-  [[nodiscard]] std::vector<std::string> reelChanges(const midi::RecordedWith& w);
-  void applyRecorded(const std::filesystem::path& reelDir, const midi::RecordedWith& w);
-  struct ReelLink {
-    std::filesystem::path dir;
-    midi::RecordedWith with;
-    double checkAt = 0;  // ImGui time: compare then (the performance and its scene have loaded)
-    std::vector<std::string> changes;
-    bool ask = false;
-  };
-  std::optional<ReelLink> reelLink_;
   void syncDevices();  // sessions for layouts_.devices
   bool devicesChanged_ = false;  // Settings > Devices changed the list: syncDevices() at the next update()
   // The recorder's USB tracks of other apps: each sent to a free loopback of its interface
@@ -297,6 +283,7 @@ class App {
   surface::LayoutStore layouts_;
   std::filesystem::path layoutFile_;
   ControllerHelp help_;  // after midi_: it inspects its inputs
+  ReelLinks reels_;      // after midi_, devices_ and layouts_
   bool layoutDirty_ = false;
   std::chrono::steady_clock::time_point layoutChanged_{};
   bool showChannels_ = false;
