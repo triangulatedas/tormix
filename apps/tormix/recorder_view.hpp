@@ -23,8 +23,8 @@
 #include "tormix/midi/deck.hpp"
 #include "tormix/audio/encode.hpp"
 #include "tormix/audio/instrument.hpp"
-#include "tormix/audio/offline.hpp"
 #include "tormix/midi/reel.hpp"
+#include "tape_export.hpp"
 #include "ui_common.hpp"
 
 namespace tormix::desktop {
@@ -142,12 +142,11 @@ class RecorderView {
     return reelName_.empty() || reelsDir_.empty() ? std::filesystem::path{} : reelsDir_ / reelName_;
   }
   // The audio side: a take file's waveform (kPeakRate points a second from its first sample;
-  // null until loaded), a track's input level (0..1), why a track can't record ("" = it can).
-  struct AudioSide {
+  // null until loaded); in CaptureSide, a track's input level (0..1), why it can't record
+  // ("" = it can), and the master's real-time pass (hardware recorded back through the interface).
+  struct AudioSide : tape_export::CaptureSide {
     std::function<const std::vector<float>*(const std::string& file)> peaks;
     std::function<std::uint64_t()> loadedCount;  // goes up as take files finish loading (their waveforms)
-    std::function<float(const std::string& track)> level;
-    std::function<std::string(const std::string& track)> problem;
     // A take file's samples (interleaved), for drawing the wave itself when zoomed in.
     struct Samples {
       const float* data = nullptr;
@@ -159,30 +158,9 @@ class RecorderView {
     // Playback levels (0..1) after the fader: a track's, and the whole tape's.
     std::function<float(const std::string& track)> playLevel;
     std::function<float()> masterLevel;
-    // The master's real-time pass (hardware recorded back through the interface): inputs to
-    // record besides the tracks (ids "export:<n>"; problem() and level() take them too), whether
-    // they are all ready, start and stop (called inside Deck::edit), whether the files are still
-    // being written; and a mixer channel's fader (dB), pan (-1..1; a stereo pair's balance) and mute.
-    struct Capture {
-      std::string id, name, input;
-    };
-    std::function<void(std::vector<Capture>)> setCapture;
-    std::function<bool()> captureReady;
-    std::function<void(double at)> startCapture;
-    struct Written {
-      std::string id, file;
-      double fileStart = 0;
-    };
-    std::function<std::vector<Written>()> stopCapture;
-    std::function<bool()> captureWriting;
     // What went wrong writing takes (a file that couldn't be written, silence where the disk
     // was too slow), since the last call.
     std::function<std::vector<std::string>()> takeErrors;
-    struct ChannelMix {
-      double db = 0, pan = 0;
-      bool mute = false;
-    };
-    std::function<std::optional<ChannelMix>(const std::string& channel)> channelMix;
   } audio;
   // MIDI tracks in the mixer: their volume and pan are the MIDI view's (0..127; nullopt when
   // the instrument has none), and their activity (a counter that goes up per message).
@@ -196,16 +174,9 @@ class RecorderView {
     std::function<std::uint32_t(const std::string& track)> activity;
     // A program's name on a track's instrument ("Prog 13" when it has no list).
     std::function<std::string(const std::string& track, int bankMsb, int bankLsb, int program)> programName;
-    // For the master export: where a track plays (a software instrument's id, else a MIDI
-    // output's name; both "" = nowhere), on which channel (0 = as recorded), and what sets its
-    // sound up first; a private copy of a software instrument, loaded offline (main thread);
-    // the audio stream's rate (0 = closed).
-    struct Sound {
-      std::string instrument, device;  // device: the MIDI output's name (the key for deviceReturn)
-      std::string deviceName;          // as shown (the user's name for the port, else its own)
-      int channel = 0;
-      std::vector<midi::Message> setup;
-    };
+    // For the master export: where a track plays (tape_export::TrackSound); a private copy of a
+    // software instrument, loaded offline (main thread); the audio stream's rate (0 = closed).
+    using Sound = tape_export::TrackSound;
     std::function<Sound(const std::string& track)> sound;
     std::function<std::expected<std::unique_ptr<audio::Instrument>, std::string>(const std::string& instrument, unsigned rate)>
         loadOffline;
@@ -213,9 +184,7 @@ class RecorderView {
     std::function<double()> instrumentsDb;  // the instruments' level (Settings > Audio), as they play live
     // Where a hardware device comes back into the interface (a mixer channel's id and its
     // hardware label; "" = not set), and setting it (saved in the rig).
-    struct Return {
-      std::string channel, input;
-    };
+    using Return = tape_export::DeviceReturn;
     std::function<Return(const std::string& device)> deviceReturn;
     std::function<void(const std::string& device, const Return& r)> setDeviceReturn;
   } midiSide;
@@ -352,15 +321,16 @@ class RecorderView {
   void loadLatestReel();
   void openReel(const std::filesystem::path& dir);
   void newReel();
-  // Export (docs/TODO.md), where the user chooses (a save panel; elsewhere the reel's folder's
-  // Export/): what plays on every MIDI track as one MIDI file; the audio tracks as a stereo
-  // mix (faders, pan, master) or as stems (a folder, one file per track, as recorded),
+  // Export (tape_export.hpp), where the user chooses (a save panel; else a name in the last
+  // export's folder): what plays on every MIDI track as one MIDI file; the audio tracks as a
+  // stereo mix (faders, pan, master) or as stems (a folder, one file per track, as recorded),
   // rendered in the background, faster than real time.
   void exportMidi(const std::filesystem::path& file);
   void exportProject(const std::filesystem::path& file);  // DAWproject, for Cubase 14
   void exportAudio(bool stems, const audio::Encoding& encoding, const std::filesystem::path& target);
   // The master (docs/EXPORT_PLAN.md, step 3): the audio tracks and the MIDI tracks through their
-  // software instruments, rendered offline; tracks on hardware are left out (for now).
+  // software instruments, rendered offline; with tracks on hardware, after a real-time pass
+  // that records them where they come back.
   void exportMaster(const audio::Encoding& encoding, const std::filesystem::path& target);
   // What goes into the master, a row each in the export window: audio tracks with takes, and
   // MIDI tracks that play something (a software instrument, or hardware recorded back).
@@ -415,7 +385,8 @@ class RecorderView {
   [[nodiscard]] float rulerHeight() const { return tempo_.bars ? 40.0f : 24.0f; }  // time 24 px, bars 16 above
   void forEachBar(double from, double to, const std::function<void(double t, int bar, bool labelled)>& f,
                   const std::function<void(double t)>& beat = {}) const;
-  enum class ExportKind : std::uint8_t { Midi, Mix, Stems, Project, Master } exportKind_ = ExportKind::Mix;
+  using ExportKind = tape_export::Kind;
+  ExportKind exportKind_ = ExportKind::Mix;
   bool showExport_ = false;
   std::filesystem::path exportChosen_;  // where the user chose to save ("" = a name in the last folder)
   std::string exportResult_;            // what the last export did
@@ -426,49 +397,18 @@ class RecorderView {
   std::filesystem::path chooseExport(const std::string& title, const std::string& name, const std::string& extension);
   std::filesystem::path exportDir_;  // the last export's folder (recorder.json)
   // The master's private instruments: used by the export's thread, freed here (main thread)
-  // once it is done. Before exporting_, so a running export is waited for before they go.
+  // once it is done. Before livePass_ and exporting_, so a running export is waited for before they go.
   std::vector<std::unique_ptr<audio::Instrument>> exportInstruments_;
-  // What the master renders (exportMaster gathers it, renderMaster runs on the export's thread).
-  struct MasterJob {
-    struct Clip {
-      std::string file;  // in the reel's folder
-      double fileStart = 0, from = 0, to = 0;
-      double volumeDb = 0, pan = 0, masterDb = 0;
-      bool remove = false;  // a capture: deleted once read
-      std::string name{};   // a capture: the device, for the status line
-    };
-    std::vector<Clip> clips;
-    std::vector<std::pair<audio::Instrument*, std::vector<audio::TimedMessage>>> players;
-    double end = 0;  // where the tape's sound ends (the instruments play on past it)
-    unsigned rate = 48000;
-    std::string note;
-    std::filesystem::path folder, target;
-    audio::Encoding encoding;
-    std::optional<double> lufs;  // the loudness target; none: as mixed
-    double instrumentsDb = 0;    // the instruments' level, as they play live
-  };
-  static std::string renderMaster(MasterJob job);
   // The real-time pass: the tape plays from 0:00 while the hardware is recorded.
-  struct LivePass {
-    enum class Phase : std::uint8_t { None, Waiting, Running, Closing } phase = Phase::None;
-    MasterJob job;
-    struct Device {
-      std::string id, channel, name;
-    };
-    std::vector<Device> devices;
-    double end = 0;          // the tape's end: then on until the hardware falls quiet
-    double quietFor = 0;     // seconds the inputs have been quiet past the end
-    double lastPos = 0;
-    double stoppedAt = 0;
-    bool loop = false, click = false;  // as they were (both off while it runs)
-    bool cancelled = false;
-    std::string why;         // when cancelled
-    std::chrono::steady_clock::time_point since{};
-    std::vector<AudioSide::Written> written;
-  } livePass_;
+  tape_export::LivePass livePass_;
   std::set<std::string> masterOut_;  // tracks left out of the master (by id), this session
+  [[nodiscard]] tape_export::LivePass::Rig liveRig();
+  void liveOutcome(tape_export::LivePass::Outcome o);  // shows what a step did; renders the master once recorded
   void updateLivePass();
   void cancelLivePass(const std::string& why);
+  // Runs an export on another thread: what it wrote is shown in Finder, its status line is the
+  // export's result.
+  void startExport(std::function<tape_export::Result()> job);
   std::future<std::string> exporting_;  // the status line when done
   // Renames the open reel (its folder too); "" when done, else why not.
   std::string renameReel(const std::string& name);

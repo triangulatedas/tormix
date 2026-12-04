@@ -22,7 +22,11 @@ add_executable(tormix_tests
   test_quantum_backend.cpp
   test_engine.cpp
   test_malformed_files.cpp
-  test_vst3.cpp)
+  test_vst3.cpp
+  test_tape_export.cpp
+  ${PROJECT_SOURCE_DIR}/apps/tormix/tape_export.cpp)
+# The recorder's export (apps/tormix/tape_export.*): app code without UI, compiled in here.
+target_include_directories(tormix_tests PRIVATE ${PROJECT_SOURCE_DIR}/apps/tormix)
 target_link_libraries(tormix_tests PRIVATE tormix_backends tormix_surface tormix_midi tormix_audio ZLIB::ZLIB doctest::doctest tormix_warnings)
 # Each test case is a ctest test of its own (ctest -R, -j). doctest's script lists them after
 # every build; a name may hold commas (escaped for doctest's filter) but no semicolons (CMake

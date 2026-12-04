@@ -54,6 +54,7 @@ add_executable(tormix MACOSX_BUNDLE
   add_device.cpp
   soft_synths.cpp
   recorder_audio.cpp
+  tape_export.cpp
   calibration_page.cpp
   ${TORMIX_EMBED_SOURCES}
   ${CMAKE_CURRENT_BINARY_DIR}/font_ui.cpp)
