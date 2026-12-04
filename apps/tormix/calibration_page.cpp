@@ -144,11 +144,6 @@ bool editText(const char* id, const char* hint, std::string& text, float width) 
 }
 }  // namespace
 
-MixerSession* App::sessionForEdit(std::string_view backend) {
-  auto it = std::ranges::find(devices_, backend, &Device::backend);
-  return it == devices_.end() ? nullptr : it->session.get();
-}
-
 std::vector<surface::HandKnob> App::suggestedKnobs(const std::string& backend, const DeviceModel& m, const Channel& ch,
                                                    const std::string& instrument) const {
   std::vector<surface::HandKnob> out;
@@ -193,7 +188,7 @@ void App::drawCalibrationPrefs() {
         backend = d.backend;
         break;
       }
-  MixerSession* s = sessionForEdit(backend);
+  MixerSession* s = sessionFor(backend);
   const DeviceModel* m = s && s->model() ? &*s->model() : nullptr;
 
   // Store: the interface's levels, and the levels devices take over MIDI that come back on it.
@@ -635,7 +630,7 @@ void App::drawCalibrationPrefs() {
 void App::stepCalibrationJob() {
   if (!calJob_) return;
   auto& job = *calJob_;
-  MixerSession* s = sessionForEdit(job.device);
+  MixerSession* s = sessionFor(job.device);
   auto cal = std::ranges::find(layouts_.calibrations, job.calibration, &Calibration::name);
   if (!s || !s->connected() || cal == layouts_.calibrations.end()) {
     status_ = "Applying the calibration to scenes stopped: the interface or the calibration is gone";

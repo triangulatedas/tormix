@@ -370,8 +370,13 @@ std::optional<std::size_t> App::deviceIndex(std::string_view backend) const {
 }
 
 const MixerSession* App::sessionFor(std::string_view backend) const {
-  auto it = std::ranges::find(devices_, backend, &Device::backend);
-  return it == devices_.end() ? nullptr : it->session.get();
+  const auto i = deviceIndex(backend);
+  return i ? devices_[*i].session.get() : nullptr;
+}
+
+MixerSession* App::sessionFor(std::string_view backend) {
+  const auto i = deviceIndex(backend);
+  return i ? devices_[*i].session.get() : nullptr;
 }
 
 std::string App::deviceName(const Device& d) const {
@@ -721,9 +726,7 @@ void App::connectLoopbacks() {
       continue;
     }
     const auto deviceId = t.id.substr(3, colon - 3);
-    MixerSession* session = nullptr;
-    for (auto& d : devices_)
-      if (d.session->model() && d.session->model()->info.id == deviceId) session = d.session.get();
+    MixerSession* session = sessionOf(deviceId);
     if (!session) {
       out.why = std::format("The interface with {} isn't connected", t.source);
       continue;
@@ -772,8 +775,7 @@ void App::connectLoopbacks() {
   // Sends Tormix turned on that no track needs now: off again.
   for (const auto& [deviceId, id] : loopbackSends_) {
     if (keep.contains({deviceId, id})) continue;
-    for (auto& d : devices_)
-      if (d.session->model() && d.session->model()->info.id == deviceId) (void)d.session->set(id, 0.0f);
+    if (auto* s = sessionOf(deviceId)) (void)s->set(id, 0.0f);
   }
   loopbackSends_ = std::move(keep);
   midi_->setLoopbacks(std::move(result));
@@ -3251,16 +3253,18 @@ void App::headerMenu(const char* popupId, ImVec2 hp, float w, const std::string&
   ImGui::EndPopup();
 }
 
-MixerSession* App::sessionOf(const std::string& modelId) {
+MixerSession* App::sessionWhere(const std::function<bool(const DeviceModel&)>& match) {
   for (auto& d : devices_)
-    if (d.session && d.session->model() && d.session->model()->info.id == modelId) return d.session.get();
+    if (d.session && d.session->model() && match(*d.session->model())) return d.session.get();
   return nullptr;
 }
 
+MixerSession* App::sessionOf(const std::string& modelId) {
+  return sessionWhere([&](const DeviceModel& m) { return m.info.id == modelId; });
+}
+
 MixerSession* App::sceneSession() {
-  for (auto& d : devices_)
-    if (d.session && d.session->model() && d.session->model()->caps.scenes) return d.session.get();
-  return nullptr;
+  return sessionWhere([](const DeviceModel& m) { return m.caps.scenes; });
 }
 
 // ---------- links: what a reel was recorded with ----------

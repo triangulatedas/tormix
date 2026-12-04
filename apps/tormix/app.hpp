@@ -190,7 +190,6 @@ class App {
   // Settings > Calibration (calibration_page.cpp): the interface's input levels by name.
   void drawCalibrationPrefs();
   void stepCalibrationJob();  // apply to scenes, a step per frame
-  [[nodiscard]] MixerSession* sessionForEdit(std::string_view backend);
   // The knobs only hands turn on the way into an input: a linked Scarlett's or gear's gain,
   // the instrument's own output (`instrument` = its name; "" = none).
   [[nodiscard]] std::vector<surface::HandKnob> suggestedKnobs(const std::string& backend, const DeviceModel& m, const Channel& ch,
@@ -254,8 +253,12 @@ class App {
   [[nodiscard]] std::optional<std::size_t> deviceIndex(std::string_view backend) const;
   [[nodiscard]] MixerSession& session() { return *devices_[focus_].session; }
   [[nodiscard]] const MixerSession& session() const { return *devices_[focus_].session; }
+  // The session of the device on this backend (nullptr: none).
   [[nodiscard]] const MixerSession* sessionFor(std::string_view backend) const;
-  // The session of the device with this model id; the first one with scenes (links).
+  [[nodiscard]] MixerSession* sessionFor(std::string_view backend);
+  // The session of the first connected device whose model `match`es; with this model id; the
+  // first one with scenes (links).
+  [[nodiscard]] MixerSession* sessionWhere(const std::function<bool(const DeviceModel&)>& match);
   [[nodiscard]] MixerSession* sessionOf(const std::string& modelId);
   [[nodiscard]] MixerSession* sceneSession();
   // Links (docs/SCENES_PLAN.md): a reel notes what it is recorded with; opening it loads the
