@@ -164,7 +164,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 
 ## 9. Build and tests
 
-- [ ] B1 Warning-clean build + `TORMIX_WERROR` option (rig.cpp:140, devices.cpp:267, test_midi_rig.cpp).
+- [x] B1 Warning-clean build + `TORMIX_WERROR` option (rig.cpp:140, devices.cpp:267, test_midi_rig.cpp).
 - [x] B2 `BUILD_TESTING OFF` before ogg; C archive flags; `URL_HASH` for doctest/SDL3/imgui/zlib; `TORMIX_VST3_DIR` from source dir.
 - [x] B3 CLI links scarlett2/mixer explicitly; duplicate library link warnings.
 - [x] B4 `doctest_discover_tests`; unique temp dirs.

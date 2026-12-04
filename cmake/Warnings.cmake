@@ -4,3 +4,13 @@ if(MSVC)
 else()
   target_compile_options(tormix_warnings INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion)
 endif()
+
+# Warnings as errors (CI, and before a release): -DTORMIX_WERROR=ON.
+option(TORMIX_WERROR "Treat compiler warnings in Tormix's own code as errors" OFF)
+if(TORMIX_WERROR)
+  if(MSVC)
+    target_compile_options(tormix_warnings INTERFACE /WX)
+  else()
+    target_compile_options(tormix_warnings INTERFACE -Werror)
+  endif()
+endif()
