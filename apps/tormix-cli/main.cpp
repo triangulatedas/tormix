@@ -1774,8 +1774,8 @@ int cmdPluginRender(const Options& o) {
   const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   float peak = 0;
   for (const float v : s.samples) peak = std::max(peak, std::fabs(v));
-  if (!audio::saveWav(o.args[2], s)) {
-    std::println(stderr, "can't write {}", o.args[2]);
+  if (const auto saved = audio::saveWav(o.args[2], s); !saved) {
+    std::println(stderr, "{}", saved.error());
     return 1;
   }
   const double secs = static_cast<double>(s.frames()) / kRate;

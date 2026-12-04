@@ -156,7 +156,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 
 ## 8. Style
 
-- [ ] Y1 Error convention: `expected<…, string>` vs `expected<…, Error>` vs bool/optional; `saveWav` bool; ~100 `(void)session().set(...)`. Write it down, apply.
+- [ ] Y1 Error convention: `expected<…, string>` vs `expected<…, Error>` vs bool/optional; `saveWav` bool; ~100 `(void)session().set(...)`. Write it down, apply. — *Written in docs/CODING_STYLE.md; `saveWav` done; the app's `(void)set` calls after D11.*
 - [ ] Y2 JSON: `ordered_json` everywhere, one indent.
 - [ ] Y3 Namespaces for cubase/controllers/screen.
 - [ ] Y4 Comment fixes: xtouch.hpp 236/257/313/188; engine.hpp 90; AudioSettings range; soft_mixer.cpp 81/128; recorder stale comments; duplicated comments (soft_synths.hpp 88, recorder_view.hpp 282/403, app.hpp 192).

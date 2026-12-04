@@ -125,13 +125,14 @@ std::shared_ptr<const Sound> loadWav(const std::filesystem::path& file) {
   return sound;
 }
 
-bool saveWav(const std::filesystem::path& file, const Sound& sound) {
+std::expected<void, std::string> saveWav(const std::filesystem::path& file, const Sound& sound) {
   std::FILE* f = std::fopen(file.string().c_str(), "wb");
-  if (!f) return false;
+  if (!f) return std::unexpected(std::format("can't create {}", file.string()));
   bool ok = writeHeader(f, sound.channels, sound.rate, static_cast<std::uint64_t>(sound.samples.size()) * 4);
   // Little-endian hosts only.
   ok = std::fwrite(sound.samples.data(), 4, sound.samples.size(), f) == sound.samples.size() && ok;
-  return std::fclose(f) == 0 && ok;
+  if (std::fclose(f) != 0 || !ok) return std::unexpected(std::format("can't write {}", file.string()));
+  return {};
 }
 
 std::vector<float> peaks(const Sound& sound, double perSecond) {

@@ -17,6 +17,7 @@
 #include <condition_variable>
 #include <stop_token>
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <map>
 #include <cmath>
@@ -41,7 +42,8 @@ struct Sound {
 };
 // WAV files: 32-bit float when written; 16/24-bit PCM and 32-bit float when read.
 std::shared_ptr<const Sound> loadWav(const std::filesystem::path& file);
-bool saveWav(const std::filesystem::path& file, const Sound& sound);
+// saveWav's error says what failed, with the file's path.
+[[nodiscard]] std::expected<void, std::string> saveWav(const std::filesystem::path& file, const Sound& sound);
 // The loudest level per 1/`perSecond` s (0..1), for drawing a waveform.
 std::vector<float> peaks(const Sound& sound, double perSecond);
 
