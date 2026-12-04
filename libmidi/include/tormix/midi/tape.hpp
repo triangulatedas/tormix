@@ -37,6 +37,21 @@ struct TapeEvent {
   bool operator==(const TapeEvent& o) const { return time == o.time && msg == o.msg; }
 };
 
+// Time spans (seconds, begin..end) without what `begin`..`end` covers.
+[[nodiscard]] std::vector<std::pair<double, double>> subtractSpan(const std::vector<std::pair<double, double>>& spans,
+                                                                  double begin, double end);
+
+// A note as it sounded: each Note On paired with the next Note Off of the same channel and
+// key (first on, first off).
+struct PlayedNote {
+  double start = 0, end = 0;  // seconds
+  int channel = 1, key = 60, velocity = 100, release = 64;
+  bool held = false;  // no Note Off yet: it ends at `heldUntil`
+};
+// The notes in `events`; a note still held at the end lasts until `heldUntil` (none when
+// `heldUntil` is below 0: such notes are left out).
+std::vector<PlayedNote> pairNotes(const std::vector<TapeEvent>& events, double heldUntil = -1);
+
 // One kind of control data on a track (what a control lane shows): a controller, pitch bend,
 // channel pressure, or program changes (with their bank select).
 struct ControlKind {

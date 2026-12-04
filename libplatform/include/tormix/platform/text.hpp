@@ -18,4 +18,11 @@ namespace tormix::platform {
 // Whether `a` and `b` are equal, ignoring ASCII case.
 [[nodiscard]] bool equalsNoCase(std::string_view a, std::string_view b);
 
+// `name` usable as a file name on every system: / \ : * ? " < > | become '-', trailing
+// spaces and dots go (Windows drops them); `fallback` when nothing is left.
+[[nodiscard]] std::string safeFileName(std::string name, std::string_view fallback = "Track");
+
+// The local time now, as strftime() writes it with `format` ("%Y-%m-%d %H:%M").
+[[nodiscard]] std::string localTime(const char* format);
+
 }  // namespace tormix::platform

@@ -1,4 +1,5 @@
 #include "tormix/midi/reel.hpp"
+#include "tormix/platform/text.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -32,12 +33,7 @@ void putVar(std::vector<std::uint8_t>& v, std::uint32_t n) {
   while (i > 0) v.push_back(buf[--i]);
 }
 
-std::string safeFileName(std::string s) {
-  for (auto& c : s)
-    if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') c = '-';
-  while (!s.empty() && (s.back() == ' ' || s.back() == '.')) s.pop_back();
-  return s.empty() ? std::string("Track") : s;
-}
+using platform::safeFileName;
 
 // Seconds on the reel's MIDI files' grid (a tick is a millisecond), where their events land.
 double onGrid(double seconds) { return static_cast<double>(std::llround(seconds * 1000.0)) / 1000.0; }

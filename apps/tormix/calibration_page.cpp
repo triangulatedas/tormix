@@ -10,6 +10,7 @@
 #include <format>
 
 #include "app.hpp"
+#include "tormix/platform/text.hpp"
 #include "tormix/platform/levels.hpp"
 #include "midi_view.hpp"
 #include "tormix/surface/calibration.hpp"
@@ -20,18 +21,7 @@ namespace {
 using surface::Advice;
 using surface::Calibration;
 
-std::string nowText() {
-  const std::time_t t = std::time(nullptr);
-  std::tm tm{};
-#ifdef _WIN32
-  localtime_s(&tm, &t);
-#else
-  localtime_r(&t, &tm);
-#endif
-  char buf[32];
-  std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M", &tm);
-  return buf;
-}
+std::string nowText() { return platform::localTime("%Y-%m-%d %H:%M"); }
 
 std::string channelName(const Channel& ch) { return ch.userLabel.empty() ? ch.hardwareLabel : ch.userLabel; }
 

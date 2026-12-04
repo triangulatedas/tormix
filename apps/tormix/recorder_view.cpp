@@ -1,4 +1,6 @@
 #include "recorder_view.hpp"
+#include "tormix/platform/clock.hpp"
+#include "tormix/platform/text.hpp"
 #include "tormix/platform/levels.hpp"
 #include "tormix/platform/files.hpp"
 
@@ -60,16 +62,7 @@ ImU32 withAlpha(ImU32 c, float a) {
   return (c & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
 }
 
-std::string clock(double t, bool tenths = true) {
-  // In whole tenths (or seconds) first, so 59.97 shows as 01:00.0 and not 00:60.0.
-  t = std::max(0.0, t);
-  if (!tenths) {
-    const auto whole = static_cast<long long>(t);
-    return std::format("{}:{:02}", whole / 60, whole % 60);
-  }
-  const auto d = std::llround(t * 10.0);
-  return std::format("{:02}:{:02}.{}", d / 600, (d / 10) % 60, d % 10);
-}
+std::string clock(double t, bool tenths = true) { return tapeClock(t, tenths); }
 
 // A tempo marker's chip on the ruler: its text ("96 3/4") and width.
 std::string chipText(const tormix::midi::TempoMark& m) { return std::format("{:g} {}/{}", m.bpm, m.beats, m.unit); }
@@ -278,7 +271,6 @@ void RecorderView::rebuildLanes() {
     t.pan = tt.pan;
     // Notes from the tape's messages: each Note On to its Note Off.
     t.notes.clear();
-    std::map<std::pair<int, int>, std::pair<double, int>> open;
     // While recording, the tape up to where the take starts, then the take so far.
     std::vector<midi::TapeEvent> merged;
     const std::vector<midi::TapeEvent>* events = &tt.events;
@@ -289,15 +281,9 @@ void RecorderView::rebuildLanes() {
         merged.insert(merged.end(), ev.begin(), ev.end());
         events = &merged;
       }
-    for (const auto& e : *events) {
-      const auto& m = e.msg;
-      if (m.isNoteOn()) open[{m.channel(), m.note()}] = {e.time, m.velocity()};
-      else if (m.isNoteOff())
-        if (auto it = open.find({m.channel(), m.note()}); it != open.end()) {
-          t.notes.push_back({it->second.first, e.time - it->second.first, m.note(), it->second.second});
-          open.erase(it);
-        }
-    }
+    // A note still held (while recording) lasts up to where the tape is.
+    for (const auto& n : midi::pairNotes(*events, std::max(0.0, playhead_)))
+      t.notes.push_back({n.start, n.held ? std::max(0.05, n.end - n.start) : n.end - n.start, n.key, n.velocity});
     // The control data: everything but notes; what it holds, and what the lane shows (the
     // first it holds when the chosen kind isn't there).
     t.controls.clear();
@@ -310,8 +296,6 @@ void RecorderView::rebuildLanes() {
     t.kinds = midi::controlKinds(t.controls);
     t.controlShow = tt.controlShow;
     if (!t.kinds.empty() && !std::ranges::contains(t.kinds, t.controlShow)) t.controlShow = t.kinds.front();
-    // Still held (while recording): up to where the tape is.
-    for (const auto& [key, v] : open) t.notes.push_back({v.first, std::max(0.05, playhead_ - v.first), key.second, v.second});
     // Each take with its own notes (for its row when the takes are shown).
     t.takes.clear();
     for (const auto& k : tt.takes) {
@@ -478,11 +462,7 @@ void reveal(const std::filesystem::path& p) {
 #endif
 }
 
-std::string safeName(std::string s) {
-  for (auto& c : s)
-    if (c == '/' || c == '\\' || c == ':') c = '-';
-  return s.empty() ? std::string("Track") : s;
-}
+std::string safeName(std::string s) { return platform::safeFileName(std::move(s)); }
 
 }  // namespace
 
@@ -1493,7 +1473,7 @@ void RecorderView::toggleClick() {
 
 void RecorderView::tapTempo(int bar) {
   // The average of the last taps (up to 8); a pause over 2 seconds starts again.
-  const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  const double now = platform::steadySeconds();
   if (!taps_.empty() && now - taps_.back() > 2.0) taps_.clear();
   taps_.push_back(now);
   if (taps_.size() > 8) taps_.erase(taps_.begin());
@@ -1782,7 +1762,7 @@ void RecorderView::drawProjectTempo() {
   {
     const bool hot = ImGui::IsItemHovered();
     const double since = taps_.empty() ? 1.0
-                                       : std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() - taps_.back();
+                                       : platform::steadySeconds() - taps_.back();
     const float flash = since < 0.15 ? static_cast<float>(1.0 - since / 0.15) : 0.0f;
     dl->AddCircleFilled(pc, pad * 0.48f, ImGui::GetColorU32(hot ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), 40);
     if (flash > 0) dl->AddCircleFilled(pc, pad * 0.48f, withAlpha(theme::kBrandSpark, flash * 0.8f), 40);
@@ -2410,16 +2390,7 @@ void RecorderView::drawTakes(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b)
     if (top)
       for (const auto& o : t.takes) {  // the takes that show cover it
         const Span os = spanOf(o);
-        std::vector<std::pair<double, double>> next;
-        for (const auto& [x, y] : parts) {
-          if (os.end <= x || os.begin >= y) {
-            next.emplace_back(x, y);
-            continue;
-          }
-          if (os.begin > x) next.emplace_back(x, os.begin);
-          if (os.end < y) next.emplace_back(os.end, y);
-        }
-        parts = std::move(next);
+        parts = midi::subtractSpan(parts, os.begin, os.end);
       }
     const float rowH = (y1 - y0 - 2.0f * pad) / static_cast<float>(t.highPitch - t.lowPitch + 1);
     for (const auto& [x, y] : parts) {

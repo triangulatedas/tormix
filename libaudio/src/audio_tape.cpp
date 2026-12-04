@@ -1,4 +1,5 @@
 #include "tormix/audio/audio_tape.hpp"
+#include "tormix/platform/clock.hpp"
 #include "tormix/platform/levels.hpp"
 #include "tormix/platform/files.hpp"
 
@@ -42,9 +43,7 @@ bool frameAt(const Sound& snd, double seconds, double rate, float& l, float& r) 
   return true;
 }
 
-double wallNow() {
-  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
+double wallNow() { return platform::steadySeconds(); }
 
 // The recorder's files: 32-bit float WAV (RF64 past 4 GiB); the sizes are filled in when the
 // file closes. Whether all of it reached the file.

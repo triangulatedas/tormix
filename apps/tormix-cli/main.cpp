@@ -47,6 +47,7 @@
 #include "tormix/audio/audio_tape.hpp"
 #include "tormix/midi/cubase.hpp"
 #include "tormix/midi/engine.hpp"
+#include "tormix/midi/backups.hpp"
 #include "tormix/midi/integra.hpp"
 #include "tormix/midi/ports.hpp"
 #include "tormix/midi/rig_file.hpp"
@@ -1227,11 +1228,7 @@ int cmdMidiIntegraSets(const Options& o) {
     std::println(stderr, "cannot open {}", !in ? in.error() : out.error());
     return 1;
   }
-  auto hex = [](const Message& m) {
-    std::string h;
-    for (auto b : m.bytes) h += std::format("{:02X} ", b);
-    return h;
-  };
+  auto hex = [](const Message& m) { return tormix::midi::sysex::hex(m.bytes); };
   auto ask = [&](const std::vector<Message>& requests, std::chrono::milliseconds wait) {
     {
       std::lock_guard lock(mutex);
@@ -1437,17 +1434,14 @@ int cmdSysex(const Options& o) {
     std::println(stderr, "usage: tormix-cli sysex <file.syx>");
     return 2;
   }
-  const auto bytes = tormix::platform::readFile(o.args[0]);
-  if (!bytes) {
-    std::println(stderr, "{}", bytes.error());
-    return 1;
-  }
-  auto msgs = tormix::midi::sysex::split(tormix::platform::asBytes(*bytes));
+  auto msgs = tormix::midi::backups::load(o.args[0]);
   if (!msgs) {
-    std::println(stderr, "not a SysEx file: {}", msgs.error());
+    std::println(stderr, "{}", msgs.error());
     return 1;
   }
-  std::println("{} messages, {} bytes", msgs->size(), bytes->size());
+  std::size_t bytes = 0;
+  for (const auto& m : *msgs) bytes += m.bytes.size();
+  std::println("{} messages, {} bytes", msgs->size(), bytes);
   for (std::size_t i = 0; i < msgs->size() && i < 8; ++i) {
     const auto info = tormix::midi::sysex::describe((*msgs)[i]);
     std::println("  {:>3}  {}: {}", i + 1, info.manufacturer, info.what);

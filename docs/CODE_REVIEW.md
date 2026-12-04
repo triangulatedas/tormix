@@ -151,7 +151,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] D9 Byte helpers ucnet vs scarlett2; `makeParamValue` vs `putPath`.
 - [x] D10 Backend thread patterns → `jthread` + `stop_token` everywhere.
 - [ ] D11 UI: strip chrome ×5, fader block ×4, meters ×3, text fit ×3 (UTF-8 unsafe), Seg corners ×4, alpha helpers, `linkedFloat`/`floatControl`, session lookups ×5, strip partner ×6, char-buffer copy ×15, `find(selected_)` ×12, INST browse ×3, `panText`/`curveText` copies, `pairItems`/`pairCombo`, GL texture upload ×2, port slug ×2, sysex_tool type lookup ×5.
-- [ ] D12 `saveWav`/`writeHeader` vs `encode.cpp` writer; steady-clock seconds ×3; `safeName` vs `safeFileName`; note pairing ×2; visible-span subtraction ×2; meter fall ×3; time text ×2; local date stamp ×2; `.syx` read ×2; Port Setup export ×2; CLI `hex`.
+- [x] D12 `saveWav`/`writeHeader` vs `encode.cpp` writer; steady-clock seconds ×3; `safeName` vs `safeFileName`; note pairing ×2; visible-span subtraction ×2; meter fall ×3; time text ×2; local date stamp ×2; `.syx` read ×2; Port Setup export ×2; CLI `hex`. (Port Setup ×2: the CLI previews, the app writes; both already go through `exportCubaseNames`, nothing left to share.)
 - [x] D13 `rack.cpp` waitBlocks loop ×3.
 
 ## 8. Style

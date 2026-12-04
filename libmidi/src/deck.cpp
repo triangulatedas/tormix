@@ -1,10 +1,11 @@
 #include "tormix/midi/deck.hpp"
+#include "tormix/platform/clock.hpp"
 
 #include <chrono>
 
 namespace tormix::midi {
 
-double Deck::now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+double Deck::now() { return platform::steadySeconds(); }
 
 Deck::Deck(Engine& engine) : engine_(engine) {
   engine_.setTrackTap([this](const std::string& track, const Message& m) {

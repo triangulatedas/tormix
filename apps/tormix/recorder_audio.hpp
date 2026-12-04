@@ -106,6 +106,7 @@ class RecorderAudio : public midi::TapeAudio {
   void load(const std::string& file);
   void publishPlayback(int pair);
   void fallMeters();  // once a frame
+  double lastFall_ = 0;  // when fallMeters() last ran (steady seconds)
 
   audio::AudioTape tape_;
   std::filesystem::path folder_;

@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "tormix/platform/clock.hpp"
 #include "tormix/platform/levels.hpp"
 #include "tormix/platform/text.hpp"
 
@@ -970,8 +971,7 @@ NowPlaying App::recorderScreen() {
     return n;
   }
   n.performance = recorder_.recording() ? "Recording" : recorder_.playing() ? "Playing" : "Recorder";
-  const auto tenths = static_cast<long long>(std::max(0.0, recorder_.position()) * 10.0);
-  n.track = std::format("{:02}:{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10);
+  n.track = tapeClock(recorder_.position());
   n.sound = recorder_.armed() ? "ARMED" : "";
   n.hasSounds = true;
   return n;
@@ -1036,7 +1036,7 @@ std::string App::auxMix(const DeviceModel& m, const surface::DeviceLayout& layou
 }
 
 float App::midiMeter(const std::string& track) {
-  const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  const double now = platform::steadySeconds();
   const auto count = midi_->trackActivity(track);
   auto& seen = midiSeen_[track];
   if (seen.first != count) seen = {count, now};
@@ -1463,7 +1463,7 @@ void App::updateSurface() {
   const FocusOn focusOn(focus_, controllerDevice());
   // While a firmware update is sent (it may be the X-Touch's own), send it nothing.
   if (midi_ && midi_->updatingFirmware()) return;
-  const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  const double now = platform::steadySeconds();
   const auto appPage = midiView() || recorderView() ? surface::SurfacePage::MidiTracks : surface::SurfacePage::Inputs;
   surfaceRanges_.clear();
   std::vector<std::pair<int, int>> trackRanges;

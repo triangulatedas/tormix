@@ -1,6 +1,7 @@
 #include "tormix/platform/text.hpp"
 
 #include <algorithm>
+#include <ctime>
 
 namespace tormix::platform {
 
@@ -28,6 +29,25 @@ bool containsNoCase(std::string_view text, std::string_view part) {
 
 bool equalsNoCase(std::string_view a, std::string_view b) {
   return std::ranges::equal(a, b, [](char x, char y) { return lowerChar(x) == lowerChar(y); });
+}
+
+std::string safeFileName(std::string name, std::string_view fallback) {
+  for (auto& c : name)
+    if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') c = '-';
+  while (!name.empty() && (name.back() == ' ' || name.back() == '.')) name.pop_back();
+  return name.empty() ? std::string(fallback) : name;
+}
+
+std::string localTime(const char* format) {
+  const std::time_t now = std::time(nullptr);
+  std::tm tm{};
+#if defined(_WIN32)
+  localtime_s(&tm, &now);
+#else
+  localtime_r(&now, &tm);
+#endif
+  char buf[64];
+  return std::strftime(buf, sizeof buf, format, &tm) ? std::string(buf) : std::string();
 }
 
 }  // namespace tormix::platform

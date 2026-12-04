@@ -1,6 +1,8 @@
 #include "ui_common.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <format>
 #include <cfloat>
 #include <charconv>
 
@@ -42,6 +44,17 @@ std::optional<std::uint32_t> parseRgb(const std::string& text) {
   auto [ptr, ec] = std::from_chars(text.data() + 1, text.data() + 7, v, 16);
   if (ec != std::errc{} || ptr != text.data() + 7) return std::nullopt;
   return v;
+}
+
+std::string tapeClock(double t, bool tenths) {
+  // In whole tenths (or seconds) first, so 59.97 shows as 01:00.0 and not 00:60.0.
+  t = std::max(0.0, t);
+  if (!tenths) {
+    const auto whole = static_cast<long long>(t);
+    return std::format("{}:{:02}", whole / 60, whole % 60);
+  }
+  const auto d = std::llround(t * 10.0);
+  return std::format("{:02}:{:02}.{}", d / 600, (d / 10) % 60, d % 10);
 }
 
 std::string fitText(const std::string& text, float width) {

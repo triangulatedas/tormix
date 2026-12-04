@@ -1,4 +1,5 @@
 #include "tormix/midi/ports.hpp"
+#include "tormix/platform/clock.hpp"
 #include "tormix/platform/text.hpp"
 
 #include <algorithm>
@@ -22,10 +23,7 @@ std::string portName(const libremidi::port_information& p) {
   return std::string(platform::trim(p.display_name.empty() ? p.port_name : p.display_name));
 }
 
-std::int64_t nowNs() {
-  return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
-      .count();
-}
+std::int64_t nowNs() { return platform::steadyNs(); }
 
 std::uint64_t usbLocation(const libremidi::port_information& p) {
   const auto* v = std::get_if<std::uint64_t>(&p.container);  // CoreMIDI: USBLocationID

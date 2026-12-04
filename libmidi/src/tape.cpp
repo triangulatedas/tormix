@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <map>
 #include <format>
 #include <optional>
@@ -28,19 +29,7 @@ void shiftTake(TapeTake& k, double by) {
 // Where take `k` of `t` shows: its span, minus what later takes cover.
 std::vector<std::pair<double, double>> visibleSpans(const TapeTrack& t, std::size_t k) {
   std::vector<std::pair<double, double>> visible{{t.takes[k].begin, t.takes[k].end}};
-  for (std::size_t j = k + 1; j < t.takes.size(); ++j) {
-    const double a = t.takes[j].begin, b = t.takes[j].end;
-    std::vector<std::pair<double, double>> next;
-    for (const auto& [x, y] : visible) {
-      if (b <= x || a >= y) {
-        next.emplace_back(x, y);
-        continue;
-      }
-      if (a > x) next.emplace_back(x, a);
-      if (b < y) next.emplace_back(b, y);
-    }
-    visible = std::move(next);
-  }
+  for (std::size_t j = k + 1; j < t.takes.size(); ++j) visible = subtractSpan(visible, t.takes[j].begin, t.takes[j].end);
   return visible;
 }
 }  // namespace
@@ -1011,6 +1000,45 @@ void Tape::releaseAll(std::vector<TapeOut>& out) {
   for (const auto& [track, ch] : pedals_) out.push_back({track, Message::cc(ch, 64, 0)});
   sounding_.clear();
   pedals_.clear();
+}
+
+std::vector<std::pair<double, double>> subtractSpan(const std::vector<std::pair<double, double>>& spans, double begin,
+                                                    double end) {
+  std::vector<std::pair<double, double>> out;
+  for (const auto& [x, y] : spans) {
+    if (end <= x || begin >= y) {
+      out.emplace_back(x, y);
+      continue;
+    }
+    if (begin > x) out.emplace_back(x, begin);
+    if (end < y) out.emplace_back(end, y);
+  }
+  return out;
+}
+
+std::vector<PlayedNote> pairNotes(const std::vector<TapeEvent>& events, double heldUntil) {
+  struct Open {
+    double time;
+    int velocity;
+  };
+  std::map<std::pair<int, int>, std::deque<Open>> open;  // channel, key
+  std::vector<PlayedNote> out;
+  for (const auto& e : events) {
+    const auto& m = e.msg;
+    if (m.isNoteOn()) open[{m.channel(), m.note()}].push_back({e.time, m.velocity()});
+    else if (m.isNoteOff()) {
+      auto it = open.find({m.channel(), m.note()});
+      if (it == open.end() || it->second.empty()) continue;
+      const auto o = it->second.front();
+      it->second.pop_front();
+      out.push_back({o.time, e.time, m.channel(), m.note(), o.velocity, m.velocity()});
+    }
+  }
+  if (heldUntil >= 0)
+    for (const auto& [k, q] : open)
+      for (const auto& o : q) out.push_back({o.time, heldUntil, k.first, k.second, o.velocity, 64, true});
+  std::ranges::stable_sort(out, {}, &PlayedNote::start);
+  return out;
 }
 
 }  // namespace tormix::midi

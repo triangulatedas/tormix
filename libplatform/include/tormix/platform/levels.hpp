@@ -25,4 +25,9 @@ inline constexpr double kFaderOffDb = -60.0;
   return gain > 0.0f ? std::max(floor, 20.0f * std::log10(gain)) : floor;
 }
 
+// A meter's held level after `seconds`: falling back at `dbPerSecond`, unless `now` is louder.
+[[nodiscard]] inline float meterFall(float held, float now, float seconds, float dbPerSecond) {
+  return std::max(now, held * dbToGain(-dbPerSecond * seconds));
+}
+
 }  // namespace tormix::platform

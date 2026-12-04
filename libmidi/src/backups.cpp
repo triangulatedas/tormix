@@ -1,4 +1,5 @@
 #include "tormix/midi/backups.hpp"
+#include "tormix/platform/text.hpp"
 #include "tormix/platform/files.hpp"
 
 #include <algorithm>
@@ -26,16 +27,8 @@ std::expected<std::filesystem::path, std::string> save(const std::filesystem::pa
   std::error_code ec;
   std::filesystem::create_directories(folder, ec);
   if (ec) return std::unexpected(std::format("can't make {}: {}", folder.string(), ec.message()));
-  const std::time_t now = std::time(nullptr);
-  std::tm tm{};
-#if defined(_WIN32)
-  localtime_s(&tm, &now);
-#else
-  localtime_r(&now, &tm);
-#endif
-  char stamp[32];
-  std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H-%M-%S", &tm);
-  auto file = folder / (std::string(stamp) + ".syx");
+  const auto stamp = platform::localTime("%Y-%m-%d %H-%M-%S");
+  auto file = folder / (stamp + ".syx");
   for (int n = 2; std::filesystem::exists(file, ec); ++n) file = folder / std::format("{} ({}).syx", stamp, n);
   const auto bytes = sysex::join(messages);
   if (auto saved = platform::writeFileAtomic(file, platform::asText(bytes));

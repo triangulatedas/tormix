@@ -1,4 +1,5 @@
 #include "tormix/midi/engine.hpp"
+#include "tormix/platform/clock.hpp"
 
 #include <algorithm>
 #include <format>
@@ -400,7 +401,7 @@ void Engine::panic() {
 
 void Engine::playFromScreen(const Message& m) {
   Message timed = m;
-  timed.time = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  timed.time = platform::steadyNs();
   onMessage(PortRef{.name = std::string(kScreenKeyboard)}, timed);
 }
 

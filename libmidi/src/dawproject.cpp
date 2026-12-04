@@ -54,17 +54,11 @@ class Ids {
 // A MIDI track's events as notes and points, relative to `start` (seconds).
 void writeMidiContent(std::string& x, Ids& ids, const Beats& b, const std::vector<TapeEvent>& events, double start,
                       double end) {
-  struct Open {
-    double time;
-    int vel;
-  };
-  std::map<std::pair<int, int>, std::deque<Open>> open;  // channel, key
   std::string notes;
-  auto note = [&](int ch, int key, double from, double to, int vel, int rel) {
+  for (const auto& n : pairNotes(events, end))
     notes += std::format("        <Note time=\"{}\" duration=\"{}\" channel=\"{}\" key=\"{}\" vel=\"{}\" rel=\"{}\"/>\n",
-                         num(b.span(start, from)), num(std::max(b.span(from, to), 0.001)), ch, key, num(vel / 127.0),
-                         num(rel / 127.0));
-  };
+                         num(b.span(start, n.start)), num(std::max(b.span(n.start, n.end), 0.001)), n.channel - 1, n.key,
+                         num(n.velocity / 127.0), num(n.release / 127.0));
   // Points by what they move: (kind, channel, controller).
   std::map<std::tuple<int, int, int>, std::vector<std::pair<double, double>>> points;
   for (const auto& e : events) {
@@ -72,22 +66,12 @@ void writeMidiContent(std::string& x, Ids& ids, const Beats& b, const std::vecto
     if (!m.isChannel()) continue;
     const int ch = m.channel() - 1;
     switch (m.type()) {
-      case Type::NoteOn: open[{ch, m.note()}].push_back({e.time, m.velocity()}); break;
-      case Type::NoteOff: {
-        auto& q = open[{ch, m.note()}];
-        if (q.empty()) break;
-        note(ch, m.note(), q.front().time, e.time, q.front().vel, m.velocity());
-        q.pop_front();
-        break;
-      }
       case Type::ControlChange: points[{0, ch, m.data1()}].emplace_back(e.time, m.value() / 127.0); break;
       case Type::PitchBend: points[{1, ch, 0}].emplace_back(e.time, ((m.data2() << 7) | m.data1()) / 16383.0); break;
       case Type::ChannelAftertouch: points[{2, ch, 0}].emplace_back(e.time, m.data1() / 127.0); break;
       default: break;
     }
   }
-  for (auto& [k, q] : open)  // still held at the end
-    for (const auto& o : q) note(k.first, k.second, o.time, end, o.vel, 64);
   x += std::format("      <Lanes id=\"{}\">\n", ids.next());
   x += std::format("       <Notes id=\"{}\">\n", ids.next());
   x += notes;

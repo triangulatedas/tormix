@@ -848,7 +848,7 @@ SoftSynths::RackResult SoftSynths::drawRack(midi::Rig& rig, const AudioTarget& t
     // The meter: what it plays now, falling back smoothly.
     float& level = levels_[si.id];
     const float peak = inst ? inst->takePeak() : 0.0f;
-    level = std::max(peak, level * 0.85f);
+    level = platform::meterFall(level, peak, ImGui::GetIO().DeltaTime, 85.0f);
 
     // One card: its picture, the name on it, a light and More in the corners, a thin meter
     // under it. Click: its own window; right-click or More: the menu.

@@ -40,6 +40,8 @@ std::optional<std::uint32_t> parseRgb(const std::string& text);
 
 // Shorten text with ".." so it fits `width` pixels.
 std::string fitText(const std::string& text, float width);
+// A place on the tape as the transport shows it: "01:23.4" (tenths) or "1:23" (whole seconds).
+std::string tapeClock(double seconds, bool tenths = true);
 float buttonWidth(const std::string& label);
 float headerHeight();
 void centeredText(const std::string& text, float width, ImU32 color = 0);

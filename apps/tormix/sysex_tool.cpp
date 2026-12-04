@@ -226,14 +226,9 @@ void SysexTool::stopAsking(std::string why) {
 
 void SysexTool::openFile(const std::string& path) {
   const bool firmware = std::exchange(fileForFirmware_, false);
-  const auto bytes = platform::readFile(path);
-  if (!bytes) {
-    status_ = "Can't open " + path;
-    return;
-  }
-  auto msgs = midi::sysex::split(platform::asBytes(*bytes));
+  auto msgs = midi::backups::load(path);
   if (!msgs) {
-    status_ = std::format("That isn't a SysEx file: {}", msgs.error());
+    status_ = msgs.error();
     return;
   }
   if (firmware) {

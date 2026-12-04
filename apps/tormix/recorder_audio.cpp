@@ -1,4 +1,5 @@
 #include "recorder_audio.hpp"
+#include "tormix/platform/clock.hpp"
 #include "tormix/platform/levels.hpp"
 #include "tormix/platform/text.hpp"
 
@@ -242,19 +243,19 @@ float RecorderAudio::level(const std::string& track) const {
 }
 
 void RecorderAudio::fallMeters() {
-  // Peak hold with a fall of about 20 dB a second (at 60 frames a second). Once a frame, here,
-  // so the view and the controllers read the same levels.
+  // Peak hold falling back at 38 dB a second. Once a frame, here, so the view and the
+  // controllers read the same levels.
+  constexpr float kFallDbPerSec = 38.0f;
+  const double now = platform::steadySeconds();
+  const auto dt = static_cast<float>(std::clamp(now - (lastFall_ > 0 ? lastFall_ : now), 0.0, 0.25));
+  lastFall_ = now;
+  auto fall = [&](float& held, float level) { held = platform::meterFall(held, level, dt, kFallDbPerSec); };
   for (const auto& t : tracks_) {
-    auto& in = levels_[t.id];
-    in = std::max(tape_.takeLevel(t.id), in * 0.93f);
-    auto& play = playLevels_[t.id];
-    play = std::max(tape_.takePlayLevel(t.id), play * 0.93f);
+    fall(levels_[t.id], tape_.takeLevel(t.id));
+    fall(playLevels_[t.id], tape_.takePlayLevel(t.id));
   }
-  for (const auto& c : capture_) {
-    auto& in = levels_[c.id];
-    in = std::max(tape_.takeLevel(c.id), in * 0.93f);
-  }
-  masterShown_ = std::max(tape_.takeMasterLevel(), masterShown_ * 0.93f);
+  for (const auto& c : capture_) fall(levels_[c.id], tape_.takeLevel(c.id));
+  fall(masterShown_, tape_.takeMasterLevel());
 }
 
 const std::vector<float>* RecorderAudio::peaks(const std::string& file) const {
