@@ -26,6 +26,7 @@
 #include "controller_help.hpp"
 #include "controller_screen.hpp"
 #include "daw_watch.hpp"
+#include "meter_smoothing.hpp"
 #include "device_set.hpp"
 #include "key_bindings.hpp"
 #include "recorder_view.hpp"
@@ -163,7 +164,6 @@ class App {
   [[nodiscard]] std::optional<std::uint32_t> channelColor(int channel) const;  // 0xRRGGBB set on the device
   // Smoothed meter for a device meter id (fast attack, slow fall, peak hold); nullopt if the device has none.
   std::optional<ui::MeterView> meterView(const std::string& id);
-  ui::MeterView smoothMeter(const std::string& key, float linear);  // same smoothing, any level source
   std::vector<ui::MeterView> meterViews(std::span<const std::string> ids);
   // A strip's fader for `levelId`: the height left above its value line (`valueH`), the
   // meters of `meterIds` beside it. nullopt (nothing drawn) when the device has no such level.
@@ -261,9 +261,6 @@ class App {
   // The recorder's USB tracks of other apps: each sent to a free loopback of its interface
   // (pre-fader, 0 dB), which is recorded like an input. Sends no longer needed are turned off.
   void connectLoopbacks();
-  // A MIDI track's meter on a controller: lit for a moment whenever it plays something.
-  float midiMeter(const std::string& track);
-  std::map<std::string, std::pair<std::uint32_t, double>> midiSeen_;  // activity count, when it last changed
   std::set<std::pair<std::string, std::string>> loopbackSends_;  // {device id, send param} turned on by Tormix
   void focusDevice(std::size_t i);
   void applyFocus(std::size_t i);  // a focus request, applied in update()
@@ -305,12 +302,7 @@ class App {
   std::string capturingCommand_;     // shortcuts window: command waiting for a key
   std::string learningCommand_;      // ... command waiting for a MIDI message (learn)
   std::string status_;
-  struct MeterState {
-    float db = -120.0f;
-    float peakDb = -120.0f;
-    double peakAt = 0.0;  // ImGui time of the last peak
-  };
-  std::map<std::string, MeterState, std::less<>> meters_;
+  MeterSmoothing meters_;
   SurfaceBridge surfaces_;
   // What a message from a surface would do, as a card in the controller help.
   void explainSurface(const std::string& port, const surface::XTouch& unit, const midi::Message& msg);

@@ -928,14 +928,6 @@ std::string App::auxMix(const DeviceModel& m, const surface::DeviceLayout& layou
   return {};
 }
 
-float App::midiMeter(const std::string& track) {
-  const double now = platform::steadySeconds();
-  const auto count = midi_->trackActivity(track);
-  auto& seen = midiSeen_[track];
-  if (seen.first != count) seen = {count, now};
-  return now - seen.second < 0.12 ? 0.5f : 0.0f;  // about -6 dB: a blink, not a level
-}
-
 surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
   surface::SurfaceSnapshot snap;
   snap.page = unit.page();
@@ -1008,7 +1000,7 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
       st.solo = false;
       st.record = t.record;
       st.selected = t.selected;
-      st.level = t.audio ? std::max(midi_->recorderAudio().level(t.id), midi_->recorderAudio().playLevel(t.id)) : midiMeter(t.id);
+      st.level = t.audio ? std::max(midi_->recorderAudio().level(t.id), midi_->recorderAudio().playLevel(t.id)) : meters_.midiBlink(t.id, midi_->trackActivity(t.id));
       if (t.audio) {
         st.fader = static_cast<float>(t.volumeDb <= -60.0 ? 0.0 : dbToFader(t.volumeDb));
         st.value = t.volumeDb <= -60.0 ? std::string("off") : std::format("{:+.1f}dB", t.volumeDb);
@@ -1028,7 +1020,7 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
     snap.strips = midi_->surfaceStrips(unit.encoderMode());
     for (auto& st : snap.strips) {
       st.record = recorder_.recordMarked(st.id);
-      st.level = midiMeter(st.id);
+      st.level = meters_.midiBlink(st.id, midi_->trackActivity(st.id));
     }
     return snap;
   }
@@ -2358,25 +2350,7 @@ std::optional<ui::MeterView> App::meterView(const std::string& id) {
   const auto level = session().meter(id);
   if (!level) return std::nullopt;
   const auto& m = session().model();
-  return smoothMeter((m ? m->info.id : std::string{}) + "/" + id, *level);  // per device
-}
-
-ui::MeterView App::smoothMeter(const std::string& id, float level) {
-  constexpr float kFallDbPerSec = 26.0f;
-  constexpr float kPeakFallDbPerSec = 15.0f;
-  constexpr double kPeakHoldSec = 1.5;
-  const float db = platform::gainToDb(level);
-  const float dt = ImGui::GetIO().DeltaTime;
-  const double now = ImGui::GetTime();
-  auto& st = meters_[id];
-  st.db = std::max(db, st.db - kFallDbPerSec * dt);
-  if (db >= st.peakDb) {
-    st.peakDb = db;
-    st.peakAt = now;
-  } else if (now - st.peakAt > kPeakHoldSec) {
-    st.peakDb = std::max(st.db, st.peakDb - kPeakFallDbPerSec * dt);
-  }
-  return ui::MeterView{st.db, st.peakDb};
+  return meters_.smooth((m ? m->info.id : std::string{}) + "/" + id, *level);  // per device
 }
 
 std::optional<App::StripFader> App::stripFader(const char* id, const std::string& levelId, float w, float valueH, ImU32 accent,
@@ -3728,7 +3702,7 @@ void App::drawLinkMeters(const Channel& ch, const Channel* partner, float w) {
   for (const auto& l : sources) {
     const auto* param = l.session->param(l.paramId);
     const bool off = !param || enumIndex(*param) == 0;
-    const auto v = smoothMeter(l.session->model()->info.id + "/" + l.paramId, l.session->meter(l.paramId).value_or(0.0f));
+    const auto v = meters_.smooth(l.session->model()->info.id + "/" + l.paramId, l.session->meter(l.paramId).value_or(0.0f));
     hMeter(dl, ImVec2(p.x + 2, y), ImVec2(p.x + w - 2, y + barH), off ? ui::MeterView{} : v);
     y += barH + gap;
     const std::string out = param && !param->info.label.empty() ? param->info.label : l.paramId;
