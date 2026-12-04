@@ -517,13 +517,16 @@ void MidiView::loadUiPrefs() {
     if (key == "settingsTextScale") settingsScale_ = std::clamp(v, 0.6f, 1.4f);
     else if (key == "instLoadOnPush") instLoadOnPush_ = v != 0.0f;
     else if (key == "showRack") showRack_ = v != 0.0f;
+    else if (key == "showKeyboard") showKeyboard_ = v != 0.0f;
     else if (key == "showTrackPanel") showInspector_ = v != 0.0f;
 }
 
 void MidiView::saveUiPrefs() {
-  if (const auto f = uiPrefsFile(); !f.empty()) std::ofstream(f) << "settingsTextScale " << settingsScale_ << "\n" << "instLoadOnPush " << (instLoadOnPush_ ? 1 : 0) << "\n"
-                                                     << "showRack " << (showRack_ ? 1 : 0) << "\n"
-                                                     << "showTrackPanel " << (showInspector_ ? 1 : 0) << "\n";
+  const auto f = uiPrefsFile();
+  if (f.empty()) return;
+  const auto text = std::format("settingsTextScale {}\ninstLoadOnPush {}\nshowRack {}\nshowKeyboard {}\nshowTrackPanel {}\n", settingsScale_,
+                                instLoadOnPush_ ? 1 : 0, showRack_ ? 1 : 0, showKeyboard_ ? 1 : 0, showInspector_ ? 1 : 0);
+  (void)platform::writeFileAtomic(f, text);  // only view preferences: nothing to tell when it fails
 }
 
 void MidiView::save() {
@@ -654,7 +657,7 @@ void MidiView::drawToolbar(Toolbar& tb) {
   drawPerformances(tb);
 
   tb.beginGroup("", iw * 3 + 2);
-  if (ui::iconSegment("##kbd", ui::Icon::Keyboard, showKeyboard_, kNeutralOn, ui::Seg::First)) showKeyboard_ = !showKeyboard_;
+  if (ui::iconSegment("##kbd", ui::Icon::Keyboard, showKeyboard_, kNeutralOn, ui::Seg::First)) toggleKeyboard();
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keyboard\nShow or hide the keyboard with each track's key range");
   ImGui::SameLine(0, 1);
   if (ui::iconSegment("##rack", ui::Icon::Rack, showRack_, kNeutralOn, ui::Seg::Middle)) {
@@ -2710,7 +2713,7 @@ void MidiView::setTextScale(float scale) {
 
 void MidiView::drawCubaseFrom() {
   if (!ImGui::BeginPopup("##cubaseFrom")) return;
-  static std::vector<midi::CubaseSetup> setups;
+  auto& setups = cubaseSetups_;
   if (ImGui::IsWindowAppearing()) setups = midi::findCubaseSetups();
   ImGui::TextUnformatted("Take port names FROM Cubase");
   ImGui::TextDisabled("Tormix's names change; Cubase stays as it is.");
@@ -2751,7 +2754,7 @@ void MidiView::drawCubaseFrom() {
 
 void MidiView::drawCubaseTo() {
   if (!ImGui::BeginPopup("##cubaseTo")) return;
-  static std::vector<midi::CubaseSetup> setups;
+  auto& setups = cubaseSetups_;
   if (ImGui::IsWindowAppearing()) setups = midi::findCubaseSetups();
   ImGui::TextUnformatted("Write port names TO Cubase");
   ImGui::TextDisabled("Cubase's MIDI Port Setup gets the names given here. Only names change;\n"

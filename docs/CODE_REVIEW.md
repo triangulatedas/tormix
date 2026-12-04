@@ -54,12 +54,12 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] L3 `sysex_tool.cpp:793,65,184` Restore pace down to 0 ms; capture ignores input while closed (stalls handshake dumps).
 - [x] L4 `soft_synths.cpp:204` Temp .vstpreset left on failed `loadPreset`.
 - [x] L5 `sysex_tool.cpp:438,531`, `add_device.cpp:107` SDL dialog callbacks capture raw `this`.
-- [ ] L6 `midi_view.cpp:171,482` Keyboard visibility never saved.
-- [ ] L7 `app.hpp:208,237`, `app.cpp:376` `surfaceDevice_`/`prefsDevice_` are indexes into a rebuilt vector; store ids.
-- [ ] L8 `app.cpp:848` Stereo balance clamped before halving.
-- [ ] L9 `app.cpp:1340` X-Touch pan on a software-linked pair writes width/stereopan.
-- [ ] L10 `mac_app.mm:124` Reopen on any app activation (Cmd-Tab, plug-in window) — use `applicationShouldHandleReopen`.
-- [ ] L11 `app.cpp:3920,3946,4344` Function-local statics `dragging`/`editing`/`rename` (stuck cable drag).
+- [x] L6 `midi_view.cpp:171,482` Keyboard visibility never saved.
+- [x] L7 `app.hpp:208,237`, `app.cpp:376` `surfaceDevice_`/`prefsDevice_` are indexes into a rebuilt vector; store ids.
+- [x] L8 `app.cpp:848` Stereo balance clamped before halving.
+- [x] L9 `app.cpp:1340` X-Touch pan on a software-linked pair writes width/stereopan.
+- [x] L10 `mac_app.mm:124` Reopen on any app activation (Cmd-Tab, plug-in window) — use `applicationShouldHandleReopen`.
+- [x] L11 `app.cpp:3920,3946,4344` Function-local statics `dragging`/`editing`/`rename` (stuck cable drag).
 - [ ] L12 `main.cpp:151,160,169-172` `stoi` throws on args; `.front()` on empty arg.
 - [ ] L13 `main.cpp:281` + `mac_app.mm:266` Late ScreenCaptureKit completion writes to a dead stack frame.
 - [ ] L14 `recorder_view.cpp:377-420` / `audio_tape.cpp:377` `start()` while recording replaces writers without closing them.

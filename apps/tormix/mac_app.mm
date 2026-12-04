@@ -4,6 +4,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <ServiceManagement/ServiceManagement.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <objc/runtime.h>
 #include <utmpx.h>
 #include <SDL3/SDL.h>
 
@@ -121,16 +122,27 @@ void showInDock(bool shown) {
   if (shown) [NSApp activateIgnoringOtherApps:YES];
 }
 
+namespace {
+std::function<void()>& reopenHandler() {
+  static std::function<void()> f;
+  return f;
+}
+}  // namespace
+
 void onReopen(std::function<void()> reopen) {
-  static id observer = nil;
-  if (observer) [[NSNotificationCenter defaultCenter] removeObserver:observer];
-  observer = nil;
-  if (!reopen) return;
-  // Opening a running app activates it; without a window that's the only sign of it.
-  observer = [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidBecomeActiveNotification
-                                                               object:nil
-                                                                queue:nil
-                                                           usingBlock:^(NSNotification*) { reopen(); }];
+  reopenHandler() = std::move(reopen);
+  // Opening the running app again (the Dock, Finder, Spotlight) asks its delegate to reopen;
+  // merely switching to it (Cmd-Tab, a plug-in's window) doesn't. SDL's delegate has no such
+  // method: it gets one, once.
+  static bool added = false;
+  id delegate = NSApp.delegate;
+  if (added || !delegate) return;
+  added = true;
+  IMP imp = imp_implementationWithBlock(^BOOL(id, NSApplication*, BOOL) {
+    if (const auto& f = reopenHandler()) f();
+    return YES;
+  });
+  class_addMethod(object_getClass(delegate), @selector(applicationShouldHandleReopen:hasVisibleWindows:), imp, "c@:@c");
 }
 
 bool startsAtLogin() { return SMAppService.mainAppService.status == SMAppServiceStatusEnabled; }

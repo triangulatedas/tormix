@@ -18,6 +18,7 @@
 #include "tormix/midi/controllers.hpp"
 #include "tormix/midi/input_help.hpp"
 #include "tormix/midi/deck.hpp"
+#include "tormix/midi/cubase.hpp"
 #include "tormix/midi/engine.hpp"
 #include "add_device.hpp"
 #include "controller_screen.hpp"
@@ -168,7 +169,7 @@ class MidiView {
   void clearSolos();
   void toggleTrackPanel() { showInspector_ = !showInspector_; saveUiPrefs(); }
   void toggleRack() { showRack_ = !showRack_; saveUiPrefs(); }
-  void toggleKeyboard() { showKeyboard_ = !showKeyboard_; }
+  void toggleKeyboard() { showKeyboard_ = !showKeyboard_; saveUiPrefs(); }
   [[nodiscard]] const std::string& status() const { return status_; }
   // For the status bar: the software instruments' audio ("Audio 2.7 ms · CPU 12%"); "" without any.
   [[nodiscard]] std::string audioStatus() const { return rig_.instruments.empty() ? std::string{} : soft_.shortStatus(); }
@@ -248,6 +249,7 @@ class MidiView {
     double changedAt = -10.0;
   };
   std::map<std::string, Light> lights_;
+  std::vector<midi::CubaseSetup> cubaseSetups_;  // found when a From/To Cubase menu opens
   void forgetGoneTracks();  // per-track state of tracks no longer in rig_
   std::array<char, 64> search_{};
   std::array<char, 32> nameEdit_{};

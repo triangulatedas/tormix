@@ -398,6 +398,11 @@ void App::applyFocus(std::size_t i) {
   markLayoutDirty();
 }
 
+std::optional<std::size_t> App::deviceIndex(std::string_view backend) const {
+  auto it = std::ranges::find(devices_, backend, &Device::backend);
+  return it == devices_.end() ? std::nullopt : std::optional<std::size_t>(static_cast<std::size_t>(it - devices_.begin()));
+}
+
 const MixerSession* App::sessionFor(std::string_view backend) const {
   auto it = std::ranges::find(devices_, backend, &Device::backend);
   return it == devices_.end() ? nullptr : it->session.get();
@@ -871,7 +876,8 @@ std::optional<RecorderView::AudioSide::ChannelMix> App::channelMix(const std::st
   auto pan = [&](int c) { return 2.0 * session.getFloat(std::format("mix.main.input.{}.pan", c)).value_or(0.5f) - 1.0; };
   if (partner) {
     const bool first = n < partner->number;
-    mix.pan = std::clamp((pan(first ? n : partner->number) + 1.0) + (pan(first ? partner->number : n) - 1.0), -1.0, 1.0) / 2.0;
+    // Hard left/right (-1/+1) sit at balance 0; both moved the same way move it.
+    mix.pan = std::clamp((pan(first ? n : partner->number) + pan(first ? partner->number : n)) / 2.0, -1.0, 1.0);
   } else {
     mix.pan = pan(n);
   }
@@ -1364,9 +1370,10 @@ void App::applySurface(const surface::SurfaceAction& a) {
       };
       switch (a.mode) {
         case surface::EncoderMode::Pan: {
+          // A pair linked on the device: the knob is its width. Linked only in Tormix: pan stays
+          // per channel (as on screen), so the touched channel's own.
           const Channel* partner = nullptr;
-          if (auto soft = layout->softPartner(m, ch)) partner = m.input(*soft);
-          else if (layout->mergeStereo && channel->stereoPartner && layout->isVisible(*channel->stereoPartner))
+          if (layout->mergeStereo && channel->stereoPartner && layout->isVisible(*channel->stereoPartner))
             partner = m.input(*channel->stereoPartner);
           const std::string panA = std::format("mix.main.input.{}.pan", ch);
           if (!partner) {
@@ -1440,12 +1447,17 @@ std::size_t App::controllerDevice() {
     return m && !m->mixes.empty();
   };
   if (devices_.empty()) return 0;
-  if (hasMixer(focus_)) return surfaceDevice_ = focus_;
-  if (surfaceDevice_ < devices_.size() && hasMixer(surfaceDevice_)) return surfaceDevice_;
+  auto take = [&](std::size_t i) {
+    surfaceDevice_ = devices_[i].backend;
+    return i;
+  };
+  if (hasMixer(focus_)) return take(focus_);
+  const auto last = deviceIndex(surfaceDevice_);
+  if (last && hasMixer(*last)) return *last;
   for (std::size_t i = 0; i < devices_.size(); ++i)
-    if (hasMixer(i)) return surfaceDevice_ = i;
+    if (hasMixer(i)) return take(i);
   // None has a mixer right now (e.g. the mixer is reconnecting): keep the last one.
-  return surfaceDevice_ < devices_.size() ? surfaceDevice_ : focus_;
+  return last.value_or(focus_);
 }
 
 void App::updateSurface() {
@@ -1894,9 +1906,9 @@ void App::drawPrefsWindow() {
       const auto& m = devices_[i].session->model();
       if (!m || settingRows(*m).empty()) continue;
       if (pageRow(std::format("##hw{}", i).c_str(), std::nullopt, deviceName(devices_[i]),
-                  prefsPage_ == Prefs::Hardware && prefsDevice_ == i, 0.0f)) {
+                  prefsPage_ == Prefs::Hardware && prefsDevice_ == devices_[i].backend, 0.0f)) {
         prefsPage_ = Prefs::Hardware;
-        prefsDevice_ = i;
+        prefsDevice_ = devices_[i].backend;
       }
     }
   }
@@ -1907,7 +1919,7 @@ void App::drawPrefsWindow() {
   switch (prefsPage_) {
     case Prefs::General: drawGeneralPrefs(); break;
     case Prefs::Devices: drawDevicesPopup(); break;
-    case Prefs::Hardware: drawHardwarePrefs(prefsDevice_); break;
+    case Prefs::Hardware: drawHardwarePrefs(deviceIndex(prefsDevice_).value_or(devices_.size())); break;
     case Prefs::Midi: midi_->drawMidiSettings(); break;
     case Prefs::Audio:
       caption("SOFTWARE INSTRUMENTS");
@@ -2168,7 +2180,7 @@ void App::drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float 
   int shown = 0;
   for (const auto* ch : shownStrips(m, layout)) {
     if (shown > 0) ImGui::SameLine();
-    markStrip_ = focus_ == surfaceDevice_ && std::ranges::any_of(surfaceRanges_, [&](const auto& r) {
+    markStrip_ = devices_[focus_].backend == surfaceDevice_ && std::ranges::any_of(surfaceRanges_, [&](const auto& r) {
                    return shown >= r.first && shown < r.first + r.second;
                  });
     drawInputStrip(m, layout, *ch, stripH);
@@ -3551,7 +3563,7 @@ void App::drawDeviceSwitcher(Toolbar& tb) {
   auto statusOf = [](const Device& d) {
     return std::string(d.session->connected() ? "connected" : d.wasConnected ? "lost" : "not connected");
   };
-  auto onController = [&](std::size_t i) { return anySurfaceConnected() && i == surfaceDevice_; };
+  auto onController = [&](std::size_t i) { return anySurfaceConnected() && devices_[i].backend == surfaceDevice_; };
   const auto& cur = devices_[focus_];
   if (ui::dropButton("##devdrop", deviceName(cur), w,
                      {ui::Icon::Interface, dotOf(cur), 0, onController(focus_) ? theme::kSurfaceMark : 0}))
@@ -3957,7 +3969,7 @@ void App::drawDevicesPopup() {
     dl->AddCircleFilled(in->pos, 4.0f, theme::kBrandElectric);
   }
   // Dragging a new cable from an output.
-  static std::optional<std::pair<std::string, std::string>> dragging;  // backend, output prefix
+  auto& dragging = cableDrag_;
   for (auto& b : boxes)
     for (const auto& j : b.outs) {
       ImGui::SetCursorScreenPos(ImVec2(j.pos.x - 9, j.pos.y - 9));
@@ -3965,6 +3977,7 @@ void App::drawDevicesPopup() {
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nDrag to the inputs it's cabled into", j.label.c_str());
       if (ImGui::IsItemActivated()) dragging = std::pair{b.backend, j.key};
     }
+  if (dragging && !findBox(dragging->first)) dragging.reset();  // its device went meanwhile
   if (dragging) {
     if (auto* fb = findBox(dragging->first)) {
       const auto o = std::ranges::find(fb->outs, dragging->second, &Jack::key);
@@ -3983,7 +3996,7 @@ void App::drawDevicesPopup() {
     }
   }
   // Click a cable: where it starts on the inputs, or remove it.
-  static std::size_t editing = 0;
+  auto& editing = cableEditing_;
   if (hotCable && !dragging) {
     const auto& l = layouts_.links[*hotCable];
     ImGui::SetTooltip("%s into %s, from %s\nClick to change or remove", l.fromPrefix.c_str(), shortName(l.to).c_str(), l.toFirst.c_str());
@@ -4113,7 +4126,7 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
       *it.flag = !*it.flag;
       anchorWindow(it.flag);
       if (std::exchange(deviceSettings_, false)) {  // the shown device's own settings
-        prefsDevice_ = focus_;
+        prefsDevice_ = devices_[focus_].backend;
         openPrefs(Prefs::Hardware);
       }
     }
@@ -4381,7 +4394,7 @@ void App::drawRouterView(const DeviceModel& m, float height) {
     }
     ImGui::PushID(col.source);
     ImGui::InvisibleButton("##src", ImVec2(cellW, nameLen + meterLen + 10));
-    static std::array<char, 32> rename{};
+    auto& rename = sourceRename_;
     if (ch && (ImGui::IsItemClicked(ImGuiMouseButton_Right) ||
                (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)))) {
       rename.fill('\0');

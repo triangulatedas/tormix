@@ -209,12 +209,15 @@ class App {
   WindowRequest windowRequest_ = WindowRequest::None;
   bool deviceSettings_ = false;  // the toolbar's gear: the shown device's own settings
   Prefs prefsPage_ = Prefs::General;
-  std::size_t prefsDevice_ = 0;  // Prefs::Hardware: whose settings
+  std::string prefsDevice_;  // Prefs::Hardware: whose settings (its backend id: indexes change)
   void drawHardwarePrefs(std::size_t device);
   void drawAddGear();  // "+ Other gear..." under Devices
   std::array<char, 48> gearName_{};
   int gearOutput_ = 0, gearCount_ = 8;
   std::string gearEditing_;
+  std::optional<std::pair<std::string, std::string>> cableDrag_;  // a cable being drawn: backend, output prefix
+  std::size_t cableEditing_ = 0;                                  // the cable whose menu is open
+  std::array<char, 32> sourceRename_{};                           // a routing source's name being typed
   std::set<std::string> openRigSections_;  // "backend/Inputs" ... folded out in the devices picture
  public:
   bool unfoldRigSections = false;  // screenshots: every section open
@@ -238,8 +241,9 @@ class App {
   std::set<std::string> prepared_;  // device ids whose layout defaults were ensured
   // The device the X-Touch controls: the one on screen if it has a mixer, else the last one
   // that had (a routing-only interface has nothing for faders).
-  std::size_t surfaceDevice_ = 0;
+  std::string surfaceDevice_;  // its backend id (indexes change when the device list does)
   std::size_t controllerDevice();
+  [[nodiscard]] std::optional<std::size_t> deviceIndex(std::string_view backend) const;
   [[nodiscard]] MixerSession& session() { return *devices_[focus_].session; }
   [[nodiscard]] const MixerSession& session() const { return *devices_[focus_].session; }
   [[nodiscard]] const MixerSession* sessionFor(std::string_view backend) const;
