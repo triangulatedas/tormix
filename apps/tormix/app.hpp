@@ -31,6 +31,7 @@
 #include "recorder_view.hpp"
 #include "reel_links.hpp"
 #include "soft_synths.hpp"
+#include "surface_bridge.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
 
@@ -39,7 +40,6 @@ struct ImGuiWindow;  // imgui_internal.h
 namespace tormix::desktop {
 
 class MidiView;
-class XTouchLink;
 
 class App {
  public:
@@ -311,19 +311,9 @@ class App {
     double peakAt = 0.0;  // ImGui time of the last peak
   };
   std::map<std::string, MeterState, std::less<>> meters_;
-  // The control surfaces, one per entry in the controller settings, each with its own ports,
-  // bank, page and modes. They share the transport and what they control.
-  struct Surface {
-    std::unique_ptr<XTouchLink> link;
-    surface::XTouch unit;
-  };
-  std::vector<std::unique_ptr<Surface>> surfaces_;
-  bool midiAllowed_ = true;
-  std::unique_ptr<XTouchLink> portProbe_;  // never opened: lists the ports a surface can use
-  std::vector<std::pair<int, int>> surfaceRanges_;  // mixer strips on the surfaces: first, count
-  [[nodiscard]] bool anySurfaceConnected() const;
-  [[nodiscard]] std::vector<std::string> connectedSurfaceUnits() const;
-  void syncSurfaces();  // one surface per setting; ports and models follow the settings
+  SurfaceBridge surfaces_;
+  // What a message from a surface would do, as a card in the controller help.
+  void explainSurface(const std::string& port, const surface::XTouch& unit, const midi::Message& msg);
   bool markStrip_ = false;                   // the strip being drawn is on the X-Touch
   std::string sendAux_;                      // SEND encoder mode: the aux mix it sends to
   // Controller and DAW: who has the devices.

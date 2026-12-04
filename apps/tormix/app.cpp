@@ -24,7 +24,6 @@
 #include "tormix/mixer/taper.hpp"
 #include "about.hpp"
 #include "midi_view.hpp"
-#include "xtouch_link.hpp"
 #include "tormix/backends/registry.hpp"
 #include "tormix/audio/devices.hpp"
 #include "tormix/surface/stereo.hpp"
@@ -222,7 +221,8 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
       midi_(std::make_unique<MidiView>(std::move(rigFile), midi)), layoutFile_(std::move(layoutFile)), help_(*midi_),
       reels_(*midi_, devices_, layouts_,
              {.status = [this](std::string text) { status_ = std::move(text); },
-              .setParam = [this](MixerSession& s, std::string_view id, ParamValue v) { return setParam(s, id, v); }}) {
+              .setParam = [this](MixerSession& s, std::string_view id, ParamValue v) { return setParam(s, id, v); }}),
+      surfaces_(midi) {
   // What lights up on a controller: the app's own commands here, MIDI ones in the MIDI view.
   midi_->commandIsOn = [this](std::string_view command) {
     if (command == "main.mute" || command == "main.dim") {
@@ -317,8 +317,6 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
   midi_->openSettings = [this](MidiView::SettingsPage p) {
     openPrefs(p == MidiView::SettingsPage::Midi ? Prefs::Midi : Prefs::Audio);
   };
-  midiAllowed_ = midi;
-  portProbe_ = std::make_unique<XTouchLink>(midi, "");
   if (auto loaded = surface::LayoutStore::load(layoutFile_)) {
     layouts_ = std::move(*loaded);
   } else if (const auto aside = platform::keepAside(layoutFile_); !aside.empty()) {
@@ -406,7 +404,7 @@ void App::update() {
   dawWatch_.poll();
   if (dawWatch_.running().empty()) dawOverride_.clear();
   const auto& cs = layouts_.controller;
-  syncSurfaces();
+  surfaces_.sync(cs, dawHolds());
   if (const bool pause = cs.pauseMidiForDaw && dawHolds(); pause != midiPaused_) {
     midiPaused_ = pause;
     midi_->setPaused(pause);
@@ -477,10 +475,7 @@ void App::toggleControl(const std::string& id, const char* label, float width, u
 }
 
 void App::draw() {
-  if (help_.isOpen())
-    help_.readInputs(layouts_.shortcuts, [&](const std::string& port) {
-      return std::ranges::any_of(surfaces_, [&](const auto& sp) { return sp->link->inUse() && sp->link->portName() == port; });
-    });
+  if (help_.isOpen()) help_.readInputs(layouts_.shortcuts, [&](const std::string& port) { return surfaces_.usesPort(port); });
   const ImGuiViewport* vp = ImGui::GetMainViewport();
   ImGui::SetNextWindowPos(vp->WorkPos);
   ImGui::SetNextWindowSize(vp->WorkSize);
@@ -1340,101 +1335,35 @@ void App::updateSurface() {
   const DeviceSet::FocusOn focusOn(devices_, devices_.controllerDevice());
   // While a firmware update is sent (it may be the X-Touch's own), send it nothing.
   if (midi_ && midi_->updatingFirmware()) return;
-  const double now = platform::steadySeconds();
-  const auto appPage = midiView() || recorderView() ? surface::SurfacePage::MidiTracks : surface::SurfacePage::Inputs;
-  surfaceRanges_.clear();
-  std::vector<std::pair<int, int>> trackRanges;
-  // The controllers bank together (the user's choice, 2026-12-04): the one that moved this
-  // frame leads; else the first connected one.
-  std::optional<std::array<int, 2>> banked, first;
-  for (auto& sp : surfaces_) {
-    auto& s = *sp;
-    const auto banksBefore = s.unit.banks();
-    if (s.link->poll()) {
-      s.unit.setGreeting(std::format("TOR  {}", tormix::version()));
-      s.unit.reset();
-      status_ = std::format("{} connected", s.unit.model().name);
-    }
-    s.unit.setTime(now);
-    s.unit.setAppPage(appPage);
-    for (const auto& msg : s.link->take()) {
-      if (help_.isOpen()) {  // the help: only what it would do (Shift and Option still count as held)
-        if (auto h = surface::explainSurface(s.unit, msg)) {
-          bool learned = false;
-          if (h->free)  // a free button may have a command learned onto it
-            if (const auto* t = midi_->triggerOn(s.link->portName(), msg))
-              if (const auto* info = surface::commandInfo(t->command)) {
-                h->title = std::string(info->label);
-                h->text = std::string(info->description);
-                h->command = info->command;
-                h->free = false;
-                learned = true;
-              }
-          std::string device(s.unit.model().name);
-          if (const auto cut = device.find(" ("); cut != std::string::npos) device.resize(cut);
-          help_.add({ui::Icon::Controller, device, h->control, h->title, h->text, h->other, h->views,
-                       keyTextFor(layouts_.shortcuts, h->command), h->free ? "free" : learned ? "learned" : "built-in"});
-        }
-        if (const auto e = surface::mackie::decode(msg); e && e->kind == surface::mackie::Event::Kind::Button)
-          if (const auto meant = s.unit.model().button(e->index);
-              meant && (*meant == surface::mackie::note::Shift || *meant == surface::mackie::note::Option))
-            (void)s.unit.handle(msg);
-        continue;
+  surfaces_.update({
+      .now = platform::steadySeconds(),
+      .appPage = midiView() || recorderView() ? surface::SurfacePage::MidiTracks : surface::SurfacePage::Inputs,
+      .status = [this](std::string text) { status_ = std::move(text); },
+      .explaining = [this] { return help_.isOpen(); },
+      .explain = [this](const std::string& port, const surface::XTouch& unit, const midi::Message& msg) { explainSurface(port, unit, msg); },
+      .apply = [this](const surface::SurfaceAction& a) { applySurface(a); },
+      .snapshot = [this](const surface::XTouch& unit) { return surfaceSnapshot(unit); },
+  });
+  midi_->setSurfaceRanges(surfaces_.trackRanges());
+}
+
+void App::explainSurface(const std::string& port, const surface::XTouch& unit, const midi::Message& msg) {
+  auto h = surface::explainSurface(unit, msg);
+  if (!h) return;
+  bool learned = false;
+  if (h->free)  // a free button may have a command learned onto it
+    if (const auto* t = midi_->triggerOn(port, msg))
+      if (const auto* info = surface::commandInfo(t->command)) {
+        h->title = std::string(info->label);
+        h->text = std::string(info->description);
+        h->command = info->command;
+        h->free = false;
+        learned = true;
       }
-      for (const auto& act : s.unit.handle(msg)) applySurface(act);
-    }
-    if (!s.link->connected()) continue;
-    s.link->send(s.unit.update(surfaceSnapshot(s.unit)));
-    if (s.unit.banks() != banksBefore) banked = s.unit.banks();
-    if (!first) first = s.unit.banks();
-    if (s.unit.page() == surface::SurfacePage::Inputs) surfaceRanges_.emplace_back(s.unit.bankStart(), s.unit.shownCount());
-    else trackRanges.emplace_back(s.unit.bankStart(), s.unit.shownCount());
-  }
-  if (const auto to = banked ? banked : first)
-    for (auto& sp : surfaces_) sp->unit.setBanks(*to);
-  midi_->setSurfaceRanges(trackRanges);
-}
-
-bool App::anySurfaceConnected() const {
-  return std::ranges::any_of(surfaces_, [](const auto& s) { return s->link->connected(); });
-}
-
-std::vector<std::string> App::connectedSurfaceUnits() const {
-  std::vector<std::string> out;
-  for (const auto& s : surfaces_)
-    if (s->link->connected()) out.emplace_back(s->unit.model().id);
-  return out;
-}
-
-void App::syncSurfaces() {
-  const auto& cs = layouts_.controller;
-  if (portProbe_) portProbe_->poll();  // the port list in the settings follows units coming and going
-  // One surface per setting (a removed one is blanked and let go).
-  while (surfaces_.size() > cs.surfaces.size()) {
-    auto& s = *surfaces_.back();
-    if (s.link->connected()) s.link->send(s.unit.blank());
-    surfaces_.pop_back();
-  }
-  while (surfaces_.size() < cs.surfaces.size()) {
-    auto s = std::make_unique<Surface>();
-    s->link = std::make_unique<XTouchLink>(midiAllowed_, cs.surfaces[surfaces_.size()].port);
-    surfaces_.push_back(std::move(s));
-  }
-  for (std::size_t i = 0; i < surfaces_.size(); ++i) {
-    auto& s = *surfaces_[i];
-    const auto& set = cs.surfaces[i];
-    const auto* model = surface::surfaceModel(set.unit);
-    if (model && model->id != s.unit.model().id) {
-      if (s.link->connected()) s.link->send(s.unit.blank());
-      s.unit.setModel(*model);
-    }
-    // The same port twice: only the first one opens it.
-    const bool dup = std::ranges::any_of(cs.surfaces.begin(), cs.surfaces.begin() + static_cast<std::ptrdiff_t>(i),
-                                         [&](const surface::SurfaceSettings& o) { return o.enabled && o.port == set.port; });
-    const bool use = set.enabled && model && !dup && !(cs.releaseForDaw && dawHolds());
-    if (s.link->inUse() && !use && s.link->connected()) s.link->send(s.unit.blank());
-    s.link->configure(use, set.port);
-  }
+  std::string device(unit.model().name);
+  if (const auto cut = device.find(" ("); cut != std::string::npos) device.resize(cut);
+  help_.add({ui::Icon::Controller, device, h->control, h->title, h->text, h->other, h->views,
+             keyTextFor(layouts_.shortcuts, h->command), h->free ? "free" : learned ? "learned" : "built-in"});
 }
 
 // ---- Controller and DAW --------------------------------------------------------------
@@ -1483,14 +1412,14 @@ void App::drawControllerButtons() {
     }
     ImGui::SameLine();
   }
-  const bool active = anySurfaceConnected();
+  const bool active = surfaces_.anyConnected();
   if (ui::iconSegment("##controller", ui::Icon::Controller, false, active ? kControllerOn : kNeutralOn, ui::Seg::Only))
     openPrefs(Prefs::Controller);
   if (ImGui::IsItemHovered()) {
     std::string text;
     for (std::size_t i = 0; i < cs.surfaces.size(); ++i) {
       const auto* m = surface::surfaceModel(cs.surfaces[i].unit);
-      const bool on = i < surfaces_.size() && surfaces_[i]->link->connected();
+      const bool on = surfaces_.connected(i);
       const char* state = !cs.surfaces[i].enabled              ? "off"
                           : on                                 ? "connected"
                           : dawHolds() && cs.releaseForDaw     ? "paused while a DAW runs"
@@ -1554,14 +1483,14 @@ void App::drawControllerPrefs() {
   ImGui::SameLine();
   if (ui::iconSegment("##ctlhelp", ui::Icon::Help, false, theme::kControlOn, ui::Seg::Only)) help_.open();
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("What does a button do? Press any control on a controller to see");
-  midi_->drawSupportedControllers(connectedSurfaceUnits());
+  midi_->drawSupportedControllers(surfaces_.connectedUnits());
   ImGui::Dummy(ImVec2(0, 10));
   caption("CONTROL SURFACES");
   ImGui::TextDisabled("Mackie Control units for the mixer, the MIDI tracks and the recorder. Several can work at\n"
                       "once (an X-Touch and a KeyLab, say): each has its own faders, bank and modes; the\n"
                       "transport is the same on all of them.");
   ImGui::Dummy(ImVec2(0, 4));
-  const auto ports = portProbe_ ? portProbe_->portChoices() : std::vector<std::string>{};
+  const auto ports = surfaces_.portChoices();
   std::optional<std::size_t> remove;
   for (std::size_t i = 0; i < cs.surfaces.size(); ++i) {
     auto& set = cs.surfaces[i];
@@ -1598,7 +1527,7 @@ void App::drawControllerPrefs() {
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("Status");
     ImGui::SameLine(lw);
-    const bool connected = i < surfaces_.size() && surfaces_[i]->link->connected();
+    const bool connected = surfaces_.connected(i);
     const bool dup = std::ranges::any_of(cs.surfaces.begin(), cs.surfaces.begin() + static_cast<std::ptrdiff_t>(i),
                                          [&](const surface::SurfaceSettings& o) { return o.enabled && o.port == set.port; });
     const auto warn = ImGui::ColorConvertU32ToFloat4(theme::kStateWarning);
@@ -2054,7 +1983,7 @@ void App::drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float 
   int shown = 0;
   for (const auto* ch : shownStrips(m, layout)) {
     if (shown > 0) ImGui::SameLine();
-    markStrip_ = devices_.focused().backend == devices_.controllerBackend() && std::ranges::any_of(surfaceRanges_, [&](const auto& r) {
+    markStrip_ = devices_.focused().backend == devices_.controllerBackend() && std::ranges::any_of(surfaces_.inputRanges(), [&](const auto& r) {
                    return shown >= r.first && shown < r.first + r.second;
                  });
     drawInputStrip(m, layout, *ch, stripH);
@@ -3168,7 +3097,7 @@ void App::drawDeviceSwitcher(Toolbar& tb) {
   auto statusOf = [](const DeviceSet::Device& d) {
     return std::string(d.session->connected() ? "connected" : d.wasConnected ? "lost" : "not connected");
   };
-  auto onController = [&](std::size_t i) { return anySurfaceConnected() && devices_[i].backend == devices_.controllerBackend(); };
+  auto onController = [&](std::size_t i) { return surfaces_.anyConnected() && devices_[i].backend == devices_.controllerBackend(); };
   const auto& cur = devices_.focused();
   if (ui::dropButton("##devdrop", DeviceSet::nameOf(cur), w,
                      {ui::Icon::Interface, dotOf(cur), 0, onController(devices_.focus()) ? theme::kSurfaceMark : 0}))

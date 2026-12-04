@@ -59,6 +59,7 @@ add_executable(tormix MACOSX_BUNDLE
   key_bindings.cpp
   controller_help.cpp
   reel_links.cpp
+  surface_bridge.cpp
   ${TORMIX_EMBED_SOURCES}
   ${CMAKE_CURRENT_BINARY_DIR}/font_ui.cpp)
 target_include_directories(tormix PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
