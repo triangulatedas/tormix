@@ -228,13 +228,21 @@ class MidiView {
   void drawInspector(float height);  // the left panel: the selected track's settings
   std::array<char, 40> supportedSearch_{};  // Settings > Controller: the search box
   void drawTrackSettings(midi::Track& t, float width);
+  // Its parts, top to bottom.
+  void drawTrackNameBar(midi::Track& t, float width);
+  void drawInputCard(midi::Track& t, float width);
+  void drawOutputCard(midi::Track& t, float width);
+  void drawKeysCard(midi::Track& t, float width);
+  void drawVelocityCard(midi::Track& t, float width);
 
   void drawTrack(midi::Track& t, std::size_t index, std::size_t count, float height);
   void drawAddStrip(float height);
   void drawKeyboard(float height);  // shared 88-key keyboard with each track's key range
   float keyboardHeight() const;
   void drawSoundSection(midi::Track& t, float width);
+  void drawInstrumentSound(midi::Track& t, float width);  // the Sound card of a software instrument
   void drawPatchPopup(midi::Track& t, const midi::InstrumentProfile* profile);
+  void drawExpansions();
   void drawFilterList(midi::Track& t);  // the Messages section: which kinds of message pass
   void drawHeaderMenu(midi::Track& t, std::size_t index, std::size_t count);
   void addTrack();
@@ -242,6 +250,7 @@ class MidiView {
   // In play mode "Selected" the selection is what plays.
   void selectTrack(const std::string& id, bool additive);
   void drawStudioSet(midi::Track& t, const midi::InstrumentProfile& profile, float width);
+  void drawLoadedParts(midi::Track& t, const midi::InstrumentProfile& profile, float width);
   // Lit for a moment after `counter` changes; `key` names the light.
   bool lit(const std::string& key, std::uint32_t counter);
   void changed() { changed_ = true; }
