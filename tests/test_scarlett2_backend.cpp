@@ -375,6 +375,16 @@ TEST_CASE("scarlett2 model: new changes and their plan") {
     CHECK(p.mixes[0].second[8] == 8192);
     CHECK(p.mixes[0].second[2] == 8192);  // the others kept
   }
+  SUBCASE("a freed mixer input taken again starts silent in the other mixes") {
+    auto used = st;
+    used.mixes[3][8] = 4000;  // left behind by the channel it had before
+    const auto c = changeFor(m, "mix.a.input.19.level", static_cast<float>(dbToFader(0.0)));
+    REQUIRE(c);
+    const std::array one{*c};
+    const auto p = planChanges(m, used, one);
+    REQUIRE(p.mixes.size() == 2);
+    for (const auto& [mix, gains] : p.mixes) CHECK(gains[8] == (mix == 0 ? 8192 : 0));
+  }
   SUBCASE("taking a channel out of the mixer frees its mixer inputs") {
     auto p = plan("input.3.mixer", 0.0f);
     REQUIRE(p.routing);

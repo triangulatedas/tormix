@@ -394,12 +394,21 @@ Plan planChanges(const Model& m, const DeviceState& state, std::span<const Chang
 
   auto mixerDest = [&](int k) { return static_cast<std::size_t>(destinationIndex(m, {PortType::Mix, k})); };
   // Routes `source` to a free mixer input (fed by nothing), unless it's in the mixer already.
+  const bool mixesRead = state.mixes.size() == static_cast<std::size_t>(mixCount(m));
   auto addToMixer = [&](int source) -> std::expected<int, std::string> {
     if (const int k = mixerInputOf(m, routing, source); k >= 0) return k;
     for (int k = 0; k < mixInputCount(m); ++k)
       if (mixerDest(k) < routing.size() && routing[mixerDest(k)] == 0) {
         routing[mixerDest(k)] = source;
         routed = true;
+        // A freed input keeps its gains in every mix: the new source starts silent in all of
+        // them, not at the levels the old one had.
+        if (mixesRead)
+          for (int mix = 0; mix < mixCount(m); ++mix) {
+            const auto& now = state.mixes[static_cast<std::size_t>(mix)];
+            const auto i = static_cast<std::size_t>(k);
+            if (i < now.size() && now[i] != 0) mixes.try_emplace(mix, now).first->second[i] = 0;
+          }
         return k;
       }
     return std::unexpected(
@@ -458,7 +467,7 @@ Plan planChanges(const Model& m, const DeviceState& state, std::span<const Chang
     }
     if (ch.send) {
       const auto& s = *ch.send;
-      if (state.mixes.size() != static_cast<std::size_t>(mixCount(m))) {
+      if (!mixesRead) {
         plan.errors.push_back("the mixer hasn't been read yet");
         continue;
       }

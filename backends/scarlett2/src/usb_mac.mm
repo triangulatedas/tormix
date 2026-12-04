@@ -11,6 +11,7 @@
 #include <condition_variable>
 #include <deque>
 #include <format>
+#include <memory>
 #include <mutex>
 
 #if !__has_feature(objc_arc)
@@ -26,20 +27,60 @@ std::string describe(NSError* e) {
   return std::format("{} (code {:#x})", e.localizedDescription.UTF8String, static_cast<unsigned>(e.code));
 }
 
+// What the interrupt reads share with their completion blocks. The blocks hold it, so one
+// that runs after the transport has gone (an abort completing late) finds it still there.
+struct Notifications {
+  std::mutex m;
+  std::condition_variable cv;
+  std::deque<std::uint32_t> words;
+  bool closing = false;
+  IOUSBHostPipe* pipe = nil;
+  NSMutableData* buffer = nil;
+};
+
+// Keeps one read pending on the interrupt endpoint; each completion queues the word and
+// starts the next read, until the transport closes.
+void arm(const std::shared_ptr<Notifications>& n) {
+  {
+    std::lock_guard lock(n->m);
+    if (n->closing) return;
+  }
+  NSError* err = nil;
+  const BOOL ok = [n->pipe enqueueIORequestWithData:n->buffer
+                                  completionTimeout:0
+                                              error:&err
+                                  completionHandler:^(IOReturn status, NSUInteger bytes) {
+                                    {
+                                      std::lock_guard lock(n->m);
+                                      if (n->closing) return;
+                                      if (status == kIOReturnSuccess && bytes >= 4) {
+                                        const auto* p = static_cast<const std::uint8_t*>(n->buffer.bytes);
+                                        n->words.push_back(readLe32(std::span(p, bytes), 0));
+                                      }
+                                    }
+                                    n->cv.notify_all();
+                                    if (status == kIOReturnSuccess || status == kIOReturnUnderrun) arm(n);
+                                  }];
+  // Not queued (the device went): no more notifications. The client's requests time out and
+  // it reconnects; nothing waits for one that can't come.
+  if (!ok) NSLog(@"Tormix: Scarlett notifications stopped: %s", describe(err).c_str());
+}
+
 class MacTransport final : public Transport {
  public:
   MacTransport(IOUSBHostInterface* iface, IOUSBHostPipe* pipe, std::uint16_t maxPacket, int number)
-      : iface_(iface), pipe_(pipe), number_(number) {
-    buffer_ = [NSMutableData dataWithLength:std::max<std::uint16_t>(maxPacket, 8)];
-    arm();
+      : iface_(iface), notes_(std::make_shared<Notifications>()), number_(number) {
+    notes_->pipe = pipe;
+    notes_->buffer = [NSMutableData dataWithLength:std::max<std::uint16_t>(maxPacket, 8)];
+    arm(notes_);
   }
 
   ~MacTransport() override {
     {
-      std::lock_guard lock(m_);
-      closing_ = true;
+      std::lock_guard lock(notes_->m);
+      notes_->closing = true;  // no block queues or re-arms from here on
     }
-    [pipe_ abortWithOption:IOUSBHostAbortOptionSynchronous error:nil];
+    [notes_->pipe abortWithOption:IOUSBHostAbortOptionSynchronous error:nil];
     [iface_ destroy];
   }
 
@@ -76,45 +117,17 @@ class MacTransport final : public Transport {
   }
 
   std::optional<std::uint32_t> waitNotification(std::chrono::milliseconds timeout) override {
-    std::unique_lock lock(m_);
-    if (!cv_.wait_for(lock, timeout, [&] { return !notes_.empty(); })) return std::nullopt;
-    const auto v = notes_.front();
-    notes_.pop_front();
+    std::unique_lock lock(notes_->m);
+    if (!notes_->cv.wait_for(lock, timeout, [&] { return !notes_->words.empty(); })) return std::nullopt;
+    const auto v = notes_->words.front();
+    notes_->words.pop_front();
     return v;
   }
 
  private:
-  // Keeps one read pending on the interrupt endpoint; each completion queues the word.
-  void arm() {
-    NSError* err = nil;
-    IOUSBHostPipe* pipe = pipe_;
-    NSMutableData* buf = buffer_;
-    const BOOL ok = [pipe enqueueIORequestWithData:buf
-                                 completionTimeout:0
-                                             error:&err
-                                 completionHandler:^(IOReturn status, NSUInteger bytes) {
-                                   {
-                                     std::lock_guard lock(m_);
-                                     if (closing_) return;
-                                     if (status == kIOReturnSuccess && bytes >= 4) {
-                                       const auto* p = static_cast<const std::uint8_t*>(buf.bytes);
-                                       notes_.push_back(readLe32(std::span(p, bytes), 0));
-                                     }
-                                   }
-                                   cv_.notify_all();
-                                   if (status == kIOReturnSuccess || status == kIOReturnUnderrun) arm();
-                                 }];
-    (void)ok;
-  }
-
   IOUSBHostInterface* iface_;
-  IOUSBHostPipe* pipe_;
-  NSMutableData* buffer_;
+  std::shared_ptr<Notifications> notes_;
   int number_;
-  std::mutex m_;
-  std::condition_variable cv_;
-  std::deque<std::uint32_t> notes_;
-  bool closing_ = false;
 };
 
 }  // namespace
