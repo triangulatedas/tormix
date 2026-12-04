@@ -85,6 +85,21 @@ std::string pairHardwareLabel(const std::string& a, const std::string& b) {
   return a + " + " + b;
 }
 
+// The channel sharing `ch`'s strip: its software-linked partner, else its stereo partner when
+// pairs are merged and that one is shown; nullptr: a strip of its own.
+const Channel* stripPartner(const DeviceModel& m, const surface::DeviceLayout& layout, const Channel& ch) {
+  if (auto soft = layout.softPartner(m, ch.number)) return m.input(*soft);
+  if (layout.mergeStereo && ch.stereoPartner && layout.isVisible(*ch.stereoPartner)) return m.input(*ch.stereoPartner);
+  return nullptr;
+}
+// A strip's name and its source (the hardware inputs), both channels' for a pair.
+std::string stripName(const surface::DeviceLayout& layout, const Channel& ch, const Channel* partner) {
+  return partner ? pairLabel(layout.labelFor(ch), layout.labelFor(*partner)) : layout.labelFor(ch);
+}
+std::string stripSource(const Channel& ch, const Channel* partner) {
+  return partner ? pairHardwareLabel(ch.hardwareLabel, partner->hardwareLabel) : ch.hardwareLabel;
+}
+
 // Fader position of 0 dB, for the detent on fader-curve params; -1 (none) for other params.
 float unityDetent(const Param* p) {
   return p && p->info.curve == Curve::Fader ? static_cast<float>(dbToFader(0.0)) : -1.0f;
@@ -786,11 +801,9 @@ std::string App::recordId(const DeviceModel& m, int n) { return std::format("in:
 void App::toggleChannelRecord(const DeviceModel& m, const surface::DeviceLayout& layout, int n) {
   const auto* ch = m.input(n);
   if (!ch) return;
-  const Channel* partner = nullptr;
-  if (auto soft = layout.softPartner(m, n)) partner = m.input(*soft);
-  else if (layout.mergeStereo && ch->stereoPartner && layout.isVisible(*ch->stereoPartner)) partner = m.input(*ch->stereoPartner);
-  const auto name = partner ? pairLabel(layout.labelFor(*ch), layout.labelFor(*partner)) : layout.labelFor(*ch);
-  const auto source = partner ? pairHardwareLabel(ch->hardwareLabel, partner->hardwareLabel) : ch->hardwareLabel;
+  const Channel* partner = stripPartner(m, layout, *ch);
+  const auto name = stripName(layout, *ch, partner);
+  const auto source = stripSource(*ch, partner);
   // Record on a channel not on the tape yet: put it there and mark it, in one click.
   const auto id = recordId(m, n);
   if (!recorder_.onTape(id)) {
@@ -829,9 +842,7 @@ std::optional<RecorderView::AudioSide::ChannelMix> App::channelMix(const std::st
   const auto* ch = m.input(n);
   if (!ch) return std::nullopt;
   const auto& layout = layouts_.forDevice(m.info.id);
-  const Channel* partner = nullptr;
-  if (auto soft = layout.softPartner(m, n)) partner = m.input(*soft);
-  else if (layout.mergeStereo && ch->stereoPartner && layout.isVisible(*ch->stereoPartner)) partner = m.input(*ch->stereoPartner);
+  const Channel* partner = stripPartner(m, layout, *ch);
   RecorderView::AudioSide::ChannelMix mix;
   const auto level = session.getFloat(std::format("mix.main.input.{}.level", n));
   if (level) mix.db = *level <= 0.0f ? -60.0 : std::max(-60.0, faderToDb(*level));
@@ -855,12 +866,8 @@ std::vector<RecorderView::AudioChoice> App::audioChoices() {
   const auto& m = *model;
   const auto& layout = layouts_.forDevice(m.info.id);
   for (const auto* ch : shownStrips(m, layout)) {
-    const Channel* partner = nullptr;
-    if (auto soft = layout.softPartner(m, ch->number)) partner = m.input(*soft);
-    else if (layout.mergeStereo && ch->stereoPartner && layout.isVisible(*ch->stereoPartner)) partner = m.input(*ch->stereoPartner);
-    out.push_back({recordId(m, ch->number),
-                   partner ? pairLabel(layout.labelFor(*ch), layout.labelFor(*partner)) : layout.labelFor(*ch),
-                   partner ? pairHardwareLabel(ch->hardwareLabel, partner->hardwareLabel) : ch->hardwareLabel});
+    const Channel* partner = stripPartner(m, layout, *ch);
+    out.push_back({recordId(m, ch->number), stripName(layout, *ch, partner), stripSource(*ch, partner)});
   }
   return out;
 }
@@ -970,10 +977,7 @@ NowPlaying App::mixerScreen() {
     return n;
   }
   n.performance = mixName;
-  const Channel* partner = nullptr;
-  if (auto soft = layout.softPartner(m, sel)) partner = m.input(*soft);
-  else if (layout.mergeStereo && ch->stereoPartner && layout.isVisible(*ch->stereoPartner)) partner = m.input(*ch->stereoPartner);
-  n.track = partner ? pairLabel(layout.labelFor(*ch), layout.labelFor(*partner)) : layout.labelFor(*ch);
+  n.track = stripName(layout, *ch, stripPartner(m, layout, *ch));
   n.sound = level(std::format("mix.{}.input.{}.level", layout.mix, sel));
   if (on(session(), std::format("mix.main.input.{}.mute", sel))) n.sound += "  Mute";
   if (on(session(), std::format("mix.main.input.{}.solo", sel))) n.sound += "  Solo";
@@ -1112,10 +1116,8 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
     s.id = std::to_string(n);
     s.selected = n == selectedInput_;
     s.record = recorder_.recordMarked(recordId(m, n));
-    const Channel* partner = nullptr;
-    if (auto soft = layout->softPartner(m, n)) partner = m.input(*soft);
-    else if (layout->mergeStereo && ch->stereoPartner && layout->isVisible(*ch->stereoPartner)) partner = m.input(*ch->stereoPartner);
-    s.name = partner ? pairLabel(layout->labelFor(*ch), layout->labelFor(*partner)) : layout->labelFor(*ch);
+    const Channel* partner = stripPartner(m, *layout, *ch);
+    s.name = stripName(*layout, *ch, partner);
     if (const auto c = channelColor(n)) {
       s.color = *c;
     } else {
@@ -2813,12 +2815,12 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
   const float w = ImGui::GetContentRegionAvail().x;
 
   // Header: label, in the channel color (or by channel kind when none is set)
-  const std::string label = partner ? pairLabel(layout.labelFor(ch), layout.labelFor(*partner)) : layout.labelFor(ch);
+  const std::string label = stripName(layout, ch, partner);
   const ImVec2 hp = ImGui::GetCursorScreenPos();
   ImGui::GetWindowDrawList()->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()), colors.header, 3.0f);
   ImGui::Dummy(ImVec2(0, 2));
   centeredText(label, w, colors.text);
-  const auto hw = partner ? pairHardwareLabel(ch.hardwareLabel, partner->hardwareLabel) : ch.hardwareLabel;
+  const auto hw = stripSource(ch, partner);
   centeredText(hw == label ? std::string{} : hw, w, colors.subText);  // no name of its own: once is enough
   {
     std::vector<std::string> ids{ch.id};
@@ -3729,7 +3731,7 @@ void App::drawDevicesPopup() {
         if (name.empty())
           if (auto it = devLayout.channels.find(ch.number); it != devLayout.channels.end()) name = it->second.label;
         if (partner && name.size() > 2 && (name.ends_with(" L") || name.ends_with(" l"))) name.resize(name.size() - 2);
-        Box::Row r{partner ? pairHardwareLabel(ch.hardwareLabel, partner->hardwareLabel) : ch.hardwareLabel, name, {ch.id + ".name"}, {ch.number}, {}};
+        Box::Row r{stripSource(ch, partner), name, {ch.id + ".name"}, {ch.number}, {}};
         if (partner) {
           r.nameIds.push_back(partner->id + ".name");
           r.channels.push_back(partner->number);
