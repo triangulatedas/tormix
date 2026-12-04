@@ -14,6 +14,7 @@
 #include <optional>
 #include <set>
 #include <string_view>
+#include <span>
 #include <string>
 
 #include "tormix/midi/rig_file.hpp"
@@ -171,6 +172,10 @@ class App {
 
   // Widget helpers that wire ImGui items to the session with edit ownership.
   void floatControl(const std::string& id, bool changed, float value);
+  void floatControl(std::span<const std::string> ids, bool changed, float value);  // the same value into each
+  // The toggle for `id` (empty room when the device has none). True when clicked; *wasOn = its state.
+  bool toggleWidget(const std::string& id, const char* label, float width, unsigned int color,
+                    std::optional<ui::Icon> icon, bool* wasOn);
   // icon: drawn instead of the label (mute, solo) when given.
   void toggleControl(const std::string& id, const char* label, float width, unsigned int color,
                      std::optional<ui::Icon> icon = std::nullopt);

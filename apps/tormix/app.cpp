@@ -528,25 +528,35 @@ void App::markLayoutDirty() {
   layoutChanged_ = std::chrono::steady_clock::now();
 }
 
-void App::floatControl(const std::string& id, bool changed, float value) {
-  if (ImGui::IsItemActivated()) session().beginEdit(id);
-  if (changed) (void)session().set(id, value);
-  if (ImGui::IsItemDeactivated()) session().endEdit(id);
+void App::floatControl(const std::string& id, bool changed, float value) { floatControl(std::span(&id, 1), changed, value); }
+
+void App::floatControl(std::span<const std::string> ids, bool changed, float value) {
+  if (ImGui::IsItemActivated())
+    for (const auto& i : ids) session().beginEdit(i);
+  if (changed)
+    for (const auto& i : ids) (void)session().set(i, value);
+  if (ImGui::IsItemDeactivated())
+    for (const auto& i : ids) session().endEdit(i);
+}
+
+bool App::toggleWidget(const std::string& id, const char* label, float width, unsigned int color,
+                       std::optional<ui::Icon> icon, bool* wasOn) {
+  if (!session().param(id)) {
+    ImGui::Dummy(ImVec2(width, ImGui::GetFrameHeight()));
+    return false;
+  }
+  *wasOn = on(session(), id);
+  ImGui::PushID(id.c_str());
+  const ImVec2 size(width, ImGui::GetFrameHeight());
+  const bool clicked = icon ? ui::iconToggle("##t", *icon, *wasOn, size, color) : ui::toggle(label, *wasOn, size, color);
+  if (icon && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", label);
+  ImGui::PopID();
+  return clicked;
 }
 
 void App::toggleControl(const std::string& id, const char* label, float width, unsigned int color,
                         std::optional<ui::Icon> icon) {
-  if (!session().param(id)) {
-    ImGui::Dummy(ImVec2(width, ImGui::GetFrameHeight()));
-    return;
-  }
-  const bool isOn = on(session(), id);
-  ImGui::PushID(id.c_str());
-  const ImVec2 size(width, ImGui::GetFrameHeight());
-  if (icon ? ui::iconToggle("##t", *icon, isOn, size, color) : ui::toggle(label, isOn, size, color))
-    (void)session().set(id, isOn ? 0.0f : 1.0f);
-  if (icon && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", label);
-  ImGui::PopID();
+  if (bool wasOn = false; toggleWidget(id, label, width, color, icon, &wasOn)) (void)session().set(id, wasOn ? 0.0f : 1.0f);
 }
 
 void App::draw() {
@@ -2171,28 +2181,13 @@ void App::drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float 
 
 void App::linkedFloat(const DeviceModel& m, const surface::DeviceLayout& layout, const std::string& id, bool changed,
                       float value) {
-  const auto ids = surface::linkedTargets(layout, m, id);
-  if (ImGui::IsItemActivated())
-    for (const auto& i : ids) session().beginEdit(i);
-  if (changed)
-    for (const auto& i : ids) (void)session().set(i, value);
-  if (ImGui::IsItemDeactivated())
-    for (const auto& i : ids) session().endEdit(i);
+  floatControl(surface::linkedTargets(layout, m, id), changed, value);
 }
 
 void App::linkedToggle(const DeviceModel& m, const surface::DeviceLayout& layout, const std::string& id,
                        const char* label, float width, unsigned int color, std::optional<ui::Icon> icon) {
-  if (!session().param(id)) {
-    ImGui::Dummy(ImVec2(width, ImGui::GetFrameHeight()));
-    return;
-  }
-  const bool isOn = on(session(), id);
-  ImGui::PushID(id.c_str());
-  const ImVec2 size(width, ImGui::GetFrameHeight());
-  if (icon ? ui::iconToggle("##t", *icon, isOn, size, color) : ui::toggle(label, isOn, size, color))
-    for (const auto& i : surface::linkedTargets(layout, m, id)) (void)session().set(i, isOn ? 0.0f : 1.0f);
-  if (icon && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", label);
-  ImGui::PopID();
+  if (bool wasOn = false; toggleWidget(id, label, width, color, icon, &wasOn))
+    for (const auto& i : surface::linkedTargets(layout, m, id)) (void)session().set(i, wasOn ? 0.0f : 1.0f);
 }
 
 std::optional<std::uint32_t> App::channelColor(int channel) const {
