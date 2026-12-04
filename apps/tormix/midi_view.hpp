@@ -21,6 +21,7 @@
 #include "tormix/midi/cubase.hpp"
 #include "tormix/midi/engine.hpp"
 #include "add_device.hpp"
+#include "controller_feedback.hpp"
 #include "integra_link.hpp"
 #include "controller_screen.hpp"
 #include "recorder_audio.hpp"
@@ -74,7 +75,7 @@ class MidiView {
   }
   // What controller screens show instead of the MIDI tracks (the mixer view's); nullopt:
   // the performance, the selected track and its sound.
-  void setScreen(std::optional<NowPlaying> s) { screenOverride_ = std::move(s); }
+  void setScreen(std::optional<NowPlaying> s) { feedback_.setScreen(std::move(s)); }
   // The audio interface as the mixer knows it: which USB pairs instruments can play into.
   void setAudioTarget(AudioTarget target) { audioTarget_ = std::move(target); }
 
@@ -301,6 +302,8 @@ class MidiView {
   std::vector<midi::PortRef> controlInputs_;  // the inputs they were built for
   [[nodiscard]] std::filesystem::path controllersDir() const;
   void loadControllerProfiles();
+  ControllerFeedback feedback_{engine_, controllers_};  // lights and screens on profiled controllers
+  [[nodiscard]] NowPlaying nowPlaying() const;  // for controller screens: the performance, the selected track and its sound
   // The naming assistant.
   bool naming_ = false;
   midi::PortRef namingPort_;
@@ -308,26 +311,6 @@ class MidiView {
   std::array<char, 40> namingName_{}, namingGroup_{};
   int namingKind_ = 0;
   void saveControlName();
-  struct LitControl {
-    midi::PortRef out;
-    midi::MidiTrigger trigger;
-    midi::Light level = midi::Light::Off;
-  };
-  std::map<std::string, LitControl> lit_;  // lights Tormix set, by port/message
-  void updateLights();
-  void lightsOff();
-  // Controller screens (the MPC's): what plays, by output port name. Drawn when it changes,
-  // at most every kScreenInterval; forgotten while a DAW has the devices.
-  struct ControllerScreen {
-    midi::PortRef out;
-    midi::screen::Bitmap shown;
-    std::chrono::steady_clock::time_point nextAt{};
-  };
-  static constexpr auto kScreenInterval = std::chrono::milliseconds(100);
-  std::map<std::string, ControllerScreen> screens_;
-  std::optional<NowPlaying> screenOverride_;
-  void updateScreens();
-  void screensOff();
   void useSuggested(const midi::ControllerProfile& p, const midi::PortRef& in);
   std::vector<std::pair<int, int>> surfaceRanges_;
   // INST encoder: the sounds a track steps through (patches whose expansion is loaded, or
