@@ -1124,3 +1124,20 @@ TEST_CASE("rig file: a wrong-typed field, a non-object track or a repeated id co
   CHECK(rig->tracks[2].in.port.name.empty());
   CHECK(rig->audio.bufferFrames == 128);
 }
+
+TEST_CASE("controller profile: lights and suggestions survive a round trip; wrong types are an error, not a crash") {
+  ControllerProfile p;
+  p.id = "pad";
+  p.name = "Pad";
+  p.ccOn = 127;
+  p.rgbSysex = "F0 01 {pad} {r} {g} {b} F7";
+  p.suggest = {{"Play", "play", ""}, {"Rec", "record", "Shift"}};
+  const auto back = controllerFromJson(controllerToJson(p));
+  REQUIRE(back);
+  CHECK(back->ccOn == 127);
+  CHECK(back->rgbSysex == p.rgbSysex);
+  CHECK(back->suggest == p.suggest);
+  CHECK_FALSE(controllerFromJson(R"({"id":"x","controls":[{"name":"a","channel":"one"}]})"));
+  CHECK_FALSE(controllerFromJson(R"({"id":"x","padBanks":{"pads":["a"],"notes":[["c"]]}})"));
+  CHECK_FALSE(controllerFromJson(R"({"id":5})"));
+}

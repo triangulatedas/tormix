@@ -1,14 +1,14 @@
 #include "tormix/midi/controllers.hpp"
 
 #include <algorithm>
-#include <map>
 #include <charconv>
 #include <format>
-#include <fstream>
-#include <iterator>
+#include <map>
 #include <span>
 
 #include <nlohmann/json.hpp>
+
+#include "tormix/platform/files.hpp"
 
 namespace tormix::midi {
 
@@ -58,15 +58,45 @@ std::string controllerToJson(const ControllerProfile& p) {
          {"ports", p.ports},   {"source", p.source},    {"verified", p.verified},
          {"controls", std::move(controls)}};
   if (!p.screen.empty()) j["screen"] = p.screen;
+  const ControllerProfile plain;
+  if (p.ccOff != plain.ccOff || p.ccDim != plain.ccDim || p.ccOn != plain.ccOn) j["lights"]["cc"] = {{"off", p.ccOff}, {"dim", p.ccDim}, {"on", p.ccOn}};
+  if (!p.rgbSysex.empty()) j["lights"]["rgb"] = {{"sysex", p.rgbSysex}};
+  if (!p.suggest.empty()) {
+    json list = json::array();
+    for (const auto& s : p.suggest) {
+      json e{{"control", s.control}, {"command", s.command}};
+      if (!s.with.empty()) e["with"] = s.with;
+      list.push_back(std::move(e));
+    }
+    j["suggest"] = std::move(list);
+  }
   if (!p.soundTurn.empty()) j["soundKnob"] = {{"turn", p.soundTurn}, {"push", p.soundPush}};
   if (p.padBanks)
     j["padBanks"] = {{"pads", p.padBanks->pads}, {"buttons", p.padBanks->buttons}, {"shift", p.padBanks->shift}, {"notes", p.padBanks->notes}};
   return j.dump(1);
 }
 
+namespace {
+
+ControllerProfile readController(const json& j);
+
+}  // namespace
+
 std::expected<ControllerProfile, std::string> controllerFromJson(std::string_view text) {
   const auto j = json::parse(text, nullptr, false);
   if (j.is_discarded() || !j.is_object()) return std::unexpected("not a controller profile");
+  try {
+    auto p = readController(j);
+    if (p.id.empty()) return std::unexpected("controller profile without an id");
+    return p;
+  } catch (const json::exception& e) {
+    return std::unexpected(std::format("controller profile: {}", e.what()));
+  }
+}
+
+namespace {
+
+ControllerProfile readController(const json& j) {
   ControllerProfile p;
   p.id = j.value("id", "");
   p.name = j.value("name", p.id);
@@ -122,9 +152,10 @@ std::expected<ControllerProfile, std::string> controllerFromJson(std::string_vie
     }
     if (!b.pads.empty() && !b.notes.empty()) p.padBanks = std::move(b);
   }
-  if (p.id.empty()) return std::unexpected("controller profile without an id");
   return p;
 }
+
+}  // namespace
 
 std::vector<ControllerProfile> builtinControllers() {
   std::vector<ControllerProfile> out;
@@ -141,21 +172,15 @@ std::vector<ControllerProfile> loadControllers(const std::filesystem::path& dir)
   std::error_code ec;
   for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
     if (e.path().extension() != ".json") continue;
-    std::ifstream in(e.path());
-    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    if (auto p = controllerFromJson(text)) out.push_back(std::move(*p));
+    if (const auto text = platform::readFile(e.path()))
+      if (auto p = controllerFromJson(*text)) out.push_back(std::move(*p));
   }
   std::ranges::sort(out, {}, &ControllerProfile::name);
   return out;
 }
 
 std::expected<void, std::string> saveController(const std::filesystem::path& dir, const ControllerProfile& p) {
-  std::error_code ec;
-  std::filesystem::create_directories(dir, ec);
-  std::ofstream out(dir / (p.id + ".json"), std::ios::trunc);
-  if (!out) return std::unexpected(std::format("can't write {}", (dir / (p.id + ".json")).string()));
-  out << controllerToJson(p);
-  return {};
+  return platform::writeFileAtomic(dir / (p.id + ".json"), controllerToJson(p));
 }
 
 std::optional<Message> lightMessage(const ControllerProfile& p, const ControllerControl& c, Light level, std::uint32_t rgb) {

@@ -87,6 +87,7 @@ class QuantumBackend final : public IMixerBackend {
       }
     }
     std::scoped_lock lock(mutex_);
+    if (deviceId_.empty()) return std::unexpected(Error{Error::Code::NotConnected, "no device"});
     if (deviceId != deviceId_ && !deviceId.empty())
       return std::unexpected(Error{Error::Code::NotFound, std::format("unknown device '{}'", deviceId)});
     outgoing_.push_back(std::move(*packet));
@@ -148,8 +149,12 @@ class QuantumBackend final : public IMixerBackend {
       if (st.stop_requested()) break;
       if (!currentDevice().empty()) events_.push(DisconnectedEvent{currentDevice(), reason});
       else log(LogEvent::Level::Warn, reason);
-      setDevice({});
       std::unique_lock lock(mutex_);
+      // What was asked of that connection isn't for the next one (it may be another Quantum,
+      // or changed meanwhile in Universal Control).
+      deviceId_.clear();
+      outgoing_.clear();
+      sceneListRequests_.clear();
       wake_.wait_for(lock, st, kReconnectDelay, [] { return false; });
     }
   }
@@ -186,73 +191,85 @@ class QuantumBackend final : public IMixerBackend {
       decoder.feed(std::span(buf.data(), *n));
 
       while (auto packet = decoder.next()) {
-        if (packet->type == "JM" || packet->type == "ZM" || packet->type == "ZB") {
-          auto text = ucnet::jsonText(*packet);
-          if (!text) {
-            log(LogEvent::Level::Warn, text.error().message);
-            continue;
-          }
-          auto msg = json::parse(*text, nullptr, false);
-          if (msg.is_discarded()) continue;
-          const auto id = msg.value("id", std::string{});
-          if (id == "UpdateDevices") {
-            deviceInfo = parseDeviceInfo(msg);
-          } else if (id == "Synchronize") {
-            pendingSync = std::move(msg);
-            pendingSince = Clock::now();
-          } else if ((id == "StoredPreset" || id == "RecalledPreset" || id == "DeletedPreset") && model &&
-                     msg.value("presetType", std::string{}) == "scene") {
-            const auto kind = id == "StoredPreset"    ? SceneEvent::Kind::Stored
-                              : id == "DeletedPreset" ? SceneEvent::Kind::Deleted
-                                                      : SceneEvent::Kind::Recalled;
-            events_.push(SceneEvent{model->info.id, kind, sceneName(msg.value("presetFile", std::string{}))});
-            if (kind != SceneEvent::Kind::Recalled) {
-              std::scoped_lock lock(mutex_);
-              queueSceneListLocked();
+        // A message of a shape this build doesn't expect (another ucdaemon or firmware) is
+        // skipped, not the end of the app.
+        try {
+          if (packet->type == "JM" || packet->type == "ZM" || packet->type == "ZB") {
+            auto text = ucnet::jsonText(*packet);
+            if (!text) {
+              log(LogEvent::Level::Warn, text.error().message);
+              continue;
             }
+            auto msg = json::parse(*text, nullptr, false);
+            if (msg.is_discarded()) continue;
+            const auto id = msg.value("id", std::string{});
+            if (id == "UpdateDevices") {
+              deviceInfo = parseDeviceInfo(msg);
+            } else if (id == "Synchronize") {
+              pendingSync = std::move(msg);
+              pendingSince = Clock::now();
+            } else if ((id == "StoredPreset" || id == "RecalledPreset" || id == "DeletedPreset") && model &&
+                       msg.value("presetType", std::string{}) == "scene") {
+              const auto kind = id == "StoredPreset"    ? SceneEvent::Kind::Stored
+                                : id == "DeletedPreset" ? SceneEvent::Kind::Deleted
+                                                        : SceneEvent::Kind::Recalled;
+              events_.push(SceneEvent{model->info.id, kind, sceneName(msg.value("presetFile", std::string{}))});
+              if (kind != SceneEvent::Kind::Recalled) {
+                std::scoped_lock lock(mutex_);
+                queueSceneListLocked();
+              }
+            }
+          } else if (packet->type == "FD" && model) {
+            auto fd = ucnet::parseFileData(*packet);
+            if (!fd) continue;
+            {
+              std::scoped_lock lock(mutex_);
+              if (!sceneListRequests_.erase(fd->requestId)) continue;
+            }
+            auto list = json::parse(fd->content, nullptr, false);
+            if (list.is_discarded()) continue;
+            ScenesEvent ev{model->info.id, {}};
+            for (const auto& f : list.value("files", json::array()))
+              ev.scenes.push_back(sceneName(f.value("name", std::string{})));
+            events_.push(std::move(ev));
+          } else if (packet->type == "PV" && model) {
+            auto pv = ucnet::parseParamValue(*packet);
+            if (!pv) continue;
+            auto canonical = canonicalFromNative(pv->path);
+            if (!canonical) continue;
+            if (auto* p = model->find(*canonical)) p->value = pv->value;
+            events_.push(ValueChangedEvent{model->info.id, *canonical, pv->value});
+          } else if (packet->type == "PS" && model) {
+            auto ps = ucnet::parseStringValue(*packet);
+            if (!ps) continue;
+            auto canonical = canonicalFromNative(ps->path);
+            if (!canonical) continue;
+            if (auto* p = model->find(*canonical)) p->value = ps->text;
+            events_.push(ValueChangedEvent{model->info.id, *canonical, ps->text});
+          } else if (packet->type == "PC" && model) {
+            auto pc = ucnet::parseColorValue(*packet);
+            if (!pc) continue;
+            auto canonical = canonicalFromNative(pc->path);
+            if (!canonical) continue;
+            ParamValue value = colorFromDevice(pc->value);
+            if (auto* p = model->find(*canonical)) p->value = value;
+            events_.push(ValueChangedEvent{model->info.id, *canonical, value});
           }
-        } else if (packet->type == "FD" && model) {
-          auto fd = ucnet::parseFileData(*packet);
-          if (!fd) continue;
-          {
-            std::scoped_lock lock(mutex_);
-            if (!sceneListRequests_.erase(fd->requestId)) continue;
-          }
-          auto list = json::parse(fd->content, nullptr, false);
-          if (list.is_discarded()) continue;
-          ScenesEvent ev{model->info.id, {}};
-          for (const auto& f : list.value("files", json::array()))
-            ev.scenes.push_back(sceneName(f.value("name", std::string{})));
-          events_.push(std::move(ev));
-        } else if (packet->type == "PV" && model) {
-          auto pv = ucnet::parseParamValue(*packet);
-          if (!pv) continue;
-          auto canonical = canonicalFromNative(pv->path);
-          if (!canonical) continue;
-          if (auto* p = model->find(*canonical)) p->value = pv->value;
-          events_.push(ValueChangedEvent{model->info.id, *canonical, pv->value});
-        } else if (packet->type == "PS" && model) {
-          auto ps = ucnet::parseStringValue(*packet);
-          if (!ps) continue;
-          auto canonical = canonicalFromNative(ps->path);
-          if (!canonical) continue;
-          if (auto* p = model->find(*canonical)) p->value = ps->text;
-          events_.push(ValueChangedEvent{model->info.id, *canonical, ps->text});
-        } else if (packet->type == "PC" && model) {
-          auto pc = ucnet::parseColorValue(*packet);
-          if (!pc) continue;
-          auto canonical = canonicalFromNative(pc->path);
-          if (!canonical) continue;
-          ParamValue value = colorFromDevice(pc->value);
-          if (auto* p = model->find(*canonical)) p->value = value;
-          events_.push(ValueChangedEvent{model->info.id, *canonical, value});
+        } catch (const json::exception& e) {
+          log(LogEvent::Level::Warn, std::format("skipped a {} message: {}", packet->type, e.what()));
         }
       }
 
       // Publish the model once we have Synchronize (+ device list, or after a grace period).
       if (pendingSync && (deviceInfo || Clock::now() - pendingSince > kDeviceListGrace)) {
         DeviceInfo info = deviceInfo.value_or(DeviceInfo{.id = "quantum-0", .name = "Quantum", .backend = "quantum"});
-        auto built = buildModel(*pendingSync, std::move(info));
+        auto built = [&]() -> std::expected<DeviceModel, Error> {
+          try {
+            return buildModel(*pendingSync, std::move(info));
+          } catch (const json::exception& e) {
+            return std::unexpected(Error{Error::Code::Protocol, std::format("Synchronize: {}", e.what())});
+          }
+        }();
         pendingSync.reset();
         if (!built) {
           log(LogEvent::Level::Error, built.error().message);

@@ -14,7 +14,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [ ] C5 `audio_tape.cpp:413,564` + `recorder_audio.cpp:155-174` A writer is bound to a source index; sources are rebuilt every frame, so a mid-take change records another track's input. Bind by track id / freeze the input for the take.
 - [ ] C6 `tape.cpp:559-606` Pre-roll shift of the reel by `by` isn't applied to `w.fileStart`: audio of that pass plays `by` early.
 - [x] C7 `app.cpp:321,347` + `layout.cpp:282-293` A broken layout.json is replaced by defaults on the next save; `LayoutStore::save` renames without checking the stream.
-- [ ] C8 Uncaught `nlohmann::type_error` terminates: `controllers.cpp:66-133` (`controllerFromJson`), `reel.cpp:299-330` (`loadReel`), `quantum_backend.cpp:197,224,311` + `model.cpp:153,319,328` (UCNet packets on the I/O thread).
+- [x] C8 Uncaught `nlohmann::type_error` terminates: `controllers.cpp:66-133` (`controllerFromJson`), `reel.cpp:299-330` (`loadReel`), `quantum_backend.cpp:197,224,311` + `model.cpp:153,319,328` (UCNet packets on the I/O thread).
 - [x] C9 `audio_tape.cpp:144,459-499`, `recorder_audio.cpp:43`, `recorder_view.cpp:1335` fwrite/fclose unchecked, ring drops never counted (file shifts earlier), a failed fopen is never reported finished (stop returns a nonexistent file; live pass stuck in Closing).
 - [x] C10 `audio_tape.cpp:75,463` + `recorder_view.cpp:2628` Crash mid-take: header size 0 → loads empty (treat 0/0xFFFFFFFF as "to end of file"). Reel never autosaves while recording (`saveAt_` pushed every frame); save after each loop pass.
 - [x] C11 `audio_tape.cpp:35,45,498`, `encode.cpp:53,66` WAV sizes wrap over 4 GiB (≈3 h stereo float); 24-bit mono odd frames lack the pad byte. RF64 or refuse/split.
@@ -77,7 +77,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [ ] M17 `output.cpp`, `rack.cpp:117` No sample-rate-change listener.
 - [ ] M18 `instrument.cpp:70,182,250,311,698` `ParameterChanges` capacity 64 but 256 edits drained per block → allocation on the audio thread; full `edits` ring drops silently.
 - [ ] M19 `device_model.cpp:397-457` Reused Scarlett mixer input keeps old gains in other mixes.
-- [ ] M20 `quantum_backend.cpp:89,145,299` `outgoing_`/`sceneListRequests_` survive disconnect; `set` accepted while disconnected.
+- [x] M20 `quantum_backend.cpp:89,145,299` `outgoing_`/`sceneListRequests_` survive disconnect; `set` accepted while disconnected.
 - [ ] M21 `usb_mac.mm:37-44,95-107` Completion block re-arms after close (UAF); failed `enqueueIORequest` ignored.
 - [ ] M22 `system_backend.cpp:273,494-511` `set()` does CoreAudio/USB I/O on the UI thread under the mutex.
 - [ ] M23 `registry.cpp:97` 6i6/18i8 excluded from system backend but no Scarlett model.
@@ -107,7 +107,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [ ] L45 `devices.cpp:73,176` Every volume/mute call re-enumerates devices.
 - [ ] L46 `types.cpp:105` `formatValue` casts a negative float to size_t.
 - [ ] L47 `session.cpp:27,39` `lastScene_`/`scenes_` survive disconnect.
-- [ ] L48 `controllers.cpp` `controllerToJson` drops `lights`/`suggest`; `DeviceReturn` keyed by name; `clamped()` maps negatives to 0.
+- [ ] L48 `controllers.cpp` ~~`controllerToJson` drops `lights`/`suggest`~~ (fixed); `DeviceReturn` keyed by name; `clamped()` maps negatives to 0.
 
 ## 5. CLI
 
