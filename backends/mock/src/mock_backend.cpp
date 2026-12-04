@@ -11,36 +11,11 @@
 #include <optional>
 
 #include "tormix/mixer/event_queue.hpp"
+#include "tormix/mixer/soft_model.hpp"
 
 namespace tormix::mock {
 
 namespace {
-
-void addParam(DeviceModel& m, std::string id, ParamKind kind, float value, double min = 0, double max = 1,
-              std::string units = {}, Curve curve = Curve::Linear) {
-  Param p;
-  p.info = ParamInfo{.id = id, .nativeId = id, .kind = kind, .min = min, .max = max, .units = std::move(units),
-                     .curve = curve, .enumLabels = {}, .enumBlocked = {}, .readOnly = false};
-  p.value = value;
-  m.params.insert_or_assign(std::move(id), std::move(p));
-}
-
-// "mix.X.input.N.rest" / "input.N.rest" -> (prefix, N, rest)
-struct InputParam {
-  std::string prefix;
-  int channel = 0;
-  std::string rest;
-};
-std::optional<InputParam> splitInputParam(std::string_view id) {
-  const auto pos = id.find("input.");
-  if (pos == std::string_view::npos) return std::nullopt;
-  auto tail = id.substr(pos + 6);
-  const auto dot = tail.find('.');
-  if (dot == std::string_view::npos) return std::nullopt;
-  int n = 0;
-  if (std::from_chars(tail.data(), tail.data() + dot, n).ec != std::errc{}) return std::nullopt;
-  return InputParam{std::string(id.substr(0, pos)), n, std::string(tail.substr(dot + 1))};
-}
 
 class MockBackend final : public IMixerBackend {
  public:
@@ -82,6 +57,7 @@ class MockBackend final : public IMixerBackend {
       p->value = v;
       events_.push(ValueChangedEvent{model_.info.id, id, v});
     }
+    model_.refreshStereoPairs();
     events_.push(SceneEvent{model_.info.id, SceneEvent::Kind::Recalled, std::string(name)});
     return {};
   }
@@ -101,46 +77,12 @@ class MockBackend final : public IMixerBackend {
 
   std::expected<void, Error> set(std::string_view deviceId, std::string_view paramId, ParamValue value) override {
     std::scoped_lock lock(mutex_);
-    if (!deviceId.empty() && deviceId != model_.info.id)
-      return std::unexpected(Error{Error::Code::NotFound, std::format("unknown device '{}'", deviceId)});
-    auto* p = model_.find(paramId);
-    if (!p) return std::unexpected(Error{Error::Code::NotFound, std::format("unknown parameter '{}'", paramId)});
-    if (p->info.readOnly) return std::unexpected(Error{Error::Code::InvalidArgument, "parameter is read-only"});
-    if (!valueFits(p->info, value)) return std::unexpected(Error{Error::Code::InvalidArgument, "a value of another kind"});
-    if (auto* f = std::get_if<float>(&value)) value = std::clamp(*f, 0.0f, 1.0f);
-    p->value = value;
-    events_.push(ValueChangedEvent{model_.info.id, std::string(paramId), value});
-
-    // Like the Quantum: (un)linking applies to both channels and resets their pans.
-    if (auto ip = splitInputParam(paramId); ip && ip->prefix.empty() && ip->rest == "link") {
-      const int n = ip->channel;
-      const int other = pairNeighbour(n);
-      const bool linked = std::get<float>(value) >= 0.5f;
-      const int first = std::min(n, other);
-      auto put = [&](const std::string& id, float v) {
-        if (auto* q = model_.find(id)) {
-          q->value = v;
-          events_.push(ValueChangedEvent{model_.info.id, id, v});
-        }
-      };
-      put(std::format("input.{}.link", other), linked ? 1.0f : 0.0f);
-      put(std::format("mix.main.input.{}.pan", first), linked ? 0.0f : 0.5f);
-      put(std::format("mix.main.input.{}.pan", first + 1), linked ? 1.0f : 0.5f);
-      model_.refreshStereoPairs();
-      return {};
-    }
-
-    // Like the Quantum: a linked stereo pair mirrors everything except pan and name.
-    if (auto ip = splitInputParam(paramId); ip && ip->rest != "pan" && ip->rest != "name" && ip->rest != "link") {
-      const auto& ch = model_.inputs.at(static_cast<std::size_t>(ip->channel - 1));
-      if (ch.stereoPartner) {
-        const auto partnerId = std::format("{}input.{}.{}", ip->prefix, *ch.stereoPartner, ip->rest);
-        if (auto* partner = model_.find(partnerId)) {
-          partner->value = value;
-          events_.push(ValueChangedEvent{model_.info.id, partnerId, value});
-        }
-      }
-    }
+    auto checked = checkSet(model_, deviceId, paramId, std::move(value));
+    if (!checked) return std::unexpected(checked.error());
+    put(std::string(paramId), *checked);
+    const auto paired = pairedChanges(model_, paramId, *checked);
+    for (const auto& [id, v] : paired.writes) put(id, v);
+    if (paired.linked) model_.refreshStereoPairs();
     return {};
   }
 
@@ -174,13 +116,16 @@ class MockBackend final : public IMixerBackend {
     return ev;
   }
 
-  void pushScenesLocked() {
-    ScenesEvent ev{model_.info.id, {}};
-    for (const auto& [name, snap] : scenes_) ev.scenes.push_back(name);
-    events_.push(std::move(ev));
+  void put(const std::string& id, const ParamValue& v) {
+    auto* p = model_.find(id);
+    if (!p || p->value == v) return;
+    p->value = v;
+    events_.push(ValueChangedEvent{model_.info.id, id, v});
   }
 
-  std::map<std::string, std::map<std::string, ParamValue>> scenes_;
+  void pushScenesLocked() { events_.push(scenesEvent(model_.info.id, scenes_)); }
+
+  Scenes scenes_;
   std::chrono::steady_clock::time_point epoch_ = std::chrono::steady_clock::now();
   EventQueue<BackendEvent> events_;
 };

@@ -147,7 +147,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] D5 Rig instrument → `Rack::Spec` + pair fallback (CLI vs GUI).
 - [x] D6 Device-name matching ×4 → `matchDevice`; `inputNames` re-implements devices.cpp.
 - [x] D7 Roland checksum/RQ1/DT1 in integra vs sysex; name-trim loops ×5; GM drum names ×2; note-name table; Cubase folder discovery ×2; two XML readers.
-- [ ] D8 mock vs system backend (splitInputParam, link mirroring, scenes, addParam) → `SoftModel`.
+- [x] D8 mock vs system backend (splitInputParam, link mirroring, scenes, addParam) → `SoftModel`.
 - [ ] D9 Byte helpers ucnet vs scarlett2; `makeParamValue` vs `putPath`.
 - [ ] D10 Backend thread patterns → `jthread` + `stop_token` everywhere.
 - [ ] D11 UI: strip chrome ×5, fader block ×4, meters ×3, text fit ×3 (UTF-8 unsafe), Seg corners ×4, alpha helpers, `linkedFloat`/`floatControl`, session lookups ×5, strip partner ×6, char-buffer copy ×15, `find(selected_)` ×12, INST browse ×3, `panText`/`curveText` copies, `pairItems`/`pairCombo`, GL texture upload ×2, port slug ×2, sysex_tool type lookup ×5.

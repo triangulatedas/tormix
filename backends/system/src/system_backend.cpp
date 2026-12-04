@@ -22,6 +22,7 @@
 #include "tormix/audio/soft_mixer.hpp"
 #include "tormix/mixer/event_queue.hpp"
 #include "tormix/mixer/taper.hpp"
+#include "tormix/mixer/soft_model.hpp"
 
 namespace tormix::system {
 
@@ -29,16 +30,6 @@ using json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
 
 namespace {
-
-void addParam(DeviceModel& m, const std::string& id, ParamKind kind, ParamValue value, double min = 0, double max = 1,
-              std::string units = {}, Curve curve = Curve::Linear, std::string label = {}, std::string group = {},
-              bool readOnly = false) {
-  Param p;
-  p.info = ParamInfo{.id = id, .nativeId = id, .kind = kind, .min = min, .max = max, .units = std::move(units), .curve = curve,
-                     .enumLabels = {}, .enumBlocked = {}, .readOnly = readOnly, .label = std::move(label), .group = std::move(group)};
-  p.value = std::move(value);
-  m.params.insert_or_assign(id, std::move(p));
-}
 
 std::string mixId(int k) { return k == 0 ? std::string("main") : std::format("aux{}", k); }
 
@@ -92,23 +83,6 @@ float flt(const DeviceModel& m, const std::string& id, float fallback = 0.0f) {
 }
 bool on(const DeviceModel& m, const std::string& id) { return flt(m, id) >= 0.5f; }
 float dbToGain(double db) { return db <= kFaderFloorDb ? 0.0f : static_cast<float>(platform::dbToGain(db)); }  // the faders' own floor
-
-// "mix.X.input.N.rest" / "input.N.rest" -> (prefix, N, rest)
-struct InputParam {
-  std::string prefix;
-  int channel = 0;
-  std::string rest;
-};
-std::optional<InputParam> splitInputParam(std::string_view id) {
-  const auto pos = id.find("input.");
-  if (pos == std::string_view::npos) return std::nullopt;
-  auto tail = id.substr(pos + 6);
-  const auto dot = tail.find('.');
-  if (dot == std::string_view::npos) return std::nullopt;
-  int n = 0;
-  if (std::from_chars(tail.data(), tail.data() + dot, n).ec != std::errc{}) return std::nullopt;
-  return InputParam{std::string(id.substr(0, pos)), n, std::string(tail.substr(dot + 1))};
-}
 
 // What the driver controls (not the mix): never in scenes or the state file.
 bool hardwareParam(std::string_view id) {
@@ -265,39 +239,18 @@ class SystemBackend final : public IMixerBackend {
   std::expected<void, Error> set(std::string_view deviceId, std::string_view paramId, ParamValue value) override {
     std::scoped_lock lock(mutex_);
     if (!model_) return std::unexpected(Error{Error::Code::NotConnected, "the device isn't there"});
-    if (!deviceId.empty() && deviceId != model_->info.id)
-      return std::unexpected(Error{Error::Code::NotFound, std::format("unknown device '{}'", deviceId)});
-    auto* p = model_->find(paramId);
-    if (!p) return std::unexpected(Error{Error::Code::NotFound, std::format("unknown parameter '{}'", paramId)});
-    if (p->info.readOnly) return std::unexpected(Error{Error::Code::InvalidArgument, "parameter is read-only"});
-    if (!valueFits(p->info, value)) return std::unexpected(Error{Error::Code::InvalidArgument, "a value of another kind"});
-    if (auto* f = std::get_if<float>(&value)) value = std::clamp(*f, 0.0f, 1.0f);
+    auto checked = checkSet(*model_, deviceId, paramId, std::move(value));
+    if (!checked) return std::unexpected(checked.error());
+    value = std::move(*checked);
     putLocked(std::string(paramId), value);
     if (hardwareParam(paramId)) writeHardwareLocked(paramId, value);
     if (paramId == "device.usbSource") sendUsbSourceLocked(true);
-    if (auto ip = splitInputParam(paramId); ip && ip->prefix.empty() && ip->rest == "link") {
-      // Linking makes a pair: both channels, panned apart; unlinking centres them.
-      const int other = pairNeighbour(ip->channel);
-      const bool linked = std::get<float>(value) >= 0.5f;
-      const int first = std::min(ip->channel, other);
-      if (model_->input(other) && model_->input(other)->kind == model_->input(ip->channel)->kind) {
-        putLocked(std::format("input.{}.link", other), linked ? 1.0f : 0.0f);
-        putLocked(std::format("mix.main.input.{}.pan", first), linked ? 0.0f : 0.5f);
-        putLocked(std::format("mix.main.input.{}.pan", first + 1), linked ? 1.0f : 0.5f);
-      } else {
-        putLocked(std::string(paramId), 0.0f);  // no neighbour of the same kind to pair with
-      }
-      model_->refreshStereoPairs();
-    } else if (ip && ip->rest != "pan" && ip->rest != "name" && ip->rest != "link" && ip->rest != "color") {
-      // A linked pair moves together, except pan and name.
-      if (const auto* ch = model_->input(ip->channel); ch && ch->stereoPartner) {
-        const auto partnerId = std::format("{}input.{}.{}", ip->prefix, *ch->stereoPartner, ip->rest);
-        if (model_->find(partnerId)) {
-          putLocked(partnerId, value);
-          if (hardwareParam(partnerId)) writeHardwareLocked(partnerId, value);
-        }
-      }
+    const auto paired = pairedChanges(*model_, paramId, value);
+    for (const auto& [id, v] : paired.writes) {
+      putLocked(id, v);
+      if (hardwareParam(id)) writeHardwareLocked(id, v);
     }
+    if (paired.linked) model_->refreshStereoPairs();
     model_->refreshLabel(paramId);
     gainsDirty_ = true;
     if (!hardwareParam(paramId)) changedAt_ = Clock::now(), saveDirty_ = true;
@@ -354,11 +307,7 @@ class SystemBackend final : public IMixerBackend {
     events_.push(ValueChangedEvent{model_->info.id, id, v});
   }
 
-  void pushScenesLocked() {
-    ScenesEvent ev{model_ ? model_->info.id : std::string{}, {}};
-    for (const auto& [name, snap] : scenes_) ev.scenes.push_back(name);
-    events_.push(std::move(ev));
-  }
+  void pushScenesLocked() { events_.push(scenesEvent(model_ ? model_->info.id : std::string{}, scenes_)); }
 
   [[nodiscard]] std::filesystem::path stateFile() const {
     if (options_.stateDir.empty()) return {};
@@ -693,7 +642,7 @@ class SystemBackend final : public IMixerBackend {
     std::string name;
   };
   std::optional<UsbSend> usbSend_;
-  std::map<std::string, std::map<std::string, ParamValue>> scenes_;
+  Scenes scenes_;
   std::shared_ptr<audio::SoftMixer> mixer_;
   audio::Output ownStream_;
   unsigned ownFrames_ = 0;
