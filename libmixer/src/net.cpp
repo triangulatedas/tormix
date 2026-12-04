@@ -120,6 +120,15 @@ std::expected<TcpSocket, Error> TcpSocket::connect(const std::string& host, std:
     setNonBlocking(fd, true);
     const int rc = ::connect(fd, ai->ai_addr, static_cast<socklen_t>(ai->ai_addrlen));
     bool connected = rc == 0;
+#if defined(_WIN32)
+    const bool pending = !connected && lastError() == WSAEWOULDBLOCK;
+#else
+    const bool pending = !connected && lastError() == EINPROGRESS;
+#endif
+    if (!connected && !pending) {  // failed at once (no route, refused locally): the next address
+      last = ioError(std::format("connect to {}:{}", host, port));
+      continue;
+    }
     if (!connected) {
       if (pollOne(sock.fd_, POLLOUT, static_cast<int>(timeout.count())) > 0) {
         int err = 0;

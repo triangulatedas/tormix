@@ -25,7 +25,10 @@ std::vector<BackendEvent> MixerSession::update() {
   backend_->poll(events);
   for (auto& e : events) {
     if (auto* c = std::get_if<ConnectedEvent>(&e)) {
+      // Another device than before: the scene last recalled was on that one.
+      if (c->model.info.id != lastDevice_) lastScene_.clear();
       model_ = c->model;
+      lastDevice_ = model_->info.id;
       held_.clear();
       meters_.clear();
       scenes_.clear();
@@ -41,6 +44,7 @@ std::vector<BackendEvent> MixerSession::update() {
       model_.reset();
       held_.clear();
       meters_.clear();
+      scenes_.clear();  // read again when it comes back
     } else if (auto* l = std::get_if<LogEvent>(&e)) {
       addLog(l->level, l->message);
     } else if (auto* sc = std::get_if<ScenesEvent>(&e)) {

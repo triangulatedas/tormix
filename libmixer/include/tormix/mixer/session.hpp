@@ -72,6 +72,7 @@ class MixerSession {
   std::map<std::string, float, std::less<>> meters_;
   std::vector<std::string> scenes_;
   std::string lastScene_;
+  std::string lastDevice_;  // the device last connected (lastScene_ belongs to it)
   std::deque<LogLine> log_;
 };
 

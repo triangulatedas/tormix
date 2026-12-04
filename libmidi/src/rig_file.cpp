@@ -49,9 +49,9 @@ PortRef portFromJson(const json& j) {
 
 int clamped(const json& j, const char* key, int def, int lo, int hi) {
   const int v = val(j, key, def);
-  // -1 ("don't send") passes for the fields that allow it.
-  if (v == -1 && lo == -1) return v;
-  return std::clamp(v, lo == -1 ? 0 : lo, hi);
+  // The fields that allow -1 ("don't send"): any negative is that, not 0 (which would send).
+  if (lo == -1 && v < 0) return -1;
+  return std::clamp(v, lo, hi);
 }
 
 json sourceToJson(const Source& s) {

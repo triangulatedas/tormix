@@ -103,11 +103,11 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] L41 `rack.cpp:102` Snapshot freed after 1 s timeout even if still in use.
 - [x] L42 `instrument.cpp:286` CC7/CC10 apply to the whole instrument on any channel.
 - [x] L43 `output.cpp:95` No FTZ/DAZ on the render thread.
-- [ ] L44 `net.cpp:121` `connect` errno not checked for EINPROGRESS.
-- [ ] L45 `devices.cpp:73,176` Every volume/mute call re-enumerates devices.
+- [x] L44 `net.cpp:121` `connect` errno not checked for EINPROGRESS.
+- [x] L45 `devices.cpp:73,176` Every volume/mute call re-enumerates devices.
 - [x] L46 `types.cpp:105` `formatValue` casts a negative float to size_t.
-- [ ] L47 `session.cpp:27,39` `lastScene_`/`scenes_` survive disconnect.
-- [ ] L48 `controllers.cpp` ~~`controllerToJson` drops `lights`/`suggest`~~ (fixed); `DeviceReturn` keyed by name; `clamped()` maps negatives to 0.
+- [x] L47 `session.cpp:27,39` `lastScene_`/`scenes_` survive disconnect.
+- [x] L48 `controllers.cpp` ~~`controllerToJson` drops `lights`/`suggest`~~ (fixed); ~~`clamped()` maps negatives to 0~~ (fixed: -1); `DeviceReturn` keyed by name: won't fix (the recorder and the export name hardware by port name throughout; two identical modules would need PortRef along that whole path).
 
 ## 5. CLI
 

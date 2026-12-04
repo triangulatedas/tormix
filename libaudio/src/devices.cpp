@@ -1,6 +1,8 @@
 #include "tormix/audio/devices.hpp"
 
 #ifdef __APPLE__
+#include <mutex>
+#include <map>
 #include <CoreAudio/CoreAudio.h>
 #include <IOKit/IOCFPlugIn.h>
 #include <IOKit/IOKitLib.h>
@@ -70,9 +72,21 @@ std::string fullName(AudioObjectID id) {
          textOf(id, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, 0);
 }
 
+// By name; the last ids found are kept (checked to still carry that name), so a volume or
+// mute call doesn't go through every device of the system.
 AudioObjectID findId(std::string_view name) {
+  static std::mutex m;
+  static std::map<std::string, AudioObjectID, std::less<>> known;
+  {
+    std::lock_guard lock(m);
+    if (const auto it = known.find(name); it != known.end() && fullName(it->second) == name) return it->second;
+  }
   for (const auto id : deviceIds())
-    if (fullName(id) == name) return id;
+    if (fullName(id) == name) {
+      std::lock_guard lock(m);
+      known.insert_or_assign(std::string(name), id);
+      return id;
+    }
   return kAudioObjectUnknown;
 }
 
