@@ -64,10 +64,14 @@ std::int64_t modifiedSeconds(const std::filesystem::path& file) {
 std::expected<std::string, std::string> run(const std::vector<std::string>& args, int timeoutSeconds) {
   int fds[2];
   if (pipe(fds) != 0) return std::unexpected("can't make a pipe");
+  // Neither end goes to other children (another scan started meanwhile would hold the write
+  // end, and this read would wait for it to finish too). The probe gets it as its stdout only.
+  for (const int fd : fds) fcntl(fd, F_SETFD, FD_CLOEXEC);
   posix_spawn_file_actions_t actions;
   posix_spawn_file_actions_init(&actions);
   posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
   posix_spawn_file_actions_addclose(&actions, fds[0]);
+  posix_spawn_file_actions_addclose(&actions, fds[1]);
   posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
   std::vector<char*> argv;
   for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));

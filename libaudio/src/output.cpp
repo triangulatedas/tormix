@@ -14,7 +14,43 @@
 #include <cstring>
 #include <format>
 
+#if defined(__x86_64__) || defined(_M_X64)
+#include <xmmintrin.h>
+#endif
+
 namespace tormix::audio {
+
+namespace {
+
+// Tiny numbers (denormals) are flushed to zero while a block renders: reverb and filter tails
+// decaying into them can cost a plug-in many times its usual time. The thread's own setting
+// is put back after.
+class DenormalsOff {
+ public:
+  DenormalsOff() {
+#if defined(__aarch64__)
+    was_ = __builtin_arm_rsr64("fpcr");
+    __builtin_arm_wsr64("fpcr", was_ | (1ull << 24));  // FZ
+#elif defined(__x86_64__) || defined(_M_X64)
+    was_ = _mm_getcsr();
+    _mm_setcsr(static_cast<unsigned>(was_) | 0x8040);  // FTZ | DAZ
+#endif
+  }
+  ~DenormalsOff() {
+#if defined(__aarch64__)
+    __builtin_arm_wsr64("fpcr", was_);
+#elif defined(__x86_64__) || defined(_M_X64)
+    _mm_setcsr(static_cast<unsigned>(was_));
+#endif
+  }
+  DenormalsOff(const DenormalsOff&) = delete;
+  DenormalsOff& operator=(const DenormalsOff&) = delete;
+
+ private:
+  [[maybe_unused]] std::uint64_t was_ = 0;
+};
+
+}  // namespace
 
 std::vector<std::string> inputNames(std::string_view device) {
   std::vector<std::string> out;
@@ -93,9 +129,39 @@ struct Output::Impl {
   std::atomic<unsigned> blockRate{0};  // the rate, for the audio thread
   std::atomic<float> load{0.0f}, peakLoad{0.0f};
   Latency latency;  // as the driver tells it, at open
+  // The device went away (unplugged, switched off): set by Core Audio's thread; the owner
+  // sees the stream as closed and closes it on its own thread (RtAudio is patched not to).
+  std::atomic<bool> lost{false};
+  std::uint32_t watched = 0;  // the device listened to
+
+#ifdef __APPLE__
+  static OSStatus alive(AudioObjectID id, UInt32 n, const AudioObjectPropertyAddress*, void* data) {
+    UInt32 v = 1, size = sizeof(v);
+    AudioObjectPropertyAddress a{kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    if (n > 0 && (AudioObjectGetPropertyData(id, &a, 0, nullptr, &size, &v) != noErr || v == 0))
+      static_cast<Impl*>(data)->lost.store(true, std::memory_order_release);
+    return noErr;
+  }
+  void watch(std::uint32_t id) {
+    unwatch();
+    if (id == 0) return;
+    AudioObjectPropertyAddress a{kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    if (AudioObjectAddPropertyListener(id, &a, &Impl::alive, this) == noErr) watched = id;
+  }
+  void unwatch() {
+    if (watched == 0) return;
+    AudioObjectPropertyAddress a{kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    AudioObjectRemovePropertyListener(watched, &a, &Impl::alive, this);
+    watched = 0;
+  }
+#else
+  void watch(std::uint32_t) {}
+  void unwatch() {}
+#endif
 
   static int callback(void* out, void* in, unsigned frames, double, RtAudioStreamStatus status, void* data) {
     auto* self = static_cast<Impl*>(data);
+    const DenormalsOff denormals;
     const auto start = std::chrono::steady_clock::now();
     const bool underflow = (status & RTAUDIO_OUTPUT_UNDERFLOW) != 0;
     if (underflow) self->underruns.fetch_add(1, std::memory_order_relaxed);
@@ -183,17 +249,21 @@ std::expected<void, std::string> Output::open(const Settings& settings, Render r
   impl_->rate = rt.getStreamSampleRate();
   impl_->frames = frames;
   impl_->latency = latencyOf(info.name, frames);
+  impl_->lost = false;
+  impl_->watch(coreAudioId(info.name));
   return {};
 }
 
 void Output::close() {
+  impl_->unwatch();
   auto& rt = impl_->rt;
   if (rt.isStreamRunning()) rt.stopStream();
   if (rt.isStreamOpen()) rt.closeStream();
   impl_->render = nullptr;
 }
 
-bool Output::isOpen() const { return impl_->rt.isStreamOpen(); }
+// A stream whose device went away counts as closed: its owner closes it (and opens again).
+bool Output::isOpen() const { return impl_->rt.isStreamOpen() && !impl_->lost.load(std::memory_order_acquire); }
 const std::string& Output::device() const { return impl_->device; }
 unsigned Output::rate() const { return impl_->rate; }
 unsigned Output::bufferFrames() const { return impl_->frames; }

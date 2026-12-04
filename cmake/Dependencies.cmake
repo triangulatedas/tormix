@@ -38,6 +38,7 @@ FetchContent_Declare(rtaudio
   URL https://github.com/thestk/rtaudio/archive/refs/tags/6.0.1.tar.gz
   URL_HASH SHA256=7206c8b6cee43b474f43d64988fefaadfdcfc4264ed38d8de5f5d0e6ddb0a123
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_LIST_DIR}/patch_rtaudio.cmake
   SYSTEM)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(RTAUDIO_BUILD_TESTING OFF CACHE INTERNAL "")

@@ -115,6 +115,11 @@ std::vector<SystemDevice> systemDevices() {
   return out;
 }
 
+std::uint32_t coreAudioId(std::string_view device) {
+  const auto id = findId(device);
+  return id == kAudioObjectUnknown ? 0 : id;
+}
+
 Latency latencyOf(std::string_view device, unsigned frames) {
   Latency l;
   const auto id = findId(device);
@@ -227,6 +232,7 @@ std::vector<SystemDevice> systemDevices() {
   return out;
 }
 Latency latencyOf(std::string_view, unsigned) { return {}; }
+std::uint32_t coreAudioId(std::string_view) { return 0; }
 std::vector<VolumeControl> volumeControls(std::string_view) { return {}; }
 std::optional<double> volumeDb(std::string_view, bool, int) { return std::nullopt; }
 bool setVolumeDb(std::string_view, bool, int, double) { return false; }
@@ -264,7 +270,7 @@ std::expected<void, std::string> usbVendorOut(std::uint16_t vendor, std::uint16_
   if (!dev) return std::unexpected(std::string("can't reach it over USB"));
   std::vector<std::uint8_t> bytes(data.begin(), data.end());
   IOUSBDevRequest r{};
-  r.bmRequestType = USBmakebmRequestType(kUSBOut, kUSBVendor, kUSBDevice);
+  r.bmRequestType = 0x40;  // USBmakebmRequestType(kUSBOut, kUSBVendor, kUSBDevice): host to device, vendor, device
   r.bRequest = request;
   r.wValue = value;
   r.wIndex = index;

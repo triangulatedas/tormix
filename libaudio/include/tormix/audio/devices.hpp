@@ -40,6 +40,8 @@ struct Latency {
   [[nodiscard]] double throughMs() const { return inputMs + outputMs; }  // input to output
 };
 Latency latencyOf(std::string_view device, unsigned frames);
+// The device's Core Audio id, by the name RtAudio gives it; 0 when not found (or not macOS).
+std::uint32_t coreAudioId(std::string_view device);
 
 // A control the driver offers: the volume and mute of one channel (1-based) or of the
 // whole device (channel 0), on its input or output side.

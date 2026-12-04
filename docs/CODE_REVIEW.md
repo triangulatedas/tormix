@@ -98,11 +98,11 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] L36 `loudness.cpp:189` Relative gate below −70 LUFS.
 - [x] L37 `encode.cpp:114` LAME Info tag never written.
 - [x] L38 `encode.cpp:28,67,98` Exports overwrite in place; fclose unchecked.
-- [ ] L39 `plugin_scan.cpp:65-98` Pipe not CLOEXEC, child keeps write end → 60 s wait.
-- [ ] L40 `output.cpp:186` RtAudio disconnect listener closes the stream on another thread.
+- [x] L39 `plugin_scan.cpp:65-98` Pipe not CLOEXEC, child keeps write end → 60 s wait.
+- [x] L40 `output.cpp:186` RtAudio disconnect listener closes the stream on another thread.
 - [x] L41 `rack.cpp:102` Snapshot freed after 1 s timeout even if still in use.
 - [ ] L42 `instrument.cpp:286` CC7/CC10 apply to the whole instrument on any channel.
-- [ ] L43 `output.cpp:95` No FTZ/DAZ on the render thread.
+- [x] L43 `output.cpp:95` No FTZ/DAZ on the render thread.
 - [ ] L44 `net.cpp:121` `connect` errno not checked for EINPROGRESS.
 - [ ] L45 `devices.cpp:73,176` Every volume/mute call re-enumerates devices.
 - [x] L46 `types.cpp:105` `formatValue` casts a negative float to size_t.
