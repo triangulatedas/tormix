@@ -482,10 +482,17 @@ void App::drawCalibrationPrefs() {
         const auto* stored = cal ? cal->levelFor(ch.number) : nullptr;
         if (!stored && cal && partner) stored = cal->levelFor(partner->number);
         if (midiLevel->value) {
-          float v = static_cast<float>(*midiLevel->value) / static_cast<float>(midiLevel->max);
+          const bool dragging = calDialPort_ == midiLevel->port;
+          float v = dragging ? calDial_ : static_cast<float>(*midiLevel->value) / static_cast<float>(midiLevel->max);
           const bool differs = stored && stored->value != *midiLevel->value;
           const bool turned = miniDial("##lvl", &v, true, differs ? theme::kStateWarning : theme::kKnobArc);
           const bool hovered = ImGui::IsItemHovered();
+          if (ImGui::IsItemActive()) {
+            calDialPort_ = midiLevel->port;
+            calDial_ = v;
+          } else if (dragging) {
+            calDialPort_.clear();
+          }
           if (turned) midi_->setMidiLevel(midiLevel->port, static_cast<int>(std::lround(v * static_cast<float>(midiLevel->max))));
           ImGui::SameLine(0, 4);
           ImGui::AlignTextToFramePadding();

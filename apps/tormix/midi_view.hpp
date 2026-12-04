@@ -248,6 +248,7 @@ class MidiView {
     double changedAt = -10.0;
   };
   std::map<std::string, Light> lights_;
+  void forgetGoneTracks();  // per-track state of tracks no longer in rig_
   std::array<char, 64> search_{};
   std::array<char, 32> nameEdit_{};
   std::array<char, 40> portNameEdit_{};
@@ -403,6 +404,7 @@ class MidiView {
     std::array<std::optional<midi::integra::Part>, 16> parts{};
     double partsDueAt = -1;                            // when to read the parts; -1 = not due
     std::vector<midi::Message> outbox;                 // requests, sent a few ms apart (it drops bursts)
+    double levelSetAt = -10.0;                         // when the Master Level was last set (ImGui time)
     std::optional<int> masterLevel;                    // System Master Level, once read
     bool masterAsked = false;
     double sentAt = 0;

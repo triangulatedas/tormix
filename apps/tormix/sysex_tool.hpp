@@ -84,7 +84,7 @@ class SysexTool {
   void drawGet(midi::Engine& engine, const Device& dev);
   void drawSend(midi::Engine& engine, const Device& dev);
   void drawOpen();
-  void chooseFile();
+  void chooseFile(bool firmware = false);
   [[nodiscard]] std::string typeName() const;
   void stopAsking(std::string why);
   // "Roland U-110: 64 patches  [Import as instrument...]" when a reader knows these messages.

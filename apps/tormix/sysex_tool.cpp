@@ -221,6 +221,7 @@ void SysexTool::stopAsking(std::string why) {
 }
 
 void SysexTool::openFile(const std::string& path) {
+  const bool firmware = std::exchange(fileForFirmware_, false);
   std::ifstream in(path, std::ios::binary);
   if (!in) {
     status_ = "Can't open " + path;
@@ -232,7 +233,7 @@ void SysexTool::openFile(const std::string& path) {
     status_ = std::format("That isn't a SysEx file: {}", msgs.error());
     return;
   }
-  if (std::exchange(fileForFirmware_, false)) {
+  if (firmware) {
     fw_ = std::move(*msgs);
     fwName_ = path.substr(path.find_last_of('/') + 1);
     fwKind_ = midi::backups::recogniseFirmware(fw_);
@@ -434,7 +435,8 @@ void SysexTool::drawTarget(const std::vector<Device>& list) {
   if (mode_ == Mode::Sounds && type_ < 0) type_ = 0;  // only devices Tormix can read
 }
 
-void SysexTool::chooseFile() {
+void SysexTool::chooseFile(bool firmware) {
+  fileForFirmware_ = firmware;  // each dialog says what it is for (a cancelled one leaves nothing behind)
   SDL_ShowOpenFileDialog(
       [](void* self, const char* const* files, int) {
         if (!files || !files[0]) return;
@@ -603,8 +605,7 @@ void SysexTool::drawSend(midi::Engine& engine, const Device& dev) {
 
 void SysexTool::drawFirmwareFile() {
   if (ImGui::Button(fw_.empty() ? "Choose the update file..." : "Another file...")) {
-    fileForFirmware_ = true;
-    chooseFile();
+    chooseFile(true);
   }
   if (fw_.empty()) return;
   ImGui::Spacing();

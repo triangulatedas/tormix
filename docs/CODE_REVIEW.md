@@ -39,11 +39,11 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] M3 `app.cpp:549,599,610` `model` reference used after Settings > Devices destroyed its session mid-frame. Defer `syncDevices`.
 - [x] M4 `app.hpp:239`, `app.cpp:1427,3169-3217,3533` Hidden `focus_` swaps; focus change mid-frame mixes models. Pass `MixerSession&` explicitly. (Done as: focus changes wait for the next update(), swaps are one RAII FocusOn; the X-Touch Device Next no longer undone by the surface restore.)
 - [x] M5 `midi_view.cpp:504` + `rig.cpp:152` Autosave deletes slot presets reels still reference.
-- [ ] M6 `sysex_tool.cpp:235,573,606` `fileForFirmware_` survives a cancelled dialog.
-- [ ] M7 `midi_view.cpp:1896,111` Deleted track ids reused with stale `instPending_`/`splitMode_`/`sceneMode_`/`slotSound_`/`lights_`.
-- [ ] M8 `midi_view.cpp:467,3681` + `calibration_page.cpp:226` `readIntegraParts` replaces the outbox (drops Master Level set); periodic level request can overwrite a pending set.
+- [x] M6 `sysex_tool.cpp:235,573,606` `fileForFirmware_` survives a cancelled dialog.
+- [x] M7 `midi_view.cpp:1896,111` Deleted track ids reused with stale `instPending_`/`splitMode_`/`sceneMode_`/`slotSound_`/`lights_`.
+- [x] M8 `midi_view.cpp:467,3681` + `calibration_page.cpp:226` `readIntegraParts` replaces the outbox (drops Master Level set); periodic level request can overwrite a pending set.
 - [x] M9 `midi_view.cpp:1231`, `calibration_page.cpp:214` `std::stoul`/`stoi` on user data throw every frame.
-- [ ] M10 `calibration_page.cpp:481,115` MIDI-level dial rebuilt from the int each frame: slow/fine drags do nothing.
+- [x] M10 `calibration_page.cpp:481,115` MIDI-level dial rebuilt from the int each frame: slow/fine drags do nothing.
 - [ ] M11 `recorder_audio.cpp:93-95` "No input matches" check runs before out-of-range inputs are erased: empty take without warning.
 - [ ] M12 `recorder_audio.cpp:116,136-148,185` `files_.clear()` blocks on pending futures; cache keyed by bare name serves another reel's audio.
 - [x] M13 `recorder_view.cpp:3381,2133` + `tape.cpp:189,601` Audio track removable while recording → recreated as MIDI track, take file dropped.

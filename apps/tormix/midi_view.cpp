@@ -440,7 +440,8 @@ void MidiView::runIntegraCheck() {
       } else if (auto c = midi::integra::studioSetCurrentNameReply(r.msg)) {
         integra_.currentSet = *c;
       } else if (auto l = midi::integra::masterLevelReply(r.msg)) {
-        integra_.masterLevel = *l;
+        // An answer to a request sent before the newest set would undo it on screen.
+        if (ImGui::GetTime() - integra_.levelSetAt > 0.5) integra_.masterLevel = *l;
       }
     }
     if (!integra_.masterAsked) {
@@ -484,8 +485,11 @@ void MidiView::readIntegraParts() {
   if (integra_.state != IntegraCheck::State::Done) return;
   integra_.parts = {};
   integra_.currentSet.clear();
-  integra_.outbox = {midi::integra::studioSetCurrentNameRequest()};
-  for (int n = 1; n <= 16; ++n) integra_.outbox.push_back(midi::integra::partRequest(n));
+  // Requests already waiting are replaced; a level set waiting still goes.
+  std::vector<midi::Message> requests{midi::integra::studioSetCurrentNameRequest()};
+  for (int n = 1; n <= 16; ++n) requests.push_back(midi::integra::partRequest(n));
+  std::erase_if(integra_.outbox, [&](const midi::Message& m) { return std::ranges::contains(requests, m); });
+  integra_.outbox.insert(integra_.outbox.end(), requests.begin(), requests.end());
 }
 
 bool MidiView::patchUnavailable(const midi::InstrumentProfile* profile, const midi::Patch& p) const {
@@ -539,12 +543,24 @@ void MidiView::commit() {
   if (!std::exchange(changed_, false)) return;
   engine_.setRig(rig_);
   rig_ = engine_.rig();  // with ports resolved
+  forgetGoneTracks();
   // A patch or Studio Set change alters the INTEGRA-7's parts: read them again shortly
   // (unless a Studio Set load already asked for a longer wait).
   if (integra_.state == IntegraCheck::State::Done)
     integra_.partsDueAt = std::max(integra_.partsDueAt, ImGui::GetTime() + 0.6);
   dirty_ = true;
   changedAt_ = std::chrono::steady_clock::now();
+}
+
+// What the view keeps per track goes with the track: a new track that gets its id
+// (newId reuses the lowest free one) starts clean.
+void MidiView::forgetGoneTracks() {
+  const auto gone = [&](const std::string& id) { return !rig_.track(id); };
+  std::erase_if(instPending_, [&](const auto& kv) { return gone(kv.first); });
+  std::erase_if(slotSound_, [&](const auto& kv) { return gone(kv.first); });
+  std::erase_if(sceneMode_, gone);
+  std::erase_if(splitMode_, gone);
+  std::erase_if(lights_, [&](const auto& kv) { return kv.first.starts_with("track:") && gone(kv.first.substr(6)); });
 }
 
 bool MidiView::lit(const std::string& key, std::uint32_t counter) {
@@ -3704,15 +3720,19 @@ std::vector<MidiView::MidiLevel> MidiView::midiLevels() const {
 
 void MidiView::setMidiLevel(const std::string& port, int value) {
   if (integra_.state != IntegraCheck::State::Done || port != integra_.out.name) return;
-  // While a knob is dragged: only the newest value waits to go out.
-  std::erase_if(integra_.outbox, [](const midi::Message& m) { return midi::integra::masterLevelReply(m).has_value(); });
+  // While a knob is dragged: only the newest value waits to go out, and no read of the
+  // level before it (its answer would show the old value).
+  const auto request = midi::integra::masterLevelRequest();
+  std::erase_if(integra_.outbox, [&](const midi::Message& m) { return m == request || midi::integra::masterLevelReply(m).has_value(); });
   integra_.outbox.push_back(midi::integra::masterLevelSet(value));
+  integra_.levelSetAt = ImGui::GetTime();
   integra_.masterLevel = std::clamp(value, 0, midi::integra::kMasterLevelMax);
 }
 
 void MidiView::readMidiLevels() {
   if (integra_.state != IntegraCheck::State::Done) return;
-  integra_.outbox.push_back(midi::integra::masterLevelRequest());
+  if (auto request = midi::integra::masterLevelRequest(); !std::ranges::contains(integra_.outbox, request))
+    integra_.outbox.push_back(std::move(request));
 }
 
 }  // namespace tormix::desktop

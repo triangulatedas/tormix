@@ -188,8 +188,12 @@ class App {
   [[nodiscard]] std::vector<surface::HandKnob> suggestedKnobs(const std::string& backend, const DeviceModel& m, const Channel& ch,
                                                              const std::string& instrument) const;
   std::size_t calIndex_ = 0;
-  std::map<int, float> calPeak_;
-  double calReadAt_ = -1;  // when the devices' MIDI levels were last asked for  // input number -> held peak (dBFS) while the page is open
+  std::map<int, float> calPeak_;  // input number -> held peak (dBFS) while the page is open
+  double calReadAt_ = -1;         // when the devices' MIDI levels were last asked for
+  // The MIDI-level dial being dragged: its port and exact position (the device keeps whole
+  // steps, so a slow or fine drag would round back each frame without it).
+  std::string calDialPort_;
+  float calDial_ = 0.0f;
   std::array<char, 48> calName_{};
   std::set<std::string> calScenes_;  // ticked for "apply to scenes"
   struct CalibrationJob {
