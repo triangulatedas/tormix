@@ -44,8 +44,8 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] M8 `midi_view.cpp:467,3681` + `calibration_page.cpp:226` `readIntegraParts` replaces the outbox (drops Master Level set); periodic level request can overwrite a pending set.
 - [x] M9 `midi_view.cpp:1231`, `calibration_page.cpp:214` `std::stoul`/`stoi` on user data throw every frame.
 - [x] M10 `calibration_page.cpp:481,115` MIDI-level dial rebuilt from the int each frame: slow/fine drags do nothing.
-- [ ] M11 `recorder_audio.cpp:93-95` "No input matches" check runs before out-of-range inputs are erased: empty take without warning.
-- [ ] M12 `recorder_audio.cpp:116,136-148,185` `files_.clear()` blocks on pending futures; cache keyed by bare name serves another reel's audio.
+- [x] M11 `recorder_audio.cpp:93-95` "No input matches" check runs before out-of-range inputs are erased: empty take without warning.
+- [x] M12 `recorder_audio.cpp:116,136-148,185` `files_.clear()` blocks on pending futures; cache keyed by bare name serves another reel's audio.
 - [x] M13 `recorder_view.cpp:3381,2133` + `tape.cpp:189,601` Audio track removable while recording → recreated as MIDI track, take file dropped.
 - [x] M14 `tape.cpp:509-545` + `audio_tape.cpp:417,523` ARMED record with reel shift: `startAudio` before `tellClock` → take off by `by`.
 - [ ] M15 `recorder_view.cpp:2672,161-381` `rebuildLanes()` every frame incl. full-reel `audioPeaks` allocations.

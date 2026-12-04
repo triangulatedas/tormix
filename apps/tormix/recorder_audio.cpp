@@ -91,8 +91,8 @@ audio::AudioTape::Source RecorderAudio::resolve(const Track& t, const Stream& st
     return s;
   }
   s.inputs = audio::inputsFor(inputNames_, label);
+  std::erase_if(s.inputs, [&](int i) { return i >= stream.inputs; });  // the stream doesn't open them all
   if (s.inputs.empty()) why = std::format("No input of {} matches {}", stream.device, label);
-  std::erase_if(s.inputs, [&](int i) { return i >= stream.inputs; });
   return s;
 }
 
@@ -134,18 +134,16 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
                   .sound2 = tempo.clickSound2,
                   .preview = builtIn && preview});
   if (reelFolder != folder_) {
-    // The same reel renamed (its old folder gone, the new one there): its files are the same,
-    // already loaded. Otherwise another reel, with its own files.
-    std::error_code ec;
-    const bool renamed = !folder_.empty() && !reelFolder.empty() && !std::filesystem::exists(folder_, ec) &&
-                         std::filesystem::exists(reelFolder, ec);
+    // Another reel (or this one renamed): its files load from there. Loads still running
+    // finish in the background instead of holding up this frame.
     folder_ = reelFolder;
     tape_.setFolder(folder_);
-    if (!renamed) {
-      files_.clear();
-      playbackKey_.clear();
-    }
+    for (auto& [path, f] : files_)
+      if (f.loading.valid()) retired_.push_back(std::move(f.loading));
+    files_.clear();
+    playbackKey_.clear();
   }
+  std::erase_if(retired_, [](const auto& f) { return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
   if (stream.device != device_) {
     device_ = stream.device;
     inputNames_ = device_.empty() ? std::vector<std::string>{} : audio::inputNames(device_);
@@ -183,7 +181,7 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
       std::lock_guard lock(writingMutex_);
       writing_.erase(name);
     }
-    files_.erase(name);  // loaded again, whole
+    files_.erase(path);  // loaded again, whole
   }
   for (auto& [name, f] : files_)
     if (!f.ready && f.loading.valid() && f.loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -201,12 +199,12 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
 }
 
 void RecorderAudio::load(const std::string& file) {
-  if (folder_.empty() || files_.contains(file)) return;
+  if (folder_.empty() || files_.contains(folder_ / file)) return;
   {
     std::lock_guard lock(writingMutex_);
     if (writing_.contains(file)) return;
   }
-  auto& f = files_[file];
+  auto& f = files_[folder_ / file];
   f.loading = std::async(std::launch::async, [path = folder_ / file] {
     Loaded l;
     l.sound = audio::loadWav(path);
@@ -224,7 +222,7 @@ void RecorderAudio::publishPlayback(int pair) {
     meters.push_back(t.id);
     if (t.mute || std::ranges::contains(recording_, t.id)) continue;
     for (const auto& p : t.pieces) {
-      auto it = files_.find(p.file);
+      auto it = files_.find(folder_ / p.file);
       if (it == files_.end() || !it->second.ready || !it->second.loaded.sound) continue;
       const auto [l, r] = audio::trackGains(t.volumeDb, t.pan, it->second.loaded.sound->channels, masterDb_);
       clips.push_back({it->second.loaded.sound, p.fileStart, p.from, p.to, l, r, static_cast<int>(meters.size()) - 1});
@@ -258,7 +256,7 @@ void RecorderAudio::fallMeters() {
 }
 
 const std::vector<float>* RecorderAudio::peaks(const std::string& file) const {
-  auto it = files_.find(file);
+  auto it = files_.find(folder_ / file);
   return it == files_.end() || !it->second.ready ? nullptr : &it->second.loaded.peaks;
 }
 
@@ -268,7 +266,7 @@ float RecorderAudio::playLevel(const std::string& track) const {
 }
 
 const audio::Sound* RecorderAudio::sound(const std::string& file) const {
-  auto it = files_.find(file);
+  auto it = files_.find(folder_ / file);
   return it == files_.end() || !it->second.ready ? nullptr : it->second.loaded.sound.get();
 }
 

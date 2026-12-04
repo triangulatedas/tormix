@@ -116,7 +116,8 @@ class RecorderAudio : public midi::TapeAudio {
   std::string device_;
   std::vector<std::string> inputNames_;  // the device's inputs, as Core Audio names them
   std::map<std::string, std::string> problems_;
-  std::map<std::string, File> files_;     // by file name in the reel's folder
+  std::map<std::filesystem::path, File> files_;  // by path: a file of another reel never stands in
+  std::vector<std::future<Loaded>> retired_;      // loads of a reel no longer open, left to finish
   std::map<std::string, float> levels_;   // falling meters
   std::map<std::string, float> playLevels_;
   float masterShown_ = 0;
