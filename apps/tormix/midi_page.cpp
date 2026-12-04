@@ -124,62 +124,7 @@ void MidiView::drawPerformances(Toolbar& tb) {
                                       : "Performance\nClick for the list, Save as new, Rename ...");
     Toolbar::popupBelowItem();
     if (ImGui::BeginPopup("##perfs")) {
-      for (std::size_t i = 0; i < perfs.size(); ++i)
-        if (ImGui::Selectable(std::format("{}  {}##p{}", i + 1, perfs[i].name, i).c_str(), static_cast<int>(i) == cur)) requestRecall(i);
-      ImGui::Separator();
-      const std::string curName = cur >= 0 ? perfs[static_cast<std::size_t>(cur)].name : std::string{};
-      if (ImGui::MenuItem(std::format("Update \"{}\"", curName).c_str(), nullptr, false, modified)) {
-        rig_.updatePerformance();
-        changed();
-      }
-      if (ImGui::MenuItem("Save as new performance...")) {
-        nameEditMode_ = NameEdit::SaveNew;
-        perfName_.fill('\0');
-      }
-      if (ImGui::MenuItem("Rename...", nullptr, false, cur >= 0)) {
-        nameEditMode_ = NameEdit::Rename;
-        copyToBuffer(perfName_, curName);
-      }
-      // The mixer scene it recalls too (links).
-      const auto scenes = mixerScenes.names ? mixerScenes.names() : std::vector<std::string>{};
-      if (cur >= 0) {
-        auto& scene = perfs[static_cast<std::size_t>(cur)].scene;
-        if (ImGui::BeginMenu(std::format("Mixer scene: {}", scene.empty() ? std::string("none") : scene).c_str(),
-                             !scenes.empty() || !scene.empty())) {
-          ImGui::TextDisabled("Loading \"%s\" recalls this scene too", curName.c_str());
-          ImGui::Separator();
-          if (ImGui::MenuItem("None: the mixer stays as it is", nullptr, scene.empty())) {
-            scene.clear();
-            changed();
-          }
-          for (const auto& sc : scenes)
-            if (ImGui::MenuItem(sc.c_str(), nullptr, sc == scene)) {
-              scene = sc;
-              changed();
-            }
-          if (!scene.empty() && std::ranges::find(scenes, scene) == scenes.end())
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "\"%s\" is not on the mixer now", scene.c_str());
-          ImGui::EndMenu();
-        }
-        if (ImGui::IsItemHovered() && scenes.empty() && scene.empty()) ImGui::SetTooltip("The mixer has no scenes (or hasn't answered yet)");
-      }
-      if (ImGui::MenuItem("Move earlier in the list", nullptr, false, cur > 0)) {
-        std::swap(perfs[static_cast<std::size_t>(cur)], perfs[static_cast<std::size_t>(cur - 1)]);
-        --rig_.currentPerformance;
-        changed();
-      }
-      if (ImGui::MenuItem("Move later in the list", nullptr, false, cur >= 0 && cur + 1 < static_cast<int>(perfs.size()))) {
-        std::swap(perfs[static_cast<std::size_t>(cur)], perfs[static_cast<std::size_t>(cur + 1)]);
-        ++rig_.currentPerformance;
-        changed();
-      }
-      if (ImGui::MenuItem(std::format("Delete \"{}\"", curName).c_str(), nullptr, false, cur >= 0)) {
-        perfs.erase(perfs.begin() + cur);
-        rig_.currentPerformance = -1;  // the tracks stay as they are
-        changed();
-      }
-      ImGui::Separator();
-      if (ImGui::MenuItem("Switch with a pedal or controller...") && openSettings) openSettings(SettingsPage::Midi);
+      drawPerformanceMenu(cur, modified);
       ImGui::EndPopup();
     }
   }
@@ -192,7 +137,73 @@ void MidiView::drawPerformances(Toolbar& tb) {
   if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Next performance");
   tb.endGroup();
 
-  // Name dialog (save as new / rename).
+  drawPerformanceName();
+}
+
+// The performances' list and actions (`cur`, `modified`: as the toolbar shows them).
+void MidiView::drawPerformanceMenu(int cur, bool modified) {
+  auto& perfs = rig_.performances;
+  for (std::size_t i = 0; i < perfs.size(); ++i)
+    if (ImGui::Selectable(std::format("{}  {}##p{}", i + 1, perfs[i].name, i).c_str(), static_cast<int>(i) == cur)) requestRecall(i);
+  ImGui::Separator();
+  const std::string curName = cur >= 0 ? perfs[static_cast<std::size_t>(cur)].name : std::string{};
+  if (ImGui::MenuItem(std::format("Update \"{}\"", curName).c_str(), nullptr, false, modified)) {
+    rig_.updatePerformance();
+    changed();
+  }
+  if (ImGui::MenuItem("Save as new performance...")) {
+    nameEditMode_ = NameEdit::SaveNew;
+    perfName_.fill('\0');
+  }
+  if (ImGui::MenuItem("Rename...", nullptr, false, cur >= 0)) {
+    nameEditMode_ = NameEdit::Rename;
+    copyToBuffer(perfName_, curName);
+  }
+  // The mixer scene it recalls too (links).
+  const auto scenes = mixerScenes.names ? mixerScenes.names() : std::vector<std::string>{};
+  if (cur >= 0) {
+    auto& scene = perfs[static_cast<std::size_t>(cur)].scene;
+    if (ImGui::BeginMenu(std::format("Mixer scene: {}", scene.empty() ? std::string("none") : scene).c_str(),
+                         !scenes.empty() || !scene.empty())) {
+      ImGui::TextDisabled("Loading \"%s\" recalls this scene too", curName.c_str());
+      ImGui::Separator();
+      if (ImGui::MenuItem("None: the mixer stays as it is", nullptr, scene.empty())) {
+        scene.clear();
+        changed();
+      }
+      for (const auto& sc : scenes)
+        if (ImGui::MenuItem(sc.c_str(), nullptr, sc == scene)) {
+          scene = sc;
+          changed();
+        }
+      if (!scene.empty() && std::ranges::find(scenes, scene) == scenes.end())
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "\"%s\" is not on the mixer now", scene.c_str());
+      ImGui::EndMenu();
+    }
+    if (ImGui::IsItemHovered() && scenes.empty() && scene.empty()) ImGui::SetTooltip("The mixer has no scenes (or hasn't answered yet)");
+  }
+  if (ImGui::MenuItem("Move earlier in the list", nullptr, false, cur > 0)) {
+    std::swap(perfs[static_cast<std::size_t>(cur)], perfs[static_cast<std::size_t>(cur - 1)]);
+    --rig_.currentPerformance;
+    changed();
+  }
+  if (ImGui::MenuItem("Move later in the list", nullptr, false, cur >= 0 && cur + 1 < static_cast<int>(perfs.size()))) {
+    std::swap(perfs[static_cast<std::size_t>(cur)], perfs[static_cast<std::size_t>(cur + 1)]);
+    ++rig_.currentPerformance;
+    changed();
+  }
+  if (ImGui::MenuItem(std::format("Delete \"{}\"", curName).c_str(), nullptr, false, cur >= 0)) {
+    perfs.erase(perfs.begin() + cur);
+    rig_.currentPerformance = -1;  // the tracks stay as they are
+    changed();
+  }
+  ImGui::Separator();
+  if (ImGui::MenuItem("Switch with a pedal or controller...") && openSettings) openSettings(SettingsPage::Midi);
+}
+
+// The name dialog: save as new, rename.
+void MidiView::drawPerformanceName() {
+  auto& perfs = rig_.performances;
   if (nameEditMode_ != NameEdit::None && !ImGui::IsPopupOpen("Performance name")) ImGui::OpenPopup("Performance name");
   if (ImGui::BeginPopupModal("Performance name", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
@@ -268,13 +279,20 @@ void MidiView::drawBody(float height) {
 }
 
 void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, float height) {
-  const auto colors = stripColors(parseRgb(t.color), kTrackFallback, false);
-  const auto* profile = rig_.profile(t.profile);
   ImGui::PushID(t.id.c_str());
   ImGui::BeginChild("##track", ImVec2(kTrackWidth, height), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
   const float w = ImGui::GetContentRegionAvail().x;
+  drawStripHeader(t, index, count, w);
+  drawStripButtons(t, w);
+  drawStripMix(t, w);
+  drawStripOverlays(t, index);
+  ImGui::EndChild();
+  ImGui::PopID();
+}
 
-  // Header: name and output, in the track color, with the output activity light.
+// Name and output, in the track colour, with the output activity light; right-click for its menu.
+void MidiView::drawStripHeader(midi::Track& t, std::size_t index, std::size_t count, float w) {
+  const auto colors = stripColors(parseRgb(t.color), kTrackFallback, false);
   const ImVec2 hp = ImGui::GetCursorScreenPos();
   auto* dl = ImGui::GetWindowDrawList();
   dl->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()), colors.header, 3.0f);
@@ -294,51 +312,56 @@ void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, f
   drawHeaderMenu(t, index, count);
   ImGui::Dummy(ImVec2(0, 4));
 
-  // On / Mute / Solo, and in play mode Selected the pin: small icon buttons.
-  {
-    const bool pinRow = rig_.playMode == midi::Rig::PlayMode::Selected;
-    const bool recRow = recordMarked && toggleRecordMark;
-    const int n = 3 + (pinRow ? 1 : 0) + (recRow ? 1 : 0);
-    const float gap = 3.0f;
-    const ImVec2 size((w - gap * static_cast<float>(n - 1)) / static_cast<float>(n), ImGui::GetFrameHeight());
-    if (ui::iconToggle("##on", ui::Icon::Power, t.enabled, size, kOnColor)) {
-      t.enabled = !t.enabled;
-      changed();
-    }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip(t.enabled ? "Track on: click to switch it off" : "Track off: click to switch it on");
-    ImGui::SameLine(0, gap);
-    if (ui::iconToggle("##mute", ui::Icon::Mute, t.mute, size, kMuteColor)) {
-      t.mute = !t.mute;
-      changed();
-    }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip(t.mute ? "Muted: click to hear it again" : "Mute");
-    ImGui::SameLine(0, gap);
-    if (ui::iconToggle("##solo", ui::Icon::Solo, t.solo, size, kSoloColor)) {
-      t.solo = !t.solo;
-      changed();
-    }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Solo: only soloed tracks play");
-    if (recRow) {
-      ImGui::SameLine(0, gap);
-      const bool marked = recordMarked(t.id);
-      if (ui::iconToggle("##rec", ui::Icon::Record, marked, size, theme::kStateRecord)) toggleRecordMark(t.id);
-      if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(marked ? "Records when you press Record (the recorder).\nClick: no longer"
-                                 : "Record: click to record this track when you press Record (the recorder)");
-    }
-    if (pinRow) {
-      ImGui::SameLine(0, gap);
-      if (ui::iconToggle("##pin", t.pinned ? ui::Icon::Lock : ui::Icon::LockOpen, t.pinned, size, kOnColor)) {
-        t.pinned = !t.pinned;
-        changed();
-      }
-      if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(t.pinned ? "Pinned: keeps playing when you select another track.\nClick to unpin."
-                                   : "Pin: keep this track playing when you select another track\n(e.g. a pad or drums under whatever you switch to)");
-    }
-  }
+}
 
-  // Pan and volume (only when the instrument responds to them)
+// On / Mute / Solo, the Record mark, and in play mode Selected the pin: small icon buttons.
+void MidiView::drawStripButtons(midi::Track& t, float w) {
+  const bool pinRow = rig_.playMode == midi::Rig::PlayMode::Selected;
+  const bool recRow = recordMarked && toggleRecordMark;
+  const int n = 3 + (pinRow ? 1 : 0) + (recRow ? 1 : 0);
+  const float gap = 3.0f;
+  const ImVec2 size((w - gap * static_cast<float>(n - 1)) / static_cast<float>(n), ImGui::GetFrameHeight());
+  if (ui::iconToggle("##on", ui::Icon::Power, t.enabled, size, kOnColor)) {
+    t.enabled = !t.enabled;
+    changed();
+  }
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip(t.enabled ? "Track on: click to switch it off" : "Track off: click to switch it on");
+  ImGui::SameLine(0, gap);
+  if (ui::iconToggle("##mute", ui::Icon::Mute, t.mute, size, kMuteColor)) {
+    t.mute = !t.mute;
+    changed();
+  }
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip(t.mute ? "Muted: click to hear it again" : "Mute");
+  ImGui::SameLine(0, gap);
+  if (ui::iconToggle("##solo", ui::Icon::Solo, t.solo, size, kSoloColor)) {
+    t.solo = !t.solo;
+    changed();
+  }
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Solo: only soloed tracks play");
+  if (recRow) {
+    ImGui::SameLine(0, gap);
+    const bool marked = recordMarked(t.id);
+    if (ui::iconToggle("##rec", ui::Icon::Record, marked, size, theme::kStateRecord)) toggleRecordMark(t.id);
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip(marked ? "Records when you press Record (the recorder).\nClick: no longer"
+                               : "Record: click to record this track when you press Record (the recorder)");
+  }
+  if (pinRow) {
+    ImGui::SameLine(0, gap);
+    if (ui::iconToggle("##pin", t.pinned ? ui::Icon::Lock : ui::Icon::LockOpen, t.pinned, size, kOnColor)) {
+      t.pinned = !t.pinned;
+      changed();
+    }
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip(t.pinned ? "Pinned: keeps playing when you select another track.\nClick to unpin."
+                                 : "Pin: keep this track playing when you select another track\n(e.g. a pad or drums under whatever you switch to)");
+  }
+}
+
+// Pan and volume (only when the instrument responds to them).
+void MidiView::drawStripMix(midi::Track& t, float w) {
+  const auto colors = stripColors(parseRgb(t.color), kTrackFallback, false);
+  const auto* profile = rig_.profile(t.profile);
   ImGui::Dummy(ImVec2(0, 4));
   Inset panel(w);
   const bool panOk = !profile || profile->panCc;
@@ -387,7 +410,11 @@ void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, f
                         profile->name.c_str());
   }
   panel.end();
+}
 
+// Selecting by a click anywhere on the strip, and what is drawn over it: dimmed when it
+// doesn't play, the X-Touch bar, the selection outline.
+void MidiView::drawStripOverlays(const midi::Track& t, std::size_t index) {
   // Any click inside the strip (its controls too, like a DAW) selects it; Cmd-click adds it
   // to the selection. Its settings show in the left panel.
   const auto& io = ImGui::GetIO();
@@ -429,8 +456,6 @@ void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, f
                  primary ? theme::kSelectPrimary : theme::kSelectSecondary, ImGui::GetStyle().ChildRounding, 0, th);
     wdl->PopClipRect();
   }
-  ImGui::EndChild();
-  ImGui::PopID();
 }
 
 void MidiView::drawHeaderMenu(midi::Track& t, std::size_t index, std::size_t count) {
@@ -558,11 +583,19 @@ void MidiView::drawKeyboard(float height) {
   ImGui::PopStyleColor();
   caption("KEY RANGES");
   const float pad = 4.0f;
-  KeyGeom g{ImGui::GetCursorScreenPos().x + pad, ImGui::GetContentRegionAvail().x - 2 * pad};
+  const KeyGeom g{ImGui::GetCursorScreenPos().x + pad, ImGui::GetContentRegionAvail().x - 2 * pad};
   const float barsH = ImGui::GetContentRegionAvail().y - kKeysH;
+  drawKeyBars(g.x0, g.w, barsH);
+  drawKeys(g.x0, g.w);
+  ui::frameWindow();
+  ImGui::EndChild();
+}
 
+// One bar per track over the keys it plays; drag its ends for the range, click to select.
+void MidiView::drawKeyBars(float x0, float width, float height) {
+  const KeyGeom g{x0, width};
   // Bars, one row per track (scrolls when there are many).
-  ImGui::BeginChild("##bars", ImVec2(0, barsH), ImGuiChildFlags_None);
+  ImGui::BeginChild("##bars", ImVec2(0, height), ImGuiChildFlags_None);
   auto* dl = ImGui::GetWindowDrawList();
   for (std::size_t i = 0; i < rig_.tracks.size(); ++i) {
     auto& t = rig_.tracks[i];
@@ -621,13 +654,16 @@ void MidiView::drawKeyboard(float height) {
     ImGui::PopID();
   }
   ImGui::EndChild();
+}
 
+void MidiView::drawKeys(float x0, float width) {
+  const KeyGeom g{x0, width};
   // The keys. Each key is tinted with the colours of the tracks that play it, so layers show.
   ImGui::SetCursorScreenPos(ImVec2(g.x0, ImGui::GetCursorScreenPos().y));
   const ImVec2 kp = ImGui::GetCursorScreenPos();
   ImGui::InvisibleButton("##keys", ImVec2(g.w, kKeysH));
   const bool hovered = ImGui::IsItemHovered();
-  dl = ImGui::GetWindowDrawList();
+  auto* dl = ImGui::GetWindowDrawList();
   const float ky0 = kp.y, ky1 = kp.y + kKeysH, blackH = kKeysH * 0.6f;
   auto tracksOn = [&](int n) {
     std::vector<ImU32> cols;
@@ -729,8 +765,6 @@ void MidiView::drawKeyboard(float height) {
       }
     ImGui::SetTooltip("%s", tip.c_str());
   }
-  ui::frameWindow();
-  ImGui::EndChild();
 }
 
 }  // namespace tormix::desktop

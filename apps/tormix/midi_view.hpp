@@ -236,8 +236,15 @@ class MidiView {
   void drawVelocityCard(midi::Track& t, float width);
 
   void drawTrack(midi::Track& t, std::size_t index, std::size_t count, float height);
+  // Its parts, top to bottom, then what goes over it.
+  void drawStripHeader(midi::Track& t, std::size_t index, std::size_t count, float width);
+  void drawStripButtons(midi::Track& t, float width);
+  void drawStripMix(midi::Track& t, float width);
+  void drawStripOverlays(const midi::Track& t, std::size_t index);
   void drawAddStrip(float height);
   void drawKeyboard(float height);  // shared 88-key keyboard with each track's key range
+  void drawKeyBars(float x0, float width, float height);  // x0, width: the keys'
+  void drawKeys(float x0, float width);
   float keyboardHeight() const;
   void drawSoundSection(midi::Track& t, float width);
   void drawInstrumentSound(midi::Track& t, float width);  // the Sound card of a software instrument
@@ -371,6 +378,8 @@ class MidiView {
 
   // Performances (saved setups). requestRecall asks first when there are unsaved changes.
   void drawPerformances(Toolbar& tb);
+  void drawPerformanceMenu(int cur, bool modified);
+  void drawPerformanceName();
   void requestRecall(std::size_t index);
   void recallPerformance(std::size_t index);
   void drawPerformanceSwitch();  // in the MIDI ports window
