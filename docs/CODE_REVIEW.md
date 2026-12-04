@@ -114,13 +114,13 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] H10 `tormix-cli/main.cpp:1588-1608` `plugins test` hangs on a failed preset (jthread ignores its stop token).
 - [x] H11 `tormix-cli/main.cpp:1688-1735,1512` `plugins play` early returns free `inst`/atomics while the audio callback runs.
 - [x] M24 `tormix-cli/main.cpp:179-221` `stoi`/`stod` uncaught; ranges not checked. One `parseNumber<T>`.
-- [ ] L49 `tormix-cli/main.cpp:762` `startInstruments` lacks the GUI's output-pair fallback (silent on 2-output devices).
-- [ ] L50 `tormix-cli/main.cpp:1382,1353,1374` `destinationIndex` −1 and getData sizes unchecked.
-- [ ] L51 `tormix-cli/main.cpp:753,1496` Two `--pair` parsers, different defaults, second number unchecked.
-- [ ] L52 `tormix-cli/main.cpp:1690,1719` Rig-specific defaults ("Quantum", "KeyLab mkII 88 MIDI").
-- [ ] L53 `tormix-cli/main.cpp:1-27,110-158` Help out of date; unknown options ignored; `--backend` omits system.
-- [ ] L54 `tormix-cli/main.cpp:911` `migratePrefs` only in `midi run`.
-- [ ] L55 `tormix-cli/main.cpp:432` `set` hint omits dB for Volume.
+- [x] L49 `tormix-cli/main.cpp:762` `startInstruments` lacks the GUI's output-pair fallback (silent on 2-output devices).
+- [x] L50 `tormix-cli/main.cpp:1382,1353,1374` `destinationIndex` −1 and getData sizes unchecked.
+- [x] L51 `tormix-cli/main.cpp:753,1496` Two `--pair` parsers, different defaults, second number unchecked.
+- [x] L52 `tormix-cli/main.cpp:1690,1719` Rig-specific defaults ("Quantum", "KeyLab mkII 88 MIDI").
+- [x] L53 `tormix-cli/main.cpp:1-27,110-158` Help out of date; unknown options ignored; `--backend` omits system.
+- [x] L54 `tormix-cli/main.cpp:911` `migratePrefs` only in `midi run`.
+- [x] L55 `tormix-cli/main.cpp:432` `set` hint omits dB for Volume.
 
 ## 6. Structure
 

@@ -1,30 +1,6 @@
-// tormix-cli: command-line front end for Tormix backends.
-//
-//   tormix-cli check                          which vendor apps are running / in the way
-//   tormix-cli list   [--params] [--filter s] device, channels and mixes (or all parameters)
-//   tormix-cli get    <param>...              current values
-//   tormix-cli set    <param> <value>         value: 0..1, on/off, or "<n>dB" for linear dB params
-//   tormix-cli watch  [--seconds N]           print changes as they happen
-//   tormix-cli midi ports                     MIDI inputs and outputs (live: shows plugging in/out)
-//   tormix-cli midi monitor [--in NAME] [--clock] [--seconds N]   print incoming MIDI
-//   tormix-cli midi route --in NAME|all --out NAME [--ch N] [--transpose N] [--patch TEXT] [--save FILE]
-//   tormix-cli midi run [--rig FILE]          play a saved rig (default: rig.json in the settings folder)
-//   tormix-cli midi patches [--profile ID | --out NAME] [TEXT]   search an instrument's patch list
-//   tormix-cli midi panic [--out NAME]        all notes and sound off
-//   tormix-cli midi cubase                    port names set in Cubase (MIDI Port Setup), matched to connected ports
-//   tormix-cli midi cubase export [--rig F]   what writing the rig's port names back to Cubase would change (dry run)
-//   tormix-cli midi integra                   which expansions (SRX, ExSN, ExPCM) are loaded in the INTEGRA-7 (read-only)
-//   tormix-cli audio devices                  audio outputs: channels, rate
-//   tormix-cli audio tone [--device NAME] [--pair 1/2] [--level -20] [--seconds 3] [--buffer 128]
-//                                             a test tone into an output pair
-//   tormix-cli plugins list [--all] [--rescan]  VST3 instruments found on this computer (--all: effects too)
-//   tormix-cli plugins play NAME [--in KEYBOARD] [--device NAME] [--pair 5/6] [--buffer 128] [--seconds N]
-//                                             play a VST3 instrument from a MIDI input
-//   tormix-cli plugins render NAME FILE.wav [--preset TEXT]
-//                                             play a C major arpeggio offline (as an export does) into a file
-//   tormix-cli scarlett probe [--meters]      the Focusrite Scarlett's settings, routing and mixes over USB (read-only)
-//
-// Common options: --backend quantum|scarlett2|mock (default quantum), --host H, --port P
+// tormix-cli: command-line front end for Tormix: the mixers' backends, MIDI, audio, plug-ins
+// and the Scarlett. `tormix-cli --help` lists the commands and options (usage() below is the
+// one list, so it can't drift from a copy here).
 
 #include <cerrno>
 #include <cstdlib>
@@ -111,7 +87,7 @@ struct Options {
 
 void usage() {
   std::println(stderr,
-               "usage: tormix-cli [--version] <check|list|get|set|watch|meters|scenes|scene|midi|audio|plugins|scarlett|sysex> [args] [--backend quantum|scarlett2|mock] [--host H] [--port P]\n"
+               "usage: tormix-cli [--version] <check|list|get|set|watch|meters|scenes|scene|midi|audio|plugins|scarlett|sysex> [args] [--backend quantum|scarlett2|mock|system:DEVICE] [--host H] [--port P]\n"
                "       list  [--params] [--filter text]\n"
                "       get   <param>...\n"
                "       set   <param> <value>     value: 0..1, on/off, or dB (e.g. 30dB, -6dB)\n"
@@ -261,6 +237,9 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
     } else if (a == "--version") {
       std::println("tormix-cli {}", tormix::versionText());
       std::exit(0);
+    } else if (a.starts_with("--")) {
+      std::println(stderr, "unknown option {}", a);
+      return std::nullopt;
     } else if (o.command.empty()) {
       o.command = a;
     } else {
@@ -456,7 +435,9 @@ int cmdSet(const Options& o) {
     if (!v || *v < 0.0f || *v > 1.0f) {
       std::println(stderr, "invalid value '{}' (use {}0..1, on/off{})", o.args[1],
                    p->info.kind == tormix::ParamKind::Enum ? "a choice's name, " : "",
-                   p->info.curve == tormix::Curve::Fader ? ", or e.g. -6dB" : p->info.curve == tormix::Curve::Linear ? ", or e.g. 30dB" : "");
+                   p->info.curve == tormix::Curve::Fader || p->info.curve == tormix::Curve::Volume ? ", or e.g. -6dB"
+                   : p->info.curve == tormix::Curve::Linear                                         ? ", or e.g. 30dB"
+                                                                                                    : "");
       return 2;
     }
     value = *v;
@@ -774,12 +755,17 @@ const tormix::midi::Patch* findPatch(const tormix::midi::InstrumentProfile& prof
 
 std::optional<tormix::audio::plugins::Plugin> findInstrument(const std::string& name);  // below
 
-// --pair 3/4 (or 3): the pair's first output, 0-based; 3/4 when not given; -1 = not a pair.
-int pairOption(const Options& o) {
-  const std::string p = o.pair.empty() ? "3/4" : o.pair;
-  int n = 0;
-  const auto r = std::from_chars(p.data(), p.data() + p.size(), n);
-  return r.ec == std::errc{} && n >= 1 ? n - 1 : -1;
+// --pair 3/4 (or 3): the pair's first output, 0-based; `fallback` when not given; -1 = not a
+// pair (a second number must be the first's neighbour: 3/4, not 3/7).
+int pairOption(const Options& o, std::string_view fallback) {
+  const std::string_view p = o.pair.empty() ? fallback : std::string_view(o.pair);
+  int a = 0, b = 0;
+  const auto r = std::from_chars(p.data(), p.data() + p.size(), a);
+  if (r.ec != std::errc{} || a < 1) return -1;
+  if (r.ptr == p.data() + p.size()) return a - 1;
+  if (*r.ptr != '/') return -1;
+  const auto r2 = std::from_chars(r.ptr + 1, p.data() + p.size(), b);
+  return r2.ec == std::errc{} && r2.ptr == p.data() + p.size() && b == a + 1 ? a - 1 : -1;
 }
 
 // The rig's software instruments: opens the audio output (--device, else the system's),
@@ -794,10 +780,12 @@ bool startInstruments(tormix::midi::Engine& engine, const tormix::midi::Rig& rig
   const auto& out = rack.output();
   std::println("audio: {}, {} Hz, buffer {} frames, latency {:.1f} ms", out.device(), out.rate(), out.bufferFrames(), out.latencyMs());
   for (const auto& i : rig.instruments) {
-    const tormix::audio::Rack::Spec spec{i.id, i.file, i.pluginId, i.outputPair,
+    // A pair the device doesn't have (USB 3/4 on a box with two outputs): 1/2, as the app does.
+    const int pair = i.outputPair >= 0 && i.outputPair + 1 < out.channels() ? i.outputPair : 0;
+    const tormix::audio::Rack::Spec spec{i.id, i.file, i.pluginId, pair,
                                          i.state.empty() ? std::filesystem::path{} : rigFolder / i.state, i.preset};
     if (auto r = rack.add(spec); !r) std::println(stderr, "{}: {}", i.name, r.error());
-    if (rack.has(i.id)) std::println("instrument: {} into outputs {}", i.name, tormix::audio::pairName(i.outputPair));
+    if (rack.has(i.id)) std::println("instrument: {} into outputs {}", i.name, tormix::audio::pairName(pair));
   }
   engine.setInstrumentSend([&rack](const std::string& id, const tormix::midi::Message& m) { rack.send(id, m.bytes); });
   for (const auto& i : rig.instruments) engine.instrumentReady(i.id);
@@ -850,7 +838,7 @@ int cmdMidiRoute(const Options& o) {
   std::optional<PortRef> out;
   const bool portNamed = std::ranges::any_of(engine.outputs(), [&](const PortInfo& p) { return lower(p.ref.label()).contains(lower(o.midiOut)); });
   if (const auto plugin = portNamed ? std::nullopt : findInstrument(o.midiOut)) {
-    const int first = pairOption(o);
+    const int first = pairOption(o, "3/4");
     if (first < 0) return usage(), 2;
     SoftInstrument si{instrumentId(plugin->name, rig.instruments), plugin->name, plugin->id, plugin->name, plugin->vendor,
                       plugin->file.string(), first, {}, {}};
@@ -933,7 +921,6 @@ std::string sourceText(const tormix::midi::Rig& rig, const tormix::midi::Source&
 
 int cmdMidiRun(const Options& o) {
   using namespace tormix::midi;
-  if (o.rigFile.empty()) (void)tormix::platform::migratePrefs(tormix::platform::legacyPrefDir(), tormix::platform::prefDir());
   const auto file = o.rigFile.empty() ? tormix::platform::prefDir() / "rig.json" : std::filesystem::path(o.rigFile);
   auto loaded = loadRig(file);
   if (!loaded) {
@@ -1396,7 +1383,7 @@ int cmdScarlettProbe(const Options& o) {
   for (int d = 0; d < s2::destinationCount(m); ++d) {
     auto p = s2::destinationAt(m, d);
     if (!p || p->type == s2::PortType::Mix) continue;  // mixer inputs listed with the mixes
-    const int src = (*routing)[static_cast<std::size_t>(d)];
+    const int src = static_cast<std::size_t>(d) < routing->size() ? (*routing)[static_cast<std::size_t>(d)] : -1;
     std::println("  {:<32} <- {}", s2::destinationName(m, *p), srcName(src));
   }
 
@@ -1405,7 +1392,7 @@ int cmdScarlettProbe(const Options& o) {
   std::vector<std::string> mixIn;
   for (int i = 0; i < s2::mixInputCount(m); ++i) {
     const int d = s2::destinationIndex(m, {s2::PortType::Mix, i});
-    mixIn.push_back(srcName((*routing)[static_cast<std::size_t>(d)]));
+    mixIn.push_back(d >= 0 && static_cast<std::size_t>(d) < routing->size() ? srcName((*routing)[static_cast<std::size_t>(d)]) : "?");
     std::println("  {:>2}: {}", i + 1, mixIn.back());
   }
   std::println("\nMixes (inputs that are not off)");
@@ -1415,7 +1402,7 @@ int cmdScarlettProbe(const Options& o) {
     std::string line;
     for (std::size_t i = 0; i < gains->size(); ++i) {
       if ((*gains)[i] == 0) continue;
-      line += std::format("{}{} {}", line.empty() ? "" : ", ", mixIn[i], dbText(s2::mixValueToDb((*gains)[i])));
+      line += std::format("{}{} {}", line.empty() ? "" : ", ", i < mixIn.size() ? mixIn[i] : "?", dbText(s2::mixValueToDb((*gains)[i])));
     }
     std::println("  {:<6} {}", s2::sourceName(m, {s2::PortType::Mix, mix}), line.empty() ? "(all off)" : line);
   }
@@ -1517,16 +1504,10 @@ int cmdAudio(const Options& o) {
     return 0;
   }
   if (sub != "tone") return usage(), 2;
-  // --pair 3/4 or 3: the pair's first output, 1-based.
-  int first = 0;
-  {
-    const std::string p = o.pair.empty() ? "1/2" : o.pair;
-    const auto r = std::from_chars(p.data(), p.data() + p.size(), first);
-    if (r.ec != std::errc{} || first < 1) {
-      std::println(stderr, "--pair: e.g. 1/2 or 3/4");
-      return 2;
-    }
-    first -= 1;
+  const int first = pairOption(o, "1/2");
+  if (first < 0) {
+    std::println(stderr, "--pair: e.g. 1/2 or 3/4");
+    return 2;
   }
   if (o.level > -6.0) {
     std::println(stderr, "--level: at most -6 dBFS (it's a test tone)");
@@ -1706,13 +1687,13 @@ int cmdPluginPlay(const Options& o) {
     std::println(stderr, "no instrument \"{}\" (tormix-cli plugins list shows them)", o.args[1]);
     return 1;
   }
-  const int first = pairOption(o);
+  const int first = pairOption(o, "1/2");
   if (first < 0) return usage(), 2;
 
   // Audio first (the plug-in runs at its rate), then the plug-in, then MIDI.
   std::atomic<audio::Instrument*> playing{nullptr};  // before `out`: the stream stops before this goes
   audio::Output out;
-  auto opened = out.open({o.device.empty() ? std::string("Quantum") : o.device, o.buffer},
+  auto opened = out.open({o.device, o.buffer},  // "" = the system's output
                          [&](const float*, int, float* buf, int channels, int frames) {
                            if (auto* i = playing.load(std::memory_order_acquire)) i->process(buf, channels, frames, first);
                          });
@@ -1750,10 +1731,11 @@ int cmdPluginPlay(const Options& o) {
   Ports ports;
   std::vector<PortEvent> events;
   ports.poll(events);
-  const std::string want = lower(o.midiIn.empty() ? std::string("KeyLab mkII 88 MIDI") : o.midiIn);
+  // --in, else the first hardware input (a keyboard, most likely).
+  const std::string want = lower(o.midiIn);
   std::unique_ptr<Input> input;
   for (const auto& e : events)
-    if (e.port.direction == Direction::In && !input && lower(e.port.ref.label()).contains(want)) {
+    if (e.port.direction == Direction::In && !input && (want.empty() ? e.port.hardware : lower(e.port.ref.label()).contains(want))) {
       auto* target = inst->get();
       auto in = ports.openInput(e.port.ref, {.sysex = false}, [target](const Message& m) { target->send(m.bytes); });
       if (!in) {
@@ -1764,7 +1746,8 @@ int cmdPluginPlay(const Options& o) {
       std::println("playing from {}; Ctrl-C to stop", e.port.ref.label());
     }
   if (!input) {
-    std::println(stderr, "no MIDI input matches \"{}\"", want);
+    if (want.empty()) std::println(stderr, "no MIDI input connected");
+    else std::println(stderr, "no MIDI input matches \"{}\"", want);
     return 1;
   }
   std::signal(SIGINT, [](int) { gStop = 1; });
@@ -1907,6 +1890,8 @@ int main(int argc, char** argv) {
     usage();
     return 2;
   }
+  // Settings from before the rename, copied across once (as the app does), whatever the command.
+  (void)tormix::platform::migratePrefs(tormix::platform::legacyPrefDir(), tormix::platform::prefDir());
   if (opts->command == "check") return cmdCheck();
   if (opts->command == "list") return cmdList(*opts);
   if (opts->command == "get") return cmdGet(*opts);
