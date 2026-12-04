@@ -21,6 +21,8 @@
 #include "tormix/midi/profiles.hpp"
 #include "tormix/midi/rig_file.hpp"
 #include "tormix/midi/router.hpp"
+#include "tormix/platform/files.hpp"
+#include "tormix/platform/paths.hpp"
 #include "widgets.hpp"
 
 namespace tormix::desktop {
@@ -237,8 +239,16 @@ MidiView::MidiView(std::filesystem::path rigFile, bool midi)
   sysex_.onImport = [this](midi::InstrumentProfile p, const std::string& port) { return importInstrument(std::move(p), port); };
   sysex_.profileById = [this](std::string_view id) { return rig_.profile(id); };
   if (rigFile_.empty() || !std::filesystem::exists(rigFile_)) return;
-  if (auto r = midi::loadRig(rigFile_)) loaded_ = std::move(*r);
-  else status_ = "rig ignored: " + r.error();
+  if (auto r = midi::loadRig(rigFile_)) {
+    loaded_ = std::move(*r);
+  } else {
+    // Keep the file the user may still want (it's not overwritten by the next save), and the
+    // slot sounds it refers to (they aren't tidied away this session).
+    rigLoadFailed_ = true;
+    const auto aside = platform::keepAside(rigFile_);
+    status_ = aside.empty() ? std::format("rig not read ({}); it will be overwritten when saved", r.error())
+                            : std::format("rig not read ({}); kept as {}", r.error(), platform::tildePath(aside));
+  }
 }
 
 MidiView::~MidiView() {
@@ -501,7 +511,9 @@ void MidiView::save() {
   if (rigFile_.empty()) return;
   if (soft_.saveStates(rig_)) engine_.setRig(rig_);  // where their sounds are now
   if (auto r = midi::saveRig(rig_, rigFile_); !r) status_ = r.error();
-  // Slot snapshots no track and no performance uses any more.
+  // Slot snapshots no track and no performance uses any more (reels keep their own copies).
+  // Not after a rig that couldn't be read: they may belong to it.
+  if (rigLoadFailed_) return;
   const auto used = rig_.slotStates();
   std::error_code ec;
   const auto folder = settingsDir() / midi::kSlotStateFolder;

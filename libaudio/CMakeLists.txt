@@ -92,6 +92,7 @@ add_library(tormix_audio STATIC
   src/loudness.cpp
   src/offline.cpp)
 target_include_directories(tormix_audio PUBLIC include)
+target_link_libraries(tormix_audio PUBLIC tormix_platform)
 if(APPLE)
   target_link_libraries(tormix_audio PRIVATE "-framework IOKit" "-framework CoreFoundation")
 endif()

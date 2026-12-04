@@ -18,16 +18,32 @@ std::filesystem::path baseDir() {
 #if defined(_WIN32)
   base = env("APPDATA");
 #elif defined(__APPLE__)
-  if (auto home = env("HOME"); !home.empty()) base = home / "Library" / "Application Support";
+  if (auto home = homeDir(); !home.empty()) base = home / "Library" / "Application Support";
 #else
   base = env("XDG_DATA_HOME");
   if (base.empty())
-    if (auto home = env("HOME"); !home.empty()) base = home / ".local" / "share";
+    if (auto home = homeDir(); !home.empty()) base = home / ".local" / "share";
 #endif
   return base;
 }
 
 }  // namespace
+
+std::filesystem::path homeDir() {
+#if defined(_WIN32)
+  return env("USERPROFILE");
+#else
+  return env("HOME");
+#endif
+}
+
+std::string tildePath(const std::filesystem::path& path) {
+  const auto text = path.string();
+  const auto home = homeDir().string();
+  if (home.empty() || !text.starts_with(home)) return text;
+  if (text.size() > home.size() && text[home.size()] != '/' && text[home.size()] != '\\') return text;
+  return "~" + text.substr(home.size());
+}
 
 std::filesystem::path prefDir() {
   const auto base = baseDir();

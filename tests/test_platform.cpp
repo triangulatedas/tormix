@@ -2,13 +2,16 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <string>
 #include <vector>
 
 #include "tormix/mock/mock_backend.hpp"
+#include "tormix/platform/files.hpp"
 #include "tormix/platform/paths.hpp"
 #include "tormix/platform/processes.hpp"
+#include "tormix/platform/text.hpp"
 
 #if defined(_WIN32)
 #include <process.h>
@@ -119,4 +122,45 @@ TEST_CASE("settings move across the rename once, and never overwrite") {
   // No old folder: nothing to do.
   CHECK(tormix::platform::migratePrefs(root / "missing", root / "other") == 0);
   fs::remove_all(root);
+}
+
+TEST_CASE("platform: writeFileAtomic replaces the file, readFile reads it back, keepAside moves it") {
+  namespace fs = std::filesystem;
+  const auto dir = fs::temp_directory_path() / std::format("tormix-test-files-{}", ::getpid());
+  fs::remove_all(dir);
+  const auto file = dir / "sub" / "a.json";
+  REQUIRE(tormix::platform::writeFileAtomic(file, "one"));  // creates the folders
+  CHECK(*tormix::platform::readFile(file) == "one");
+  REQUIRE(tormix::platform::writeFileAtomic(file, "two"));
+  CHECK(*tormix::platform::readFile(file) == "two");
+  CHECK_FALSE(fs::exists(fs::path(file).concat(".tmp")));
+  // A folder in the way: fails, the old file stays, no temporary file is left behind.
+  CHECK_FALSE(tormix::platform::writeFileAtomic(dir / "sub", "x"));
+  CHECK_FALSE(fs::exists(dir / "sub.tmp"));
+  CHECK_FALSE(tormix::platform::readFile(dir / "missing"));
+  const auto bad = tormix::platform::keepAside(file);
+  CHECK(bad == fs::path(file).concat(".bad"));
+  CHECK_FALSE(fs::exists(file));
+  CHECK(*tormix::platform::readFile(bad) == "two");
+  fs::remove_all(dir);
+}
+
+TEST_CASE("platform: text helpers") {
+  using namespace tormix::platform;
+  CHECK(lower("KeyLab mkII ÄB") == "keylab mkii Äb");
+  CHECK(trim("  \t a b \r\n") == "a b");
+  CHECK(trim("   ").empty());
+  CHECK(containsNoCase("Quantum HD 8", "hd 8"));
+  CHECK(containsNoCase("x", ""));
+  CHECK_FALSE(containsNoCase("Quantum", "scarlett"));
+  CHECK(equalsNoCase("Cubase", "CUBASE"));
+  CHECK_FALSE(equalsNoCase("Cubase", "Cubase 15"));
+}
+
+TEST_CASE("platform: tildePath shortens the home folder only at a path boundary") {
+  const auto home = tormix::platform::homeDir();
+  if (home.empty()) return;
+  CHECK(tormix::platform::tildePath(home / "Music" / "x.wav") == std::format("~/Music/x.wav"));
+  CHECK(tormix::platform::tildePath(home.string() + "other") == home.string() + "other");
+  CHECK(tormix::platform::tildePath("/tmp/x") == "/tmp/x");
 }

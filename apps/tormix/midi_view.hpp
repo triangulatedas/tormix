@@ -234,6 +234,7 @@ class MidiView {
   bool started_ = false;
   bool changed_ = false;
   bool dirty_ = false;
+  bool rigLoadFailed_ = false;  // rig.json couldn't be read: kept aside, its slot sounds kept
   std::chrono::steady_clock::time_point changedAt_{};
   std::string status_;
 

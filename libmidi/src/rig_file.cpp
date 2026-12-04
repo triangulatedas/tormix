@@ -4,15 +4,31 @@
 #include <cmath>
 #include <format>
 #include <fstream>
-#include <sstream>
 
 #include <nlohmann/json.hpp>
+
+#include "tormix/platform/files.hpp"
 
 namespace tormix::midi {
 
 namespace {
 
 using json = nlohmann::ordered_json;  // keep the field order readable in the file
+
+// A field's value, or `def` when it's missing or of another type: one hand-edited or damaged
+// field costs that field, not the whole file.
+template <class T>
+T val(const json& j, std::string_view key, T def) {
+  if (!j.is_object()) return def;
+  const auto it = j.find(key);
+  if (it == j.end()) return def;
+  try {
+    return it->template get<T>();
+  } catch (const json::exception&) {
+    return def;
+  }
+}
+std::string val(const json& j, std::string_view key, const char* def) { return val(j, key, std::string(def)); }
 
 json portToJson(const PortRef& p) {
   json j{{"name", p.name}};
@@ -23,14 +39,14 @@ json portToJson(const PortRef& p) {
 
 PortRef portFromJson(const json& j) {
   PortRef p;
-  p.name = j.value("name", "");
-  p.index = std::max(0, j.value("index", 0));
-  p.location = j.value("usbLocation", std::uint64_t{0});
+  p.name = val(j, "name", "");
+  p.index = std::max(0, val(j, "index", 0));
+  p.location = val(j, "usbLocation", std::uint64_t{0});
   return p;
 }
 
 int clamped(const json& j, const char* key, int def, int lo, int hi) {
-  const int v = j.value(key, def);
+  const int v = val(j, key, def);
   // -1 ("don't send") passes for the fields that allow it.
   if (v == -1 && lo == -1) return v;
   return std::clamp(v, lo == -1 ? 0 : lo, hi);
@@ -43,9 +59,9 @@ json sourceToJson(const Source& s) {
 }
 
 Source sourceFromJson(const json& j) {
-  if (j.value("none", false)) return {Source::Kind::None, {}, {}};
+  if (val(j, "none", false)) return {Source::Kind::None, {}, {}};
   if (auto p = j.find("port"); p != j.end()) return {Source::Kind::Port, portFromJson(*p), {}};
-  return {Source::Kind::Group, {}, j.value("group", std::string(kAllInputs))};
+  return {Source::Kind::Group, {}, val(j, "group", std::string(kAllInputs))};
 }
 
 json trackToJson(const Track& t) {
@@ -92,19 +108,19 @@ json trackToJson(const Track& t) {
 
 Track trackFromJson(const json& j) {
   Track t;
-  t.id = j.value("id", "");
-  t.name = j.value("name", "");
-  t.color = j.value("color", "");
+  t.id = val(j, "id", "");
+  t.name = val(j, "name", "");
+  t.color = val(j, "color", "");
   if (auto in = j.find("in"); in != j.end() && in->is_object()) {
     t.in = sourceFromJson(*in);
   }
   t.inChannel = clamped(j, "inChannel", 0, 0, 16);
   if (auto out = j.find("out"); out != j.end() && out->is_object()) {
-    if (out->contains("instrument")) t.out = Sink::toInstrument(out->value("instrument", ""));
+    if (out->contains("instrument")) t.out = Sink::toInstrument(val(*out, "instrument", ""));
     else if (out->contains("port")) t.out.port = portFromJson(out->at("port"));
   }
   t.outChannel = clamped(j, "outChannel", 0, 0, 16);
-  t.profile = j.value("profile", "");
+  t.profile = val(j, "profile", "");
   t.volume = clamped(j, "volume", 100, -1, 127);
   t.pan = clamped(j, "pan", 64, -1, 127);
   t.program = clamped(j, "program", -1, -1, 127);
@@ -127,26 +143,26 @@ Track trackFromJson(const json& j) {
   }
   t.lowNote = clamped(j, "lowNote", 0, 0, 127);
   t.highNote = clamped(j, "highNote", 127, 0, 127);
-  for (const auto& s : j.value("slots", json::array())) {
-    const int slot = s.is_object() ? s.value("slot", 0) : 0;
+  for (const auto& s : val(j, "slots", json::array())) {
+    const int slot = s.is_object() ? val(s, "slot", 0) : 0;
     if (slot >= 1 && slot <= static_cast<int>(t.slots.size()))
       t.slots[static_cast<std::size_t>(slot - 1)] = {true, clamped(s, "bankMsb", -1, -1, 127), clamped(s, "bankLsb", -1, -1, 127),
                                                      clamped(s, "program", -1, -1, 127), clamped(s, "scene", -1, -1, 127),
-                                                     s.value("state", std::string{})};
+                                                     val(s, "state", std::string{})};
   }
   if (auto p = j.find("pass"); p != j.end() && p->is_object()) {
-    t.pass.notes = p->value("notes", t.pass.notes);
-    t.pass.cc = p->value("cc", t.pass.cc);
-    t.pass.pitchBend = p->value("pitchBend", t.pass.pitchBend);
-    t.pass.aftertouch = p->value("aftertouch", t.pass.aftertouch);
-    t.pass.program = p->value("program", t.pass.program);
-    t.pass.sysex = p->value("sysex", t.pass.sysex);
-    t.pass.realtime = p->value("realtime", t.pass.realtime);
+    t.pass.notes = val(*p, "notes", t.pass.notes);
+    t.pass.cc = val(*p, "cc", t.pass.cc);
+    t.pass.pitchBend = val(*p, "pitchBend", t.pass.pitchBend);
+    t.pass.aftertouch = val(*p, "aftertouch", t.pass.aftertouch);
+    t.pass.program = val(*p, "program", t.pass.program);
+    t.pass.sysex = val(*p, "sysex", t.pass.sysex);
+    t.pass.realtime = val(*p, "realtime", t.pass.realtime);
   }
-  t.enabled = j.value("enabled", true);
-  t.mute = j.value("mute", false);
-  t.solo = j.value("solo", false);
-  t.pinned = j.value("pinned", false);
+  t.enabled = val(j, "enabled", true);
+  t.mute = val(j, "mute", false);
+  t.solo = val(j, "solo", false);
+  t.pinned = val(j, "pinned", false);
   return t;
 }
 
@@ -240,12 +256,12 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
   const auto root = json::parse(text, nullptr, false);
   if (root.is_discarded() || !root.is_object()) return std::unexpected("rig file is not valid JSON");
   try {
-    if (const int v = root.value("version", 1); v > kRigFileVersion)
+    if (const int v = val(root, "version", 1); v > kRigFileVersion)
       return std::unexpected(std::format("rig file is version {}; this build reads up to {}", v, kRigFileVersion));
     Rig rig;
     if (auto gs = root.find("groups"); gs != root.end() && gs->is_array()) {
       for (const auto& g : *gs) {
-        InputGroup group{g.value("id", ""), g.value("name", ""), {}};
+        InputGroup group{val(g, "id", ""), val(g, "name", ""), {}};
         if (auto ms = g.find("members"); ms != g.end() && ms->is_array())
           for (const auto& m : *ms) group.members.insert(portFromJson(m));
         if (!group.id.empty()) rig.groups.push_back(std::move(group));
@@ -254,8 +270,8 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
     if (auto ns = root.find("portNames"); ns != root.end() && ns->is_array()) {
       for (const auto& n : *ns) {
         if (!n.is_object() || !n.contains("port")) continue;
-        const auto dir = n.value("direction", "out") == "in" ? Direction::In : Direction::Out;
-        rig.setPortName(dir, portFromJson(n.at("port")), n.value("name", ""));
+        const auto dir = val(n, "direction", "out") == "in" ? Direction::In : Direction::Out;
+        rig.setPortName(dir, portFromJson(n.at("port")), val(n, "name", ""));
       }
     }
     if (auto pis = root.find("portInstruments"); pis != root.end() && pis->is_array()) {
@@ -271,18 +287,18 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
     if (auto drs = root.find("deviceReturns"); drs != root.end() && drs->is_array())
       for (const auto& d : *drs)
         if (d.is_object())
-          rig.setDeviceReturn({d.value("port", std::string{}), d.value("channel", std::string{}), d.value("input", std::string{})});
+          rig.setDeviceReturn({val(d, "port", std::string{}), val(d, "channel", std::string{}), val(d, "input", std::string{})});
     if (auto pcs = root.find("portChannels"); pcs != root.end() && pcs->is_array())
       for (const auto& pc : *pcs)
-        if (pc.is_object() && pc.contains("port")) rig.setPortChannel(portFromJson(pc.at("port")), pc.value("channel", 0));
+        if (pc.is_object() && pc.contains("port")) rig.setPortChannel(portFromJson(pc.at("port")), val(pc, "channel", 0));
     if (auto ts = root.find("triggers"); ts != root.end() && ts->is_array())
       for (const auto& e : *ts) {
         if (!e.is_object() || !e.contains("port")) continue;
         MidiTrigger t;
-        t.command = e.value("command", "");
+        t.command = val(e, "command", "");
         t.port = portFromJson(e.at("port"));
         const auto kindOf = [](const json& o) {
-          const auto kind = o.value("kind", "note");
+          const auto kind = val(o, "kind", "note");
           return kind == "cc" ? MidiTrigger::Kind::Control : kind == "program" ? MidiTrigger::Kind::Program : MidiTrigger::Kind::Note;
         };
         t.kind = kindOf(e);
@@ -296,44 +312,47 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
       for (const auto& e : *is) {
         if (!e.is_object()) continue;
         SoftInstrument i;
-        i.id = e.value("id", "");
-        i.name = e.value("name", "");
-        i.pluginId = e.value("plugin", "");
-        i.pluginName = e.value("pluginName", "");
-        i.vendor = e.value("vendor", "");
-        i.file = e.value("file", "");
-        i.outputPair = std::max(1, e.value("outputPair", 3)) - 1;  // saved 1-based: "3" = 3/4
-        i.state = e.value("state", "");
-        i.preset = e.value("preset", "");
+        i.id = val(e, "id", "");
+        i.name = val(e, "name", "");
+        i.pluginId = val(e, "plugin", "");
+        i.pluginName = val(e, "pluginName", "");
+        i.vendor = val(e, "vendor", "");
+        i.file = val(e, "file", "");
+        i.outputPair = std::max(1, val(e, "outputPair", 3)) - 1;  // saved 1-based: "3" = 3/4
+        i.state = val(e, "state", "");
+        i.preset = val(e, "preset", "");
         if (i.id.empty() || rig.instrument(i.id)) i.id = instrumentId(i.name.empty() ? i.pluginName : i.name, rig.instruments);
         rig.instruments.push_back(std::move(i));
       }
     if (auto a = root.find("audio"); a != root.end() && a->is_object()) {
-      rig.audio.device = a->value("device", "");
-      rig.audio.bufferFrames = std::clamp(a->value("buffer", 128), 16, 4096);
-      rig.audio.levelDb = std::clamp(a->value("level", 0.0), -24.0, 0.0);
-      rig.audio.latencyLimitMs = std::clamp(a->value("latencyLimit", AudioSettings{}.latencyLimitMs), 0.0, 200.0);
+      rig.audio.device = val(*a, "device", "");
+      rig.audio.bufferFrames = std::clamp(val(*a, "buffer", 128), 16, 4096);
+      rig.audio.levelDb = std::clamp(val(*a, "level", 0.0), -24.0, 0.0);
+      rig.audio.latencyLimitMs = std::clamp(val(*a, "latencyLimit", AudioSettings{}.latencyLimitMs), 0.0, 200.0);
       if (auto pa = a->find("playAnyway"); pa != a->end() && pa->is_array())
         for (const auto& d : *pa)
           if (d.is_string()) rig.audio.playAnyway.push_back(d.get<std::string>());
     }
     if (auto ts = root.find("tracks"); ts != root.end() && ts->is_array()) {
       for (const auto& tj : *ts) {
+        if (!tj.is_object()) continue;
         auto t = trackFromJson(tj);
-        if (t.id.empty() || rig.track(t.id)) t.id = std::format("track{}", rig.tracks.size() + 1);
+        // A missing or repeated id: the first free "trackN".
+        for (std::size_t n = rig.tracks.size() + 1; t.id.empty() || rig.track(t.id); ++n) t.id = std::format("track{}", n);
         rig.tracks.push_back(std::move(t));
       }
     }
-    rig.playMode = root.value("playMode", "all") == "selected" ? Rig::PlayMode::Selected : Rig::PlayMode::All;
+    rig.playMode = val(root, "playMode", "all") == "selected" ? Rig::PlayMode::Selected : Rig::PlayMode::All;
     if (auto ps = root.find("performances"); ps != root.end() && ps->is_array()) {
       for (const auto& pj : *ps) {
         if (!pj.is_object()) continue;
         Performance pf;
-        pf.name = pj.value("name", std::format("Performance {}", rig.performances.size() + 1));
-        pf.scene = pj.value("scene", std::string{});
+        pf.name = val(pj, "name", std::format("Performance {}", rig.performances.size() + 1));
+        pf.scene = val(pj, "scene", std::string{});
         if (auto ts = pj.find("tracks"); ts != pj.end() && ts->is_array())
-          for (const auto& tj : *ts) pf.tracks.push_back(trackFromJson(tj));
-        pf.playMode = static_cast<int>(pj.value("playMode", "all") == "selected" ? Rig::PlayMode::Selected : Rig::PlayMode::All);
+          for (const auto& tj : *ts)
+            if (tj.is_object()) pf.tracks.push_back(trackFromJson(tj));
+        pf.playMode = static_cast<int>(val(pj, "playMode", "all") == "selected" ? Rig::PlayMode::Selected : Rig::PlayMode::All);
         if (auto sel = pj.find("selected"); sel != pj.end() && sel->is_array())
           for (const auto& id : *sel)
             if (id.is_string()) pf.selected.push_back(id.get<std::string>());
@@ -345,13 +364,13 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
     if (auto ss = root.find("soundSlots"); ss != root.end() && ss->is_array())
       for (const auto& e : *ss) {
         if (!e.is_object()) continue;
-        const int slot = e.value("slot", 0);
+        const int slot = val(e, "slot", 0);
         if (slot < 1 || slot > 8) continue;
-        for (const auto& s : e.value("sounds", json::array())) {
+        for (const auto& s : val(e, "sounds", json::array())) {
           if (!s.is_object()) continue;
           const SoundSlot sound{true, clamped(s, "bankMsb", -1, -1, 127), clamped(s, "bankLsb", -1, -1, 127),
                                 clamped(s, "program", -1, -1, 127), clamped(s, "scene", -1, -1, 127), {}};
-          const auto id = s.value("track", "");
+          const auto id = val(s, "track", "");
           auto give = [&](std::vector<Track>& tracks) {
             for (auto& t : tracks)
               if (t.id == id && !t.slots[static_cast<std::size_t>(slot - 1)].stored) t.slots[static_cast<std::size_t>(slot - 1)] = sound;
@@ -360,11 +379,11 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
           for (auto& pf : rig.performances) give(pf.tracks);
         }
       }
-    rig.currentPerformance = std::clamp(root.value("currentPerformance", -1), -1, static_cast<int>(rig.performances.size()) - 1);
+    rig.currentPerformance = std::clamp(val(root, "currentPerformance", -1), -1, static_cast<int>(rig.performances.size()) - 1);
     if (auto sw = root.find("performanceSwitch"); sw != root.end() && sw->is_object()) {
-      rig.performanceSwitch.enabled = sw->value("enabled", false);
+      rig.performanceSwitch.enabled = val(*sw, "enabled", false);
       if (auto f = sw->find("from"); f != sw->end() && f->is_object()) rig.performanceSwitch.source = sourceFromJson(*f);
-      rig.performanceSwitch.channel = std::clamp(sw->value("channel", 0), 0, 16);
+      rig.performanceSwitch.channel = std::clamp(val(*sw, "channel", 0), 0, 16);
     }
     if (auto co = root.find("clockOutputs"); co != root.end() && co->is_array())
       for (const auto& pj : *co)
@@ -379,26 +398,13 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
 }
 
 std::expected<void, std::string> saveRig(const Rig& rig, const std::filesystem::path& file) {
-  std::error_code ec;
-  if (file.has_parent_path()) std::filesystem::create_directories(file.parent_path(), ec);
-  const auto tmp = std::filesystem::path(file).concat(".tmp");
-  {
-    std::ofstream out(tmp, std::ios::trunc);
-    if (!out) return std::unexpected(std::format("cannot write {}", tmp.string()));
-    out << rigToJson(rig);
-    if (!out.flush()) return std::unexpected(std::format("cannot write {}", tmp.string()));
-  }
-  std::filesystem::rename(tmp, file, ec);  // atomic replace
-  if (ec) return std::unexpected(std::format("cannot replace {}: {}", file.string(), ec.message()));
-  return {};
+  return platform::writeFileAtomic(file, rigToJson(rig));
 }
 
 std::expected<Rig, std::string> loadRig(const std::filesystem::path& file) {
-  std::ifstream in(file);
-  if (!in) return std::unexpected(std::format("cannot read {}", file.string()));
-  std::stringstream ss;
-  ss << in.rdbuf();
-  auto rig = rigFromJson(ss.str());
+  auto text = platform::readFile(file);
+  if (!text) return std::unexpected(text.error());
+  auto rig = rigFromJson(*text);
   if (!rig) return std::unexpected(std::format("{}: {}", file.string(), rig.error()));
   return rig;
 }
@@ -407,18 +413,7 @@ std::expected<void, std::string> saveRecordedWith(const RecordedWith& r, const s
   json root{{"version", 1}, {"performance", r.performance}, {"scene", r.scene}, {"tracks", json::array()},
             {"mixDevice", r.mixDevice}, {"mix", r.mix}, {"sounds", r.sounds}};
   for (const auto& t : r.tracks) root["tracks"].push_back(trackToJson(t));
-  std::error_code ec;
-  std::filesystem::create_directories(reelDir, ec);
-  const auto file = reelDir / kRecordedFile;
-  const auto tmp = std::filesystem::path(file).concat(".tmp");
-  {
-    std::ofstream f(tmp, std::ios::trunc);
-    f << root.dump(1) << '\n';
-    if (!f) return std::unexpected(std::format("cannot write {}", tmp.string()));
-  }
-  std::filesystem::rename(tmp, file, ec);
-  if (ec) return std::unexpected(std::format("{}: {}", file.string(), ec.message()));
-  return {};
+  return platform::writeFileAtomic(reelDir / kRecordedFile, root.dump(1) + '\n');
 }
 
 std::optional<RecordedWith> loadRecordedWith(const std::filesystem::path& reelDir) {
@@ -428,13 +423,13 @@ std::optional<RecordedWith> loadRecordedWith(const std::filesystem::path& reelDi
   if (root.is_discarded() || !root.is_object()) return std::nullopt;
   RecordedWith r;
   try {
-    r.performance = root.value("performance", std::string{});
-    r.scene = root.value("scene", std::string{});
-    for (const auto& tj : root.value("tracks", json::array()))
+    r.performance = val(root, "performance", std::string{});
+    r.scene = val(root, "scene", std::string{});
+    for (const auto& tj : val(root, "tracks", json::array()))
       if (tj.is_object()) r.tracks.push_back(trackFromJson(tj));
-    r.mixDevice = root.value("mixDevice", std::string{});
-    r.mix = root.value("mix", std::map<std::string, float>{});
-    r.sounds = root.value("sounds", std::map<std::string, std::string>{});
+    r.mixDevice = val(root, "mixDevice", std::string{});
+    r.mix = val(root, "mix", std::map<std::string, float>{});
+    r.sounds = val(root, "sounds", std::map<std::string, std::string>{});
   } catch (const std::exception&) {
     return std::nullopt;
   }

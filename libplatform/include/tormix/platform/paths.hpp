@@ -13,6 +13,12 @@ namespace tormix::platform {
 // Not created here; savers create it when they write.
 [[nodiscard]] std::filesystem::path prefDir();
 
+// The user's home folder ($HOME, %USERPROFILE%), or empty when it isn't set.
+[[nodiscard]] std::filesystem::path homeDir();
+
+// `path` shown with the home folder as "~" (for status lines and tooltips).
+[[nodiscard]] std::string tildePath(const std::filesystem::path& path);
+
 // Where settings lived before the rename to Tormix (".../OpenQuantumMixer/oqm").
 [[nodiscard]] std::filesystem::path legacyPrefDir();
 

@@ -1105,3 +1105,22 @@ TEST_CASE("links: what a reel was recorded with, in its folder") {
   CHECK(*back == w);
   std::filesystem::remove_all(dir);
 }
+
+TEST_CASE("rig file: a wrong-typed field, a non-object track or a repeated id costs only that, not the rig") {
+  const auto rig = rigFromJson(R"({"tracks":[
+      {"id":"track2","name":"A","volume":"100","pan":64},
+      7,
+      {"id":"track2","name":"B"},
+      {"id":"track3","name":"C","in":{"port":{"name":5}}}],
+    "playMode":3, "audio":{"buffer":"big"}})");
+  REQUIRE(rig);
+  REQUIRE(rig->tracks.size() == 3);
+  CHECK(rig->tracks[0].id == "track2");
+  CHECK(rig->tracks[0].volume == 100);  // the default for a value of the wrong type
+  CHECK(rig->tracks[1].name == "B");
+  CHECK(rig->tracks[1].id != rig->tracks[0].id);  // made unique, and still unique after
+  CHECK(rig->tracks[2].id != rig->tracks[0].id);
+  CHECK(rig->tracks[2].id != rig->tracks[1].id);
+  CHECK(rig->tracks[2].in.port.name.empty());
+  CHECK(rig->audio.bufferFrames == 128);
+}

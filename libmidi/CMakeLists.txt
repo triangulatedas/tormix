@@ -73,4 +73,4 @@ add_library(tormix_midi STATIC
   "${CMAKE_CURRENT_BINARY_DIR}/profile_table.cpp"
   ${TORMIX_PROFILE_SOURCES})
 target_include_directories(tormix_midi PUBLIC include)
-target_link_libraries(tormix_midi PRIVATE ZLIB::ZLIB libremidi::libremidi nlohmann_json::nlohmann_json tormix_warnings)
+target_link_libraries(tormix_midi PUBLIC tormix_platform PRIVATE ZLIB::ZLIB libremidi::libremidi nlohmann_json::nlohmann_json tormix_warnings)

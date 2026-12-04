@@ -1,0 +1,25 @@
+#pragma once
+// Whole-file reads and crash-safe writes, for every settings and project file.
+
+#include <expected>
+#include <filesystem>
+#include <string>
+#include <string_view>
+
+namespace tormix::platform {
+
+// Writes `text` to `file` so that a crash, power loss or full disk never leaves a truncated
+// file: it writes `file`.tmp, flushes it to the disk, checks every step, then renames it over
+// `file`. Creates the parent folders. On failure the old file is untouched and the temporary
+// one removed; the error names the file and the reason.
+std::expected<void, std::string> writeFileAtomic(const std::filesystem::path& file, std::string_view text);
+
+// The whole file, or why it couldn't be read.
+std::expected<std::string, std::string> readFile(const std::filesystem::path& file);
+
+// Moves a file that couldn't be read aside (to `file`.bad, replacing an older one), so the
+// next save doesn't overwrite what the user may still want to rescue. Returns the new path,
+// or empty when it couldn't be moved.
+std::filesystem::path keepAside(const std::filesystem::path& file);
+
+}  // namespace tormix::platform

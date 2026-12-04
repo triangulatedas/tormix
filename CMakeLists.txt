@@ -20,6 +20,7 @@ include(cmake/Warnings.cmake)
 include(cmake/Dependencies.cmake)
 
 add_subdirectory(libversion)
+add_subdirectory(libplatform)
 add_subdirectory(libmixer)
 add_subdirectory(libsurface)
 add_subdirectory(libmidi)

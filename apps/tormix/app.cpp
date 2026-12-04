@@ -3295,6 +3295,15 @@ void App::noteRecordedWith(const std::filesystem::path& reelDir) {
     const std::string file = std::format("{}/{}.vstpreset", midi::kRecordedSounds, si.id);
     if (midi_->saveInstrumentSound(si.id, reelDir / file)) w.sounds[si.id] = file;
   }
+  // The tracks' stored slot sounds: the rig tidies away the ones it no longer uses, the reel
+  // keeps its own copy (As recorded puts them back).
+  for (const auto& t : w.tracks)
+    for (const auto& slot : t.slots)
+      if (slot.stored && !slot.state.empty()) {
+        const auto from = midi_->settingsDir() / slot.state;
+        const auto to = reelDir / midi::kRecordedSounds / std::filesystem::path(slot.state).filename();
+        std::filesystem::copy_file(from, to, std::filesystem::copy_options::skip_existing, ec);
+      }
   if (auto r = midi::saveRecordedWith(w, reelDir); !r) status_ = r.error();
 }
 
@@ -3347,6 +3356,18 @@ std::vector<std::string> App::reelChanges(const midi::RecordedWith& w) {
 }
 
 void App::applyRecorded(const std::filesystem::path& reelDir, const midi::RecordedWith& w) {
+  // Slot sounds the rig has tidied away since: back from the reel's copy.
+  std::error_code ec;
+  for (const auto& t : w.tracks)
+    for (const auto& slot : t.slots)
+      if (slot.stored && !slot.state.empty()) {
+        const auto to = midi_->settingsDir() / slot.state;
+        const auto from = reelDir / midi::kRecordedSounds / std::filesystem::path(slot.state).filename();
+        if (!std::filesystem::exists(to, ec) && std::filesystem::exists(from, ec)) {
+          std::filesystem::create_directories(to.parent_path(), ec);
+          std::filesystem::copy_file(from, to, ec);
+        }
+      }
   midi_->applyTracks(w.tracks);
   std::string problems;
   for (const auto& [id, file] : w.sounds)

@@ -7,7 +7,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 
 ## 1. Data loss and crashes
 
-- [ ] C1 `midi_view.cpp:240,499` A failed rig.json load runs with an empty rig, the next save overwrites rig.json and deletes every slot .vstpreset. Keep the bad file aside (`rig.json.bad`), block saving. Also make `rigFromJson` skip wrong-typed values and non-object tracks instead of throwing (`rig_file.cpp:239-245,320-324`).
+- [x] C1 `midi_view.cpp:240,499` A failed rig.json load runs with an empty rig, the next save overwrites rig.json and deletes every slot .vstpreset. Keep the bad file aside (`rig.json.bad`), block saving. Also make `rigFromJson` skip wrong-typed values and non-object tracks instead of throwing (`rig_file.cpp:239-245,320-324`).
 - [ ] C2 `recorder_view.cpp:407-452` Open reel / New reel while recording loses the take (finished into the old tracks, then `setTracks` overwrites). Disable while recording or finish + save first.
 - [ ] C3 `app.cpp:347`, `deck.cpp`, `audio_tape.cpp:207` Quit while recording loses the take (saveNow before deck finishes it); `~AudioTape` stops the writer without draining the ring or writing ARMED's caught audio.
 - [ ] C4 `reel.cpp:63` + `tape.cpp:150` MIDI events saved on a 1 ms grid, take begin/end exact: `flatten` drops the first note of ARMED / pre-roll takes (and re-struck notes after a cut) after reload. Round begin/end/pre to the grid or give flatten a tolerance.
@@ -38,7 +38,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [ ] M2 `app.cpp:827-853` `channelMix` only for the focused device: master export ignores the other device's mix.
 - [ ] M3 `app.cpp:549,599,610` `model` reference used after Settings > Devices destroyed its session mid-frame. Defer `syncDevices`.
 - [ ] M4 `app.hpp:239`, `app.cpp:1427,3169-3217,3533` Hidden `focus_` swaps; focus change mid-frame mixes models. Pass `MixerSession&` explicitly.
-- [ ] M5 `midi_view.cpp:504` + `rig.cpp:152` Autosave deletes slot presets reels still reference.
+- [x] M5 `midi_view.cpp:504` + `rig.cpp:152` Autosave deletes slot presets reels still reference.
 - [ ] M6 `sysex_tool.cpp:235,573,606` `fileForFirmware_` survives a cancelled dialog.
 - [ ] M7 `midi_view.cpp:1896,111` Deleted track ids reused with stale `instPending_`/`splitMode_`/`sceneMode_`/`slotSound_`/`lights_`.
 - [ ] M8 `midi_view.cpp:467,3681` + `calibration_page.cpp:226` `readIntegraParts` replaces the outbox (drops Master Level set); periodic level request can overwrite a pending set.
@@ -94,7 +94,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [ ] L32 `ports.hpp:29` `PortRef::key()` ignores index when a USB location is set.
 - [ ] L33 `sysex.cpp:217`, `integra.cpp:107` Sizes must be pre-packed 7-bit; plain 128 → 0.
 - [ ] L34 `integra.cpp:73,141` INTEGRA-7 replies not checksum-checked.
-- [ ] L35 `rig_file.cpp:323` Duplicate track id rename can collide again.
+- [x] L35 `rig_file.cpp:323` Duplicate track id rename can collide again.
 - [ ] L36 `loudness.cpp:189` Relative gate below −70 LUFS.
 - [ ] L37 `encode.cpp:114` LAME Info tag never written.
 - [ ] L38 `encode.cpp:28,67,98` Exports overwrite in place; fclose unchecked.
