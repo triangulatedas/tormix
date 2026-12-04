@@ -28,6 +28,7 @@
 #include "tormix/surface/help.hpp"
 #include "tormix/surface/mackie.hpp"
 #include "tormix/version.hpp"
+#include "tormix/platform/files.hpp"
 #include "tormix/platform/paths.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
@@ -287,6 +288,7 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
     midi_->recorderAudio().setCapture(std::move(out));
   };
   recorder_.audio.captureReady = [this] { return midi_->recorderAudio().captureReady(); };
+  recorder_.audio.takeErrors = [this] { return midi_->recorderAudio().takeErrors(); };
   recorder_.audio.startCapture = [this](double at) { midi_->recorderAudio().startCapture(at); };
   recorder_.audio.stopCapture = [this] {
     std::vector<RecorderView::AudioSide::Written> out;
@@ -318,8 +320,14 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
   };
   midiAllowed_ = midi;
   portProbe_ = std::make_unique<XTouchLink>(midi, "");
-  if (auto loaded = surface::LayoutStore::load(layoutFile_)) layouts_ = std::move(*loaded);
-  else status_ = "layout ignored: " + loaded.error().message;
+  if (auto loaded = surface::LayoutStore::load(layoutFile_)) {
+    layouts_ = std::move(*loaded);
+  } else if (const auto aside = platform::keepAside(layoutFile_); !aside.empty()) {
+    // Not overwritten by the next save: the user may still want it.
+    status_ = std::format("layout not read ({}); kept as {}", loaded.error().message, platform::tildePath(aside));
+  } else {
+    status_ = "layout ignored: " + loaded.error().message;
+  }
   if (const auto dir = midi_->settingsDir(); !dir.empty()) {
     // Reels from before there was a choice (in the settings folder) move to where they go now.
     const auto old = dir / "Reels", now = projectsFolder();
@@ -346,7 +354,7 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
 
 App::~App() {
   saveLayout();
-  recorder_.saveNow();  // midi_ saves its rig in its destructor
+  recorder_.stopAndSave();  // a take being recorded is kept; midi_ saves its rig in its destructor
 }
 
 // ---- Devices -----------------------------------------------------------------------------

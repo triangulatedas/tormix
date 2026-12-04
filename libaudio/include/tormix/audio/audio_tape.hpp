@@ -119,8 +119,14 @@ class AudioTape {
   void setStream(unsigned rate, double latency);
   // An input meter per source (0..1, the peak since the last call).
   float takeLevel(const std::string& track);
-  // Takes written and closed since the last call (their files can be loaded now).
-  std::vector<std::filesystem::path> takeFinished();
+  // Takes written and closed since the last call (their files can be loaded now). `error`:
+  // what went wrong (the file couldn't be written, or silence fills a stretch the disk was too
+  // slow for); empty when all is well.
+  struct Finished {
+    std::filesystem::path path;
+    std::string error;
+  };
+  std::vector<Finished> takeFinished();
   // Main thread, every frame: frees what the audio thread no longer uses.
   void idle();
 
@@ -206,6 +212,7 @@ class AudioTape {
     double until;         // ... or by this steady-clock time (the stream has stopped)
   };
   void writerLoop();
+  bool serviceWriter(Writer& w, std::vector<float>& chunk, bool leaving);
   template <class T>
   void publish(std::atomic<T*>& slot, std::unique_ptr<T> next, std::vector<Retired<T>>& retired);
 
@@ -232,7 +239,7 @@ class AudioTape {
   std::vector<Source> sourceList_;  // main thread's copy, for start()
   mutable std::mutex mutex_;        // writers_, finished_, sourceList_, folder_
   std::vector<std::unique_ptr<Writer>> writers_;
-  std::vector<std::filesystem::path> finished_;
+  std::vector<Finished> finished_;
   std::condition_variable wake_;
   bool stop_ = false;
   std::thread thread_;

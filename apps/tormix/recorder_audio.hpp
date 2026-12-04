@@ -12,6 +12,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "tormix/audio/audio_tape.hpp"
@@ -65,6 +66,8 @@ class RecorderAudio : public midi::TapeAudio {
   std::vector<audio::AudioTape::Written> stopCapture();
   // Its files aren't all closed yet (after stopCapture()).
   [[nodiscard]] bool captureWriting() const { return !captureOpen_.empty(); }
+  // What went wrong writing takes since the last call (for the status line).
+  [[nodiscard]] std::vector<std::string> takeErrors() { return std::exchange(errors_, {}); }
 
   // The tape has audio tracks: the stream should be open, with its inputs.
   [[nodiscard]] bool wanted() const { return wanted_; }
@@ -121,6 +124,7 @@ class RecorderAudio : public midi::TapeAudio {
   std::vector<Capture> capture_;
   bool captureReady_ = false;
   std::set<std::string> captureOpen_;     // capture files not closed yet
+  std::vector<std::string> errors_;       // takeErrors()
 
   std::mutex writingMutex_;               // the tape's thread adds, the main thread removes
   std::set<std::string> writing_;         // files not closed yet: not loaded until they are

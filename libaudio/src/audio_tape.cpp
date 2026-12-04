@@ -4,11 +4,14 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
-#include <numbers>
 #include <cstdio>
 #include <cstring>
+#include <format>
 #include <fstream>
+#include <numbers>
 #include <utility>
+
+#include "wav.hpp"
 
 namespace tormix::audio {
 
@@ -18,37 +21,18 @@ double wallNow() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-void put16(std::FILE* f, std::uint16_t v) {
-  const unsigned char b[2] = {static_cast<unsigned char>(v), static_cast<unsigned char>(v >> 8)};
-  std::fwrite(b, 1, 2, f);
-}
-void put32(std::FILE* f, std::uint32_t v) {
-  const unsigned char b[4] = {static_cast<unsigned char>(v), static_cast<unsigned char>(v >> 8),
-                              static_cast<unsigned char>(v >> 16), static_cast<unsigned char>(v >> 24)};
-  std::fwrite(b, 1, 4, f);
-}
-
-// A 32-bit float WAV header; the sizes are filled in when the file closes.
-void writeHeader(std::FILE* f, int channels, unsigned rate, std::uint32_t dataBytes) {
-  std::fseek(f, 0, SEEK_SET);
-  std::fwrite("RIFF", 1, 4, f);
-  put32(f, 36 + dataBytes);
-  std::fwrite("WAVEfmt ", 1, 8, f);
-  put32(f, 16);
-  put16(f, 3);  // IEEE float
-  put16(f, static_cast<std::uint16_t>(channels));
-  put32(f, rate);
-  put32(f, rate * static_cast<unsigned>(channels) * 4);
-  put16(f, static_cast<std::uint16_t>(channels * 4));
-  put16(f, 32);
-  std::fwrite("data", 1, 4, f);
-  put32(f, dataBytes);
+// The recorder's files: 32-bit float WAV (RF64 past 4 GiB); the sizes are filled in when the
+// file closes. Whether all of it reached the file.
+bool writeHeader(std::FILE* f, int channels, unsigned rate, std::uint64_t dataBytes) {
+  const auto h = detail::wavHeader(detail::WavFormat::Float, channels, rate, 32, dataBytes);
+  return std::fseek(f, 0, SEEK_SET) == 0 && std::fwrite(h.data(), 1, h.size(), f) == h.size();
 }
 
 std::uint32_t le32(const unsigned char* p) {
   return p[0] | (p[1] << 8) | (p[2] << 16) | (static_cast<std::uint32_t>(p[3]) << 24);
 }
 std::uint16_t le16(const unsigned char* p) { return static_cast<std::uint16_t>(p[0] | (p[1] << 8)); }
+std::uint64_t le64(const unsigned char* p) { return le32(p) | (static_cast<std::uint64_t>(le32(p + 4)) << 32); }
 
 }  // namespace
 
@@ -56,27 +40,38 @@ std::shared_ptr<const Sound> loadWav(const std::filesystem::path& file) {
   std::ifstream in(file, std::ios::binary);
   if (!in) return nullptr;
   std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  if (bytes.size() < 12 || std::memcmp(bytes.data(), "RIFF", 4) != 0 || std::memcmp(bytes.data() + 8, "WAVE", 4) != 0)
+  if (bytes.size() < 12 || (std::memcmp(bytes.data(), "RIFF", 4) != 0 && std::memcmp(bytes.data(), "RF64", 4) != 0) ||
+      std::memcmp(bytes.data() + 8, "WAVE", 4) != 0)
     return nullptr;
   int format = 0, channels = 0, bits = 0;
   unsigned rate = 0;
   const unsigned char* data = nullptr;
   std::size_t dataSize = 0;
+  std::uint64_t ds64Data = 0;  // RF64: the data chunk's real size
   for (std::size_t at = 12; at + 8 <= bytes.size();) {
-    const auto size = static_cast<std::size_t>(le32(&bytes[at + 4]));
+    std::uint64_t size = le32(&bytes[at + 4]);
     const unsigned char* body = &bytes[at + 8];
-    const std::size_t have = std::min(size, bytes.size() - at - 8);
-    if (std::memcmp(&bytes[at], "fmt ", 4) == 0 && have >= 16) {
+    const std::size_t room = bytes.size() - at - 8;
+    const bool isData = std::memcmp(&bytes[at], "data", 4) == 0;
+    // A data chunk sized 0xFFFFFFFF is RF64's (the size is in ds64); one sized 0 or still
+    // 0xFFFFFFFF without it was never closed (a crash while recording): it runs to the end.
+    if (isData && size == 0xFFFFFFFFull && ds64Data > 0) size = ds64Data;
+    else if (isData && (size == 0 || size == 0xFFFFFFFFull)) size = room;
+    const std::size_t have = static_cast<std::size_t>(std::min<std::uint64_t>(size, room));
+    if (std::memcmp(&bytes[at], "ds64", 4) == 0 && have >= 16) {
+      ds64Data = le64(body + 8);
+    } else if (std::memcmp(&bytes[at], "fmt ", 4) == 0 && have >= 16) {
       format = le16(body);
       channels = le16(body + 2);
       rate = le32(body + 4);
       bits = le16(body + 14);
       if (format == 0xFFFE && have >= 26) format = le16(body + 24);  // extensible: its sub-format
-    } else if (std::memcmp(&bytes[at], "data", 4) == 0) {
+    } else if (isData) {
       data = body;
       dataSize = have;  // a file cut short (or still being written) reads what's there
     }
-    at += 8 + size + (size & 1);
+    if (size >= room) break;
+    at += 8 + static_cast<std::size_t>(size) + static_cast<std::size_t>(size & 1);
   }
   if (!data || channels <= 0 || rate == 0) return nullptr;
   auto sound = std::make_shared<Sound>();
@@ -110,10 +105,10 @@ std::shared_ptr<const Sound> loadWav(const std::filesystem::path& file) {
 bool saveWav(const std::filesystem::path& file, const Sound& sound) {
   std::FILE* f = std::fopen(file.string().c_str(), "wb");
   if (!f) return false;
-  const auto bytes = static_cast<std::uint32_t>(sound.samples.size() * 4);
-  writeHeader(f, sound.channels, sound.rate, bytes);
-  std::fwrite(sound.samples.data(), 4, sound.samples.size(), f);  // little-endian hosts only
-  return std::fclose(f) == 0;
+  bool ok = writeHeader(f, sound.channels, sound.rate, static_cast<std::uint64_t>(sound.samples.size()) * 4);
+  // Little-endian hosts only.
+  ok = std::fwrite(sound.samples.data(), 4, sound.samples.size(), f) == sound.samples.size() && ok;
+  return std::fclose(f) == 0 && ok;
 }
 
 std::vector<float> peaks(const Sound& sound, double perSecond) {
@@ -188,6 +183,8 @@ struct AudioTape::Writer {
   Ring ring;
   std::FILE* file = nullptr;          // the writer thread's
   std::uint64_t written = 0;          // samples
+  std::uint64_t silenced = 0;         // samples of silence written for what the ring dropped
+  std::string error;                  // the writer thread's: what went wrong with the file
   std::atomic<bool> closing{false};
   std::uint64_t closeAfter = 0;       // blocks: the audio thread has left it by then
   double closeBy = 0;                 // ... or the stream has stopped
@@ -349,7 +346,7 @@ float AudioTape::takeLevel(const std::string& track) {
   return 0;
 }
 
-std::vector<std::filesystem::path> AudioTape::takeFinished() {
+std::vector<AudioTape::Finished> AudioTape::takeFinished() {
   std::lock_guard lock(mutex_);
   return std::exchange(finished_, {});
 }
@@ -441,77 +438,101 @@ std::vector<AudioTape::Written> AudioTape::stop() {
   return out;
 }
 
+// Writes what the audio thread has handed `w` so far (ARMED's caught seconds first); closes the
+// file once the audio thread has left it (`leaving`: the tape is going away, close it now).
+// Writer thread only. Returns whether it's done.
+bool AudioTape::serviceWriter(Writer& w, std::vector<float>& chunk, bool leaving) {
+  auto fail = [&](std::string why) {
+    if (w.error.empty()) w.error = std::format("{}: {}", w.path.filename().string(), why);
+  };
+  if (!w.file && w.error.empty()) {
+    w.file = std::fopen(w.path.string().c_str(), "wb");
+    if (!w.file) fail(std::format("cannot write it ({})", std::strerror(errno)));
+    else if (!writeHeader(w.file, w.channels, w.rate, 0)) fail("cannot write it (disk full?)");
+  }
+  const bool left = leaving || (w.closing.load(std::memory_order_acquire) &&
+                                (blocks_.load(std::memory_order_acquire) >= w.closeAfter || wallNow() >= w.closeBy));
+  auto put = [&](const float* v, std::size_t n) {
+    if (w.file && std::fwrite(v, 4, n, w.file) != n) fail("cannot write it (disk full?)");
+    w.written += n;
+  };
+  if (w.pre && !w.preDone) {
+    // ARMED's caught seconds come first; until the audio thread has said which, nothing else
+    // has been recorded either.
+    if (w.preReady.load(std::memory_order_acquire)) {
+      const auto& p = *w.pre;
+      const auto ch = static_cast<std::size_t>(p.channels);
+      for (std::uint64_t g = w.preFrom; g < w.preTo;) {
+        const auto at = static_cast<std::size_t>(g % p.frames);
+        const auto n = std::min<std::uint64_t>(w.preTo - g, p.frames - at);
+        put(&p.buf[at * ch], static_cast<std::size_t>(n) * ch);
+        g += n;
+      }
+      w.preDone = true;
+    } else if (left) {
+      w.preDone = true;  // it never got a block
+    } else {
+      return false;
+    }
+  }
+  auto& r = w.ring;
+  for (;;) {
+    // Blocks the audio thread couldn't hand over (the disk too slow for a while): silence in
+    // their place, so what follows stays in time; the user is told.
+    if (const auto dropped = r.dropped.load(std::memory_order_acquire); dropped > w.silenced) {
+      std::fill(chunk.begin(), chunk.end(), 0.0f);
+      for (auto n = dropped - w.silenced; n > 0;) {
+        const auto k = std::min<std::uint64_t>(n, chunk.size());
+        put(chunk.data(), static_cast<std::size_t>(k));
+        n -= k;
+      }
+      w.silenced = dropped;
+    }
+    const auto tail = r.tail.load(std::memory_order_relaxed);
+    const auto n = std::min(r.head.load(std::memory_order_acquire) - tail, chunk.size());
+    if (n == 0) break;
+    for (std::size_t i = 0; i < n; ++i) chunk[i] = r.buf[(tail + i) % r.buf.size()];
+    r.tail.store(tail + n, std::memory_order_release);
+    put(chunk.data(), n);
+  }
+  if (!left || r.head.load(std::memory_order_acquire) != r.tail.load()) return false;
+  if (w.file) {
+    const auto bytes = w.written * 4;
+    bool ok = (bytes & 1) == 0 || std::fputc(0, w.file) != EOF;
+    ok = writeHeader(w.file, w.channels, w.rate, bytes) && ok;
+    ok = std::fclose(w.file) == 0 && ok;
+    w.file = nullptr;
+    if (!ok) fail("cannot write it (disk full?)");
+  }
+  if (w.silenced > 0 && w.error.empty())
+    w.error = std::format("{}: {:.1f} s of silence where the disk was too slow", w.path.filename().string(),
+                          static_cast<double>(w.silenced) / w.channels / w.rate);
+  return true;
+}
+
 void AudioTape::writerLoop() {
   std::vector<float> chunk(1 << 14);
   std::unique_lock lock(mutex_);
-  while (!stop_) {
-    wake_.wait_for(lock, std::chrono::milliseconds(20));
+  for (bool leaving = false;;) {
+    leaving = stop_;
+    if (!leaving) wake_.wait_for(lock, std::chrono::milliseconds(20));
+    leaving = stop_;
     // The files are written without the lock (start() and stop() don't wait on the disk);
     // a writer is only freed (idle()) once this thread has marked it done.
     std::vector<Writer*> open;
     for (auto& w : writers_)
       if (!w->done.load()) open.push_back(w.get());
     lock.unlock();
-    std::vector<std::filesystem::path> closed;
-    for (auto* w : open) {
-      if (!w->file) {
-        w->file = std::fopen(w->path.string().c_str(), "wb");
-        if (!w->file) {  // nowhere to write: drop it
-          w->done = true;
-          continue;
-        }
-        writeHeader(w->file, w->channels, w->rate, 0);
-      }
-      const bool left = w->closing.load(std::memory_order_acquire) &&
-                        (blocks_.load(std::memory_order_acquire) >= w->closeAfter || wallNow() >= w->closeBy);
-      if (w->pre && !w->preDone) {
-        // ARMED's caught seconds come first; until the audio thread has said which, nothing
-        // else has been recorded either.
-        if (w->preReady.load(std::memory_order_acquire)) {
-          const auto& p = *w->pre;
-          const auto ch = static_cast<std::size_t>(p.channels);
-          for (std::uint64_t g = w->preFrom; g < w->preTo;) {
-            const auto at = static_cast<std::size_t>(g % p.frames);
-            const auto n = std::min<std::uint64_t>(w->preTo - g, p.frames - at);
-            std::fwrite(&p.buf[at * ch], 4, static_cast<std::size_t>(n) * ch, w->file);
-            w->written += static_cast<std::uint64_t>(n) * ch;
-            g += n;
-          }
-          w->preDone = true;
-        } else if (left) {
-          w->preDone = true;  // it never got a block
-        } else {
-          continue;
-        }
-      }
-      auto& r = w->ring;
-      for (;;) {
-        const auto tail = r.tail.load(std::memory_order_relaxed);
-        const auto n = std::min(r.head.load(std::memory_order_acquire) - tail, chunk.size());
-        if (n == 0) break;
-        for (std::size_t i = 0; i < n; ++i) chunk[i] = r.buf[(tail + i) % r.buf.size()];
-        r.tail.store(tail + n, std::memory_order_release);
-        std::fwrite(chunk.data(), 4, n, w->file);
-        w->written += n;
-      }
-      if (left && r.head.load(std::memory_order_acquire) == r.tail.load()) {
-        writeHeader(w->file, w->channels, w->rate, static_cast<std::uint32_t>(w->written * 4));
-        std::fclose(w->file);
-        w->file = nullptr;
-        closed.push_back(w->path);
+    std::vector<Finished> closed;
+    for (auto* w : open)
+      if (serviceWriter(*w, chunk, leaving)) {
+        closed.push_back({w->path, w->error});
         w->done = true;
       }
-    }
     lock.lock();
-    for (auto& p : closed) finished_.push_back(std::move(p));
+    for (auto& f : closed) finished_.push_back(std::move(f));
+    if (leaving) break;  // everything handed over is in its file, and closed
   }
-  // Leaving: close what's open.
-  for (auto& w : writers_)
-    if (w->file) {
-      writeHeader(w->file, w->channels, w->rate, static_cast<std::uint32_t>(w->written * 4));
-      std::fclose(w->file);
-      w->file = nullptr;
-    }
 }
 
 void AudioTape::process(const float* in, int inChannels, float* out, int channels, int frames) {

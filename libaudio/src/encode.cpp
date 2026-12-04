@@ -14,6 +14,8 @@
 #include <lame.h>
 #include <vorbis/vorbisenc.h>
 
+#include "wav.hpp"
+
 namespace tormix::audio {
 
 namespace {
@@ -25,7 +27,11 @@ struct FileCloser {
 };
 using File = std::unique_ptr<std::FILE, FileCloser>;
 
-File openFile(const std::filesystem::path& p) { return File(std::fopen(p.string().c_str(), "wb")); }
+// `mode`: "w+b" where the file is read back (LAME's Info tag).
+File openFile(const std::filesystem::path& p, const char* mode = "wb") { return File(std::fopen(p.string().c_str(), mode)); }
+
+// Closes `f`, saying whether everything reached the file (buffered writes fail late).
+bool close(File& f) { return std::fclose(f.release()) == 0; }
 
 // Full scale to an integer of `bits`, clipped; 16-bit with TPDF dither of one step.
 class Quantizer {
@@ -50,20 +56,8 @@ void le(std::vector<std::uint8_t>& v, std::uint32_t n, int bytes) {
 
 std::string writeWav(const std::filesystem::path& file, const Sound& s, int bits, bool isFloat) {
   const int bytes = bits / 8;
-  const auto dataSize = static_cast<std::uint32_t>(s.samples.size() * static_cast<std::size_t>(bytes));
-  std::vector<std::uint8_t> h;
-  h.insert(h.end(), {'R', 'I', 'F', 'F'});
-  le(h, 36 + dataSize, 4);
-  h.insert(h.end(), {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '});
-  le(h, 16, 4);
-  le(h, isFloat ? 3 : 1, 2);
-  le(h, static_cast<std::uint32_t>(s.channels), 2);
-  le(h, s.rate, 4);
-  le(h, s.rate * static_cast<std::uint32_t>(s.channels * bytes), 4);
-  le(h, static_cast<std::uint32_t>(s.channels * bytes), 2);
-  le(h, static_cast<std::uint32_t>(bits), 2);
-  h.insert(h.end(), {'d', 'a', 't', 'a'});
-  le(h, dataSize, 4);
+  const auto dataSize = static_cast<std::uint64_t>(s.samples.size()) * static_cast<std::uint64_t>(bytes);
+  const auto h = detail::wavHeader(isFloat ? detail::WavFormat::Float : detail::WavFormat::Pcm, s.channels, s.rate, bits, dataSize);
   auto f = openFile(file);
   if (!f) return std::format("cannot write {}", file.string());
   std::fwrite(h.data(), 1, h.size(), f.get());
@@ -83,7 +77,8 @@ std::string writeWav(const std::filesystem::path& file, const Sound& s, int bits
     }
     if (std::fwrite(buf.data(), 1, buf.size(), f.get()) != buf.size()) return std::format("cannot write {}", file.string());
   }
-  return {};
+  if ((dataSize & 1) != 0 && std::fputc(0, f.get()) == EOF) return std::format("cannot write {}", file.string());  // RIFF pad
+  return close(f) ? std::string{} : std::format("cannot write {}", file.string());
 }
 
 std::string writeFlac(const std::filesystem::path& file, const Sound& s, int bits) {
@@ -122,7 +117,7 @@ std::string writeMp3(const std::filesystem::path& file, const Sound& s, int kbps
   lame_set_quality(gf, 2);  // high quality, still fast
   lame_set_write_id3tag_automatic(gf, 0);
   if (lame_init_params(gf) < 0) return std::format("MP3: {} Hz is not possible", s.rate);
-  auto f = openFile(file);
+  auto f = openFile(file, "w+b");
   if (!f) return std::format("cannot write {}", file.string());
   std::vector<float> l(kChunk), r(kChunk);
   std::vector<unsigned char> out(kChunk * 5 / 4 + 7200);
@@ -139,7 +134,10 @@ std::string writeMp3(const std::filesystem::path& file, const Sound& s, int kbps
   }
   const int bytes = lame_encode_flush(gf, out.data(), static_cast<int>(out.size()));
   if (bytes > 0) std::fwrite(out.data(), 1, static_cast<std::size_t>(bytes), f.get());
-  return std::ferror(f.get()) ? std::format("cannot write {}", file.string()) : std::string{};
+  // The Info tag LAME left room for at the start: the length and the encoder delay (gapless).
+  lame_mp3_tags_fid(gf, f.get());
+  const bool failed = std::ferror(f.get()) != 0;
+  return close(f) && !failed ? std::string{} : std::format("cannot write {}", file.string());
 }
 
 std::string writeOgg(const std::filesystem::path& file, const Sound& s, float quality) {
@@ -195,7 +193,8 @@ std::string writeOgg(const std::filesystem::path& file, const Sound& s, float qu
       if (n == 0) break;
     }
     while (ogg_stream_flush(&os, &og) != 0) writePage();
-    if (std::ferror(f.get())) error = std::format("cannot write {}", file.string());
+    const bool failed = std::ferror(f.get()) != 0;
+    if (!close(f) || failed) error = std::format("cannot write {}", file.string());
   }
   ogg_stream_clear(&os);
   vorbis_block_clear(&vb);
@@ -242,16 +241,33 @@ Encoding encodingFor(const std::filesystem::path& file, Encoding e) {
 
 std::string encode(const std::filesystem::path& file, const Sound& s, const Encoding& e) {
   if (s.channels < 1 || s.channels > 2) return "only mono and stereo can be written";
-  switch (e.format) {
-    case Format::Wav16: return writeWav(file, s, 16, false);
-    case Format::Wav24: return writeWav(file, s, 24, false);
-    case Format::WavFloat: return writeWav(file, s, 32, true);
-    case Format::Flac16: return writeFlac(file, s, 16);
-    case Format::Flac24: return writeFlac(file, s, 24);
-    case Format::Mp3: return writeMp3(file, s, e.mp3Kbps);
-    case Format::Ogg: return writeOgg(file, s, e.oggQuality);
+  // Written beside it, then put in its place: a failed export leaves the old file as it was.
+  const auto part = std::filesystem::path(file).concat(".part");
+  auto write = [&]() -> std::string {
+    switch (e.format) {
+      case Format::Wav16: return writeWav(part, s, 16, false);
+      case Format::Wav24: return writeWav(part, s, 24, false);
+      case Format::WavFloat: return writeWav(part, s, 32, true);
+      case Format::Flac16: return writeFlac(part, s, 16);
+      case Format::Flac24: return writeFlac(part, s, 24);
+      case Format::Mp3: return writeMp3(part, s, e.mp3Kbps);
+      case Format::Ogg: return writeOgg(part, s, e.oggQuality);
+    }
+    return "unknown format";
+  };
+  auto error = write();
+  std::error_code ec;
+  if (error.empty()) {
+    std::filesystem::rename(part, file, ec);
+    if (ec) error = std::format("cannot write {}: {}", file.string(), ec.message());
   }
-  return "unknown format";
+  if (!error.empty()) {
+    std::filesystem::remove(part, ec);
+    // The messages name the file being written: the user's name for it.
+    for (auto at = error.find(part.string()); at != std::string::npos; at = error.find(part.string()))
+      error.replace(at, part.string().size(), file.string());
+  }
+  return error;
 }
 
 }  // namespace tormix::audio

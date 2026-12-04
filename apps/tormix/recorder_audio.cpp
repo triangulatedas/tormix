@@ -175,8 +175,9 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
   tape_.setArmed(std::move(armed), armedSeconds);
 
   // Takes whose files closed can load now.
-  for (const auto& path : tape_.takeFinished()) {
+  for (const auto& [path, error] : tape_.takeFinished()) {
     const auto name = path.filename().string();
+    if (!error.empty()) errors_.push_back(error);
     if (captureOpen_.erase(name) > 0) continue;  // the export's: it reads it itself
     {
       std::lock_guard lock(writingMutex_);

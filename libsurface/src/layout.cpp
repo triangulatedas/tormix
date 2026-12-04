@@ -3,10 +3,10 @@
 #include <algorithm>
 #include <charconv>
 #include <format>
-#include <fstream>
-#include <sstream>
 
 #include <nlohmann/json.hpp>
+
+#include "tormix/platform/files.hpp"
 
 namespace tormix::surface {
 
@@ -280,25 +280,16 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
 }
 
 std::expected<void, Error> LayoutStore::save(const std::filesystem::path& file) const {
-  std::error_code ec;
-  std::filesystem::create_directories(file.parent_path(), ec);
-  const auto tmp = std::filesystem::path(file).concat(".tmp");
-  {
-    std::ofstream out(tmp, std::ios::trunc);
-    if (!out) return std::unexpected(Error{Error::Code::Io, std::format("cannot write {}", tmp.string())});
-    out << toJson();
-  }
-  std::filesystem::rename(tmp, file, ec);  // atomic replace
-  if (ec) return std::unexpected(Error{Error::Code::Io, std::format("cannot replace {}: {}", file.string(), ec.message())});
+  if (auto r = platform::writeFileAtomic(file, toJson()); !r) return std::unexpected(Error{Error::Code::Io, r.error()});
   return {};
 }
 
 std::expected<LayoutStore, Error> LayoutStore::load(const std::filesystem::path& file) {
-  std::ifstream in(file);
-  if (!in) return LayoutStore{};
-  std::stringstream ss;
-  ss << in.rdbuf();
-  return fromJson(ss.str());
+  std::error_code ec;
+  if (!std::filesystem::exists(file, ec)) return LayoutStore{};
+  auto text = platform::readFile(file);
+  if (!text) return std::unexpected(Error{Error::Code::Io, text.error()});
+  return fromJson(*text);
 }
 
 }  // namespace tormix::surface

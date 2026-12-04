@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <numbers>
@@ -305,13 +306,14 @@ TEST_CASE("audio tape: records inputs to a file, shifted by the latency; plays i
   CHECK(written[0].file == "Vocal-1.wav");
   CHECK(written[0].fileStart == doctest::Approx(4.99).epsilon(0.001));
   for (int b = 0; b < 3; ++b) tape.process(in.data(), inCh, out.data(), outCh, frames);  // past it
-  std::vector<std::filesystem::path> done;
+  std::vector<AudioTape::Finished> done;
   for (int i = 0; i < 200 && done.empty(); ++i) {
     done = tape.takeFinished();
     if (done.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
   }
   REQUIRE(done.size() == 1);
-  const auto sound = loadWav(done[0]);
+  CHECK(done[0].error.empty());
+  const auto sound = loadWav(done[0].path);
   REQUIRE(sound);
   CHECK(sound->channels == 1);
   CHECK(sound->frames() == 300);
@@ -378,13 +380,14 @@ TEST_CASE("audio tape: ARMED keeps the last seconds; a recording starts with wha
   REQUIRE(written.size() == 1);
   CHECK(written[0].fileStart == doctest::Approx(19.5).epsilon(0.002));  // 0.5 s before the start
   for (int b = 0; b < 3; ++b) next();
-  std::vector<std::filesystem::path> done;
+  std::vector<AudioTape::Finished> done;
   for (int i = 0; i < 200 && done.empty(); ++i) {
     done = tape.takeFinished();
     if (done.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
   }
   REQUIRE(done.size() == 1);
-  const auto sound = loadWav(done[0]);
+  CHECK(done[0].error.empty());
+  const auto sound = loadWav(done[0].path);
   REQUIRE(sound);
   // The caught half second (0.1 .. 0.5), then the recorded block (0.9); not the quiet before.
   const auto n = sound->frames();
@@ -593,4 +596,65 @@ TEST_CASE("loudness: to a target, the limiter only where peaks pass -1 dBTP") {
   const auto m = measureLoudness(sine(1000, std::pow(10.0, -23.0 / 20.0), 3));
   CHECK(m.gainDb == 0);
   CHECK(*m.after == doctest::Approx(-23.0).epsilon(0.004));
+}
+
+TEST_CASE("audio tape: closing the tape while recording keeps everything in the file") {
+  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-audio-tape-quit";
+  std::filesystem::remove_all(dir);
+  constexpr int rate = 1000, frames = 100, inCh = 4, outCh = 6;
+  {
+    AudioTape tape;
+    tape.setStream(rate, 0.0);
+    tape.setFolder(dir);
+    tape.setSources({{.track = "vox", .name = "Vocal", .inputs = {2}}});
+    std::vector<float> in(inCh * frames), out(outCh * frames);
+    for (int f = 0; f < frames; ++f) in[f * inCh + 2] = 0.5f;
+    const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    tape.setClock(true, 1.0, now());
+    tape.start({"vox"}, 1.0);
+    for (int b = 0; b < 5; ++b) tape.process(in.data(), inCh, out.data(), outCh, frames);
+  }  // quit while recording: no stop()
+  const auto sound = loadWav(dir / "Vocal-1.wav");
+  REQUIRE(sound);
+  CHECK(sound->frames() == 500);
+  CHECK(sound->samples.back() == 0.5f);
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("wav: a file cut short while being written reads to its end; RF64 reads") {
+  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-wav-read";
+  std::filesystem::create_directories(dir);
+  Sound s;
+  s.channels = 2;
+  s.rate = 48000;
+  s.samples = {0.1f, -0.1f, 0.2f, -0.2f, 0.3f, -0.3f};
+  REQUIRE(saveWav(dir / "a.wav", s));
+  auto bytes = [&] {
+    std::ifstream in(dir / "a.wav", std::ios::binary);
+    return std::vector<char>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  }();
+  REQUIRE(bytes.size() == 80 + 24);
+  auto write = [&](const char* name, const std::vector<char>& b) {
+    std::ofstream out(dir / name, std::ios::binary);
+    out.write(b.data(), static_cast<std::streamsize>(b.size()));
+  };
+  // As left by a crash: the sizes still 0 (data at bytes 76..79).
+  auto crashed = bytes;
+  std::fill(crashed.begin() + 76, crashed.begin() + 80, 0);
+  write("crashed.wav", crashed);
+  const auto c = loadWav(dir / "crashed.wav");
+  REQUIRE(c);
+  CHECK(c->samples == s.samples);
+  // RF64: the sizes in ds64 (bytes 12..47), 0xFFFFFFFF in the RIFF and data headers.
+  auto rf = bytes;
+  std::memcpy(rf.data(), "RF64", 4);
+  std::fill(rf.begin() + 4, rf.begin() + 8, '\xFF');
+  std::memcpy(rf.data() + 12, "ds64", 4);
+  rf[28] = 24;  // data size, low byte
+  std::fill(rf.begin() + 76, rf.begin() + 80, '\xFF');
+  write("rf64.wav", rf);
+  const auto r = loadWav(dir / "rf64.wav");
+  REQUIRE(r);
+  CHECK(r->samples == s.samples);
+  std::filesystem::remove_all(dir);
 }

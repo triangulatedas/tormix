@@ -8,17 +8,17 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 ## 1. Data loss and crashes
 
 - [x] C1 `midi_view.cpp:240,499` A failed rig.json load runs with an empty rig, the next save overwrites rig.json and deletes every slot .vstpreset. Keep the bad file aside (`rig.json.bad`), block saving. Also make `rigFromJson` skip wrong-typed values and non-object tracks instead of throwing (`rig_file.cpp:239-245,320-324`).
-- [ ] C2 `recorder_view.cpp:407-452` Open reel / New reel while recording loses the take (finished into the old tracks, then `setTracks` overwrites). Disable while recording or finish + save first.
-- [ ] C3 `app.cpp:347`, `deck.cpp`, `audio_tape.cpp:207` Quit while recording loses the take (saveNow before deck finishes it); `~AudioTape` stops the writer without draining the ring or writing ARMED's caught audio.
-- [ ] C4 `reel.cpp:63` + `tape.cpp:150` MIDI events saved on a 1 ms grid, take begin/end exact: `flatten` drops the first note of ARMED / pre-roll takes (and re-struck notes after a cut) after reload. Round begin/end/pre to the grid or give flatten a tolerance.
+- [x] C2 `recorder_view.cpp:407-452` Open reel / New reel while recording loses the take (finished into the old tracks, then `setTracks` overwrites). Disable while recording or finish + save first.
+- [x] C3 `app.cpp:347`, `deck.cpp`, `audio_tape.cpp:207` Quit while recording loses the take (saveNow before deck finishes it); `~AudioTape` stops the writer without draining the ring or writing ARMED's caught audio.
+- [x] C4 `reel.cpp:63` + `tape.cpp:150` MIDI events saved on a 1 ms grid, take begin/end exact: `flatten` drops the first note of ARMED / pre-roll takes (and re-struck notes after a cut) after reload. Round begin/end/pre to the grid or give flatten a tolerance.
 - [ ] C5 `audio_tape.cpp:413,564` + `recorder_audio.cpp:155-174` A writer is bound to a source index; sources are rebuilt every frame, so a mid-take change records another track's input. Bind by track id / freeze the input for the take.
 - [ ] C6 `tape.cpp:559-606` Pre-roll shift of the reel by `by` isn't applied to `w.fileStart`: audio of that pass plays `by` early.
-- [ ] C7 `app.cpp:321,347` + `layout.cpp:282-293` A broken layout.json is replaced by defaults on the next save; `LayoutStore::save` renames without checking the stream.
+- [x] C7 `app.cpp:321,347` + `layout.cpp:282-293` A broken layout.json is replaced by defaults on the next save; `LayoutStore::save` renames without checking the stream.
 - [ ] C8 Uncaught `nlohmann::type_error` terminates: `controllers.cpp:66-133` (`controllerFromJson`), `reel.cpp:299-330` (`loadReel`), `quantum_backend.cpp:197,224,311` + `model.cpp:153,319,328` (UCNet packets on the I/O thread).
-- [ ] C9 `audio_tape.cpp:144,459-499`, `recorder_audio.cpp:43`, `recorder_view.cpp:1335` fwrite/fclose unchecked, ring drops never counted (file shifts earlier), a failed fopen is never reported finished (stop returns a nonexistent file; live pass stuck in Closing).
-- [ ] C10 `audio_tape.cpp:75,463` + `recorder_view.cpp:2628` Crash mid-take: header size 0 → loads empty (treat 0/0xFFFFFFFF as "to end of file"). Reel never autosaves while recording (`saveAt_` pushed every frame); save after each loop pass.
-- [ ] C11 `audio_tape.cpp:35,45,498`, `encode.cpp:53,66` WAV sizes wrap over 4 GiB (≈3 h stereo float); 24-bit mono odd frames lack the pad byte. RF64 or refuse/split.
-- [ ] C12 `reel.cpp:254-295`, `rig_file.cpp:381-422`, `controllers.cpp:152` Save checks the stream before close, no fsync, `.tmp` left behind, stale .mid deleted before reel.json is replaced, .mid written in place, `savedVersion_` set on failure, one missing .mid fails the whole reel.
+- [x] C9 `audio_tape.cpp:144,459-499`, `recorder_audio.cpp:43`, `recorder_view.cpp:1335` fwrite/fclose unchecked, ring drops never counted (file shifts earlier), a failed fopen is never reported finished (stop returns a nonexistent file; live pass stuck in Closing).
+- [x] C10 `audio_tape.cpp:75,463` + `recorder_view.cpp:2628` Crash mid-take: header size 0 → loads empty (treat 0/0xFFFFFFFF as "to end of file"). Reel never autosaves while recording (`saveAt_` pushed every frame); save after each loop pass.
+- [x] C11 `audio_tape.cpp:35,45,498`, `encode.cpp:53,66` WAV sizes wrap over 4 GiB (≈3 h stereo float); 24-bit mono odd frames lack the pad byte. RF64 or refuse/split.
+- [x] C12 `reel.cpp:254-295`, `rig_file.cpp:381-422`, `controllers.cpp:152` Save checks the stream before close, no fsync, `.tmp` left behind, stale .mid deleted before reel.json is replaced, .mid written in place, `savedVersion_` set on failure, one missing .mid fails the whole reel.
 
 ## 2. Live performance
 
@@ -96,8 +96,8 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [ ] L34 `integra.cpp:73,141` INTEGRA-7 replies not checksum-checked.
 - [x] L35 `rig_file.cpp:323` Duplicate track id rename can collide again.
 - [ ] L36 `loudness.cpp:189` Relative gate below −70 LUFS.
-- [ ] L37 `encode.cpp:114` LAME Info tag never written.
-- [ ] L38 `encode.cpp:28,67,98` Exports overwrite in place; fclose unchecked.
+- [x] L37 `encode.cpp:114` LAME Info tag never written.
+- [x] L38 `encode.cpp:28,67,98` Exports overwrite in place; fclose unchecked.
 - [ ] L39 `plugin_scan.cpp:65-98` Pipe not CLOEXEC, child keeps write end → 60 s wait.
 - [ ] L40 `output.cpp:186` RtAudio disconnect listener closes the stream on another thread.
 - [ ] L41 `rack.cpp:102` Snapshot freed after 1 s timeout even if still in use.

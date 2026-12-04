@@ -41,6 +41,7 @@ struct Reel {
   TapeMarkers markers;
   double masterDb = 0;  // the tape's audio master
   TapeTempo tempo;
+  std::vector<std::string> problems;  // what couldn't be read (a take's missing file): the rest loads
 };
 // `nameOf` gives a MIDI track's name for its file ("Piano.mid"); audio tracks have theirs.
 std::expected<void, std::string> saveReel(const std::filesystem::path& dir, const std::vector<TapeTrack>& tracks,

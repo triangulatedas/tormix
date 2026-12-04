@@ -5,11 +5,13 @@
 #include <format>
 #include <fstream>
 #include <functional>
-#include <optional>
 #include <map>
+#include <optional>
 #include <set>
 
 #include <nlohmann/json.hpp>
+
+#include "tormix/platform/files.hpp"
 
 namespace tormix::midi {
 
@@ -36,6 +38,11 @@ std::string safeFileName(std::string s) {
   while (!s.empty() && (s.back() == ' ' || s.back() == '.')) s.pop_back();
   return s.empty() ? std::string("Track") : s;
 }
+
+// Seconds on the reel's MIDI files' grid (a tick is a millisecond), where their events land.
+double onGrid(double seconds) { return static_cast<double>(std::llround(seconds * 1000.0)) / 1000.0; }
+
+std::expected<Reel, std::string> readReel(const fs::path& dir);
 
 }  // namespace
 
@@ -241,7 +248,7 @@ std::expected<void, std::string> saveReel(const fs::path& dir, const std::vector
       json takes = json::array();
       for (const auto& k : t.takes)
         if (!k.file.empty())
-          takes.push_back({{"id", k.id}, {"begin", k.begin}, {"end", k.end}, {"pre", k.pre}, {"audio", k.file}, {"fileStart", k.fileStart}});
+          takes.push_back({{"id", k.id}, {"begin", onGrid(k.begin)}, {"end", onGrid(k.end)}, {"pre", onGrid(k.pre)}, {"audio", k.file}, {"fileStart", k.fileStart}});
       if (!takes.empty()) j["takes"] = std::move(takes);
     } else if (!t.events.empty() || !t.takes.empty()) {
       const std::string name = nameOf ? nameOf(t.id) : t.id;
@@ -251,9 +258,8 @@ std::expected<void, std::string> saveReel(const fs::path& dir, const std::vector
         for (int i = 2; used.contains(file); ++i) file = std::format("{} {}.mid", stem, i);
         used.insert(file);
         const auto bytes = writeSmf(events, name);
-        std::ofstream f(dir / file, std::ios::binary | std::ios::trunc);
-        f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        if (!f) return std::unexpected(std::format("cannot write {}", (dir / file).string()));
+        if (auto r = platform::writeFileAtomic(dir / file, {reinterpret_cast<const char*>(bytes.data()), bytes.size()}); !r)
+          return std::unexpected(r.error());
         written.insert(file);
         return file;
       };
@@ -265,15 +271,12 @@ std::expected<void, std::string> saveReel(const fs::path& dir, const std::vector
       for (const auto& k : t.takes) {
         auto kf = write(std::format("{} take {}", base, k.id), k.events);
         if (!kf) return std::unexpected(kf.error());
-        takes.push_back({{"id", k.id}, {"begin", k.begin}, {"end", k.end}, {"pre", k.pre}, {"file", *kf}});
+        takes.push_back({{"id", k.id}, {"begin", onGrid(k.begin)}, {"end", onGrid(k.end)}, {"pre", onGrid(k.pre)}, {"file", *kf}});
       }
       if (!takes.empty()) j["takes"] = std::move(takes);
     }
     list.push_back(std::move(j));
   }
-  // MIDI files of tracks that no longer hold anything (or were renamed) go.
-  for (const auto& e : fs::directory_iterator(dir, ec))
-    if (e.path().extension() == ".mid" && !written.contains(e.path().filename().string())) fs::remove(e.path(), ec);
   json root{{"version", 1}, {"tracks", std::move(list)}};
   if (masterDb != 0) root["master"] = masterDb;
   if (tempo != TapeTempo{}) {
@@ -285,18 +288,25 @@ std::expected<void, std::string> saveReel(const fs::path& dir, const std::vector
                      {"clickVelocity", tempo.clickVelocity}};
   }
   if (markers != TapeMarkers{}) root["markers"] = {{"left", markers.left}, {"right", markers.right}, {"loop", markers.loop}};
-  const auto tmp = dir / "reel.json.tmp";
-  {
-    std::ofstream f(tmp, std::ios::trunc);
-    f << root.dump(1) << '\n';
-    if (!f) return std::unexpected(std::format("cannot write {}", tmp.string()));
-  }
-  fs::rename(tmp, dir / "reel.json", ec);
-  if (ec) return std::unexpected(std::format("{}: {}", (dir / "reel.json").string(), ec.message()));
+  if (auto r = platform::writeFileAtomic(dir / "reel.json", root.dump(1) + '\n'); !r) return r;
+  // MIDI files of tracks that no longer hold anything (or were renamed) go, once the reel
+  // that no longer names them is safely written.
+  for (const auto& e : fs::directory_iterator(dir, ec))
+    if (e.path().extension() == ".mid" && !written.contains(e.path().filename().string())) fs::remove(e.path(), ec);
   return {};
 }
 
 std::expected<Reel, std::string> loadReel(const fs::path& dir) {
+  try {
+    return readReel(dir);
+  } catch (const json::exception& e) {
+    return std::unexpected(std::format("{}: reel.json is broken ({})", dir.string(), e.what()));
+  }
+}
+
+namespace {
+
+std::expected<Reel, std::string> readReel(const fs::path& dir) {
   std::ifstream f(dir / "reel.json");
   if (!f) return std::unexpected(std::format("{}: no reel.json", dir.string()));
   const auto root = json::parse(f, nullptr, false);
@@ -356,12 +366,17 @@ std::expected<Reel, std::string> loadReel(const fs::path& dir) {
     };
     for (const auto& k : j.value("takes", json::array())) {
       if (!k.is_object()) continue;
-      TapeTake take{k.value("id", 0), k.value("begin", 0.0), k.value("end", 0.0), k.value("pre", 0.0), {}};
+      // On the MIDI files' grid, as saved since (older reels: exact), so a take's first note,
+      // at its very start, isn't cut by a fraction of a millisecond.
+      TapeTake take{k.value("id", 0), onGrid(k.value("begin", 0.0)), onGrid(k.value("end", 0.0)), onGrid(k.value("pre", 0.0)), {}};
       take.file = k.value("audio", std::string{});
       take.fileStart = k.value("fileStart", 0.0);
       if (const auto file = k.value("file", ""); !file.empty()) {
         auto events = read(file);
-        if (!events) return std::unexpected(events.error());
+        if (!events) {
+          reel.problems.push_back(events.error());  // that take is lost, not the reel
+          continue;
+        }
         take.events = std::move(*events);
       }
       t.takes.push_back(std::move(take));
@@ -369,9 +384,8 @@ std::expected<Reel, std::string> loadReel(const fs::path& dir) {
     // What plays: from the takes (when the file has them), else as saved.
     if (t.takes.empty())
       if (const auto file = j.value("file", ""); !file.empty()) {
-        auto events = read(file);
-        if (!events) return std::unexpected(events.error());
-        t.events = std::move(*events);
+        if (auto events = read(file)) t.events = std::move(*events);
+        else reel.problems.push_back(events.error());
       }
     flatten(t);
     reel.tracks.push_back(std::move(t));
@@ -379,6 +393,8 @@ std::expected<Reel, std::string> loadReel(const fs::path& dir) {
   reel.tempo = Tape::tidy(reel.tempo);
   return reel;
 }
+
+}  // namespace
 
 std::vector<fs::path> listReels(const fs::path& folder) {
   std::vector<std::pair<fs::file_time_type, fs::path>> found;

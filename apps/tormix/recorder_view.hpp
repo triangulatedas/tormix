@@ -85,6 +85,8 @@ class RecorderView {
   // Follows the tape (and saves the reel after a change); call once a frame.
   void update(double dt);
   void saveNow();
+  // Ends a take being recorded (it joins the reel), then saves: before the reel goes away.
+  void stopAndSave();
   [[nodiscard]] const std::string& status() const { return status_; }
   // What the lower dock shows, for the status bar ("Vocal · waveform · 0:12 recorded").
   [[nodiscard]] std::string info() const;
@@ -171,6 +173,9 @@ class RecorderView {
     };
     std::function<std::vector<Written>()> stopCapture;
     std::function<bool()> captureWriting;
+    // What went wrong writing takes (a file that couldn't be written, silence where the disk
+    // was too slow), since the last call.
+    std::function<std::vector<std::string>()> takeErrors;
     struct ChannelMix {
       double db = 0, pan = 0;
       bool mute = false;
@@ -259,7 +264,7 @@ class RecorderView {
   std::string reelName_;
   bool started_ = false;
   std::uint64_t tapeVersion_ = ~0ull, savedVersion_ = 0;
-  std::chrono::steady_clock::time_point saveAt_{};
+  std::chrono::steady_clock::time_point saveAt_{}, firstUnsaved_{};
   std::vector<midi::TapeTrack> tape_;  // a copy of the deck's tape, as of tapeVersion_
   std::vector<std::pair<std::string, std::vector<midi::TapeEvent>>> take_;  // being recorded
   double takeStart_ = 0;

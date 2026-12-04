@@ -404,13 +404,24 @@ void RecorderView::loadLatestReel() {
   openReel(reels.front());
 }
 
+void RecorderView::stopAndSave() {
+  if (!deck_) return;
+  // A take being recorded ends here and is saved with this reel, before another replaces it.
+  deck_->edit([](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) { tape.pause(now, out); });
+  saveNow();
+}
+
 void RecorderView::openReel(const std::filesystem::path& dir) {
   if (!deck_) return;
-  saveNow();
+  stopAndSave();
   auto reel = midi::loadReel(dir);
   if (!reel) {
     status_ = reel.error();
     return;
+  }
+  if (!reel->problems.empty()) {
+    status_ = std::format("{}: {}", reel->name, reel->problems.front());
+    if (reel->problems.size() > 1) status_ += std::format(" (and {} more)", reel->problems.size() - 1);
   }
   reelName_ = reel->name;
   deck_->edit([&](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) {
@@ -429,7 +440,7 @@ void RecorderView::openReel(const std::filesystem::path& dir) {
 
 void RecorderView::newReel() {
   if (!deck_) return;
-  saveNow();
+  stopAndSave();
   std::string name;
   for (int i = 1;; ++i) {
     name = std::format("Reel {}", i);
@@ -1998,8 +2009,10 @@ void RecorderView::saveNow() {
     return;
   }
   if (auto r = midi::saveReel(reelsDir_ / reelName_, tracks, [&](const std::string& id) { return nameOf(id); }, markers, master, tempo);
-      !r)
-    status_ = r.error();
+      !r) {
+    status_ = r.error();  // not saved: tried again at the next change
+    return;
+  }
   savedVersion_ = version;
 }
 
@@ -2642,7 +2655,10 @@ void RecorderView::sync() {
   if (lanesDirty_) {
     rebuildLanes();
     lanesDirty_ = false;
-    saveAt_ = std::chrono::steady_clock::now() + std::chrono::seconds(1);  // saved a second after a change
+    // Saved a second after a change; while changes keep coming (recording), at least every 10 s.
+    const auto now = std::chrono::steady_clock::now();
+    if (saveAt_ == std::chrono::steady_clock::time_point{}) firstUnsaved_ = now;
+    saveAt_ = std::min(now + std::chrono::seconds(1), firstUnsaved_ + std::chrono::seconds(10));
   }
 }
 
@@ -2654,6 +2670,11 @@ void RecorderView::update(double) {
     loadLatestReel();
   }
   sync();
+  if (audio.takeErrors)
+    if (const auto errors = audio.takeErrors(); !errors.empty()) {
+      status_ = "Recording: " + errors.front();
+      if (errors.size() > 1) status_ += std::format(" (and {} more)", errors.size() - 1);
+    }
   if (recording_ && !wasRecording_ && livePass_.phase == LivePass::Phase::None && links.recordingStarted)
     links.recordingStarted(reelFolder());
   wasRecording_ = recording_;

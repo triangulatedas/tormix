@@ -464,6 +464,31 @@ TEST_CASE("reel: saved and loaded, files named after the tracks") {
   std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("reel: a take's first note at its very start survives saving (ARMED, pre-roll); a missing take file costs that take") {
+  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-reel-grid";
+  std::filesystem::remove_all(dir);
+  std::vector<TapeTrack> tracks(1);
+  tracks[0].id = "t1";
+  for (const double start : {1.0004, 2.0006, 3.0005}) {  // rounds down, up, half
+    tracks[0].takes = {{1, start, start + 1.0, start, {{start, Message::noteOn(1, 60, 100)}, {start + 0.5, Message::noteOff(1, 60)}}}};
+    flatten(tracks[0]);
+    REQUIRE(tracks[0].events.size() == 2);
+    REQUIRE(saveReel(dir, tracks, [](const std::string&) { return std::string("Piano"); }));
+    const auto reel = loadReel(dir);
+    REQUIRE(reel);
+    CHECK(reel->problems.empty());
+    CHECK(reel->tracks[0].events.size() == 2);
+  }
+  std::filesystem::remove(dir / "Piano take 1.mid");
+  const auto broken = loadReel(dir);
+  REQUIRE(broken);
+  CHECK(broken->problems.size() == 1);
+  // A reel.json with a field of the wrong type is reported, not a crash.
+  { std::ofstream(dir / "reel.json") << R"({"tracks":[{"id":"t1","takes":[{"id":"x"}]}]})"; }
+  CHECK_FALSE(loadReel(dir));
+  std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("loop: play goes round between the markers") {
   Tape tape;
   auto& t = tape.ensure("piano");
