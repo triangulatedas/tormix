@@ -6,7 +6,10 @@
 // RtAudio gives them). Everything here asks the system each time; call it off the audio
 // thread, and not every frame.
 
+#include <cstdint>
+#include <expected>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,5 +54,11 @@ std::optional<double> volumeDb(std::string_view device, bool input, int channel)
 bool setVolumeDb(std::string_view device, bool input, int channel, double db);
 std::optional<bool> muted(std::string_view device, bool input, int channel);
 bool setMuted(std::string_view device, bool input, int channel, bool on);
+
+// A vendor control request from the computer to a USB device (found by its vendor and
+// product id): for the settings some interfaces take only from their maker's app (the
+// Soundcraft Notepad's USB source). macOS only.
+std::expected<void, std::string> usbVendorOut(std::uint16_t vendor, std::uint16_t product, std::uint8_t request,
+                                              std::uint16_t value, std::uint16_t index, std::span<const std::uint8_t> data);
 
 }  // namespace tormix::audio

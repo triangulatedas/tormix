@@ -2,11 +2,16 @@
 
 #ifdef __APPLE__
 #include <CoreAudio/CoreAudio.h>
+#include <IOKit/IOCFPlugIn.h>
+#include <IOKit/IOKitLib.h>
+#include <IOKit/usb/IOUSBLib.h>
 #else
 #include <RtAudio.h>
 #endif
 
 #include <cstddef>
+#include <format>
+#include <vector>
 
 namespace tormix::audio {
 
@@ -235,5 +240,46 @@ std::optional<SystemDevice> findSystemDevice(std::string_view name) {
     if (d.name == name) return std::move(d);
   return std::nullopt;
 }
+
+#ifdef __APPLE__
+std::expected<void, std::string> usbVendorOut(std::uint16_t vendor, std::uint16_t product, std::uint8_t request,
+                                              std::uint16_t value, std::uint16_t index, std::span<const std::uint8_t> data) {
+  CFMutableDictionaryRef match = IOServiceMatching(kIOUSBDeviceClassName);
+  const int vid = vendor, pid = product;
+  CFNumberRef v = CFNumberCreate(nullptr, kCFNumberIntType, &vid), p = CFNumberCreate(nullptr, kCFNumberIntType, &pid);
+  CFDictionarySetValue(match, CFSTR(kUSBVendorID), v);
+  CFDictionarySetValue(match, CFSTR(kUSBProductID), p);
+  CFRelease(v);
+  CFRelease(p);
+  const io_service_t service = IOServiceGetMatchingService(kIOMainPortDefault, match);  // takes `match`
+  if (!service) return std::unexpected(std::string("not plugged in"));
+  IOCFPlugInInterface** plug = nullptr;
+  SInt32 score = 0;
+  const kern_return_t kr = IOCreatePlugInInterfaceForService(service, kIOUSBDeviceUserClientTypeID, kIOCFPlugInInterfaceID, &plug, &score);
+  IOObjectRelease(service);
+  if (kr != KERN_SUCCESS || !plug) return std::unexpected(std::format("can't reach it over USB (0x{:x})", kr));
+  IOUSBDeviceInterface** dev = nullptr;
+  (*plug)->QueryInterface(plug, CFUUIDGetUUIDBytes(kIOUSBDeviceInterfaceID), reinterpret_cast<LPVOID*>(&dev));
+  (*plug)->Release(plug);
+  if (!dev) return std::unexpected(std::string("can't reach it over USB"));
+  std::vector<std::uint8_t> bytes(data.begin(), data.end());
+  IOUSBDevRequest r{};
+  r.bmRequestType = USBmakebmRequestType(kUSBOut, kUSBVendor, kUSBDevice);
+  r.bRequest = request;
+  r.wValue = value;
+  r.wIndex = index;
+  r.wLength = static_cast<UInt16>(bytes.size());
+  r.pData = bytes.data();
+  const IOReturn e = (*dev)->DeviceRequest(dev, &r);
+  (*dev)->Release(dev);
+  if (e != kIOReturnSuccess) return std::unexpected(std::format("the device refused it (0x{:x})", static_cast<unsigned>(e)));
+  return {};
+}
+#else
+std::expected<void, std::string> usbVendorOut(std::uint16_t, std::uint16_t, std::uint8_t, std::uint16_t, std::uint16_t,
+                                              std::span<const std::uint8_t>) {
+  return std::unexpected(std::string("not on this system yet"));
+}
+#endif
 
 }  // namespace tormix::audio

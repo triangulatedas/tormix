@@ -118,3 +118,25 @@ TEST_CASE("system: without monitoring the inputs are only metered; without mixin
   out = run(mx, in, play, frames);
   CHECK(out[5] == doctest::Approx(0.3f));
 }
+
+TEST_CASE("system: the Notepad-8FX: its USB source, and In 1/2 blocked while it sends the main mix") {
+  auto m = system::makeSystemModel({"Soundcraft: Notepad-8FX", "Notepad-8FX", "uid", {"Analogue 1", "Analogue 2"}, {"", ""}});
+  const auto* src = m.find("device.usbSource");
+  REQUIRE(src);
+  REQUIRE(src->info.enumLabels.size() == 4);
+  CHECK(src->info.enumLabels[0] == "Mix L+R to In 1/2");  // the factory setting, first
+  CHECK(src->info.group == "Device");
+  // At first (the main mix, with what Tormix plays in it): In 1/2 blocked, silent at any fader.
+  const auto* blocked = m.find("input.1.blocked");
+  REQUIRE(blocked);
+  CHECK(blocked->info.readOnly);
+  CHECK_FALSE(std::get<std::string>(blocked->value).empty());
+  set(m, "mix.main.input.1.level", static_cast<float>(dbToFader(0.0)));
+  CHECK(system::gainsOf(m, 2).channel[0][0].first == 0.0f);
+  // Another source: heard.
+  m.find("input.1.blocked")->value = std::string{};
+  CHECK(system::gainsOf(m, 2).channel[0][0].first > 0.5f);
+  // Other devices have neither.
+  CHECK_FALSE(system::makeSystemModel(shape()).find("device.usbSource"));
+  CHECK_FALSE(system::makeSystemModel(shape()).find("input.1.blocked"));
+}

@@ -92,5 +92,8 @@ add_library(tormix_audio STATIC
   src/loudness.cpp
   src/offline.cpp)
 target_include_directories(tormix_audio PUBLIC include)
+if(APPLE)
+  target_link_libraries(tormix_audio PRIVATE "-framework IOKit" "-framework CoreFoundation")
+endif()
 target_link_libraries(tormix_audio PRIVATE rtaudio tormix_vst3sdk nlohmann_json::nlohmann_json tormix_warnings
                                            FLAC tormix_vorbis tormix_lame)

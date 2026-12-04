@@ -47,6 +47,32 @@ std::string pairLabel(int k, int outputs) {
   return a + 1 <= outputs ? std::format("Out {}/{}", a, a + 1) : std::format("Out {}", a);
 }
 
+// Interfaces whose USB send (what reaches the computer's inputs) is chosen by their maker's
+// app with a vendor request. Soundcraft Notepad-8FX: as Soundcraft's Control Panel sends it
+// (request 0x10, data 00 00 04 00 <choice> 00 00 00). The first choice is the factory one
+// and `loops`: the mix holds what the computer plays (the USB return on channels 7/8), so
+// In 1/2 would feed back through Tormix's mixer: they're blocked while it's chosen. Tormix
+// can't read the setting back (neither does Soundcraft's app): it sends what the user chose.
+struct UsbSource {
+  std::string_view device;  // audio::SystemDevice::name
+  std::uint16_t vendor, product;
+  std::vector<std::pair<std::uint8_t, std::string>> choices;  // what the device takes, its name
+  std::size_t loops = 0;                                       // the choice that carries the computer's playback
+};
+// Why In 1/2 are blocked with choice `index`; "" when they aren't.
+std::string_view blockedWhy(const UsbSource& u, std::size_t index) {
+  return index == u.loops ? "The mixer sends its main mix to In 1/2, with what Tormix plays in it: hearing them here "
+                            "would feed back. Choose another USB source in the device's settings"
+                          : "";
+}
+const UsbSource* usbSourceOf(std::string_view device) {
+  static const std::vector<UsbSource> known{
+      {"Soundcraft: Notepad-8FX", 0x05fc, 0x0031, {{3, "Mix L+R"}, {0, "Mic input 1+2"}, {1, "Stereo input 3+4"}, {2, "Stereo input 5+6"}}, 0},
+  };
+  for (const auto& u : known)
+    if (u.device == device) return &u;
+  return nullptr;
+}
 float flt(const DeviceModel& m, const std::string& id, float fallback = 0.0f) {
   const auto* p = m.find(id);
   const auto* f = p ? std::get_if<float>(&p->value) : nullptr;
@@ -76,7 +102,7 @@ std::optional<InputParam> splitInputParam(std::string_view id) {
 bool hardwareParam(std::string_view id) {
   if (id.starts_with("output.") || id == "device.latency" || id == "device.inputsHeard") return true;
   const auto ip = splitInputParam(id);
-  return ip && ip->prefix.empty() && ip->rest == "gain";
+  return ip && ip->prefix.empty() && (ip->rest == "gain" || ip->rest == "blocked");
 }
 // What a scene holds: the mix and the names, not the device's settings.
 bool sceneParam(std::string_view id) { return !hardwareParam(id) && !id.starts_with("device."); }
@@ -154,6 +180,14 @@ DeviceModel makeSystemModel(const DeviceShape& d) {
   addParam(m, "device.dim", ParamKind::Toggle, 0.0f);
   addParam(m, "device.latency", ParamKind::Text, std::string("—"), 0, 1, {}, Curve::Linear, "Input to output", "Device", true);
   addParam(m, "device.inputsHeard", ParamKind::Toggle, 1.0f, 0, 1, {}, Curve::Linear, {}, {}, true);
+  if (const auto* u = usbSourceOf(d.name)) {
+    addParam(m, "device.usbSource", ParamKind::Enum, 0.0f, 0, 1, {}, Curve::Linear, "USB source", "Device");
+    auto& labels = m.find("device.usbSource")->info.enumLabels;
+    for (const auto& c : u->choices) labels.push_back(std::format("{} to In 1/2", c.second));
+    // Why an input can't be heard ("" = it can): read-only, set with the source.
+    for (int n = 1; n <= std::min(2, ins); ++n)
+      addParam(m, std::format("input.{}.blocked", n), ParamKind::Text, std::string(blockedWhy(*u, 0)), 0, 1, {}, Curve::Linear, {}, {}, true);
+  }
   m.refreshStereoPairs();
   return m;
 }
@@ -172,6 +206,7 @@ Gains gainsOf(const DeviceModel& m, int inputs) {
     auto& row = g.channel.emplace_back();
     for (int n = 1; n <= channels; ++n) {
       float level = dbToGain(faderToDb(flt(m, std::format("mix.{}.input.{}.level", id, n))));
+      if (const auto* b = m.find(std::format("input.{}.blocked", n)); b && !std::get<std::string>(b->value).empty()) level = 0.0f;
       if (n <= inputs) level *= dbToGain(-24.0 + 48.0 * flt(m, std::format("input.{}.trim", n), 0.5f));
       if (id == "main") {
         if (on(m, std::format("mix.main.input.{}.mute", n))) level = 0.0f;
@@ -223,6 +258,7 @@ class SystemBackend final : public IMixerBackend {
     if (auto* f = std::get_if<float>(&value)) value = std::clamp(*f, 0.0f, 1.0f);
     putLocked(std::string(paramId), value);
     if (hardwareParam(paramId)) writeHardwareLocked(paramId, value);
+    if (paramId == "device.usbSource") sendUsbSourceLocked(true);
     if (auto ip = splitInputParam(paramId); ip && ip->prefix.empty() && ip->rest == "link") {
       // Linking makes a pair: both channels, panned apart; unlinking centres them.
       const int other = pairNeighbour(ip->channel);
@@ -428,6 +464,26 @@ class SystemBackend final : public IMixerBackend {
     }
   }
 
+  // The USB send the user chose, to the device, and In 1/2 blocked while it loops. On
+  // connecting (`changed` false) the factory choice isn't sent: the mixer has it unless the
+  // user chose another in Tormix (or in Soundcraft's app, which Tormix can't know).
+  void sendUsbSourceLocked(bool changed) {
+    const auto* u = usbSourceOf(options_.device);
+    const auto* p = model_ ? model_->find("device.usbSource") : nullptr;
+    if (!u || !p) return;
+    const auto index = enumIndex(*p);
+    if (!index || *index >= u->choices.size()) return;
+    for (int n = 1; n <= 2; ++n) putLocked(std::format("input.{}.blocked", n), std::string(blockedWhy(*u, *index)));
+    gainsDirty_ = true;
+    if (!changed && *index == u->loops) return;
+    const auto& [code, name] = u->choices[*index];
+    const std::array<std::uint8_t, 8> data{0, 0, 4, 0, code, 0, 0, 0};
+    if (auto r = audio::usbVendorOut(u->vendor, u->product, 0x10, 0, 0, data); !r)
+      events_.push(LogEvent{LogEvent::Level::Warn, std::format("{}: couldn't set the USB source: {}", shape_.shortName, r.error())});
+    else
+      events_.push(LogEvent{LogEvent::Level::Info, std::format("{}: In 1/2 now carry {}", shape_.shortName, name)});
+  }
+
   void writeHardwareLocked(std::string_view id, const ParamValue& value) {
     auto it = hardware_.find(std::string(id));
     const auto* f = std::get_if<float>(&value);
@@ -490,6 +546,7 @@ class SystemBackend final : public IMixerBackend {
     model_ = makeSystemModel({found->name, found->shortName, found->uid, found->inputNames, found->outputNames});
     scenes_.clear();
     loadStateLocked();
+    sendUsbSourceLocked(false);  // the device may have forgotten it (Soundcraft's app sends it on connect too)
     addHardwareLocked();
     mixer_ = std::make_shared<audio::SoftMixer>(shape_.inputs(), shape_.outputs());
     gainsDirty_ = true;

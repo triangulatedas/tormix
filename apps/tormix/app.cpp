@@ -2775,6 +2775,26 @@ void App::drawLinkButton(const DeviceModel& m, surface::DeviceLayout& layout, co
   }
 }
 
+namespace {
+// Why the device won't let a channel be heard ("" = it will): its read-only input.N.blocked.
+std::string blockedWhy(const MixerSession& ses, std::initializer_list<int> channels) {
+  for (const int n : channels)
+    if (const auto* p = n > 0 ? ses.param(std::format("input.{}.blocked", n)) : nullptr)
+      if (const auto* s = std::get_if<std::string>(&p->value); s && !s->empty()) return *s;
+  return {};
+}
+// A warning triangle at the right of a strip's header, the reason on hover.
+void blockedMark(ImVec2 headerPos, float width, const std::string& why) {
+  auto* dl = ImGui::GetWindowDrawList();
+  const float r = 6.0f;
+  const ImVec2 c(headerPos.x + width - r - 4.0f, headerPos.y + r + 4.0f);
+  dl->AddTriangleFilled(ImVec2(c.x, c.y - r), ImVec2(c.x - r, c.y + r * 0.8f), ImVec2(c.x + r, c.y + r * 0.8f), theme::kStateWarning);
+  dl->AddLine(ImVec2(c.x, c.y - r * 0.35f), ImVec2(c.x, c.y + r * 0.25f), theme::kSurfaceWell, 1.6f);
+  dl->AddCircleFilled(ImVec2(c.x, c.y + r * 0.55f), 1.0f, theme::kSurfaceWell);
+  if (ImGui::IsMouseHoveringRect(ImVec2(c.x - r - 2, c.y - r - 2), ImVec2(c.x + r + 2, c.y + r + 2))) ImGui::SetTooltip("%s", why.c_str());
+}
+}  // namespace
+
 void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& ch, float height) {
   const int n = ch.number;
   if (auto soft = layout.softPartner(m, n)) {
@@ -2814,6 +2834,8 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
     headerMenu("##hdrmenu", hp, w, hw, names, cols, [&] { recordMenuItem(m, layout, n); });
   }
   if (recorder_.onTape(recordId(m, n))) recorder_.renameAudio(recordId(m, n), label);
+  const auto blocked = blockedWhy(session(), {n, partner ? partner->number : 0});
+  if (!blocked.empty()) blockedMark(hp, w, blocked);
   ImGui::Dummy(ImVec2(0, 4));
 
   drawPreamp(ch, w, partner);
@@ -2857,12 +2879,19 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
     float v = session().getFloat(levelId).value_or(0.0f);
     const auto meters = partner ? meterViews({std::format("input.{}", n), std::format("input.{}", partner->number)})
                                 : meterViews({std::format("input.{}", n)});
+    ImGui::BeginDisabled(!blocked.empty());
     const bool changed = ui::fader("level", &v, ImVec2(w, faderH), colors.header, meters, unityDetent(lp),
                                    recorder_.recordMarked(recordId(m, n)));
-    linkedFloat(m, layout, levelId, changed, v);
+    ImGui::EndDisabled();
+    linkedFloat(m, layout, levelId, changed && blocked.empty(), v);
     const bool outOfMixer = session().param(inMixer) && !on(session(), inMixer);
-    centeredText(outOfMixer ? std::string("not in mix") : formatValue(*lp), w, outOfMixer ? theme::kTextMuted : 0u);
-    if (outOfMixer && ImGui::IsItemHovered()) ImGui::SetTooltip("Not in the mixer: moving the fader adds it");
+    if (!blocked.empty()) {
+      centeredText("blocked", w, theme::kStateWarning);
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", blocked.c_str());
+    } else {
+      centeredText(outOfMixer ? std::string("not in mix") : formatValue(*lp), w, outOfMixer ? theme::kTextMuted : 0u);
+      if (outOfMixer && ImGui::IsItemHovered()) ImGui::SetTooltip("Not in the mixer: moving the fader adds it");
+    }
   } else {
     ImGui::Dummy(ImVec2(w, faderH));
     centeredText("-", w);
@@ -2905,6 +2934,8 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   centeredText(pairHardwareLabel(a.hardwareLabel, b.hardwareLabel), w, colors.subText);
   headerMenu("##hdrmenu", hp, w, pairHardwareLabel(a.hardwareLabel, b.hardwareLabel), {a.id + ".name", b.id + ".name"},
              {a.id + ".color", b.id + ".color"}, [&] { recordMenuItem(m, layout, a.number); });
+  const auto blocked = blockedWhy(session(), {a.number, b.number});
+  if (!blocked.empty()) blockedMark(hp, w, blocked);
   ImGui::Dummy(ImVec2(0, 4));
 
   const float icon = ImGui::GetFrameHeight();
@@ -2964,11 +2995,16 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   if (const auto* lp = session().param(levelA)) {
     float v = session().getFloat(levelA).value_or(0.0f);
     const auto meters = meterViews({std::format("input.{}", a.number), std::format("input.{}", b.number)});
+    ImGui::BeginDisabled(!blocked.empty());
     const bool changed = ui::fader("level", &v, ImVec2(w, faderH), colors.header, meters, unityDetent(lp),
                                    recorder_.recordMarked(recordId(m, a.number)));
-    linkedFloat(m, layout, levelA, changed, v);
+    ImGui::EndDisabled();
+    linkedFloat(m, layout, levelA, changed && blocked.empty(), v);
     const float vb = session().getFloat(levelB).value_or(v);
-    if (std::abs(vb - v) > 0.002f) {
+    if (!blocked.empty()) {
+      centeredText("blocked", w, theme::kStateWarning);
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", blocked.c_str());
+    } else if (std::abs(vb - v) > 0.002f) {
       centeredText(std::format("{} | {:.3f}", formatValue(*lp), vb), w, theme::kValueMismatch);
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("L and R levels differ; moving the fader sets both");
     } else {
