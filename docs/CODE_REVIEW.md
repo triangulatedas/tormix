@@ -60,9 +60,9 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] L9 `app.cpp:1340` X-Touch pan on a software-linked pair writes width/stereopan.
 - [x] L10 `mac_app.mm:124` Reopen on any app activation (Cmd-Tab, plug-in window) — use `applicationShouldHandleReopen`.
 - [x] L11 `app.cpp:3920,3946,4344` Function-local statics `dragging`/`editing`/`rename` (stuck cable drag).
-- [ ] L12 `main.cpp:151,160,169-172` `stoi` throws on args; `.front()` on empty arg.
-- [ ] L13 `main.cpp:281` + `mac_app.mm:266` Late ScreenCaptureKit completion writes to a dead stack frame.
-- [ ] L14 `recorder_view.cpp:377-420` / `audio_tape.cpp:377` `start()` while recording replaces writers without closing them.
+- [x] L12 `main.cpp:151,160,169-172` `stoi` throws on args; `.front()` on empty arg.
+- [x] L13 `main.cpp:281` + `mac_app.mm:266` Late ScreenCaptureKit completion writes to a dead stack frame.
+- [x] L14 `recorder_view.cpp:377-420` / `audio_tape.cpp:377` `start()` while recording replaces writers without closing them.
 - [x] L15 `tape.cpp:511-519,562` Reel shift doesn't move L/R markers and tempo grid. (markers move; the tempo grid has no offset — bar 1 is 0:00 — won't fix)
 - [ ] L16 `recorder_view.cpp:1966` `renameReel` allowed during the live pass.
 - [ ] L17 `recorder_view.cpp:3030` Tempo-marker chip ID contains its bar: drag moves one bar only.

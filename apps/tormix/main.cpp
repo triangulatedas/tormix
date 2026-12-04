@@ -13,6 +13,8 @@
 #include <atomic>
 #include <iterator>
 #include <cctype>
+#include <charconv>
+#include <memory>
 #include <chrono>
 #include <cstdint>
 #include <fstream>
@@ -134,6 +136,13 @@ int writeIco(const std::filesystem::path& file) {
   return 0;
 }
 
+// The whole text as a number (false for "12x", "" or out of range).
+template <class T>
+bool number(std::string_view text, T& out) {
+  const auto r = std::from_chars(text.data(), text.data() + text.size(), out);
+  return r.ec == std::errc{} && r.ptr == text.data() + text.size();
+}
+
 std::optional<Options> parseArgs(std::span<char*> argv) {
   Options o;
   for (std::size_t i = 1; i < argv.size(); ++i) {
@@ -148,7 +157,9 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       }
     }
     else if (a == "--host" && hasValue) o.backendOptions.host = argv[++i];
-    else if (a == "--port" && hasValue) o.backendOptions.port = static_cast<std::uint16_t>(std::stoi(argv[++i]));
+    else if (a == "--port" && hasValue) {
+      if (!number(argv[++i], o.backendOptions.port) || o.backendOptions.port == 0) return std::nullopt;
+    }
     else if (a == "--layout" && hasValue) o.layoutFile = argv[++i];
     else if (a == "--rig" && hasValue) o.rigFile = argv[++i];
     else if (a == "--view" && hasValue) o.view = argv[++i];
@@ -157,7 +168,9 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       o.capturePlugin = argv[++i];
       o.captureOut = argv[++i];
     }
-    else if (a == "--frames" && hasValue) o.frames = std::stoi(argv[++i]);
+    else if (a == "--frames" && hasValue) {
+      if (!number(argv[++i], o.frames) || o.frames < 0) return std::nullopt;
+    }
     else if (a == "--no-midi") o.midi = false;
     else if (a == "--write-icons" && hasValue) o.iconDir = argv[++i];
     else if (a == "--write-ico" && hasValue) o.icoFile = argv[++i];
@@ -166,10 +179,10 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
     else if (a == "--controller-help") o.controllerHelp = true;
     else if (a == "--export") {
       o.exportWindow = true;
-      if (hasValue && std::string_view(argv[i + 1]).front() != '-') o.exportKind = argv[++i];
+      if (hasValue && !std::string_view(argv[i + 1]).starts_with('-')) o.exportKind = argv[++i];
     }
-    else if (a == "--project") o.projectPage = hasValue && std::string_view(argv[i + 1]).front() != '-' ? argv[++i] : "tempo";
-    else if (a == "--settings") o.settings = hasValue && std::string_view(argv[i + 1]).front() != '-' ? argv[++i] : "general";
+    else if (a == "--project") o.projectPage = hasValue && !std::string_view(argv[i + 1]).starts_with('-') ? argv[++i] : "tempo";
+    else if (a == "--settings") o.settings = hasValue && !std::string_view(argv[i + 1]).starts_with('-') ? argv[++i] : "general";
     else if (a == "--sysex") o.sysex = true;
     else if (a == "--instruments") o.instruments = true;
     else if (a == "--add-device") o.addDevice = true;
@@ -278,21 +291,36 @@ int capturePlugin(const std::string& name, const std::filesystem::path& out) {
   const char* how = "view";
   if (rgba.empty()) {  // drawn by the graphics card: the window as shown on screen
     how = "screen";
-    std::atomic<bool> done{false};
-    std::mutex m;
-    tormix::desktop::captureWindowAsShown(w, [&](std::vector<std::uint8_t> px, int cw, int ch) {
-      std::lock_guard lock(m);
-      rgba = std::move(px);
-      pw = cw;
-      ph = ch;
-      done = true;
+    // Shared with the capture: an answer after the time limit lands in it, not in this frame.
+    struct Shot {
+      std::mutex m;
+      bool done = false;
+      std::vector<std::uint8_t> rgba;
+      int w = 0, h = 0;
+    };
+    auto shot = std::make_shared<Shot>();
+    tormix::desktop::captureWindowAsShown(w, [shot](std::vector<std::uint8_t> px, int cw, int ch) {
+      std::lock_guard lock(shot->m);
+      shot->rgba = std::move(px);
+      shot->w = cw;
+      shot->h = ch;
+      shot->done = true;
     });
     const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (!done && std::chrono::steady_clock::now() < limit) {
+    auto finished = [&] {
+      std::lock_guard lock(shot->m);
+      return shot->done;
+    };
+    while (!finished() && std::chrono::steady_clock::now() < limit) {
       SDL_PumpEvents();
       tormix::audio::runLoop(20);
     }
-    std::lock_guard lock(m);
+    std::lock_guard lock(shot->m);
+    if (shot->done) {
+      rgba = std::move(shot->rgba);
+      pw = shot->w;
+      ph = shot->h;
+    }
   }
   (*inst)->closeEditor();
   tormix::desktop::closePluginWindow(w);

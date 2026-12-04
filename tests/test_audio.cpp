@@ -621,6 +621,39 @@ TEST_CASE("audio tape: closing the tape while recording keeps everything in the 
   std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("audio tape: a recording started while one runs finishes the first; stop() returns both") {
+  const auto dir = std::filesystem::temp_directory_path() / "tormix-test-audio-tape-restart";
+  std::filesystem::remove_all(dir);
+  constexpr int rate = 1000, frames = 100, inCh = 4, outCh = 6;
+  std::vector<AudioTape::Written> written;
+  {
+    AudioTape tape;
+    tape.setStream(rate, 0.0);
+    tape.setFolder(dir);
+    tape.setSources({{.track = "vox", .name = "Vocal", .inputs = {2}}});
+    std::vector<float> in(inCh * frames), out(outCh * frames);
+    for (int f = 0; f < frames; ++f) in[f * inCh + 2] = 0.5f;
+    const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    tape.setClock(true, 1.0, now());
+    tape.start({"vox"}, 1.0);
+    for (int b = 0; b < 3; ++b) tape.process(in.data(), inCh, out.data(), outCh, frames);
+    tape.start({"vox"}, 1.3);
+    for (int b = 0; b < 4; ++b) tape.process(in.data(), inCh, out.data(), outCh, frames);
+    written = tape.stop();
+    for (int b = 0; b < 3; ++b) tape.process(in.data(), inCh, out.data(), outCh, frames);
+  }
+  REQUIRE(written.size() == 2);
+  CHECK(written[0].file == "Vocal-1.wav");
+  CHECK(written[1].file == "Vocal-2.wav");
+  const auto first = loadWav(dir / "Vocal-1.wav");
+  const auto second = loadWav(dir / "Vocal-2.wav");
+  REQUIRE(first);
+  REQUIRE(second);
+  CHECK(first->frames() >= 300);
+  CHECK(second->frames() >= 400);
+  std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("wav: a file cut short while being written reads to its end; RF64 reads") {
   const auto dir = std::filesystem::temp_directory_path() / "tormix-test-wav-read";
   std::filesystem::create_directories(dir);

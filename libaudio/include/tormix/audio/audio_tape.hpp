@@ -219,6 +219,7 @@ class AudioTape {
   };
   void writerLoop();
   bool serviceWriter(Writer& w, std::vector<float>& chunk, bool leaving);
+  void finish(std::unique_ptr<Recording> rec, std::vector<Written>& out);
   template <class T>
   void publish(std::atomic<T*>& slot, std::unique_ptr<T> next, std::vector<Retired<T>>& retired);
 
@@ -227,6 +228,7 @@ class AudioTape {
   std::atomic<Playback*> playback_{nullptr};
   std::vector<Retired<Sources>> retiredSources_;
   std::vector<Retired<Recording>> retiredRecordings_;
+  std::vector<Written> unclaimed_;  // a recording another start() finished: the next stop() returns it
   std::vector<Retired<Playback>> retiredPlayback_;
   std::vector<Retired<ClickMap>> retiredClickMaps_;
   std::atomic<std::uint64_t> blocks_{0};

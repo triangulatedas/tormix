@@ -758,11 +758,11 @@ TEST_CASE("rig: audio settings in the file; older files get the defaults") {
   CHECK(old->audio.bufferFrames == 128);
   CHECK(old->audio.device.empty());
 
-  rig.audio = {"MacBook Pro Speakers", 256};
+  rig.audio = {.device = "MacBook Pro Speakers", .bufferFrames = 256};
   auto back = rigFromJson(rigToJson(rig));
   REQUIRE(back);
   CHECK(back->audio == rig.audio);
-  rig.audio = {"", 64};  // the mixer's interface, a smaller buffer
+  rig.audio = {.device = "", .bufferFrames = 64};  // the mixer's interface, a smaller buffer
   back = rigFromJson(rigToJson(rig));
   REQUIRE(back);
   CHECK(back->audio == rig.audio);
@@ -847,9 +847,9 @@ TEST_CASE("sound slots: 8 per track, saved with the track and with a performance
   REQUIRE(back);
   CHECK(back->tracks == rig.tracks);
   CHECK(back->performances == rig.performances);
-  CHECK(back->tracks[0].slots[2] == SoundSlot{true, 87, 64, 12, -1});
+  CHECK(back->tracks[0].slots[2] == SoundSlot{.stored = true, .bankMsb = 87, .bankLsb = 64, .program = 12});
   CHECK_FALSE(back->tracks[0].slots[0].stored);
-  CHECK(back->tracks[1].slots[7] == SoundSlot{true, -1, -1, -1, 3});
+  CHECK(back->tracks[1].slots[7] == SoundSlot{.stored = true, .scene = 3});
 }
 
 TEST_CASE("sound slots: a software instrument's are snapshots; the files in use are known") {
@@ -875,9 +875,9 @@ TEST_CASE("sound slots: an older rig's slots for all tracks go to each track") {
       "soundSlots":[{"slot":3,"sounds":[{"track":"piano","bankMsb":87,"bankLsb":64,"program":12,"scene":-1},
                                         {"track":"pad","program":-1,"scene":3}]}]})");
   REQUIRE(rig);
-  CHECK(rig->tracks[0].slots[2] == SoundSlot{true, 87, 64, 12, -1});
-  CHECK(rig->tracks[1].slots[2] == SoundSlot{true, -1, -1, -1, 3});
-  CHECK(rig->performances[0].tracks[0].slots[2] == SoundSlot{true, 87, 64, 12, -1});
+  CHECK(rig->tracks[0].slots[2] == SoundSlot{.stored = true, .bankMsb = 87, .bankLsb = 64, .program = 12});
+  CHECK(rig->tracks[1].slots[2] == SoundSlot{.stored = true, .scene = 3});
+  CHECK(rig->performances[0].tracks[0].slots[2] == SoundSlot{.stored = true, .bankMsb = 87, .bankLsb = 64, .program = 12});
   CHECK_FALSE(rig->performances[0].tracks[1].slots[2].stored);
   CHECK_FALSE(rig->tracks[0].slots[0].stored);
 }

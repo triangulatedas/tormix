@@ -415,15 +415,23 @@ void AudioTape::start(const std::vector<std::string>& tracks, double at, double 
   }
   if (rec->writers.empty()) return;
   rec->seq = clockSeq_.load(std::memory_order_acquire);
+  // One recording at a time: one still going is finished here (its files closed properly),
+  // and what it wrote comes with the next stop().
+  if (std::unique_ptr<Recording> old(recording_.exchange(nullptr, std::memory_order_acq_rel)); old) finish(std::move(old), unclaimed_);
   publish(recording_, std::move(rec), retiredRecordings_);
   wake_.notify_all();
 }
 
 std::vector<AudioTape::Written> AudioTape::stop() {
-  std::vector<Written> out;
   std::lock_guard lock(mutex_);
+  std::vector<Written> out = std::exchange(unclaimed_, {});
   std::unique_ptr<Recording> rec(recording_.exchange(nullptr, std::memory_order_acq_rel));
-  if (!rec) return out;
+  if (rec) finish(std::move(rec), out);
+  return out;
+}
+
+// The recording's files close once the audio thread is past it. Under mutex_.
+void AudioTape::finish(std::unique_ptr<Recording> rec, std::vector<Written>& out) {
   const auto blocks = blocks_.load(std::memory_order_acquire);
   // Input arrives half the stream's latency late (the other half is the way out, which the
   // playback is ahead by): the take is shifted back by it.
@@ -438,7 +446,6 @@ std::vector<AudioTape::Written> AudioTape::stop() {
   }
   retiredRecordings_.push_back({std::move(rec), blocks + 2, wallNow() + 1.0});
   wake_.notify_all();
-  return out;
 }
 
 // Writes what the audio thread has handed `w` so far (ARMED's caught seconds first); closes the
