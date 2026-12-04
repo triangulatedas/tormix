@@ -1,12 +1,9 @@
 #include "soft_synths.hpp"
-#include "tormix/platform/levels.hpp"
-#include "tormix/platform/text.hpp"
-#include "tormix/platform/files.hpp"
 
 #include <algorithm>
 #include <cctype>
-#include <format>
 #include <cmath>
+#include <format>
 #include <fstream>
 #include <iterator>
 
@@ -14,13 +11,15 @@
 #include <imgui.h>
 
 #include "tormix/audio/soft_mixer.hpp"
+#include "tormix/platform/files.hpp"
+#include "tormix/platform/levels.hpp"
+#include "tormix/platform/paths.hpp"
+#include "tormix/platform/text.hpp"
 
 #include "about.hpp"
 #include "screenshot.hpp"
-#include "widgets.hpp"
-
-#include "tormix/platform/paths.hpp"
 #include "ui_common.hpp"
+#include "widgets.hpp"
 #ifdef __APPLE__
 #include "mac_app.hpp"
 #endif
