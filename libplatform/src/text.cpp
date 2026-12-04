@@ -31,6 +31,16 @@ bool equalsNoCase(std::string_view a, std::string_view b) {
   return std::ranges::equal(a, b, [](char x, char y) { return lowerChar(x) == lowerChar(y); });
 }
 
+std::string slug(std::string_view name) {
+  std::string out;
+  out.reserve(name.size());
+  for (const char c : name) {
+    const bool alnum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+    out += alnum ? lowerChar(c) : '-';
+  }
+  return out;
+}
+
 std::string safeFileName(std::string name, std::string_view fallback) {
   for (auto& c : name)
     if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') c = '-';

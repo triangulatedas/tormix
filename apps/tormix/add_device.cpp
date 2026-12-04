@@ -1,5 +1,6 @@
 #include "add_device.hpp"
 #include "tormix/platform/text.hpp"
+#include "ui_common.hpp"
 
 #include <algorithm>
 #include <array>
@@ -38,8 +39,7 @@ void AddDeviceWindow::load(const std::filesystem::path& file) {
 void AddDeviceWindow::show(int index) {
   which_ = std::clamp(index, 0, static_cast<int>(found_.size()) - 1);
   profile_ = found_[static_cast<std::size_t>(which_)];
-  name_.fill('\0');
-  std::copy_n(profile_->name.begin(), std::min(profile_->name.size(), name_.size() - 1), name_.begin());
+  copyToBuffer(name_, profile_->name);
 }
 
 std::optional<AddDeviceWindow::Result> AddDeviceWindow::draw(bool* open, const std::vector<std::string>& ports) {

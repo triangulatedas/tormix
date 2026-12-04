@@ -219,7 +219,10 @@ std::string transposeText(int st) {
   return std::format("{:+} semitone{}", st, st == 1 || st == -1 ? "" : "s");
 }
 
-std::string curveText(int c) { return c == 0 ? "Linear" : c > 0 ? std::format("Soft {}", c) : std::format("Hard {}", -c); }
+// A velocity curve (-100 hard .. +100 soft) as text; `gap` between the word and the amount.
+std::string curveText(int c, std::string_view gap = " ") {
+  return c == 0 ? "Linear" : c > 0 ? std::format("Soft{}{}", gap, c) : std::format("Hard{}{}", gap, -c);
+}
 
 
 
@@ -705,7 +708,7 @@ bool MidiView::recallByName(const std::string& name) {
 
 void MidiView::applyTracks(std::vector<midi::Track> tracks) {
   rig_.tracks = std::move(tracks);
-  if (std::ranges::find(rig_.tracks, selected_, &midi::Track::id) == rig_.tracks.end())
+  if (!selectedTrack())
     selected_ = rig_.tracks.empty() ? std::string{} : rig_.tracks.front().id;
   instPending_.clear();
   slotSound_.clear();
@@ -786,8 +789,7 @@ void MidiView::drawPerformances(Toolbar& tb) {
       }
       if (ImGui::MenuItem("Rename...", nullptr, false, cur >= 0)) {
         nameEditMode_ = NameEdit::Rename;
-        perfName_.fill('\0');
-        std::copy_n(curName.begin(), std::min(curName.size(), perfName_.size() - 1), perfName_.begin());
+        copyToBuffer(perfName_, curName);
       }
       // The mixer scene it recalls too (links).
       const auto scenes = mixerScenes.names ? mixerScenes.names() : std::vector<std::string>{};
@@ -981,10 +983,8 @@ void MidiView::drawClockOut() {
 
 namespace {
 
-std::string panText(int pan) {
-  if (pan < 0 || pan == 64) return "C";
-  return pan < 64 ? std::format("L{}", 64 - pan) : std::format("R{}", pan - 64);
-}
+// A track's MIDI pan (0..127, centre 64; < 0 = not sent) as a knob shows it.
+std::string midiPanText(int pan) { return panText(pan < 0 ? 0 : pan - 64); }
 
 bool sceneMode(const midi::Track& t, const midi::InstrumentProfile* p) { return p && p->scenes.count > 0 && t.scene >= 0; }
 
@@ -1026,19 +1026,16 @@ std::string MidiView::sceneName(const midi::InstrumentProfile& p, int index) con
   return std::format("{} {}", p.scenes.name, index + 1);
 }
 
-const midi::Track* MidiView::slotTrack() const {
-  const auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
-  return it == rig_.tracks.end() ? nullptr : &*it;
-}
+const midi::Track* MidiView::selectedTrack() const { return rig_.track(selected_); }
 
 bool MidiView::soundSlotStored(int slot) const {
-  const auto* t = slotTrack();
+  const auto* t = selectedTrack();
   return t && slot >= 0 && slot < static_cast<int>(t->slots.size()) && t->slots[static_cast<std::size_t>(slot)].stored;
 }
 
 bool MidiView::soundSlotPlaying(int slot) const {
   if (!soundSlotStored(slot)) return false;
-  const auto* t = slotTrack();
+  const auto* t = selectedTrack();
   const auto& s = t->slots[static_cast<std::size_t>(slot)];
   if (s.state.empty()) return t->plays(s);
   const auto it = slotSound_.find(t->id);  // a snapshot: the one loaded last, until the sound changes
@@ -1046,7 +1043,7 @@ bool MidiView::soundSlotPlaying(int slot) const {
 }
 
 std::string MidiView::storeSoundSlot(int slot) {
-  auto* t = slotTrack();
+  auto* t = selectedTrack();
   if (slot < 0 || slot >= 8) return {};
   if (!t) return std::format("Slot {}: select a track first", slot + 1);
   auto& s = t->slots[static_cast<std::size_t>(slot)];
@@ -1087,7 +1084,7 @@ std::string MidiView::storeSoundSlot(int slot) {
 }
 
 std::string MidiView::recallSoundSlot(int slot) {
-  auto* t = slotTrack();
+  auto* t = selectedTrack();
   if (slot < 0 || slot >= 8) return {};
   if (!t) return std::format("Slot {}: select a track first", slot + 1);
   const auto s = t->slots[static_cast<std::size_t>(slot)];
@@ -1164,9 +1161,9 @@ void MidiView::recallFromSurface(int index) {
 
 void MidiView::stepTrack(int by) {
   if (rig_.tracks.empty()) return;
-  auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
+  const auto* sel = selectedTrack();
   const int n = static_cast<int>(rig_.tracks.size());
-  const int i = it == rig_.tracks.end() ? 0 : std::clamp(static_cast<int>(it - rig_.tracks.begin()) + by, 0, n - 1);
+  const int i = !sel ? 0 : std::clamp(static_cast<int>(sel - rig_.tracks.data()) + by, 0, n - 1);
   selectTrack(rig_.tracks[static_cast<std::size_t>(i)].id, false);
   commit();
 }
@@ -1180,8 +1177,8 @@ void MidiView::togglePlayMode() {
 }
 
 void MidiView::toggleMuteSelected() {
-  auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
-  if (it == rig_.tracks.end()) return;
+  auto* it = selectedTrack();
+  if (!it) return;
   it->mute = !it->mute;
   status_ = std::format("{} {}", it->name, it->mute ? "muted" : "playing");
   changed();
@@ -1189,8 +1186,8 @@ void MidiView::toggleMuteSelected() {
 }
 
 void MidiView::toggleSoloSelected() {
-  auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
-  if (it == rig_.tracks.end()) return;
+  auto* it = selectedTrack();
+  if (!it) return;
   it->solo = !it->solo;
   status_ = std::format("{} {}", it->name, it->solo ? "soloed" : "not soloed");
   changed();
@@ -1198,8 +1195,8 @@ void MidiView::toggleSoloSelected() {
 }
 
 void MidiView::transposeSelected(int semitones) {
-  auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
-  if (it == rig_.tracks.end()) return;
+  auto* it = selectedTrack();
+  if (!it) return;
   it->transpose = std::clamp(it->transpose + semitones, -48, 48);
   status_ = std::format("{}: transpose {}", it->name, transposeText(it->transpose));
   changed();
@@ -1254,9 +1251,7 @@ void MidiView::saveControlName() {
   auto own = std::ranges::find_if(controllers_, [&](const midi::ControllerProfile& p) { return !p.builtIn && std::ranges::contains(p.ports, port); });
   if (own == controllers_.end()) {
     midi::ControllerProfile p;
-    std::string id = "user-";
-    for (const char c : port) id += std::isalnum(static_cast<unsigned char>(c)) ? static_cast<char>(std::tolower(static_cast<unsigned char>(c))) : '-';
-    p.id = id;
+    p.id = "user-" + platform::slug(port);
     const auto* builtin = midi::controllerFor(controllers_, port);
     p.name = builtin ? builtin->name : port;
     p.shortName = builtin ? builtin->shortName : rig_.displayName(midi::Direction::In, namingPort_);
@@ -1288,35 +1283,40 @@ std::vector<MidiView::TrackSummary> MidiView::trackSummaries() const {
 }
 
 std::pair<std::string, std::string> MidiView::selectedSound() const {
-  const auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
-  if (it == rig_.tracks.end()) return {};
+  auto* it = selectedTrack();
+  if (!it) return {};
   const auto steps = soundSteps(*it);
   if (steps.empty()) return {it->name, ""};
-  int pos = soundPosition(*it, steps);
-  std::string prefix;
-  if (auto p = instPending_.find(it->id); p != instPending_.end() && p->second != pos) {
-    pos = p->second;
-    prefix = ">";
-  }
-  return {it->name, pos < 0 ? std::string("-") : prefix + soundName(*it, steps[static_cast<std::size_t>(pos)])};
+  const auto [pos, pending] = shownSound(*it, steps);
+  return {it->name, pos < 0 ? std::string("-") : (pending ? ">" : "") + soundName(*it, steps[static_cast<std::size_t>(pos)])};
 }
 
 void MidiView::browseSelectedSound(int delta) {
-  const auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
-  if (it == rig_.tracks.end()) return;
+  auto* it = selectedTrack();
+  if (!it) return;
   const auto steps = soundSteps(*it);
-  if (steps.empty()) return;
-  int pos = soundPosition(*it, steps);
-  if (auto p = instPending_.find(it->id); p != instPending_.end()) pos = p->second;
-  instPending_[it->id] = std::clamp((pos < 0 ? 0 : pos) + delta, 0, static_cast<int>(steps.size()) - 1);
+  if (!steps.empty()) instPending_[it->id] = turnedSound(*it, steps, delta);
 }
 
 void MidiView::loadSelectedSound() {
-  const auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
-  if (it == rig_.tracks.end()) return;
-  if (auto p = instPending_.find(it->id); p != instPending_.end()) {
-    const auto steps = soundSteps(*it);
-    if (p->second >= 0 && p->second < static_cast<int>(steps.size())) setSound(*it, steps[static_cast<std::size_t>(p->second)]);
+  if (auto* it = selectedTrack()) loadPendingSound(*it);
+}
+
+MidiView::ShownSound MidiView::shownSound(const midi::Track& t, const std::vector<int>& steps) const {
+  const int pos = soundPosition(t, steps);
+  if (auto p = instPending_.find(t.id); p != instPending_.end() && p->second != pos) return {p->second, true};
+  return {pos, false};
+}
+
+int MidiView::turnedSound(const midi::Track& t, const std::vector<int>& steps, int delta) const {
+  const int pos = shownSound(t, steps).pos;
+  return std::clamp((pos < 0 ? 0 : pos) + delta, 0, static_cast<int>(steps.size()) - 1);
+}
+
+void MidiView::loadPendingSound(midi::Track& t) {
+  if (auto p = instPending_.find(t.id); p != instPending_.end()) {
+    const auto steps = soundSteps(t);
+    if (p->second >= 0 && p->second < static_cast<int>(steps.size())) setSound(t, steps[static_cast<std::size_t>(p->second)]);
     instPending_.erase(p);
   }
 }
@@ -1386,8 +1386,8 @@ void MidiView::drawSupportedControllers(const std::vector<std::string>& connecte
 }
 
 bool MidiView::midiCommandOn(std::string_view command) const {
-  const auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
-  const bool sel = it != rig_.tracks.end();
+  const auto* it = selectedTrack();
+  const bool sel = it != nullptr;
   if (command == "playmode.toggle") return rig_.playMode == midi::Rig::PlayMode::Selected;
   if (command == "track.mute") return sel && it->mute;
   if (command == "track.solo") return sel && it->solo;
@@ -1599,8 +1599,8 @@ void MidiView::drawControllerProfiles() {
             namingName_.fill('\0');
             namingGroup_.fill('\0');
             if (known) {
-              std::copy_n(known->name.begin(), std::min(known->name.size(), namingName_.size() - 1), namingName_.begin());
-              std::copy_n(known->group.begin(), std::min(known->group.size(), namingGroup_.size() - 1), namingGroup_.begin());
+              copyToBuffer(namingName_, known->name);
+              copyToBuffer(namingGroup_, known->group);
               namingKind_ = static_cast<int>(known->kind);
             }
           } else {
@@ -1657,8 +1657,8 @@ void MidiView::drawControllerProfiles() {
 }
 
 void MidiView::openSelectedInstrument() {
-  auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
-  if (it == rig_.tracks.end() || it->out.isPort()) return;
+  const auto* it = selectedTrack();
+  if (!it || it->out.isPort()) return;
   if (const auto* si = rig_.instrument(it->out.instrument)) soft_.openEditor(*si);
 }
 
@@ -1709,7 +1709,7 @@ std::vector<surface::SurfaceStrip> MidiView::surfaceStrips(surface::EncoderMode 
         if (panOk) {
           s.knob = static_cast<float>(t.pan < 0 ? 64 : t.pan) / 127.0f;
           s.knobCentred = true;
-          s.knobText = panText(t.pan);
+          s.knobText = midiPanText(t.pan);
         }
         break;
       case M::Track:
@@ -1720,20 +1720,15 @@ std::vector<surface::SurfaceStrip> MidiView::surfaceStrips(surface::EncoderMode 
       case M::Inst: {
         const auto steps = soundSteps(t);
         if (steps.empty()) break;
-        int pos = soundPosition(t, steps);
-        std::string prefix;
-        if (auto it = instPending_.find(t.id); it != instPending_.end() && it->second != pos) {
-          pos = it->second;
-          prefix = ">";  // turned to, push to load
-        }
+        const auto [pos, pending] = shownSound(t, steps);  // pending: turned to, push to load
         s.knob = steps.size() > 1 && pos >= 0 ? static_cast<float>(pos) / static_cast<float>(steps.size() - 1) : 0.0f;
-        s.knobText = pos < 0 ? "-" : prefix + soundName(t, steps[static_cast<std::size_t>(pos)]);
+        s.knobText = pos < 0 ? "-" : (pending ? ">" : "") + soundName(t, steps[static_cast<std::size_t>(pos)]);
         break;
       }
       case M::Plugin:
         s.knob = static_cast<float>(t.velCurve + 100) / 200.0f;
         s.knobCentred = true;
-        s.knobText = t.velCurve == 0 ? "Linear" : t.velCurve > 0 ? std::format("Soft{}", t.velCurve) : std::format("Hard{}", -t.velCurve);
+        s.knobText = curveText(t.velCurve, "");  // a controller's narrow display
         break;
       case M::Send:
       case M::Eq: break;  // nothing on a MIDI track
@@ -1845,9 +1840,7 @@ void MidiView::applySurface(const surface::SurfaceAction& a) {
         case M::Inst: {
           const auto steps = soundSteps(t);
           if (steps.empty()) break;
-          int pos = soundPosition(t, steps);
-          if (auto pit = instPending_.find(t.id); pit != instPending_.end()) pos = pit->second;
-          pos = std::clamp((pos < 0 ? 0 : pos) + a.delta, 0, static_cast<int>(steps.size()) - 1);
+          const int pos = turnedSound(t, steps, a.delta);
           if (instLoadOnPush_) {
             instPending_[t.id] = pos;
           } else {
@@ -1873,11 +1866,7 @@ void MidiView::applySurface(const surface::SurfaceAction& a) {
           changed();
           break;
         case M::Inst:
-          if (auto pit = instPending_.find(t.id); pit != instPending_.end()) {
-            const auto steps = soundSteps(t);
-            if (pit->second >= 0 && pit->second < static_cast<int>(steps.size())) setSound(t, steps[static_cast<std::size_t>(pit->second)]);
-            instPending_.erase(pit);
-          }
+          loadPendingSound(t);
           break;
         default: break;
       }
@@ -1889,9 +1878,9 @@ void MidiView::applySurface(const surface::SurfaceAction& a) {
 void MidiView::drawBody(float height) {
   // Keep a valid selection: the shown track is one of the selected ones.
   std::erase_if(rig_.selected, [&](const std::string& id) { return !rig_.track(id); });
-  if (!rig_.tracks.empty() && !std::ranges::contains(rig_.tracks, selected_, &midi::Track::id))
+  if (!rig_.tracks.empty() && !selectedTrack())
     selected_ = rig_.selected.empty() ? rig_.tracks.front().id : rig_.selected.front();
-  if (!selected_.empty() && rig_.track(selected_) && !std::ranges::contains(rig_.selected, selected_)) {
+  if (!selected_.empty() && selectedTrack() && !std::ranges::contains(rig_.selected, selected_)) {
     rig_.selected = {selected_};
     changed();
   }
@@ -2037,7 +2026,7 @@ void MidiView::drawKeyboard(float height) {
     const float y0 = rp.y + 1, y1 = rp.y + kBarRow - 2;
     const bool plays = rig_.plays(t);
     ImU32 col = stripColors(parseRgb(t.color), kTrackFallback, false).header;
-    if (!plays) col = (col & 0x00FFFFFF) | (80u << IM_COL32_A_SHIFT);
+    if (!plays) col = setAlpha(col, 80);
     const float bx0 = g.left(t.lowNote), bx1 = g.right(t.highNote);
     // Faint guide for the whole row, then the bar; open ends get an arrow.
     dl->AddRectFilled(ImVec2(g.x0, y0), ImVec2(g.x0 + g.w, y1), theme::kKeybarGuide, 2.0f);
@@ -2108,7 +2097,7 @@ void MidiView::drawKeyboard(float height) {
     for (std::size_t c = 0; c < cols.size() && c < 4; ++c) {
       const float y = b.y - static_cast<float>(c + 1) * sh;
       dl->AddRectFilled(ImVec2(a.x + 1, y), ImVec2(b.x - 1, y + sh - 1),
-                        (cols[c] & 0x00FFFFFF) | (static_cast<ImU32>(alpha) << IM_COL32_A_SHIFT));
+                        setAlpha(cols[c], static_cast<unsigned>(alpha)));
     }
   };
   for (int n = kFirstKey; n <= kLastKey; ++n) {
@@ -2142,9 +2131,9 @@ void MidiView::drawKeyboard(float height) {
       const float f = std::clamp((m.y - ky0) / (keyBottom - ky0), 0.0f, 1.0f);
       return std::clamp(static_cast<int>(std::lround(30.0f + 97.0f * f)), 1, 127);
     };
-    auto sel = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
+    auto* sel = selectedTrack();
     if (ImGui::IsItemActivated()) {
-      if (ImGui::GetIO().KeyShift && sel != rig_.tracks.end()) {
+      if (ImGui::GetIO().KeyShift && sel) {
         dragFrom_ = n;  // setting a range
         if (learn_.track == sel->id) learn_ = {};
       } else {
@@ -2152,7 +2141,7 @@ void MidiView::drawKeyboard(float height) {
         engine_.playFromScreen(midi::Message::noteOn(1, n, velocity()));
       }
     }
-    if (ImGui::IsItemActive() && dragFrom_ >= 0 && sel != rig_.tracks.end()) {
+    if (ImGui::IsItemActive() && dragFrom_ >= 0 && sel) {
       const int lo = std::min(dragFrom_, n), hi = std::max(dragFrom_, n);
       if (lo != sel->lowNote || hi != sel->highNote) {
         sel->lowNote = lo;
@@ -2174,7 +2163,7 @@ void MidiView::drawKeyboard(float height) {
     keyboardFrame_ = ImGui::GetFrameCount();
     if (screenNote_ >= 0) {  // the key being played, lit
       const ImVec2 a(g.left(screenNote_), ky0), b(g.right(screenNote_), isBlack(screenNote_) ? ky0 + blackH : ky1);
-      dl->AddRectFilled(a, b, (theme::kBrandElectric & 0x00FFFFFF) | 0x66000000u, 2.0f);
+      dl->AddRectFilled(a, b, setAlpha(theme::kBrandElectric, 0x66), 2.0f);
     }
   }
   if (learn_.first >= kFirstKey && learn_.first <= kLastKey) {  // first key of a range being played
@@ -2213,9 +2202,7 @@ void MidiView::portLabel(midi::Direction d, const midi::PortRef& ref, bool isCon
     ImGui::SetTooltip("%s", tip.c_str());
   }
   if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
-    portNameEdit_.fill('\0');
-    const auto current = rig_.portName(d, ref);
-    std::copy_n(current.begin(), std::min(current.size(), portNameEdit_.size() - 1), portNameEdit_.begin());
+    copyToBuffer(portNameEdit_, rig_.portName(d, ref));
     ImGui::OpenPopup("##portname");
   }
   if (ImGui::BeginPopup("##portname")) {
@@ -2243,8 +2230,8 @@ void MidiView::drawInspector(float height) {
   ImGui::BeginChild("##inspector", ImVec2(kInspectorWidth, height), ImGuiChildFlags_AlwaysUseWindowPadding);
   ImGui::PopStyleColor();
   ImGui::SetWindowFontScale(settingsScale_);
-  auto it = std::ranges::find(rig_.tracks, selected_, &midi::Track::id);
-  if (it == rig_.tracks.end()) {
+  auto* it = selectedTrack();
+  if (!it) {
     caption("TRACK SETTINGS");
     ImGui::TextDisabled("%s", rig_.tracks.empty() ? "Add a track to start" : "Click a track to edit it");
   } else {
@@ -2277,8 +2264,7 @@ void MidiView::drawInspector(float height) {
         auto& v = dl->VtxBuffer[i];
         const float t = std::clamp((v.pos.x - x0) / (x1 - x0), 0.0f, 1.0f);
         const float fade = (1.0f - t) * (1.0f - t);
-        const auto alpha = static_cast<ImU32>(static_cast<float>((v.col >> IM_COL32_A_SHIFT) & 0xFF) * fade);
-        v.col = (v.col & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
+        v.col = withAlpha(v.col, fade);
       }
     }
     drawTrackSettings(*it, kInspectorWidth - 2 * st.WindowPadding.x - st.ScrollbarSize - 2 * st.ChildBorderSize);
@@ -2612,10 +2598,9 @@ void MidiView::drawMidiSettings() {
     ImGui::SetNextItemWidth(fieldW);
     const bool typing = ImGui::GetActiveID() == ImGui::GetID("##name");
     if (!typing) {  // its label, else the port's own name
-      buf.fill('\0');
       const auto current = rig_.portName(d, ref);
       const std::string& shown = current.empty() ? ref.label() : current;
-      std::copy_n(shown.begin(), std::min(shown.size(), buf.size() - 1), buf.begin());
+      copyToBuffer(buf, shown);
     }
     ImGui::InputText("##name", buf.data(), buf.size());
     if (ImGui::IsItemDeactivatedAfterEdit()) {
@@ -2855,8 +2840,7 @@ void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, f
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (w - d) * 0.5f);
     if (panOk) {
       float v = t.pan < 0 ? 0.5f : static_cast<float>(t.pan) / 127.0f;
-      const std::string text = t.pan < 0 ? "Pan" : t.pan == 64 ? "C" : t.pan < 64 ? std::format("L{}", 64 - t.pan)
-                                                                                     : std::format("R{}", t.pan - 64);
+      const std::string text = t.pan < 0 ? "Pan" : midiPanText(t.pan);
       if (ui::knob("pan", &v, d, text.c_str(), t.pan < 0 ? theme::kUnset : 0, true, 64.0f / 127.0f)) {
         t.pan = std::clamp(static_cast<int>(v * 127.0f + 0.5f), 0, 127);
         changed();
@@ -2952,8 +2936,7 @@ void MidiView::drawTrackSettings(midi::Track& t, float w) {
     const float hh = ImGui::GetFrameHeight() + 8;
     ImGui::GetWindowDrawList()->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + hh), colors.header, 7.0f);
     ImGui::SetCursorScreenPos(ImVec2(hp.x + 4, hp.y + 4));
-    nameEdit_.fill('\0');
-    std::copy_n(t.name.begin(), std::min(t.name.size(), nameEdit_.size() - 1), nameEdit_.begin());
+    copyToBuffer(nameEdit_, t.name);
     ImGui::PushStyleColor(ImGuiCol_FrameBg, theme::kClear);
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, theme::kNamebarHover);
     ImGui::PushStyleColor(ImGuiCol_Text, colors.text);
@@ -3635,8 +3618,7 @@ void MidiView::drawHeaderMenu(midi::Track& t, std::size_t index, std::size_t cou
   (void)hp;
   if (ImGui::IsWindowHovered() && ImGui::GetMousePos().y < ImGui::GetWindowPos().y + headerHeight() + 4 &&
       ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-    nameEdit_.fill('\0');
-    std::copy_n(t.name.begin(), std::min(t.name.size(), nameEdit_.size() - 1), nameEdit_.begin());
+    copyToBuffer(nameEdit_, t.name);
     ImGui::OpenPopup("##trackmenu");
   }
   if (ImGui::IsWindowHovered() && ImGui::GetMousePos().y < ImGui::GetWindowPos().y + headerHeight() + 4)

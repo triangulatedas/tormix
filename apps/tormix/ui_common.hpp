@@ -5,7 +5,9 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <imgui.h>
@@ -38,8 +40,15 @@ StripColors stripColors(std::optional<std::uint32_t> rgb, ImU32 fallback, bool c
 // "#RRGGBB" -> 0xRRGGBB; nullopt for anything else.
 std::optional<std::uint32_t> parseRgb(const std::string& text);
 
-// Shorten text with ".." so it fits `width` pixels.
-std::string fitText(const std::string& text, float width);
+// Shorten text with ".." so it fits `width` pixels (widgets.hpp); colours with another alpha.
+using ui::fitText;
+using ui::setAlpha;
+using ui::withAlpha;
+// `text` into a fixed char buffer for ImGui::InputText: cut to fit (between UTF-8 characters),
+// the rest zeroed, so it is always terminated.
+void copyToBuffer(std::span<char> buf, std::string_view text);
+// A pan position as a knob shows it, from its offset off centre: "C", "L12", "R30".
+std::string panText(int offset);
 // A place on the tape as the transport shows it: "01:23.4" (tenths) or "1:23" (whole seconds).
 std::string tapeClock(double seconds, bool tenths = true);
 float buttonWidth(const std::string& label);

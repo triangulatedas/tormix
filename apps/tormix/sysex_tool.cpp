@@ -59,8 +59,7 @@ std::vector<SysexTool::Device> SysexTool::devices(const midi::Engine& engine, co
 }
 
 void SysexTool::setRequest(const std::string& text) {
-  request_.fill('\0');
-  std::copy_n(text.begin(), std::min(text.size(), request_.size() - 1), request_.begin());
+  copyToBuffer(request_, text);
 }
 
 void SysexTool::capture(std::span<const midi::Engine::Received> incoming, bool windowOpen) {
@@ -316,10 +315,18 @@ namespace {
 
 }  // namespace
 
+namespace {
+// The device type at `index` in soundimport::deviceTypes(); nullopt for -1 (unlisted).
+std::optional<midi::soundimport::DeviceType> deviceType(int index) {
+  auto types = midi::soundimport::deviceTypes();
+  if (index < 0 || index >= static_cast<int>(types.size())) return std::nullopt;
+  return std::move(types[static_cast<std::size_t>(index)]);
+}
+}  // namespace
+
 std::string SysexTool::typeName() const {
-  const auto types = midi::soundimport::deviceTypes();
-  return type_ >= 0 && type_ < static_cast<int>(types.size()) ? types[static_cast<std::size_t>(type_)].name
-                                                              : std::string("device");
+  const auto type = deviceType(type_);
+  return type ? type->name : std::string("device");
 }
 
 namespace {
@@ -410,9 +417,8 @@ void SysexTool::drawTarget(const std::vector<Device>& list) {
   ImGui::TextUnformatted("Device");
   ImGui::SameLine();
   ImGui::SetNextItemWidth(-FLT_MIN);
-  const char* shown = type_ >= 0 && type_ < static_cast<int>(types.size()) ? types[static_cast<std::size_t>(type_)].name.c_str()
-                                                                           : "Other device";
-  if (ImGui::BeginCombo("##type", shown)) {
+  const auto chosen = deviceType(type_);
+  if (ImGui::BeginCombo("##type", chosen ? chosen->name.c_str() : "Other device")) {
     for (std::size_t t = 0; t < types.size(); ++t)
       if (ImGui::Selectable(types[t].name.c_str(), type_ == static_cast<int>(t))) {
         type_ = static_cast<int>(t);
@@ -433,8 +439,7 @@ void SysexTool::chooseFile(bool firmware) {
 }
 
 void SysexTool::drawGet(midi::Engine& engine, const Device& dev) {
-  const auto types = midi::soundimport::deviceTypes();
-  const auto* type = type_ >= 0 && type_ < static_cast<int>(types.size()) ? &types[static_cast<std::size_t>(type_)] : nullptr;
+  const auto type = deviceType(type_);
 
   // 1. Ask it, or start the dump on it.
   ImGui::PushTextWrapPos(0.0f);
@@ -525,13 +530,12 @@ void SysexTool::drawGet(midi::Engine& engine, const Device& dev) {
 }
 
 std::string SysexTool::backupName(const Device& dev) const {
-  const auto types = midi::soundimport::deviceTypes();
-  return type_ >= 0 && type_ < static_cast<int>(types.size()) ? types[static_cast<std::size_t>(type_)].name : dev.name;
+  const auto type = deviceType(type_);
+  return type ? type->name : dev.name;
 }
 
 void SysexTool::drawSend(midi::Engine& engine, const Device& dev) {
-  const auto types = midi::soundimport::deviceTypes();
-  const auto* type = type_ >= 0 && type_ < static_cast<int>(types.size()) ? &types[static_cast<std::size_t>(type_)] : nullptr;
+  const auto type = deviceType(type_);
   const auto who = type ? type->name : dev.name;
   if (sending()) {
     drawProgress("send");
@@ -695,7 +699,7 @@ void SysexTool::drawImport(const char* id, std::span<const midi::Message> msgs, 
       for (std::size_t i = 0; i < found->banks.size(); ++i) {
         if (i) ImGui::SameLine(0, 1);
         if (ui::segment(std::format("{}##bank", found->banks[i]).c_str(), importBank_ == static_cast<int>(i), theme::kControlOn,
-                        i == 0 ? ui::Seg::First : i + 1 == found->banks.size() ? ui::Seg::Last : ui::Seg::Middle))
+                        segPos(i, found->banks.size())))
           importBank_ = static_cast<int>(i);
       }
       ImGui::Spacing();

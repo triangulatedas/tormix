@@ -57,11 +57,6 @@ ImU32 ghost(ImU32 c) {
   return ImGui::ColorConvertFloat4ToU32(ImVec4(f(v.x), f(v.y), f(v.z), v.w));
 }
 
-ImU32 withAlpha(ImU32 c, float a) {
-  const auto alpha = static_cast<ImU32>(std::clamp(a, 0.0f, 1.0f) * static_cast<float>((c >> IM_COL32_A_SHIFT) & 0xFF));
-  return (c & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
-}
-
 std::string clock(double t, bool tenths = true) { return tapeClock(t, tenths); }
 
 // A tempo marker's chip on the ruler: its text ("96 3/4") and width.
@@ -915,7 +910,7 @@ RecorderView::RulerResult RecorderView::loudnessRuler(const char* id, double& lu
   const auto valueAt = [&](float x) { return kLufsMin + (std::clamp(x, x0, x1) - x0) / (x1 - x0) * (kLufsMax - kLufsMin); };
   const float barY = p.y + 9.0f, barH = 6.0f;
   const float alpha = on ? 1.0f : 0.28f;
-  auto fade = [&](ImU32 c) { return (c & 0x00FFFFFFu) | (static_cast<ImU32>(static_cast<float>(c >> 24) * alpha) << 24); };
+  auto fade = [&](ImU32 c) { return withAlpha(c, alpha); };
   // Quiet to loud: the brand's electric blue into its spark orange.
   dl->AddRectFilled(ImVec2(x0 - 1, barY - 1), ImVec2(x1 + 1, barY + barH + 1), theme::kSurfaceSlot, barH);
   dl->AddRectFilledMultiColor(ImVec2(x0 + 2, barY), ImVec2(x1 - 2, barY + barH), fade(theme::kBrandElectric), fade(theme::kBrandSpark),
@@ -1695,7 +1690,7 @@ void RecorderView::drawProjectReel() {
     projectNameFor_ = reelName_;
   }
   std::array<char, 64> buf{};
-  std::copy_n(projectName_.begin(), std::min(projectName_.size(), buf.size() - 1), buf.begin());
+  copyToBuffer(buf, projectName_);
   ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
   ImGui::BeginDisabled(recording_);
   if (ImGui::InputText("##projname", buf.data(), buf.size())) projectName_ = buf.data();

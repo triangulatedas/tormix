@@ -18,6 +18,8 @@ struct Image {
   std::vector<std::uint8_t> rgba;
 };
 [[nodiscard]] Image decodePng(std::span<const std::uint8_t> png);
+// `img` as an OpenGL texture (linear filtering), for ImGui to draw: its name, 0 for an empty image.
+[[nodiscard]] unsigned uploadTexture(const Image& img);
 
 // What ships inside Tormix and under which license (the full text is embedded).
 struct License {

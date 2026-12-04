@@ -57,11 +57,14 @@ std::string tapeClock(double t, bool tenths) {
   return std::format("{:02}:{:02}.{}", d / 600, (d / 10) % 60, d % 10);
 }
 
-std::string fitText(const std::string& text, float width) {
-  if (ImGui::CalcTextSize(text.c_str()).x <= width) return text;
-  std::string s = text;
-  while (!s.empty() && ImGui::CalcTextSize((s + "..").c_str()).x > width) s.pop_back();
-  return s + "..";
+void copyToBuffer(std::span<char> buf, std::string_view text) {
+  if (buf.empty()) return;
+  const auto n = ui::utf8Prefix(text, buf.size() - 1);
+  std::ranges::fill(std::ranges::copy(text.substr(0, n), buf.begin()).out, buf.end(), '\0');
+}
+
+std::string panText(int offset) {
+  return offset == 0 ? std::string("C") : offset < 0 ? std::format("L{}", -offset) : std::format("R{}", offset);
 }
 
 float buttonWidth(const std::string& label) {

@@ -305,14 +305,20 @@ void SoftSynths::startScan(bool rescan) {
   });
 }
 
-bool SoftSynths::pairItems(int& first, const AudioTarget& target) {
+namespace {
+// The pairs to choose from, as menu items or a combo's rows: the target's (those it can't mix
+// disabled, why on hover), or any of the first 16 outputs when it doesn't say. True when
+// another one was chosen into `first`.
+bool pairRows(int& first, const AudioTarget& target, bool menu) {
   std::vector<AudioPair> pairs = target.pairs;
   if (pairs.empty())
     for (int f = 0; f < 16; f += 2) pairs.push_back({f, {}, true, {}});
   bool changed = false;
   for (const auto& p : pairs) {
     ImGui::BeginDisabled(!p.usable);
-    if (ImGui::MenuItem(pairLabel(p).c_str(), nullptr, p.first == first, p.usable) && p.first != first) {
+    const bool picked = menu ? ImGui::MenuItem(pairLabel(p).c_str(), nullptr, p.first == first, p.usable)
+                             : ImGui::Selectable(pairLabel(p).c_str(), p.first == first);
+    if (picked && p.usable && p.first != first) {
       first = p.first;
       changed = true;
     }
@@ -321,6 +327,9 @@ bool SoftSynths::pairItems(int& first, const AudioTarget& target) {
   }
   return changed;
 }
+}  // namespace
+
+bool SoftSynths::pairItems(int& first, const AudioTarget& target) { return pairRows(first, target, true); }
 
 std::string SoftSynths::pairName(int first, const AudioTarget& target) {
   const auto it = std::ranges::find(target.pairs, first, &AudioPair::first);
@@ -328,29 +337,17 @@ std::string SoftSynths::pairName(int first, const AudioTarget& target) {
 }
 
 bool SoftSynths::pairCombo(const char* id, int& first, const AudioTarget& target, float width) {
-  std::vector<AudioPair> pairs = target.pairs;
-  if (pairs.empty())
-    for (int f = 0; f < 16; f += 2) pairs.push_back({f, {}, true, {}});
-  const auto cur = std::ranges::find(pairs, first, &AudioPair::first);
-  const std::string label = cur != pairs.end() ? pairLabel(*cur) : std::format("USB {}/{}", first + 1, first + 2);
+  const auto cur = std::ranges::find(target.pairs, first, &AudioPair::first);
   bool changed = false;
   ImGui::SetNextItemWidth(width);
-  if (ImGui::BeginCombo(id, label.c_str())) {
-    for (const auto& p : pairs) {
-      ImGui::BeginDisabled(!p.usable);
-      if (ImGui::Selectable(pairLabel(p).c_str(), p.first == first) && p.usable) {
-        first = p.first;
-        changed = true;
-      }
-      ImGui::EndDisabled();
-      if (!p.usable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", p.why.c_str());
-    }
+  if (ImGui::BeginCombo(id, pairName(first, target).c_str())) {
+    changed = pairRows(first, target, false);
     ImGui::EndCombo();
   }
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("Where it plays: a pair of the interface's USB playback channels,\n"
                       "a strip in the mixer view (fader, sends, meters)");
-  if (cur != pairs.end() && !cur->usable) {
+  if (cur != target.pairs.end() && !cur->usable) {
     ImGui::SameLine();
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "not heard");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", cur->why.c_str());
@@ -801,14 +798,7 @@ const SoftSynths::Picture& SoftSynths::picture(const midi::SoftInstrument& si) {
   const auto bytes = platform::readFile(file).value_or("");
   const auto img = decodePng(platform::asBytes(bytes));
   if (img.width == 0) return p;
-  GLuint gl = 0;
-  glGenTextures(1, &gl);
-  glBindTexture(GL_TEXTURE_2D, gl);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, img.width, img.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, img.rgba.data());
-  p.texture = gl;
+  p.texture = uploadTexture(img);
   p.width = static_cast<float>(img.width);
   p.height = static_cast<float>(img.height);
   return p;
@@ -889,8 +879,8 @@ SoftSynths::RackResult SoftSynths::drawRack(midi::Rig& rig, const AudioTarget& t
         const auto hue = std::hash<std::string>{}(si.pluginName) % kPalette.size();
         const ImU32 c = kPalette[hue];
         cdl->AddRectFilled(p, q, theme::kBrandGround, theme::kRadiusCard);
-        cdl->AddRectFilledMultiColor(ImVec2(p.x + 1, p.y + 1), ImVec2(q.x - 1, q.y - 1), (c & 0x00FFFFFF) | 0x66000000u,
-                                     (c & 0x00FFFFFF) | 0x66000000u, (c & 0x00FFFFFF) | 0x14000000u, (c & 0x00FFFFFF) | 0x14000000u);
+        cdl->AddRectFilledMultiColor(ImVec2(p.x + 1, p.y + 1), ImVec2(q.x - 1, q.y - 1), setAlpha(c, 0x66), setAlpha(c, 0x66),
+                                     setAlpha(c, 0x14), setAlpha(c, 0x14));
       }
       // The name on a veil that dims the picture a little: when pointed at (always on a card
       // without a picture, which would say nothing otherwise).

@@ -85,6 +85,50 @@ std::string pairHardwareLabel(const std::string& a, const std::string& b) {
   return a + " + " + b;
 }
 
+// The channel sharing `ch`'s strip: its software-linked partner, else its stereo partner when
+// pairs are merged and that one is shown; nullptr: a strip of its own.
+const Channel* stripPartner(const DeviceModel& m, const surface::DeviceLayout& layout, const Channel& ch) {
+  if (auto soft = layout.softPartner(m, ch.number)) return m.input(*soft);
+  if (layout.mergeStereo && ch.stereoPartner && layout.isVisible(*ch.stereoPartner)) return m.input(*ch.stereoPartner);
+  return nullptr;
+}
+// A strip's name and its source (the hardware inputs), both channels' for a pair.
+std::string stripName(const surface::DeviceLayout& layout, const Channel& ch, const Channel* partner) {
+  return partner ? pairLabel(layout.labelFor(ch), layout.labelFor(*partner)) : layout.labelFor(ch);
+}
+std::string stripSource(const Channel& ch, const Channel* partner) {
+  return partner ? pairHardwareLabel(ch.hardwareLabel, partner->hardwareLabel) : ch.hardwareLabel;
+}
+
+// A strip: a bordered child window, its body tinted when `body` is set.
+void beginStrip(const char* id, ImVec2 size, std::optional<ImU32> body) {
+  if (body) ImGui::PushStyleColor(ImGuiCol_ChildBg, *body);
+  ImGui::BeginChild(id, size, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
+  if (body) ImGui::PopStyleColor();
+}
+
+// A strip's header across `w`: a box in `fill` (framed in `outline` when set) with the title and
+// the line under it centred, then a gap. Returns the box's top-left (for its menu and marks).
+ImVec2 stripHeader(float w, ImU32 fill, const std::string& title, ImU32 titleColor, const std::string& sub, ImU32 subColor,
+                   ImU32 outline = 0) {
+  const ImVec2 hp = ImGui::GetCursorScreenPos();
+  const ImVec2 end(hp.x + w, hp.y + headerHeight());
+  auto* dl = ImGui::GetWindowDrawList();
+  dl->AddRectFilled(hp, end, fill, theme::kRadiusFrame);
+  if (outline) dl->AddRect(hp, end, outline, theme::kRadiusFrame, 0, 2.0f);
+  ImGui::Dummy(ImVec2(0, 2));
+  centeredText(title, w, titleColor);
+  centeredText(sub, w, subColor);
+  ImGui::Dummy(ImVec2(0, 4));
+  return hp;
+}
+
+// The value line of a fader the device won't let be heard: "blocked", why on hover.
+void blockedValue(const std::string& why, float w) {
+  centeredText("blocked", w, theme::kStateWarning);
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", why.c_str());
+}
+
 // Fader position of 0 dB, for the detent on fader-curve params; -1 (none) for other params.
 float unityDetent(const Param* p) {
   return p && p->info.curve == Curve::Fader ? static_cast<float>(dbToFader(0.0)) : -1.0f;
@@ -108,47 +152,10 @@ bool bindable(ImGuiKey k) {
   return k != ImGuiKey_Escape;
 }
 
-// Horizontal level bar on the -60..0 dBFS scale, in the meter zone colours.
-void hMeter(ImDrawList* dl, ImVec2 a, ImVec2 b, const ui::MeterView& v) {
-  dl->AddRectFilled(a, b, theme::kSurfaceWell, 1.5f);
-  const float w = b.x - a.x;
-  auto x = [&](float db) { return a.x + w * std::clamp((db - ui::kMeterFloorDb) / -ui::kMeterFloorDb, 0.0f, 1.0f); };
-  const float level = x(v.db);
-  struct Zone {
-    float from, to;
-    ImU32 color;
-  };
-  for (const Zone z : {Zone{ui::kMeterFloorDb, -18.0f, theme::kMeterGreen}, Zone{-18.0f, -6.0f, theme::kMeterYellow},
-                       Zone{-6.0f, 0.0f, theme::kMeterRed}}) {
-    const float x0 = x(z.from), x1 = std::min(level, x(z.to));
-    if (x1 > x0) dl->AddRectFilled(ImVec2(x0, a.y), ImVec2(x1, b.y), z.color);
-  }
-  if (v.peakDb > ui::kMeterFloorDb) {
-    const float px = x(v.peakDb);
-    dl->AddLine(ImVec2(px, a.y), ImVec2(px, b.y), theme::kMeterPeak, 1.5f);
-  }
-}
-
-// The same, standing up (bottom = -60 dBFS).
-void vMeter(ImDrawList* dl, ImVec2 a, ImVec2 b, const ui::MeterView& v) {
-  dl->AddRectFilled(a, b, theme::kSurfaceWell, 1.5f);
-  const float h = b.y - a.y;
-  auto y = [&](float db) { return b.y - h * std::clamp((db - ui::kMeterFloorDb) / -ui::kMeterFloorDb, 0.0f, 1.0f); };
-  const float level = y(v.db);
-  struct Zone {
-    float from, to;
-    ImU32 color;
-  };
-  for (const Zone z : {Zone{ui::kMeterFloorDb, -18.0f, theme::kMeterGreen}, Zone{-18.0f, -6.0f, theme::kMeterYellow},
-                       Zone{-6.0f, 0.0f, theme::kMeterRed}}) {
-    const float y0 = y(z.from), y1 = std::max(level, y(z.to));
-    if (y1 < y0) dl->AddRectFilled(ImVec2(a.x, y1), ImVec2(b.x, y0), z.color);
-  }
-  if (v.peakDb > ui::kMeterFloorDb) {
-    const float py = y(v.peakDb);
-    dl->AddLine(ImVec2(a.x, py), ImVec2(b.x, py), theme::kMeterPeak, 1.5f);
-  }
-}
+// The routing view's level bars: a rounded well, a thin peak line, no clip colour.
+constexpr ui::MeterStyle kRouteMeter{.rounding = 1.5f, .peakThickness = 1.5f, .clipColor = false};
+void hMeter(ImDrawList* dl, ImVec2 a, ImVec2 b, const ui::MeterView& v) { ui::meterBar(dl, a, b, v, false, kRouteMeter); }
+void vMeter(ImDrawList* dl, ImVec2 a, ImVec2 b, const ui::MeterView& v) { ui::meterBar(dl, a, b, v, true, kRouteMeter); }
 
 // Text reading bottom to top, its baseline side at `bottomLeft.x`, ending at most `maxLen` up.
 void verticalText(ImDrawList* dl, ImVec2 bottomLeft, const std::string& text, ImU32 color, float maxLen) {
@@ -407,8 +414,13 @@ std::optional<std::size_t> App::deviceIndex(std::string_view backend) const {
 }
 
 const MixerSession* App::sessionFor(std::string_view backend) const {
-  auto it = std::ranges::find(devices_, backend, &Device::backend);
-  return it == devices_.end() ? nullptr : it->session.get();
+  const auto i = deviceIndex(backend);
+  return i ? devices_[*i].session.get() : nullptr;
+}
+
+MixerSession* App::sessionFor(std::string_view backend) {
+  const auto i = deviceIndex(backend);
+  return i ? devices_[*i].session.get() : nullptr;
 }
 
 std::string App::deviceName(const Device& d) const {
@@ -545,25 +557,35 @@ void App::markLayoutDirty() {
   layoutChanged_ = std::chrono::steady_clock::now();
 }
 
-void App::floatControl(const std::string& id, bool changed, float value) {
-  if (ImGui::IsItemActivated()) session().beginEdit(id);
-  if (changed) (void)session().set(id, value);
-  if (ImGui::IsItemDeactivated()) session().endEdit(id);
+void App::floatControl(const std::string& id, bool changed, float value) { floatControl(std::span(&id, 1), changed, value); }
+
+void App::floatControl(std::span<const std::string> ids, bool changed, float value) {
+  if (ImGui::IsItemActivated())
+    for (const auto& i : ids) session().beginEdit(i);
+  if (changed)
+    for (const auto& i : ids) (void)session().set(i, value);
+  if (ImGui::IsItemDeactivated())
+    for (const auto& i : ids) session().endEdit(i);
+}
+
+bool App::toggleWidget(const std::string& id, const char* label, float width, unsigned int color,
+                       std::optional<ui::Icon> icon, bool* wasOn) {
+  if (!session().param(id)) {
+    ImGui::Dummy(ImVec2(width, ImGui::GetFrameHeight()));
+    return false;
+  }
+  *wasOn = on(session(), id);
+  ImGui::PushID(id.c_str());
+  const ImVec2 size(width, ImGui::GetFrameHeight());
+  const bool clicked = icon ? ui::iconToggle("##t", *icon, *wasOn, size, color) : ui::toggle(label, *wasOn, size, color);
+  if (icon && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", label);
+  ImGui::PopID();
+  return clicked;
 }
 
 void App::toggleControl(const std::string& id, const char* label, float width, unsigned int color,
                         std::optional<ui::Icon> icon) {
-  if (!session().param(id)) {
-    ImGui::Dummy(ImVec2(width, ImGui::GetFrameHeight()));
-    return;
-  }
-  const bool isOn = on(session(), id);
-  ImGui::PushID(id.c_str());
-  const ImVec2 size(width, ImGui::GetFrameHeight());
-  if (icon ? ui::iconToggle("##t", *icon, isOn, size, color) : ui::toggle(label, isOn, size, color))
-    (void)session().set(id, isOn ? 0.0f : 1.0f);
-  if (icon && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", label);
-  ImGui::PopID();
+  if (bool wasOn = false; toggleWidget(id, label, width, color, icon, &wasOn)) (void)session().set(id, wasOn ? 0.0f : 1.0f);
 }
 
 void App::draw() {
@@ -758,9 +780,7 @@ void App::connectLoopbacks() {
       continue;
     }
     const auto deviceId = t.id.substr(3, colon - 3);
-    MixerSession* session = nullptr;
-    for (auto& d : devices_)
-      if (d.session->model() && d.session->model()->info.id == deviceId) session = d.session.get();
+    MixerSession* session = sessionOf(deviceId);
     if (!session) {
       out.why = std::format("The interface with {} isn't connected", t.source);
       continue;
@@ -809,8 +829,7 @@ void App::connectLoopbacks() {
   // Sends Tormix turned on that no track needs now: off again.
   for (const auto& [deviceId, id] : loopbackSends_) {
     if (keep.contains({deviceId, id})) continue;
-    for (auto& d : devices_)
-      if (d.session->model() && d.session->model()->info.id == deviceId) (void)d.session->set(id, 0.0f);
+    if (auto* s = sessionOf(deviceId)) (void)s->set(id, 0.0f);
   }
   loopbackSends_ = std::move(keep);
   midi_->setLoopbacks(std::move(result));
@@ -821,11 +840,9 @@ std::string App::recordId(const DeviceModel& m, int n) { return std::format("in:
 void App::toggleChannelRecord(const DeviceModel& m, const surface::DeviceLayout& layout, int n) {
   const auto* ch = m.input(n);
   if (!ch) return;
-  const Channel* partner = nullptr;
-  if (auto soft = layout.softPartner(m, n)) partner = m.input(*soft);
-  else if (layout.mergeStereo && ch->stereoPartner && layout.isVisible(*ch->stereoPartner)) partner = m.input(*ch->stereoPartner);
-  const auto name = partner ? pairLabel(layout.labelFor(*ch), layout.labelFor(*partner)) : layout.labelFor(*ch);
-  const auto source = partner ? pairHardwareLabel(ch->hardwareLabel, partner->hardwareLabel) : ch->hardwareLabel;
+  const Channel* partner = stripPartner(m, layout, *ch);
+  const auto name = stripName(layout, *ch, partner);
+  const auto source = stripSource(*ch, partner);
   // Record on a channel not on the tape yet: put it there and mark it, in one click.
   const auto id = recordId(m, n);
   if (!recorder_.onTape(id)) {
@@ -864,9 +881,7 @@ std::optional<RecorderView::AudioSide::ChannelMix> App::channelMix(const std::st
   const auto* ch = m.input(n);
   if (!ch) return std::nullopt;
   const auto& layout = layouts_.forDevice(m.info.id);
-  const Channel* partner = nullptr;
-  if (auto soft = layout.softPartner(m, n)) partner = m.input(*soft);
-  else if (layout.mergeStereo && ch->stereoPartner && layout.isVisible(*ch->stereoPartner)) partner = m.input(*ch->stereoPartner);
+  const Channel* partner = stripPartner(m, layout, *ch);
   RecorderView::AudioSide::ChannelMix mix;
   const auto level = session.getFloat(std::format("mix.main.input.{}.level", n));
   if (level) mix.db = *level <= 0.0f ? -60.0 : std::max(-60.0, faderToDb(*level));
@@ -890,12 +905,8 @@ std::vector<RecorderView::AudioChoice> App::audioChoices() {
   const auto& m = *model;
   const auto& layout = layouts_.forDevice(m.info.id);
   for (const auto* ch : shownStrips(m, layout)) {
-    const Channel* partner = nullptr;
-    if (auto soft = layout.softPartner(m, ch->number)) partner = m.input(*soft);
-    else if (layout.mergeStereo && ch->stereoPartner && layout.isVisible(*ch->stereoPartner)) partner = m.input(*ch->stereoPartner);
-    out.push_back({recordId(m, ch->number),
-                   partner ? pairLabel(layout.labelFor(*ch), layout.labelFor(*partner)) : layout.labelFor(*ch),
-                   partner ? pairHardwareLabel(ch->hardwareLabel, partner->hardwareLabel) : ch->hardwareLabel});
+    const Channel* partner = stripPartner(m, layout, *ch);
+    out.push_back({recordId(m, ch->number), stripName(layout, *ch, partner), stripSource(*ch, partner)});
   }
   return out;
 }
@@ -1005,10 +1016,7 @@ NowPlaying App::mixerScreen() {
     return n;
   }
   n.performance = mixName;
-  const Channel* partner = nullptr;
-  if (auto soft = layout.softPartner(m, sel)) partner = m.input(*soft);
-  else if (layout.mergeStereo && ch->stereoPartner && layout.isVisible(*ch->stereoPartner)) partner = m.input(*ch->stereoPartner);
-  n.track = partner ? pairLabel(layout.labelFor(*ch), layout.labelFor(*partner)) : layout.labelFor(*ch);
+  n.track = stripName(layout, *ch, stripPartner(m, layout, *ch));
   n.sound = level(std::format("mix.{}.input.{}.level", layout.mix, sel));
   if (on(session(), std::format("mix.main.input.{}.mute", sel))) n.sound += "  Mute";
   if (on(session(), std::format("mix.main.input.{}.solo", sel))) n.sound += "  Solo";
@@ -1124,7 +1132,7 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
           const int pct = static_cast<int>(std::lround(t.pan * 100.0));
           st.knob = static_cast<float>((t.pan + 1.0) * 0.5);
           st.knobCentred = true;
-          st.knobText = pct == 0 ? "C" : pct < 0 ? std::format("L{}", -pct) : std::format("R{}", pct);
+          st.knobText = panText(pct);
         }
       }
       snap.strips.push_back(std::move(st));
@@ -1147,10 +1155,8 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
     s.id = std::to_string(n);
     s.selected = n == selectedInput_;
     s.record = recorder_.recordMarked(recordId(m, n));
-    const Channel* partner = nullptr;
-    if (auto soft = layout->softPartner(m, n)) partner = m.input(*soft);
-    else if (layout->mergeStereo && ch->stereoPartner && layout->isVisible(*ch->stereoPartner)) partner = m.input(*ch->stereoPartner);
-    s.name = partner ? pairLabel(layout->labelFor(*ch), layout->labelFor(*partner)) : layout->labelFor(*ch);
+    const Channel* partner = stripPartner(m, *layout, *ch);
+    s.name = stripName(*layout, *ch, partner);
     if (const auto c = channelColor(n)) {
       s.color = *c;
     } else {
@@ -1185,7 +1191,7 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
           const int pct = static_cast<int>(std::lround((p - 0.5f) * 200.0f));
           s.knob = p;
           s.knobCentred = true;
-          s.knobText = pct == 0 ? "C" : pct < 0 ? std::format("L{}", -pct) : std::format("R{}", pct);
+          s.knobText = panText(pct);
         }
         break;
       }
@@ -2204,28 +2210,13 @@ void App::drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float 
 
 void App::linkedFloat(const DeviceModel& m, const surface::DeviceLayout& layout, const std::string& id, bool changed,
                       float value) {
-  const auto ids = surface::linkedTargets(layout, m, id);
-  if (ImGui::IsItemActivated())
-    for (const auto& i : ids) session().beginEdit(i);
-  if (changed)
-    for (const auto& i : ids) (void)session().set(i, value);
-  if (ImGui::IsItemDeactivated())
-    for (const auto& i : ids) session().endEdit(i);
+  floatControl(surface::linkedTargets(layout, m, id), changed, value);
 }
 
 void App::linkedToggle(const DeviceModel& m, const surface::DeviceLayout& layout, const std::string& id,
                        const char* label, float width, unsigned int color, std::optional<ui::Icon> icon) {
-  if (!session().param(id)) {
-    ImGui::Dummy(ImVec2(width, ImGui::GetFrameHeight()));
-    return;
-  }
-  const bool isOn = on(session(), id);
-  ImGui::PushID(id.c_str());
-  const ImVec2 size(width, ImGui::GetFrameHeight());
-  if (icon ? ui::iconToggle("##t", *icon, isOn, size, color) : ui::toggle(label, isOn, size, color))
-    for (const auto& i : surface::linkedTargets(layout, m, id)) (void)session().set(i, isOn ? 0.0f : 1.0f);
-  if (icon && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", label);
-  ImGui::PopID();
+  if (bool wasOn = false; toggleWidget(id, label, width, color, icon, &wasOn))
+    for (const auto& i : surface::linkedTargets(layout, m, id)) (void)session().set(i, wasOn ? 0.0f : 1.0f);
 }
 
 std::optional<std::uint32_t> App::channelColor(int channel) const {
@@ -2274,14 +2265,9 @@ void App::drawSends(const DeviceModel& m, const surface::DeviceLayout& layout, i
       const ImVec2 kp = ImGui::GetCursorScreenPos();
       bool changed = ui::knob("send", &v, d, "", mixColor(mix.id), false, unityDetent(p));
       {  // aux name under the knob, small so most names fit
-        std::string name = layout.mixLabelFor(mix);
-        auto width = [&](const std::string& t) { return captionWidth(t.c_str()); };
-        if (width(name) > col) {
-          while (!name.empty() && width(name + "..") > col) name.pop_back();
-          name += "..";
-        }
+        const std::string name = fitText(layout.mixLabelFor(mix), col, captionSize());
         ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), captionSize(),
-                                            ImVec2(kp.x + (d - width(name)) * 0.5f, kp.y + d + 1.0f),
+                                            ImVec2(kp.x + (d - captionWidth(name.c_str())) * 0.5f, kp.y + d + 1.0f),
                                             theme::kSendLabel, name.c_str());
       }
       if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
@@ -2305,36 +2291,22 @@ void App::drawReturnStrip(surface::DeviceLayout& layout, const Mix& mix, float h
   const auto colors = stripColors(colorOf(session().param(std::format("mix.{}.color", mix.id))), theme::kHeaderMix,
                                   layout.colorStrips);
   ImGui::PushID(mix.id.c_str());
-  if (colors.body) ImGui::PushStyleColor(ImGuiCol_ChildBg, *colors.body);
-  ImGui::BeginChild("##return", ImVec2(kReturnStripWidth, height), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
-  if (colors.body) ImGui::PopStyleColor();
+  beginStrip("##return", ImVec2(kReturnStripWidth, height), colors.body);
   const float w = ImGui::GetContentRegionAvail().x;
-  const ImVec2 hp = ImGui::GetCursorScreenPos();
-  ImGui::GetWindowDrawList()->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()), colors.header, 3.0f);
-  if (layout.mix == mix.id) ImGui::GetWindowDrawList()->AddRect(hp, ImVec2(hp.x + w, hp.y + headerHeight()), theme::kSelectPrimary, theme::kRadiusFrame, 0, 2.0f);
-  ImGui::Dummy(ImVec2(0, 2));
-  centeredText(layout.mixLabelFor(mix), w, colors.text);
-  centeredText(mix.hardwareLabel != layout.mixLabelFor(mix) ? mix.hardwareLabel : "return", w, colors.subText);
+  const ImVec2 hp = stripHeader(w, colors.header, layout.mixLabelFor(mix), colors.text,
+                                mix.hardwareLabel != layout.mixLabelFor(mix) ? mix.hardwareLabel : "return", colors.subText,
+                                layout.mix == mix.id ? theme::kSelectPrimary : 0u);
   // Left-click the header: show this mix on all faders (like the Mix menu). Right-click: rename/color.
   if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(hp, ImVec2(hp.x + w, hp.y + headerHeight()))) {
     ImGui::SetTooltip("Click: show %s on all faders  |  right-click: name and color", layout.mixLabelFor(mix).c_str());
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) showMix(layout, layout.mix == mix.id ? std::string("main") : mix.id);
   }
   headerMenu("##retmenu", hp, w, mix.hardwareLabel, {"mix." + mix.id + ".name"}, {"mix." + mix.id + ".color"});
-  ImGui::Dummy(ImVec2(0, 4));
 
   const std::string base = "mix." + mix.id;
   toggleControl(base + ".mute", "Mute this mix", w, kMuteColor, ui::Icon::Mute);
   toggleControl(base + ".mono", "MONO", w, kLinkColor);
-  const float valueH = ImGui::GetTextLineHeightWithSpacing();
-  const float faderH = std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH);
-  if (const auto* lp = session().param(base + ".level")) {
-    float v = session().getFloat(base + ".level").value_or(0.0f);
-    const auto meters = meterViews({base + ".l", base + ".r"});
-    const bool changed = ui::fader("retlevel", &v, ImVec2(w, faderH), colors.header, meters, unityDetent(lp));
-    floatControl(base + ".level", changed, v);
-    centeredText(formatValue(*lp), w);
-  }
+  busFader("retlevel", base, w, colors.header);
   ImGui::EndChild();
   ImGui::PopID();
 }
@@ -2661,7 +2633,29 @@ ui::MeterView App::smoothMeter(const std::string& id, float level) {
   return ui::MeterView{st.db, st.peakDb};
 }
 
-std::vector<ui::MeterView> App::meterViews(std::initializer_list<std::string> ids) {
+std::optional<App::StripFader> App::stripFader(const char* id, const std::string& levelId, float w, float valueH, ImU32 accent,
+                                               std::span<const std::string> meterIds, bool disabled, bool record) {
+  const float faderH = std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH);
+  const auto* lp = session().param(levelId);
+  if (!lp) return std::nullopt;
+  StripFader f{lp, session().getFloat(levelId).value_or(0.0f), false};
+  const auto meters = meterViews(meterIds);
+  ImGui::BeginDisabled(disabled);
+  f.changed = ui::fader(id, &f.value, ImVec2(w, faderH), accent, meters, unityDetent(lp), record);
+  ImGui::EndDisabled();
+  return f;
+}
+
+void App::busFader(const char* id, const std::string& base, float w, ImU32 accent) {
+  const std::string levelId = base + ".level";
+  const std::array meterIds{base + ".l", base + ".r"};
+  if (const auto f = stripFader(id, levelId, w, ImGui::GetTextLineHeightWithSpacing(), accent, meterIds)) {
+    floatControl(levelId, f->changed, f->value);
+    centeredText(formatValue(*f->param), w);
+  }
+}
+
+std::vector<ui::MeterView> App::meterViews(std::span<const std::string> ids) {
   std::vector<ui::MeterView> out;
   for (const auto& id : ids)
     if (auto m = meterView(id)) out.push_back(*m);
@@ -2847,19 +2841,14 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
 
   const auto colors = stripColors(channelColor(n), kindColor(ch.kind), layout.colorStrips);
   ImGui::PushID(n);
-  if (colors.body) ImGui::PushStyleColor(ImGuiCol_ChildBg, *colors.body);
-  ImGui::BeginChild("##strip", ImVec2(kStripWidth, height), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
-  if (colors.body) ImGui::PopStyleColor();
+  beginStrip("##strip", ImVec2(kStripWidth, height), colors.body);
   const float w = ImGui::GetContentRegionAvail().x;
 
   // Header: label, in the channel color (or by channel kind when none is set)
-  const std::string label = partner ? pairLabel(layout.labelFor(ch), layout.labelFor(*partner)) : layout.labelFor(ch);
-  const ImVec2 hp = ImGui::GetCursorScreenPos();
-  ImGui::GetWindowDrawList()->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()), colors.header, 3.0f);
-  ImGui::Dummy(ImVec2(0, 2));
-  centeredText(label, w, colors.text);
-  const auto hw = partner ? pairHardwareLabel(ch.hardwareLabel, partner->hardwareLabel) : ch.hardwareLabel;
-  centeredText(hw == label ? std::string{} : hw, w, colors.subText);  // no name of its own: once is enough
+  const std::string label = stripName(layout, ch, partner);
+  const auto hw = stripSource(ch, partner);
+  const ImVec2 hp = stripHeader(w, colors.header, label, colors.text, hw == label ? std::string{} : hw,  // no name of its own: once is enough
+                                colors.subText);
   {
     std::vector<std::string> ids{ch.id};
     if (const int pn = partner ? partner->number : ch.stereoPartner.value_or(0); pn > 0) ids.push_back(std::format("input.{}", pn));
@@ -2873,7 +2862,6 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
   if (recorder_.onTape(recordId(m, n))) recorder_.renameAudio(recordId(m, n), label);
   const auto blocked = blockedWhy(session(), {n, partner ? partner->number : 0});
   if (!blocked.empty()) blockedMark(hp, w, blocked);
-  ImGui::Dummy(ImVec2(0, 4));
 
   drawPreamp(ch, w, partner);
   // Link icon + pan; a hardware-linked pair has a stereo width instead (its two pans move symmetrically).
@@ -2911,26 +2899,20 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
 
   const std::string levelId = std::format("mix.{}.input.{}.level", layout.mix, n);
   const float valueH = ImGui::GetTextLineHeightWithSpacing() + 4.0f;
-  const float faderH = std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH);
-  if (const auto* lp = session().param(levelId)) {
-    float v = session().getFloat(levelId).value_or(0.0f);
-    const auto meters = partner ? meterViews({std::format("input.{}", n), std::format("input.{}", partner->number)})
-                                : meterViews({std::format("input.{}", n)});
-    ImGui::BeginDisabled(!blocked.empty());
-    const bool changed = ui::fader("level", &v, ImVec2(w, faderH), colors.header, meters, unityDetent(lp),
-                                   recorder_.recordMarked(recordId(m, n)));
-    ImGui::EndDisabled();
-    linkedFloat(m, layout, levelId, changed && blocked.empty(), v);
+  std::vector<std::string> meterIds{std::format("input.{}", n)};
+  if (partner) meterIds.push_back(std::format("input.{}", partner->number));
+  if (const auto f = stripFader("level", levelId, w, valueH, colors.header, meterIds, !blocked.empty(),
+                                recorder_.recordMarked(recordId(m, n)))) {
+    linkedFloat(m, layout, levelId, f->changed && blocked.empty(), f->value);
     const bool outOfMixer = session().param(inMixer) && !on(session(), inMixer);
     if (!blocked.empty()) {
-      centeredText("blocked", w, theme::kStateWarning);
-      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", blocked.c_str());
+      blockedValue(blocked, w);
     } else {
-      centeredText(outOfMixer ? std::string("not in mix") : formatValue(*lp), w, outOfMixer ? theme::kTextMuted : 0u);
+      centeredText(outOfMixer ? std::string("not in mix") : formatValue(*f->param), w, outOfMixer ? theme::kTextMuted : 0u);
       if (outOfMixer && ImGui::IsItemHovered()) ImGui::SetTooltip("Not in the mixer: moving the fader adds it");
     }
   } else {
-    ImGui::Dummy(ImVec2(w, faderH));
+    ImGui::Dummy(ImVec2(w, std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH)));
     centeredText("-", w);
   }
   faderPanel.end();
@@ -2954,26 +2936,17 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   };
   const bool perChannel = ownControls(a) || ownControls(b);
   ImGui::PushID(a.number);
-  if (colors.body) ImGui::PushStyleColor(ImGuiCol_ChildBg, *colors.body);
-  ImGui::BeginChild("##softstrip", ImVec2(perChannel ? kStripWidth * 2 + style.ItemSpacing.x : kStripWidth, height),
-                    ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
-  if (colors.body) ImGui::PopStyleColor();
+  beginStrip("##softstrip", ImVec2(perChannel ? kStripWidth * 2 + style.ItemSpacing.x : kStripWidth, height), colors.body);
   const float w = ImGui::GetContentRegionAvail().x;
   const float col = (w - style.ItemSpacing.x) * 0.5f;
 
-  // Header spans both channels; a dashed outline marks "linked in software".
-  const ImVec2 hp = ImGui::GetCursorScreenPos();
-  auto* dl = ImGui::GetWindowDrawList();
-  dl->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()), colors.header, 3.0f);
-  dl->AddRect(hp, ImVec2(hp.x + w, hp.y + headerHeight()), kSoftLinkColor, 3.0f, 0, 2.0f);
-  ImGui::Dummy(ImVec2(0, 2));
-  centeredText(pairLabel(layout.labelFor(a), layout.labelFor(b)), w, colors.text);
-  centeredText(pairHardwareLabel(a.hardwareLabel, b.hardwareLabel), w, colors.subText);
+  // Header spans both channels; an outline marks "linked in software".
+  const ImVec2 hp = stripHeader(w, colors.header, stripName(layout, a, &b), colors.text, stripSource(a, &b), colors.subText,
+                                kSoftLinkColor);
   headerMenu("##hdrmenu", hp, w, pairHardwareLabel(a.hardwareLabel, b.hardwareLabel), {a.id + ".name", b.id + ".name"},
              {a.id + ".color", b.id + ".color"}, [&] { recordMenuItem(m, layout, a.number); });
   const auto blocked = blockedWhy(session(), {a.number, b.number});
   if (!blocked.empty()) blockedMark(hp, w, blocked);
-  ImGui::Dummy(ImVec2(0, 4));
 
   const float icon = ImGui::GetFrameHeight();
   if (perChannel) {
@@ -3027,25 +3000,19 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
 
   const std::string levelA = std::format("mix.{}.input.{}.level", layout.mix, a.number);
   const std::string levelB = std::format("mix.{}.input.{}.level", layout.mix, b.number);
-  const float valueH = ImGui::GetTextLineHeightWithSpacing() + 4.0f;
-  const float faderH = std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH);
-  if (const auto* lp = session().param(levelA)) {
-    float v = session().getFloat(levelA).value_or(0.0f);
-    const auto meters = meterViews({std::format("input.{}", a.number), std::format("input.{}", b.number)});
-    ImGui::BeginDisabled(!blocked.empty());
-    const bool changed = ui::fader("level", &v, ImVec2(w, faderH), colors.header, meters, unityDetent(lp),
-                                   recorder_.recordMarked(recordId(m, a.number)));
-    ImGui::EndDisabled();
-    linkedFloat(m, layout, levelA, changed && blocked.empty(), v);
+  const std::array meterIds{std::format("input.{}", a.number), std::format("input.{}", b.number)};
+  if (const auto f = stripFader("level", levelA, w, ImGui::GetTextLineHeightWithSpacing() + 4.0f, colors.header, meterIds,
+                                !blocked.empty(), recorder_.recordMarked(recordId(m, a.number)))) {
+    const float v = f->value;
+    linkedFloat(m, layout, levelA, f->changed && blocked.empty(), v);
     const float vb = session().getFloat(levelB).value_or(v);
     if (!blocked.empty()) {
-      centeredText("blocked", w, theme::kStateWarning);
-      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", blocked.c_str());
+      blockedValue(blocked, w);
     } else if (std::abs(vb - v) > 0.002f) {
-      centeredText(std::format("{} | {:.3f}", formatValue(*lp), vb), w, theme::kValueMismatch);
+      centeredText(std::format("{} | {:.3f}", formatValue(*f->param), vb), w, theme::kValueMismatch);
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("L and R levels differ; moving the fader sets both");
     } else {
-      centeredText(formatValue(*lp), w);
+      centeredText(formatValue(*f->param), w);
     }
   }
   faderPanel.end();
@@ -3058,39 +3025,23 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
 void App::drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, float height) {
   const auto colors = stripColors(colorOf(session().param(std::format("mix.{}.color", layout.mix))),
                                   theme::kHeaderMix, layout.colorStrips);
-  if (colors.body) ImGui::PushStyleColor(ImGuiCol_ChildBg, *colors.body);
-  ImGui::BeginChild("##mixstrip", ImVec2(kMixStripWidth, height), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
-  if (colors.body) ImGui::PopStyleColor();
+  beginStrip("##mixstrip", ImVec2(kMixStripWidth, height), colors.body);
   const float w = ImGui::GetContentRegionAvail().x;
   const auto mix = std::ranges::find(m.mixes, layout.mix, &Mix::id);
   const std::string label = mix == m.mixes.end() ? layout.mix : layout.mixLabelFor(*mix);
   // Second line: the physical outputs when the mix has its own name, else "mix out".
   const std::string sub =
       mix != m.mixes.end() && !mix->hardwareLabel.empty() && mix->hardwareLabel != label ? mix->hardwareLabel : "mix out";
-  const ImVec2 hp = ImGui::GetCursorScreenPos();
-  ImGui::GetWindowDrawList()->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()), colors.header, 3.0f);
-  ImGui::Dummy(ImVec2(0, 2));
-  centeredText(label, w, colors.text);
-  centeredText(sub, w, colors.subText);
+  const ImVec2 hp = stripHeader(w, colors.header, label, colors.text, sub, colors.subText);
   headerMenu("##mixmenu", hp, w, mix != m.mixes.end() ? mix->hardwareLabel : layout.mix, {"mix." + layout.mix + ".name"},
              {"mix." + layout.mix + ".color"});
-  ImGui::Dummy(ImVec2(0, 4));
 
   const std::string base = "mix." + layout.mix;
   toggleControl(base + ".mute", "Mute this mix", w, kMuteColor, ui::Icon::Mute);
   if (layout.mix != "main") {  // aux mixes only
     toggleControl(base + ".mono", "MONO", w, kLinkColor);
   }
-  const std::string levelId = base + ".level";
-  const float valueH = ImGui::GetTextLineHeightWithSpacing();
-  const float faderH = std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH);
-  if (const auto* lp = session().param(levelId)) {
-    float v = session().getFloat(levelId).value_or(0.0f);
-    const auto meters = meterViews({base + ".l", base + ".r"});
-    const bool changed = ui::fader("mixlevel", &v, ImVec2(w, faderH), theme::kMasterText, meters, unityDetent(lp));
-    floatControl(levelId, changed, v);
-    centeredText(formatValue(*lp), w);
-  }
+  busFader("mixlevel", base, w, theme::kMasterText);
   ImGui::EndChild();
 }
 
@@ -3163,15 +3114,10 @@ void App::drawOutputsSection(float w) {
 }
 
 void App::drawMonitorStrip(float height) {
-  ImGui::BeginChild("##monitor", ImVec2(kMonitorStripWidth, height), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
+  beginStrip("##monitor", ImVec2(kMonitorStripWidth, height), std::nullopt);
   const float w = ImGui::GetContentRegionAvail().x;
   const float half = (w - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-  const ImVec2 hp = ImGui::GetCursorScreenPos();
-  ImGui::GetWindowDrawList()->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + headerHeight()), theme::kHeaderMonitor, theme::kRadiusFrame);
-  ImGui::Dummy(ImVec2(0, 2));
-  centeredText("Monitor", w, theme::kText);
-  centeredText("interface", w, theme::kHeaderSubtext);
-  ImGui::Dummy(ImVec2(0, 4));
+  (void)stripHeader(w, theme::kHeaderMonitor, "Monitor", theme::kText, "interface", theme::kHeaderSubtext);
 
   if (!session().param("device.mainOutVolume")) {
     drawOutputsSection(w);
@@ -3264,7 +3210,7 @@ void App::headerMenu(const char* popupId, ImVec2 hp, float w, const std::string&
         std::string clean;
         for (char c : *s)
           if (!(c == ' ' && (clean.empty() || clean.back() == ' '))) clean.push_back(c);
-        std::copy_n(clean.begin(), std::min(clean.size(), nameEdit_[i].size() - 1), nameEdit_[i].begin());
+        copyToBuffer(nameEdit_[i], clean);
       }
     }
     ImGui::OpenPopup(popupId);
@@ -3293,16 +3239,18 @@ void App::headerMenu(const char* popupId, ImVec2 hp, float w, const std::string&
   ImGui::EndPopup();
 }
 
-MixerSession* App::sessionOf(const std::string& modelId) {
+MixerSession* App::sessionWhere(const std::function<bool(const DeviceModel&)>& match) {
   for (auto& d : devices_)
-    if (d.session && d.session->model() && d.session->model()->info.id == modelId) return d.session.get();
+    if (d.session && d.session->model() && match(*d.session->model())) return d.session.get();
   return nullptr;
 }
 
+MixerSession* App::sessionOf(const std::string& modelId) {
+  return sessionWhere([&](const DeviceModel& m) { return m.info.id == modelId; });
+}
+
 MixerSession* App::sceneSession() {
-  for (auto& d : devices_)
-    if (d.session && d.session->model() && d.session->model()->caps.scenes) return d.session.get();
-  return nullptr;
+  return sessionWhere([](const DeviceModel& m) { return m.caps.scenes; });
 }
 
 // ---------- links: what a reel was recorded with ----------
@@ -3522,7 +3470,7 @@ void App::drawChannelWindow(const DeviceModel& m, surface::DeviceLayout& layout)
       ImGui::TableNextColumn();
       std::array<char, 64> buf{};
       const auto& custom = layout.channels[ch.number].label;
-      std::copy_n(custom.begin(), std::min(custom.size(), buf.size() - 1), buf.begin());
+      copyToBuffer(buf, custom);
       ImGui::SetNextItemWidth(-1);
       const std::string hint = ch.userLabel.empty() ? ch.hardwareLabel : ch.userLabel;
       if (ImGui::InputTextWithHint("##label", hint.c_str(), buf.data(), buf.size())) {
@@ -3767,7 +3715,7 @@ void App::drawDevicesPopup() {
         if (name.empty())
           if (auto it = devLayout.channels.find(ch.number); it != devLayout.channels.end()) name = it->second.label;
         if (partner && name.size() > 2 && (name.ends_with(" L") || name.ends_with(" l"))) name.resize(name.size() - 2);
-        Box::Row r{partner ? pairHardwareLabel(ch.hardwareLabel, partner->hardwareLabel) : ch.hardwareLabel, name, {ch.id + ".name"}, {ch.number}, {}};
+        Box::Row r{stripSource(ch, partner), name, {ch.id + ".name"}, {ch.number}, {}};
         if (partner) {
           r.nameIds.push_back(partner->id + ".name");
           r.channels.push_back(partner->number);
@@ -3842,8 +3790,7 @@ void App::drawDevicesPopup() {
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s: gear Tormix has no connection to\nClick to rename or remove it", b.title.c_str());
       if (ImGui::IsItemClicked()) {
         gearEditing_ = b.backend.substr(surface::kGearPrefix.size());
-        gearName_.fill('\0');
-        std::copy_n(b.title.begin(), std::min(b.title.size(), gearName_.size() - 1), gearName_.begin());
+        copyToBuffer(gearName_, b.title);
         ImGui::OpenPopup("##gearedit");
       }
     }
@@ -3900,9 +3847,7 @@ void App::drawDevicesPopup() {
           ImGui::PushID(id.c_str());
           const bool editing = ImGui::GetActiveID() == ImGui::GetID("##name");
           if (!editing) {  // follow the device's name while not typing; the port's own when it has none
-            buf.fill('\0');
-            const std::string& current = r.name.empty() ? r.hw : r.name;
-            std::copy_n(current.begin(), std::min(current.size(), buf.size() - 1), buf.begin());
+            copyToBuffer(buf, r.name.empty() ? r.hw : r.name);
           }
           ImGui::InputText("##name", buf.data(), buf.size());
           if (ImGui::IsItemDeactivatedAfterEdit() && b.device < devices_.size()) {
@@ -4089,8 +4034,7 @@ void App::drawAddGear() {
     const std::string name = gearName_.data();
     ImGui::BeginDisabled(name.empty());
     if (ImGui::Button("Add", ImVec2(120, 0))) {
-      std::string id;
-      for (const char c : name) id += std::isalnum(static_cast<unsigned char>(c)) ? static_cast<char>(std::tolower(static_cast<unsigned char>(c))) : '-';
+      std::string id = platform::slug(name);
       for (int n = 2; std::ranges::any_of(layouts_.gear, [&](const auto& g) { return g.id == id; }); ++n) id += std::to_string(n);
       layouts_.gear.push_back({id, name, {{kOuts[static_cast<std::size_t>(gearOutput_)].first, gearCount_}}});
       markLayoutDirty();
@@ -4401,9 +4345,8 @@ void App::drawRouterView(const DeviceModel& m, float height) {
     auto& rename = sourceRename_;
     if (ch && (ImGui::IsItemClicked(ImGuiMouseButton_Right) ||
                (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)))) {
-      rename.fill('\0');
       const auto cur = layout.labelFor(*ch);
-      if (cur != ch->hardwareLabel) std::copy_n(cur.begin(), std::min(cur.size(), rename.size() - 1), rename.begin());
+      copyToBuffer(rename, cur != ch->hardwareLabel ? cur : std::string{});
       ImGui::OpenPopup("##rename");
     }
     if (ch && ImGui::BeginPopup("##rename")) {
