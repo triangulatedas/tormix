@@ -776,10 +776,8 @@ bool startInstruments(tormix::midi::Engine& engine, const tormix::midi::Rig& rig
   const auto& out = rack.output();
   std::println("audio: {}, {} Hz, buffer {} frames, latency {:.1f} ms", out.device(), out.rate(), out.bufferFrames(), out.latencyMs());
   for (const auto& i : rig.instruments) {
-    // A pair the device doesn't have (USB 3/4 on a box with two outputs): 1/2, as the app does.
-    const int pair = i.outputPair >= 0 && i.outputPair + 1 < out.channels() ? i.outputPair : 0;
-    const tormix::audio::Rack::Spec spec{i.id, i.file, i.pluginId, pair,
-                                         i.state.empty() ? std::filesystem::path{} : rigFolder / i.state, i.preset};
+    const int pair = tormix::midi::playPair(i, out.channels());
+    const tormix::audio::Rack::Spec spec{i.id, i.file, i.pluginId, pair, tormix::midi::statePath(i, rigFolder), i.preset};
     if (auto r = rack.add(spec); !r) std::println(stderr, "{}: {}", i.name, r.error());
     if (rack.has(i.id)) std::println("instrument: {} into outputs {}", i.name, tormix::audio::pairName(pair));
   }

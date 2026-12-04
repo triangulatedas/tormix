@@ -282,6 +282,14 @@ std::string triggerText(const MidiTrigger& t, std::string_view portName) {
   return std::format("{} · ch {} · {}", portName, t.channel, what);
 }
 
+int playPair(const SoftInstrument& si, int outputs) {
+  return si.outputPair >= 0 && si.outputPair + 1 < outputs ? si.outputPair : 0;
+}
+
+std::filesystem::path statePath(const SoftInstrument& si, const std::filesystem::path& rigFolder) {
+  return si.state.empty() ? std::filesystem::path{} : rigFolder / si.state;
+}
+
 std::string instrumentId(std::string_view name, const std::vector<SoftInstrument>& taken) {
   std::string base;
   for (const char c : name) {

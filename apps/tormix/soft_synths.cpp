@@ -171,18 +171,15 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
                !std::ranges::contains(rig.audio.playAnyway, rack_.output().device());
   limitMs_ = rig.audio.latencyLimitMs;
   rack_.setInstrumentsOn(!overLimit_);
-  // A pair the device doesn't have (USB 3/4 on a box with two outputs): play on 1/2.
   const int outs = rack_.output().channels();
-  const auto pairOf = [&](const midi::SoftInstrument& si) { return si.outputPair >= 0 && si.outputPair + 1 < outs ? si.outputPair : 0; };
   for (const auto& si : rig.instruments) {
     if (rack_.has(si.id)) {
-      rack_.setPair(si.id, pairOf(si));
+      rack_.setPair(si.id, midi::playPair(si, outs));
       continue;
     }
     const auto key = specKey(si);
     if (auto f = failed_.find(si.id); f != failed_.end() && f->second.key == key) continue;
-    audio::Rack::Spec spec{si.id, si.file, si.pluginId, pairOf(si),
-                           si.state.empty() ? std::filesystem::path{} : rigFolder_ / si.state, si.preset};
+    audio::Rack::Spec spec{si.id, si.file, si.pluginId, midi::playPair(si, outs), midi::statePath(si, rigFolder_), si.preset};
     if (auto s = reloadState_.find(si.id); s != reloadState_.end()) {
       spec.state = s->second;  // as it was a moment ago
       reloadState_.erase(s);
@@ -221,7 +218,7 @@ std::expected<std::unique_ptr<audio::Instrument>, std::string> SoftSynths::loadO
     const auto tmp = std::filesystem::temp_directory_path(ec) / std::format("tormix-export-{}.vstpreset", si.id);
     if (rack_.saveState(si.id, tmp)) sound = temp.file = tmp;
   }
-  if (sound.empty() && !si.state.empty() && std::filesystem::exists(rigFolder_ / si.state, ec)) sound = rigFolder_ / si.state;
+  if (const auto saved = midi::statePath(si, rigFolder_); sound.empty() && !saved.empty() && std::filesystem::exists(saved, ec)) sound = saved;
   if (sound.empty() && !si.preset.empty()) sound = si.preset;
   if (!sound.empty())
     if (auto r = (*inst)->loadPreset(sound); !r) return std::unexpected(std::format("{}: {}", si.name, r.error()));

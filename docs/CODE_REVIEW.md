@@ -144,7 +144,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] D2 `lower`/`trim`/`containsNoCase` ×20 → `text.hpp`.
 - [x] D3 dB↔gain ×25 with floors −60/−80/−96/−100/−120, two `dbToGain` → `levels.hpp` with named floors.
 - [x] D4 Plug-in cache load/scan/save + lookup-by-name (different match rules) → libaudio `plugins::loadCache/saveCache/findInstrument`.
-- [ ] D5 Rig instrument → `Rack::Spec` + pair fallback (CLI vs GUI).
+- [x] D5 Rig instrument → `Rack::Spec` + pair fallback (CLI vs GUI).
 - [ ] D6 Device-name matching ×4 → `matchDevice`; `inputNames` re-implements devices.cpp.
 - [ ] D7 Roland checksum/RQ1/DT1 in integra vs sysex; name-trim loops ×5; GM drum names ×2; note-name table; Cubase folder discovery ×2; two XML readers.
 - [ ] D8 mock vs system backend (splitInputParam, link mirroring, scenes, addParam) → `SoftModel`.

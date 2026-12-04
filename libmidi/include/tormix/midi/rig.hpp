@@ -4,6 +4,7 @@
 
 #include <array>
 #include <compare>
+#include <filesystem>
 #include <optional>
 #include <set>
 #include <string>
@@ -71,6 +72,11 @@ struct SoftInstrument {
 };
 // A new instrument's id: from its name, not one of `taken`.
 std::string instrumentId(std::string_view name, const std::vector<SoftInstrument>& taken);
+// The pair it plays on, on an output with `outputs` channels: its own, else 1/2 when the
+// device hasn't that pair (USB 3/4 on a box with two outputs). The app and the CLI agree.
+int playPair(const SoftInstrument& si, int outputs);
+// Its saved state's file (in the rig's folder); "" when it has none yet.
+std::filesystem::path statePath(const SoftInstrument& si, const std::filesystem::path& rigFolder);
 
 // The audio output software instruments play through (docs/VST3_PLAN.md, step 7).
 struct AudioSettings {
