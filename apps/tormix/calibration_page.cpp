@@ -3,6 +3,7 @@
 // only a hand can turn. Applied only when asked: to the mix now, or to chosen scenes.
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <ctime>
@@ -211,7 +212,10 @@ void App::drawCalibrationPrefs() {
     for (const auto& l : midi_->midiLevels()) {
       const auto prefix = std::format("in:{}:", m->info.id);
       if (!l.value || !l.returnChannel.starts_with(prefix)) continue;
-      c.levels.push_back({l.port, l.name, *l.value, l.max, std::stoi(l.returnChannel.substr(prefix.size()))});
+      int channel = 0;
+      const std::string_view rest = std::string_view(l.returnChannel).substr(prefix.size());
+      if (std::from_chars(rest.data(), rest.data() + rest.size(), channel).ec != std::errc{}) continue;
+      c.levels.push_back({l.port, l.name, *l.value, l.max, channel});
     }
     return c;
   };

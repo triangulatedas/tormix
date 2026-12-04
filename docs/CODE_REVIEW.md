@@ -27,7 +27,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] H3 `engine.cpp:58-79` Removing/reconnecting an input doesn't release its held notes/pedal in the router: stuck notes, note blocked from other keyboards. `Router::releaseFrom(PortRef)`.
 - [x] H4 `router.cpp:91-93` Repeated Note On without Note Off is swallowed and `held_` grows forever. Retrigger / replace the entry.
 - [x] H5 libremidi decoder via `ports.cpp:69` Realtime bytes inside SysEx are glued in (clock lost, checksum fails); an unterminated SysEx swallows every later note. Sanitise in `on_message`; `sysex::split` (`sysex.cpp:81`) also keeps realtime bytes.
-- [ ] H6 `midi_view.cpp:1755-1838,1261,1625,2298-2483` Surface / encoder / SAVE / Instruments edits only `changed()`, never `commit()`: no effect off the MIDI page, and `update()` discards them on the next port change.
+- [x] H6 `midi_view.cpp:1755-1838,1261,1625,2298-2483` Surface / encoder / SAVE / Instruments edits only `changed()`, never `commit()`: no effect off the MIDI page, and `update()` discards them on the next port change.
 - [ ] H7 `instrument.cpp:680,704` + `rack.cpp:77` MIDI queue only drained in `process()`; while instruments are off it fills, drops note-offs, then fires stale notes. Drain/discard when off, panic on re-enable.
 - [ ] H8 `engine.cpp:307-345,118,150,176` CoreMIDI thread takes `mutex_` per message while the UI deep-copies/destroys the rig under it every edit frame; strings formatted under the lock. `shared_ptr<const Rig>` swap, structs for held buttons.
 - [ ] H9 `deck.hpp`, `audio_tape.cpp:383-411`, `tape.cpp:636-654`, `recorder_view.cpp:1852,3101,2629,1991` Slow work under the deck lock delays live routing: file I/O in `AudioTape::start`, `changeTempo` every drag frame over 100 undo snapshots, undo copies, per-frame `take()` copy.
@@ -42,7 +42,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [ ] M6 `sysex_tool.cpp:235,573,606` `fileForFirmware_` survives a cancelled dialog.
 - [ ] M7 `midi_view.cpp:1896,111` Deleted track ids reused with stale `instPending_`/`splitMode_`/`sceneMode_`/`slotSound_`/`lights_`.
 - [ ] M8 `midi_view.cpp:467,3681` + `calibration_page.cpp:226` `readIntegraParts` replaces the outbox (drops Master Level set); periodic level request can overwrite a pending set.
-- [ ] M9 `midi_view.cpp:1231`, `calibration_page.cpp:214` `std::stoul`/`stoi` on user data throw every frame.
+- [x] M9 `midi_view.cpp:1231`, `calibration_page.cpp:214` `std::stoul`/`stoi` on user data throw every frame.
 - [ ] M10 `calibration_page.cpp:481,115` MIDI-level dial rebuilt from the int each frame: slow/fine drags do nothing.
 - [ ] M11 `recorder_audio.cpp:93-95` "No input matches" check runs before out-of-range inputs are erased: empty take without warning.
 - [ ] M12 `recorder_audio.cpp:116,136-148,185` `files_.clear()` blocks on pending futures; cache keyed by bare name serves another reel's audio.
@@ -133,7 +133,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [ ] S7 `tormix_platform` library (paths, processes, net, text, files) usable by libmidi/libaudio; no more `getenv("HOME")`.
 - [ ] S8 `sound_import.cpp` recognise/read in different orders, parse twice: one table.
 - [ ] S9 Recorder `sync()`/`TapeTempo::sections()` rebuilt per call; `publishPlayback` formats a key per frame; `exportProject` loads whole WAVs for headers.
-- [ ] S10 `midi_view.cpp:291` `update()` pushes controls/pad banks to the engine every frame.
+- [x] S10 `midi_view.cpp:291` `update()` pushes controls/pad banks to the engine every frame.
 - [ ] S11 `app.cpp:2316` `handleShortcuts` parses all bindings every frame.
 - [ ] S12 `xtouch.hpp:216,273` `follow_`/`page_` dead code.
 - [ ] S13 Destruction order: `recorder_` declared before `midi_` (`app.hpp:137,295`).

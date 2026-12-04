@@ -254,6 +254,9 @@ class MidiView {
   std::map<std::string, std::array<char, 40>> portNameBufs_;  // Settings > MIDI: the name fields
   // Controller profiles: built in, then the user's (Controllers/ next to the rig).
   std::vector<midi::ControllerProfile> controllers_;
+  int controllersVersion_ = 0;                // bumped when controllers_ changes
+  int controlsVersion_ = -1;                  // ... as the engine's controls were built from
+  std::vector<midi::PortRef> controlInputs_;  // the inputs they were built for
   [[nodiscard]] std::filesystem::path controllersDir() const;
   void loadControllerProfiles();
   // The naming assistant.

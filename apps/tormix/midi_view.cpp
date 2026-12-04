@@ -259,6 +259,9 @@ MidiView::~MidiView() {
 }
 
 void MidiView::update() {
+  // Edits made since the last frame outside drawing (the X-Touch, a controller's encoder, the
+  // SAVE button, a page that isn't shown) reach the engine now, before anything replaces rig_.
+  if (started_) commit();
   std::vector<std::string> log;
   const bool refsChanged = engine_.poll(log);
   if (!log.empty()) status_ = "MIDI " + log.back();
@@ -298,20 +301,27 @@ void MidiView::update() {
     deck_->setClockOutputs(rig_.clockOutputs);
     // Controllers with a profile: their buttons and endless encoders don't play. Pads, knobs,
     // faders and touch strips do (the MPC's strip sends its CC 33 + 34; its touch note doesn't).
-    using CK = midi::ControllerControl::Kind;
-    std::vector<midi::MidiTrigger> controls;
-    for (const auto& in : engine_.inputs())
-      for (const auto& p : controllers_) {
-        if (!std::ranges::contains(p.ports, in.ref.name)) continue;
-        for (const auto& c : p.controls)
-          if (c.kind == CK::Button || c.kind == CK::Encoder) controls.push_back({{}, in.ref, c.message, c.channel, c.number, {}});
-      }
-    engine_.setControls(std::move(controls));
-    std::vector<midi::PadBankInput> padBanks;
-    for (const auto& in : engine_.inputs())
-      if (const auto* prof = midi::controllerFor(controllers_, in.ref.name))
-        if (auto pb = midi::padBankInput(*prof, in.ref)) padBanks.push_back(std::move(*pb));
-    engine_.setPadBanks(std::move(padBanks));
+    // Only when the inputs or the profiles change (it takes the engine's lock).
+    std::vector<midi::PortRef> inputs;
+    for (const auto& in : engine_.inputs()) inputs.push_back(in.ref);
+    if (inputs != controlInputs_ || controllersVersion_ != controlsVersion_) {
+      controlInputs_ = std::move(inputs);
+      controlsVersion_ = controllersVersion_;
+      using CK = midi::ControllerControl::Kind;
+      std::vector<midi::MidiTrigger> controls;
+      for (const auto& in : controlInputs_)
+        for (const auto& p : controllers_) {
+          if (!std::ranges::contains(p.ports, in.name)) continue;
+          for (const auto& c : p.controls)
+            if (c.kind == CK::Button || c.kind == CK::Encoder) controls.push_back({{}, in, c.message, c.channel, c.number, {}});
+        }
+      engine_.setControls(std::move(controls));
+      std::vector<midi::PadBankInput> padBanks;
+      for (const auto& in : controlInputs_)
+        if (const auto* prof = midi::controllerFor(controllers_, in.name))
+          if (auto pb = midi::padBankInput(*prof, in)) padBanks.push_back(std::move(*pb));
+      engine_.setPadBanks(std::move(padBanks));
+    }
     // A controller's sound knob (the MPC's jog wheel): browse the selected track's sounds;
     // its push loads the one turned to.
     for (const auto& [from, m] : engine_.takeControls()) {
@@ -1204,6 +1214,7 @@ std::filesystem::path MidiView::controllersDir() const {
 void MidiView::loadControllerProfiles() {
   controllers_ = midi::builtinControllers();
   for (auto& p : midi::loadControllers(controllersDir())) controllers_.push_back(std::move(p));
+  ++controllersVersion_;
 }
 
 void MidiView::saveControlName() {
@@ -1230,6 +1241,7 @@ void MidiView::saveControlName() {
                             namingControl_->kind, namingControl_->channel, namingControl_->number, ""};
   std::erase_if(own->controls, [&](const midi::ControllerControl& x) { return x.message == c.message && x.channel == c.channel && x.number == c.number; });
   own->controls.push_back(std::move(c));
+  ++controllersVersion_;
   if (auto r = midi::saveController(controllersDir(), *own); !r) status_ = r.error();
   else status_ = std::format("{}: {} named", own->shortName, namingName_.data());
   namingControl_.reset();
@@ -1240,7 +1252,7 @@ std::vector<MidiView::TrackSummary> MidiView::trackSummaries() const {
   std::vector<TrackSummary> out;
   for (const auto& t : rig_.tracks) {
     TrackSummary s{t.id, t.name, t.out.none() ? std::string{} : rig_.sinkName(t.out)};
-    if (t.color.size() == 7 && t.color[0] == '#') s.color = static_cast<std::uint32_t>(std::stoul(t.color.substr(1), nullptr, 16));
+    if (const auto rgb = parseRgb(t.color)) s.color = *rgb;  // a hand-edited "#GGGGGG": none
     out.push_back(std::move(s));
   }
   return out;
