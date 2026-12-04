@@ -186,7 +186,8 @@ std::optional<double> integratedLufs(const Sound& sound) {
   };
   const auto absolute = gated(-70.0);
   if (!absolute) return std::nullopt;
-  const auto relative = gated(lufs(*absolute) - 10.0);
+  // Both gates hold (BS.1770): for quiet material the relative one can fall below -70.
+  const auto relative = gated(std::max(-70.0, lufs(*absolute) - 10.0));
   return relative ? std::optional<double>(lufs(*relative)) : std::nullopt;
 }
 

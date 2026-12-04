@@ -1,5 +1,6 @@
 #include "tormix/midi/sysex.hpp"
 
+#include <cassert>
 #include <array>
 #include <cctype>
 #include <format>
@@ -212,6 +213,7 @@ Message dataAsDt1(const Message& m) {
 }
 
 Message rolandRequest(int device, std::span<const std::uint8_t> model, std::uint32_t address, std::uint32_t size) {
+  assert(isRoland7(address) && isRoland7(size) && "Roland addresses and sizes come in 7-bit bytes: roland7()");
   Message m;
   m.bytes = {0xF0, 0x41, static_cast<std::uint8_t>(device & 0x7F)};
   m.bytes.insert(m.bytes.end(), model.begin(), model.end());

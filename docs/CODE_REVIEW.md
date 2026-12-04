@@ -89,13 +89,13 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] L27 `ucnet.cpp:41` Body length cast to u16 unchecked.
 - [x] L28 `mackie.cpp:37` Fader decode can exceed 1.0.
 - [x] L29 `controllers.cpp:276` PadBanker bank out of range after `set()`; banks keyed by name.
-- [ ] L30 `input_help.cpp:34,48` CC 1..63 explained as a hit.
-- [ ] L31 `sound_files.cpp:688` "9.5" → 95 > 15; two `versionOf`.
+- [x] L30 `input_help.cpp:34,48` CC 1..63 explained as a hit.
+- [x] L31 `sound_files.cpp:688` "9.5" → 95 > 15; two `versionOf`.
 - [x] L32 `ports.hpp:29` `PortRef::key()` ignores index when a USB location is set.
-- [ ] L33 `sysex.cpp:217`, `integra.cpp:107` Sizes must be pre-packed 7-bit; plain 128 → 0.
-- [ ] L34 `integra.cpp:73,141` INTEGRA-7 replies not checksum-checked.
+- [x] L33 `sysex.cpp:217`, `integra.cpp:107` Sizes must be pre-packed 7-bit; plain 128 → 0.
+- [x] L34 `integra.cpp:73,141` INTEGRA-7 replies not checksum-checked.
 - [x] L35 `rig_file.cpp:323` Duplicate track id rename can collide again.
-- [ ] L36 `loudness.cpp:189` Relative gate below −70 LUFS.
+- [x] L36 `loudness.cpp:189` Relative gate below −70 LUFS.
 - [x] L37 `encode.cpp:114` LAME Info tag never written.
 - [x] L38 `encode.cpp:28,67,98` Exports overwrite in place; fclose unchecked.
 - [ ] L39 `plugin_scan.cpp:65-98` Pipe not CLOEXEC, child keeps write end → 60 s wait.

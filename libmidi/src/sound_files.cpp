@@ -1,4 +1,5 @@
 #include "tormix/midi/sound_files.hpp"
+#include "tormix/midi/cubase.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -685,12 +686,6 @@ std::expected<std::vector<InstrumentProfile>, std::string> readFile(const std::f
 std::vector<Script> cubaseLibrary() {
   std::vector<std::pair<std::string, std::filesystem::path>> roots;  // label, folder
   std::error_code ec;
-  auto versionOf = [](const std::string& s) {
-    int v = 0;
-    for (char c : s)
-      if (std::isdigit(static_cast<unsigned char>(c))) v = v * 10 + (c - '0');
-    return v;
-  };
 #if defined(__APPLE__)
   for (const auto& e : std::filesystem::directory_iterator("/Applications", ec)) {
     const auto n = e.path().stem().string();
@@ -718,7 +713,7 @@ std::vector<Script> cubaseLibrary() {
     }
 #endif
   // Newest version first; within one, the user's own folder (Preferences) before the app's.
-  std::ranges::stable_sort(roots, [&](const auto& a, const auto& b) { return versionOf(a.first) > versionOf(b.first); });
+  std::ranges::stable_sort(roots, [&](const auto& a, const auto& b) { return cubaseVersion(a.first) > cubaseVersion(b.first); });
   std::vector<Script> out;
   std::set<std::string> seen;  // maker/device, lower case
   for (const auto& [label, root] : roots) {

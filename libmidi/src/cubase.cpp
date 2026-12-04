@@ -43,15 +43,14 @@ std::string trim(std::string s) {
   return s.substr(a, s.find_last_not_of(" \t") - a + 1);
 }
 
-// "Cubase 15" -> 15, for sorting newest first.
-int versionOf(const std::string& app) {
+}  // namespace
+
+int cubaseVersion(std::string_view app) {
   int v = 0;
   const auto space = app.find_last_of(' ');
-  if (space != std::string::npos) std::from_chars(app.data() + space + 1, app.data() + app.size(), v);
+  if (space != std::string_view::npos) std::from_chars(app.data() + space + 1, app.data() + app.size(), v);  // stops at the '.'
   return v;
 }
-
-}  // namespace
 
 std::vector<CubaseSetup> findCubaseSetups() {
   std::vector<std::filesystem::path> roots;
@@ -73,7 +72,7 @@ std::vector<CubaseSetup> findCubaseSetups() {
     }
   }
   std::ranges::sort(out, [](const CubaseSetup& a, const CubaseSetup& b) {
-    return versionOf(a.app) != versionOf(b.app) ? versionOf(a.app) > versionOf(b.app) : a.app < b.app;
+    return cubaseVersion(a.app) != cubaseVersion(b.app) ? cubaseVersion(a.app) > cubaseVersion(b.app) : a.app < b.app;
   });
   return out;
 }

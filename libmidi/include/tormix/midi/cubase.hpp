@@ -29,6 +29,8 @@ struct CubaseSetup {
 };
 
 // Installed Cubase/Nuendo versions with a Port Setup.xml, newest first.
+// "Cubase 15" -> 15, "Cubase 9.5" -> 9: the major version, for sorting newest first.
+int cubaseVersion(std::string_view app);
 std::vector<CubaseSetup> findCubaseSetups();
 
 std::vector<CubasePortName> parseCubasePortSetup(std::string_view xml);

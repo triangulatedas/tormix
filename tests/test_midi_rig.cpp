@@ -11,6 +11,7 @@
 #include "tormix/audio/rack.hpp"
 #include "tormix/midi/cubase.hpp"
 #include "tormix/midi/integra.hpp"
+#include "tormix/midi/sysex.hpp"
 #include "tormix/midi/rig_file.hpp"
 #include "tormix/midi/router.hpp"
 
@@ -640,6 +641,9 @@ TEST_CASE("INTEGRA-7 Studio Set names and parts over sysex") {
   // Reply: listens on channel 2, on, SN-A Full Grand 1 (89/64/0), level 100.
   Message part{0xF0, 0x41, 0x10, 0x00, 0x00, 0x64, 0x12, 0x18, 0x00, 0x22, 0x00,
                0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 89, 64, 0, 100, 0x00, 0xF7};
+  // A reply that came in damaged (its checksum doesn't add up) isn't taken.
+  CHECK_FALSE(integra::partReply(part));
+  part.bytes[part.bytes.size() - 2] = sysex::rolandChecksum(std::span(part.bytes).subspan(7, part.bytes.size() - 9));
   auto p = integra::partReply(part);
   REQUIRE(p);
   CHECK(p->number == 3);
@@ -1006,7 +1010,7 @@ TEST_CASE("controllers: the MPC's pad banks change what notes the pads play") {
   CHECK(banker.process(pub, Message::cc(1, 33, 64), out) == PadBanker::Result::Pass);  // the strip
   // Fewer banks now (another profile): bank H no longer there, the pads play bank A.
   auto fewer = banker.inputs();
-  for (auto& in : fewer) in.notes.resize(2);
+  for (auto& f : fewer) f.notes.resize(2);
   banker.set(fewer);
   CHECK(banker.process(pub, Message::noteOn(10, 37, 100), out) == PadBanker::Result::Play);
   CHECK(out.note() == 37);  // as bank A plays it (above)

@@ -1,5 +1,7 @@
 #include "tormix/midi/integra.hpp"
+#include "tormix/midi/sysex.hpp"
 
+#include <cassert>
 #include <algorithm>
 #include <array>
 
@@ -90,6 +92,13 @@ bool isDt1(const Message& m) {
          b[5] == kModel[2] && b[6] == 0x12 && b.back() == 0xF7;
 }
 
+// A parameter's DT1 that arrived whole: its checksum (over address and data) adds up. (The
+// catalog's answers at 0F .. aren't checked: the INTEGRA-7 is lax with those.)
+bool isWholeDt1(const Message& m) {
+  const auto& b = m.bytes;
+  return isDt1(m) && sysex::rolandChecksum(std::span(b).subspan(7, b.size() - 9)) == b[b.size() - 2];
+}
+
 }  // namespace
 
 bool isCatalogReply(const Message& m) { return isDt1(m) && m.bytes[7] == 0x0F; }
@@ -105,6 +114,7 @@ std::string trimmed(const std::vector<std::uint8_t>& b, std::size_t from, std::s
 
 // RQ1 with a proper checksum: address 4 bytes, size 4 bytes.
 Message rq1(std::uint32_t address, std::uint32_t size) {
+  assert(sysex::isRoland7(address) && sysex::isRoland7(size) && "Roland addresses and sizes come in 7-bit bytes");
   std::vector<std::uint8_t> body;
   for (int shift : {24, 16, 8, 0}) body.push_back(static_cast<std::uint8_t>((address >> shift) & 0x7F));
   for (int shift : {24, 16, 8, 0}) body.push_back(static_cast<std::uint8_t>((size >> shift) & 0x7F));
@@ -154,7 +164,7 @@ std::optional<Part> partReply(const Message& m) {
   // DT1 at 18 00 2n 00: 00 receive channel (0-15), 01 receive switch, 06 bank MSB,
   // 07 bank LSB, 08 program, 09 part level.
   const auto& b = m.bytes;
-  if (!isDt1(m) || b.size() < 11 + kPartBytes + 2) return std::nullopt;
+  if (!isWholeDt1(m) || b.size() < 11 + kPartBytes + 2) return std::nullopt;
   const auto a = addressOf(m);
   if ((a & 0xFFFFF0FF) != kStudioSetPart1) return std::nullopt;
   Part p;
@@ -172,7 +182,7 @@ std::optional<Part> partReply(const Message& m) {
 Message studioSetCurrentNameRequest() { return rq1(kStudioSetCommon, 16); }
 
 std::optional<std::string> studioSetCurrentNameReply(const Message& m) {
-  if (!isDt1(m) || m.bytes.size() < 11 + 16 + 2 || addressOf(m) != kStudioSetCommon) return std::nullopt;
+  if (!isWholeDt1(m) || m.bytes.size() < 11 + 16 + 2 || addressOf(m) != kStudioSetCommon) return std::nullopt;
   return trimmed(m.bytes, 11, 16);
 }
 
@@ -188,7 +198,7 @@ Message masterLevelSet(int level) {
 }
 
 std::optional<int> masterLevelReply(const Message& m) {
-  if (!isDt1(m) || m.bytes.size() != 14 || addressOf(m) != kMasterLevel) return std::nullopt;
+  if (!isWholeDt1(m) || m.bytes.size() != 14 || addressOf(m) != kMasterLevel) return std::nullopt;
   return m.bytes[11];
 }
 

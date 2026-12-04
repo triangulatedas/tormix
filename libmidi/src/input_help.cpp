@@ -30,10 +30,13 @@ std::optional<InputHelp> explainInput(const Rig& rig, const std::vector<Controll
                                           : from.name;
   const MidiTrigger as{{}, from, kind, m.channel(), type == Type::PitchBend ? 0 : m.data1(), {}};
   const ControllerControl* control = type == Type::PitchBend ? nullptr : controlFor(profiles, as);
-  // A button let go (a named one sends 0 when released); knobs, faders and wheels go on.
-  if (type == Type::ControlChange && m.value() == 0 && (!control || control->kind == ControllerControl::Kind::Button)) {
-    const bool trigger = std::ranges::any_of(rig.triggers, [&](const MidiTrigger& t) { return hit(t, from, m) != TriggerHit::None; });
-    if (trigger || control) return std::nullopt;
+  // A button let go: nothing to explain (its press was). A learned one counts as let go below
+  // 64, as the engine takes it; a named button of the profile sends 0. Knobs, faders and
+  // wheels go on.
+  if (type == Type::ControlChange) {
+    if (std::ranges::any_of(rig.triggers, [&](const MidiTrigger& t) { return hit(t, from, m) == TriggerHit::Release; }))
+      return std::nullopt;
+    if (m.value() == 0 && control && control->kind == ControllerControl::Kind::Button) return std::nullopt;
   }
   if (control) h.control = control->name;
   else if (type == Type::NoteOn) h.control = std::format("{} · ch {}", noteName(m.note()), m.channel());
