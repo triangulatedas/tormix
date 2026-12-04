@@ -73,8 +73,8 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 
 ## 4. Other bugs — libraries and backends
 
-- [ ] M16 `output.cpp:289` `latencyMs` = max(reported, buffer), not sum: takes ≈3-6 ms late. Use `latencyOf()`.
-- [ ] M17 `output.cpp`, `rack.cpp:117` No sample-rate-change listener.
+- [x] M16 `output.cpp:289` `latencyMs` = max(reported, buffer), not sum: takes ≈3-6 ms late. Use `latencyOf()`.
+- [x] M17 `output.cpp`, `rack.cpp:117` No sample-rate-change listener.
 - [x] M18 `instrument.cpp:70,182,250,311,698` `ParameterChanges` capacity 64 but 256 edits drained per block → allocation on the audio thread; full `edits` ring drops silently.
 - [ ] M19 `device_model.cpp:397-457` Reused Scarlett mixer input keeps old gains in other mixes.
 - [x] M20 `quantum_backend.cpp:89,145,299` `outgoing_`/`sceneListRequests_` survive disconnect; `set` accepted while disconnected.

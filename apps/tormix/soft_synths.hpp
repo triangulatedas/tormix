@@ -148,6 +148,7 @@ class SoftSynths {
   std::map<std::string, std::filesystem::path> reloadState_;  // sounds saved to load back
   std::string device_;
   std::chrono::steady_clock::time_point retryAudioAt_{};
+  std::chrono::steady_clock::time_point rateCheckAt_{};  // when to compare the device's rate with the stream's
   std::string audioError_;
   std::map<std::string, Failure> failed_;
   std::string status_;

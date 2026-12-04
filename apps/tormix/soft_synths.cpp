@@ -71,7 +71,7 @@ void SoftSynths::setRecorder(audio::AudioTape* tape, bool needed) {
   if (tape != recorder_) {
     recorder_ = tape;
     rack_.setTap(tape);
-    if (tape && rack_.output().isOpen()) tape->setStream(rack_.output().rate(), rack_.output().latencyMs() / 1000.0);
+    if (tape && rack_.output().isOpen()) tape->setStream(rack_.output().rate(), rack_.output().throughMs() / 1000.0);
   }
 }
 
@@ -129,6 +129,16 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
     rack_.close();  // opened again below with the new settings
     retryAudioAt_ = {};
   }
+  // The device's rate changed under the stream (Audio MIDI Setup, another app): opened again
+  // at the new one, and the plug-ins with it (below). Looked at every two seconds.
+  if (rack_.output().isOpen() && now >= rateCheckAt_) {
+    rateCheckAt_ = now + std::chrono::seconds(2);
+    if (const auto d = audio::findSystemDevice(rack_.output().device()); d && d->rate > 0 && d->rate != rack_.output().rate()) {
+      status_ = std::format("{} now runs at {} Hz: the instruments follow", d->name, d->rate);
+      rack_.close();
+      retryAudioAt_ = {};
+    }
+  }
   if (!rack_.output().isOpen()) {
     if (now < retryAudioAt_) return;
     opened_ = wanted;
@@ -154,7 +164,7 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
     loadedRate_ = rack_.output().rate();
     loadedFrames_ = rack_.output().bufferFrames();
     latency_ = audio::latencyOf(rack_.output().device(), rack_.output().bufferFrames());
-    if (recorder_) recorder_->setStream(rack_.output().rate(), rack_.output().latencyMs() / 1000.0);
+    if (recorder_) recorder_->setStream(rack_.output().rate(), rack_.output().throughMs() / 1000.0);
   }
   rack_.syncMixer();
   // Too slow to play: the instruments are switched off, unless the user lets this device play anyway.

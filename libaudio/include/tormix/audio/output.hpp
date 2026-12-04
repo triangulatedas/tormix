@@ -72,9 +72,11 @@ class Output {
   [[nodiscard]] unsigned bufferFrames() const;  // as the device granted it
   [[nodiscard]] int channels() const;
   [[nodiscard]] int inputChannels() const;  // 0 when the device has none
-  // From a key press to the sound leaving the interface, roughly: the buffer plus what the
-  // device reports, in milliseconds.
+  // From a key press to the sound leaving the interface, in milliseconds: the driver's
+  // latency and safety offset, the converters and a block (latencyOf()).
   [[nodiscard]] double latencyMs() const;
+  // From an input to the outputs (both sides): what a recording is late by against what plays.
+  [[nodiscard]] double throughMs() const;
   // Blocks the audio thread didn't deliver in time (clicks), since open(): the ones the device
   // reported, and the ones whose rendering took longer than they last.
   [[nodiscard]] std::uint64_t underruns() const;

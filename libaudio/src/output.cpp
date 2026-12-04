@@ -1,4 +1,5 @@
 #include "tormix/audio/output.hpp"
+#include "tormix/audio/devices.hpp"
 
 #ifdef __APPLE__
 #include <CoreAudio/CoreAudio.h>
@@ -91,6 +92,7 @@ struct Output::Impl {
   std::atomic<std::uint64_t> underruns{0};
   std::atomic<unsigned> blockRate{0};  // the rate, for the audio thread
   std::atomic<float> load{0.0f}, peakLoad{0.0f};
+  Latency latency;  // as the driver tells it, at open
 
   static int callback(void* out, void* in, unsigned frames, double, RtAudioStreamStatus status, void* data) {
     auto* self = static_cast<Impl*>(data);
@@ -180,6 +182,7 @@ std::expected<void, std::string> Output::open(const Settings& settings, Render r
   impl_->device = info.name;
   impl_->rate = rt.getStreamSampleRate();
   impl_->frames = frames;
+  impl_->latency = latencyOf(info.name, frames);
   return {};
 }
 
@@ -286,10 +289,22 @@ std::uint64_t Output::underruns() const { return impl_->underruns.load(std::memo
 float Output::load() const { return impl_->load.load(std::memory_order_relaxed); }
 float Output::takePeakLoad() { return impl_->peakLoad.exchange(0.0f, std::memory_order_relaxed); }
 
+// Without the driver's figures (other systems): the buffer, or what RtAudio reports if more.
+static double roughMs(RtAudio& rt, unsigned frames, unsigned rate) {
+  const long reported = rt.getStreamLatency();  // frames, both sides' device latency
+  return 1000.0 * static_cast<double>(std::max<long>(reported, frames)) / rate;
+}
+
 double Output::latencyMs() const {
   if (!isOpen() || impl_->rate == 0) return 0.0;
-  const long reported = impl_->rt.getStreamLatency();  // frames, as the device reports them
-  return 1000.0 * static_cast<double>(std::max<long>(reported, impl_->frames)) / impl_->rate;
+  if (impl_->latency.outputMs > 0) return impl_->latency.outputMs;
+  return roughMs(impl_->rt, impl_->frames, impl_->rate);
+}
+
+double Output::throughMs() const {
+  if (!isOpen() || impl_->rate == 0) return 0.0;
+  if (impl_->latency.throughMs() > 0) return impl_->latency.throughMs();
+  return roughMs(impl_->rt, impl_->frames, impl_->rate);
 }
 
 }  // namespace tormix::audio
