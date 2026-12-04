@@ -232,8 +232,8 @@ class XTouch {
   }
   static std::string_view modeName(EncoderMode m);
 
-  // A message from the unit. `current` is what the app shows now (the last snapshot is
-  // used to find a strip by its position). Page and bank buttons are handled here.
+  // A message from the unit: what the app should do. A strip is found by its position in
+  // the last snapshot given to update(). Page and bank buttons are handled here.
   std::vector<SurfaceAction> handle(const midi::Message& m);
 
   // Messages that make the unit show `s`: everything after reset(), then only changes.
@@ -252,8 +252,8 @@ class XTouch {
   // it moves when no touch is reported (a sensor that doesn't see the hand); the app's value
   // is sent again once the fader has been still for a moment.
   void setTime(double seconds) { now_ = seconds; }
-  static constexpr double kHandHold = 0.5;
-  static constexpr double kLcdInterval = 0.1;  // Arturia's display lags behind a flood: at most 10 a second  // seconds after the last move or touch
+  static constexpr double kHandHold = 0.5;     // seconds after the last move or touch
+  static constexpr double kLcdInterval = 0.1;  // Arturia's display lags behind a flood: at most 10 a second
 
   // First strip shown on the current page, and how many (for the desktop's bracket).
   [[nodiscard]] int bankStart() const { return bank_[pageIndex()]; }
@@ -300,14 +300,14 @@ class XTouch {
   bool jogZoom_ = false;              // in the recorder: the jog wheel zooms (ZOOM, or the jog's push)
   std::optional<int> browse_;         // jog: the performance browsed to (ENTER recalls it)
   double browseUntil_ = 0;            // browsing ends by itself then
-  std::array<double, mackie::kStrips> faderValueUntil_{};
+  std::array<double, mackie::kStrips> faderValueUntil_{};  // bottom line shows the fader value until then
   int focus_ = -1;              // the strip a hand last moved (fader or encoder), for a one-display unit
   bool focusFader_ = false;     // ... by its fader
   double focusUntil_ = 0;
-  double lcdNextAt_ = 0;
+  double lcdNextAt_ = 0;       // Arturia's display: not sooner than this
   double modeUntil_ = 0;        // the display shows the encoder mode until then
   double soundUntil_ = 0;       // ... the selected track's sound
-  double auxUntil_ = 0;         // ... the aux mix's level        // Arturia's display: not sooner than this  // bottom line shows the fader value until then
+  double auxUntil_ = 0;         // ... the aux mix's level
   std::array<int, 2> bank_{0, 0};
   SurfaceSnapshot last_;  // the last snapshot given to update()
   std::array<bool, mackie::kMaster + 1> touched_{};
