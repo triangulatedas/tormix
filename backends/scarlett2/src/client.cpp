@@ -29,6 +29,11 @@ std::expected<std::vector<std::uint8_t>, std::string> Client::request(std::uint3
   if (!writes_ && !isReadOnly(command))
     return std::unexpected(std::format("command {:#x} would change the device; writes are off", command));
 
+  // An ACK still queued belongs to an earlier request that gave up waiting: it would pass for
+  // this one's, and its response would be read as this one's. Taken off first (what else the
+  // notification says is kept).
+  while (auto n = transport_.waitNotification(0ms)) seen_ |= *n & ~kNotifyAck;
+
   const std::uint16_t seq = seq_++;
   const auto packet = encodeRequest(command, seq, payload);
   if (auto r = transport_.controlOut(kRequestCommand, packet); !r) return std::unexpected("send: " + r.error());

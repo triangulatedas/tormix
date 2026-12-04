@@ -80,9 +80,9 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] M20 `quantum_backend.cpp:89,145,299` `outgoing_`/`sceneListRequests_` survive disconnect; `set` accepted while disconnected.
 - [x] M21 `usb_mac.mm:37-44,95-107` Completion block re-arms after close (UAF); failed `enqueueIORequest` ignored.
 - [x] M22 `system_backend.cpp:273,494-511` `set()` does CoreAudio/USB I/O on the UI thread under the mutex.
-- [ ] M23 `registry.cpp:97` 6i6/18i8 excluded from system backend but no Scarlett model.
-- [ ] L22 `scarlett2/src/client.cpp:36` Late ACK consumed by the next request.
-- [ ] L23 `scarlett2_backend.cpp:181,238,277` `saveAt` survives close.
+- [x] M23 `registry.cpp:97` 6i6/18i8 excluded from system backend but no Scarlett model.
+- [x] L22 `scarlett2/src/client.cpp:36` Late ACK consumed by the next request.
+- [x] L23 `scarlett2_backend.cpp:181,238,277` `saveAt` survives close.
 - [x] L24 `system_backend.cpp:278`, `mock_backend.cpp:117` `std::get<float>` throws on wrong variant; check kind in `set`.
 - [x] L25 `mock_backend.cpp:146` `poll()` reads model without the lock.
 - [x] L26 `system_backend.cpp:567` `connect()` drops all queued events.

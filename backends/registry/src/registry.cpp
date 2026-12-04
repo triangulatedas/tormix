@@ -95,10 +95,10 @@ BackendOptions optionsFor(std::string_view id, BackendOptions base) {
 std::string systemId(std::string_view device) { return "system:" + std::string(device); }
 
 bool nativeAudioDevice(std::string_view name) {
-  // The Quantum (Universal Control) and the Scarlett 2nd gen (its USB control): Tormix drives
-  // their own mixers. Other Scarletts (3rd/4th gen) are plain devices until they get theirs.
-  return name.contains("Quantum") || (name.contains("Scarlett") && (name.contains("18i20 USB") || name.contains("6i6 USB") ||
-                                                                     name.contains("18i8 USB")));
+  // The Quantum (Universal Control) and the Scarlett 18i20 2nd gen (its USB control): Tormix
+  // drives their own mixers. Other Scarletts (the 6i6 and 18i8 2nd gen too, until they have a
+  // model in scarlett2) are plain devices, so they get the software mixer meanwhile.
+  return name.contains("Quantum") || (name.contains("Scarlett") && name.contains("18i20 USB"));
 }
 
 }  // namespace tormix::backends

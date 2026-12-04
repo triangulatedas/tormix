@@ -297,11 +297,17 @@ void Scarlett2Backend::run() {
     if (!error.empty()) {
       // Unplugged, or someone else took it: start over.
       log(LogEvent::Level::Warn, "Scarlett lost: " + error);
+      saveAt.reset();  // a save due was for the device as it was; whatever comes next reads afresh
       close(error);
       if (!sleepFor(2s)) break;
       continue;
     }
     if (!sleepFor(50ms)) break;
+  }
+  if (client && saveAt) {  // quitting within 2 s of a change: it is kept over power-off all the same
+    client->allowWrites(true);
+    if (auto w = client->saveConfig(); !w) log(LogEvent::Level::Error, "Scarlett: saving settings failed: " + w.error());
+    client->allowWrites(false);
   }
   if (client) close("stopped");
 }
