@@ -129,7 +129,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [ ] S3 Split `MidiView`: IntegraLink, ControllerFeedback, CubaseNames; `drawTrackSettings`, `drawCalibrationPrefs` long.
 - [ ] S4 `Engine::onMessage` → pure dispatcher; `poll` split.
 - [x] S5 Hidden state: `Toolbar` statics, Cubase `static setups`, `thread_local gTempo` (dawproject), `fileForFirmware_`.
-- [ ] S6 One backend contract before connect / after disconnect, documented in backend.hpp.
+- [x] S6 One backend contract before connect / after disconnect, documented in backend.hpp.
 - [ ] S7 `tormix_platform` library (paths, processes, net, text, files) usable by libmidi/libaudio; no more `getenv("HOME")`.
 - [ ] S8 `sound_import.cpp` recognise/read in different orders, parse twice: one table.
 - [ ] S9 Recorder `sync()`/`TapeTempo::sections()` rebuilt per call; `publishPlayback` formats a key per frame; `exportProject` loads whole WAVs for headers.

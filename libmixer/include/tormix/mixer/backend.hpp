@@ -3,6 +3,21 @@
 //
 // Threading: a backend runs its own I/O thread. Surfaces call set() from any
 // thread and drain events with poll() on their own (UI/core) thread.
+//
+// The contract every backend keeps (the session and the apps rely on it):
+//  - start() returns at once; the device is found in the background. It fails only when the
+//    backend can't even begin. Calling it again while started does nothing.
+//  - "Connected" is the time between a ConnectedEvent (a full snapshot of the model) and the
+//    next DisconnectedEvent. A backend may connect again later (the device came back): the
+//    new ConnectedEvent replaces everything known before; nothing carries over.
+//  - While not connected, set() and the scene calls return Error::Code::NotConnected and
+//    queue nothing. A device id other than the connected one (or "", meaning it) is
+//    NotFound; an unknown parameter NotFound; a read-only one or a value of another kind
+//    InvalidArgument. A backend without scenes returns Unsupported for those calls.
+//  - stop() is idempotent and joins the backend's thread: no event is produced after it
+//    returns (ones already queued stay for poll()). The destructor stops.
+//  - Events about a device carry its id; ValueChangedEvent only for parameters in the
+//    snapshot.
 
 #include <cstdint>
 #include <expected>

@@ -261,6 +261,7 @@ class SystemBackend final : public IMixerBackend {
 
   std::expected<void, Error> requestScenes() override {
     std::scoped_lock lock(mutex_);
+    if (!model_) return std::unexpected(Error{Error::Code::NotConnected, "the device isn't there"});
     pushScenesLocked();
     return {};
   }
@@ -291,8 +292,9 @@ class SystemBackend final : public IMixerBackend {
   }
   std::expected<void, Error> deleteScene(std::string_view name) override {
     std::scoped_lock lock(mutex_);
+    if (!model_) return std::unexpected(Error{Error::Code::NotConnected, "the device isn't there"});
     if (!scenes_.erase(std::string(name))) return std::unexpected(Error{Error::Code::NotFound, "no such scene"});
-    if (model_) events_.push(SceneEvent{model_->info.id, SceneEvent::Kind::Deleted, std::string(name)});
+    events_.push(SceneEvent{model_->info.id, SceneEvent::Kind::Deleted, std::string(name)});
     pushScenesLocked();
     saveDirty_ = true;
     return {};

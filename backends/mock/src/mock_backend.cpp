@@ -34,11 +34,13 @@ class MockBackend final : public IMixerBackend {
   // Scenes kept in memory: a snapshot of every numeric parameter.
   std::expected<void, Error> requestScenes() override {
     std::scoped_lock lock(mutex_);
+    if (!started_) return notConnected();
     pushScenesLocked();
     return {};
   }
   std::expected<void, Error> storeScene(std::string_view name) override {
     std::scoped_lock lock(mutex_);
+    if (!started_) return notConnected();
     auto& snap = scenes_[std::string(name)];
     snap.clear();
     for (const auto& [id, p] : model_.params)
@@ -49,6 +51,7 @@ class MockBackend final : public IMixerBackend {
   }
   std::expected<void, Error> recallScene(std::string_view name) override {
     std::scoped_lock lock(mutex_);
+    if (!started_) return notConnected();
     auto it = scenes_.find(std::string(name));
     if (it == scenes_.end()) return std::unexpected(Error{Error::Code::NotFound, "no such scene"});
     for (const auto& [id, v] : it->second) {
@@ -63,6 +66,7 @@ class MockBackend final : public IMixerBackend {
   }
   std::expected<void, Error> deleteScene(std::string_view name) override {
     std::scoped_lock lock(mutex_);
+    if (!started_) return notConnected();
     if (!scenes_.erase(std::string(name))) return std::unexpected(Error{Error::Code::NotFound, "no such scene"});
     events_.push(SceneEvent{model_.info.id, SceneEvent::Kind::Deleted, std::string(name)});
     pushScenesLocked();
@@ -77,6 +81,7 @@ class MockBackend final : public IMixerBackend {
 
   std::expected<void, Error> set(std::string_view deviceId, std::string_view paramId, ParamValue value) override {
     std::scoped_lock lock(mutex_);
+    if (!started_) return notConnected();
     auto checked = checkSet(model_, deviceId, paramId, std::move(value));
     if (!checked) return std::unexpected(checked.error());
     put(std::string(paramId), *checked);
@@ -93,6 +98,7 @@ class MockBackend final : public IMixerBackend {
   }
 
  private:
+  static std::unexpected<Error> notConnected() { return std::unexpected(Error{Error::Code::NotConnected, "not started"}); }
   std::mutex mutex_;
   DeviceModel model_ = makeMockModel();
   bool started_ = false;
