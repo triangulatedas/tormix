@@ -559,7 +559,6 @@ class SystemBackend final : public IMixerBackend {
     model_ = makeSystemModel({found->name, found->shortName, found->uid, found->inputNames, found->outputNames});
     scenes_.clear();
     loadStateLocked();
-    sendUsbSourceLocked(false);  // the device may have forgotten it (Soundcraft's app sends it on connect too)
     addHardwareLocked();
     mixer_ = std::make_shared<audio::SoftMixer>(shape_.inputs(), shape_.outputs());
     gainsDirty_ = true;
@@ -567,6 +566,7 @@ class SystemBackend final : public IMixerBackend {
     audio::mixers::attach(shape_.name, mixer_, shape_.isDefaultOutput);
     events_.drainInto(discard_);  // the model below is the whole state
     discard_.clear();
+    sendUsbSourceLocked(false);  // the device may have forgotten it (Soundcraft's app sends it on connect too); its message is kept
     events_.push(ConnectedEvent{*model_});
     pushScenesLocked();
     events_.push(LogEvent{LogEvent::Level::Info,

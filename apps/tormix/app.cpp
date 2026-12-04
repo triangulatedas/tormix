@@ -3178,7 +3178,9 @@ void App::drawHardwarePrefs(std::size_t device) {
   std::string title = std::format("{} settings", model->info.name);
   for (auto& c : title) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
   caption(title.c_str());
-  ImGui::TextDisabled("Stored in the %s itself", model->info.name.c_str());
+  // A plain interface (the system backend) stores nothing itself: Tormix keeps its settings.
+  if (model->info.backend == "system") ImGui::TextDisabled("Kept by Tormix for the %s", model->info.name.c_str());
+  else ImGui::TextDisabled("Stored in the %s itself", model->info.name.c_str());
   ImGui::Dummy(ImVec2(0, 4));
   if (ImGui::BeginTable("##settings", 2, ImGuiTableFlags_RowBg)) {
     ImGui::TableSetupColumn("Setting", ImGuiTableColumnFlags_WidthFixed, 200);
