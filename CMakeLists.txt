@@ -8,6 +8,10 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+# A static library two targets both need (tormix_audio: the app's own and the system backend's)
+# is linked once, not once per path to it (Apple's ld warns "ignoring duplicate libraries").
+# CMake 3.31+; older ones keep the default order and the warning.
+set(CMAKE_LINK_LIBRARIES_STRATEGY REORDER_FREELY)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "" FORCE)
