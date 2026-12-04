@@ -1437,7 +1437,7 @@ void MidiView::updateLights() {
     const auto out = outputFor(engine_.outputs(), p.ref);
     if (!out) continue;
     const auto& names = prof->padBanks->buttons;
-    const int bank = engine_.padBank(p.ref.name);
+    const int bank = engine_.padBank(p.ref);
     for (std::size_t i = 0; i < names.size(); ++i) {
       const auto c = std::ranges::find(prof->controls, names[i], &midi::ControllerControl::name);
       if (c == prof->controls.end() || c->light.empty()) continue;

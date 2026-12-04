@@ -86,12 +86,12 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] L24 `system_backend.cpp:278`, `mock_backend.cpp:117` `std::get<float>` throws on wrong variant; check kind in `set`.
 - [x] L25 `mock_backend.cpp:146` `poll()` reads model without the lock.
 - [x] L26 `system_backend.cpp:567` `connect()` drops all queued events.
-- [ ] L27 `ucnet.cpp:41` Body length cast to u16 unchecked.
-- [ ] L28 `mackie.cpp:37` Fader decode can exceed 1.0.
-- [ ] L29 `controllers.cpp:276` PadBanker bank out of range after `set()`; banks keyed by name.
+- [x] L27 `ucnet.cpp:41` Body length cast to u16 unchecked.
+- [x] L28 `mackie.cpp:37` Fader decode can exceed 1.0.
+- [x] L29 `controllers.cpp:276` PadBanker bank out of range after `set()`; banks keyed by name.
 - [ ] L30 `input_help.cpp:34,48` CC 1..63 explained as a hit.
 - [ ] L31 `sound_files.cpp:688` "9.5" → 95 > 15; two `versionOf`.
-- [ ] L32 `ports.hpp:29` `PortRef::key()` ignores index when a USB location is set.
+- [x] L32 `ports.hpp:29` `PortRef::key()` ignores index when a USB location is set.
 - [ ] L33 `sysex.cpp:217`, `integra.cpp:107` Sizes must be pre-packed 7-bit; plain 128 → 0.
 - [ ] L34 `integra.cpp:73,141` INTEGRA-7 replies not checksum-checked.
 - [x] L35 `rig_file.cpp:323` Duplicate track id rename can collide again.

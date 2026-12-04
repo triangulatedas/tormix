@@ -24,10 +24,12 @@ struct PortRef {
   std::string name;
   int index = 0;
   std::uint64_t location = 0;  // USB location; 0 = unknown
+  int sibling = 0;  // among ports of one device with the same name (same location): 0 = the first
 
-  // Identity: with a location, the index adds nothing (it changes when a twin is unplugged).
+  // Identity: with a location, the index adds nothing (it changes when a twin is unplugged);
+  // ports of one device with the same name are told apart by `sibling`.
   [[nodiscard]] std::tuple<std::string_view, std::uint64_t, int> key() const {
-    return {name, location, location ? 0 : index};
+    return {name, location, location ? sibling : index};
   }
   bool operator==(const PortRef& o) const { return key() == o.key(); }
   std::strong_ordering operator<=>(const PortRef& o) const { return key() <=> o.key(); }

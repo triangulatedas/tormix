@@ -166,7 +166,11 @@ class QuantumBackend final : public IMixerBackend {
     auto udp = platform::UdpSocket::bindLoopback();
     if (!udp) return "cannot open UDP meter socket: " + udp.error().message;
 
-    auto send = [&](const ucnet::Packet& p) { return tcp->sendAll(ucnet::encode(p)); };
+    auto send = [&](const ucnet::Packet& p) -> std::expected<void, Error> {
+      const auto wire = ucnet::encode(p);
+      if (wire.empty()) return std::unexpected(Error{Error::Code::Protocol, "a message too long for UCNet"});
+      return tcp->sendAll(wire);
+    };
     const auto sub = subscribeJson();
     for (auto [client, endpoint] : {std::pair{kClientDevices, ucnet::kEndpointDevices},
                                     std::pair{kClientMixer, ucnet::kEndpointMixer}}) {

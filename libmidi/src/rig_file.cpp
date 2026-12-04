@@ -34,6 +34,7 @@ json portToJson(const PortRef& p) {
   json j{{"name", p.name}};
   if (p.index != 0) j["index"] = p.index;
   if (p.location != 0) j["usbLocation"] = p.location;
+  if (p.sibling != 0) j["sibling"] = p.sibling;
   return j;
 }
 
@@ -42,6 +43,7 @@ PortRef portFromJson(const json& j) {
   p.name = val(j, "name", "");
   p.index = std::max(0, val(j, "index", 0));
   p.location = val(j, "usbLocation", std::uint64_t{0});
+  p.sibling = std::max(0, val(j, "sibling", 0));
   return p;
 }
 

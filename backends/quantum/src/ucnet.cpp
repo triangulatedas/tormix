@@ -39,6 +39,7 @@ Error protocolError(std::string msg) { return Error{Error::Code::Protocol, std::
 std::vector<std::byte> encode(const Packet& packet) {
   std::vector<std::byte> out;
   const std::size_t bodyLen = kMinBody + packet.payload.size();
+  if (bodyLen > 0xFFFF) return out;  // the length wouldn't fit: nothing rather than a broken stream
   out.reserve(kHeaderSize + bodyLen);
   out.insert(out.end(), kMagic.begin(), kMagic.end());
   putU16(out, static_cast<std::uint16_t>(bodyLen));

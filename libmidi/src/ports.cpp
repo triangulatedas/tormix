@@ -55,7 +55,13 @@ std::vector<std::pair<PortInfo, Port>> number(std::vector<Port> ports, Direction
   }
   for (auto& [name, idx] : byName) {
     std::ranges::stable_sort(idx, {}, [&](std::size_t i) { return out[i].first.ref.location; });
-    for (std::size_t n = 0; n < idx.size(); ++n) out[idx[n]].first.ref.index = static_cast<int>(n);
+    for (std::size_t n = 0; n < idx.size(); ++n) {
+      auto& ref = out[idx[n]].first.ref;
+      ref.index = static_cast<int>(n);
+      // The same location as the one before: another port of that device (in system order).
+      if (n > 0 && ref.location != 0 && ref.location == out[idx[n - 1]].first.ref.location)
+        ref.sibling = out[idx[n - 1]].first.ref.sibling + 1;
+    }
   }
   return out;
 }

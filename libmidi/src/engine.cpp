@@ -401,7 +401,7 @@ void Engine::panic() {
 void Engine::playFromScreen(const Message& m) {
   Message timed = m;
   timed.time = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-  onMessage(PortRef{std::string(kScreenKeyboard), 0, 0}, timed);
+  onMessage(PortRef{.name = std::string(kScreenKeyboard)}, timed);
 }
 
 void Engine::setControls(std::vector<MidiTrigger> controls) {
@@ -419,7 +419,7 @@ void Engine::setPadBanks(std::vector<PadBankInput> inputs) {
   padBanks_.set(std::move(inputs));
 }
 
-int Engine::padBank(const std::string& port) const {
+int Engine::padBank(const PortRef& port) const {
   std::lock_guard lock(mutex_);
   return padBanks_.bank(port);
 }

@@ -29,6 +29,7 @@ struct Packet {
   std::vector<std::byte> payload;
 };
 
+// The packet on the wire; empty when its body doesn't fit the header's 16-bit length.
 [[nodiscard]] std::vector<std::byte> encode(const Packet& packet);
 
 // Splits a TCP byte stream (or UDP datagrams) into packets.

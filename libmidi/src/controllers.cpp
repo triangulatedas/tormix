@@ -269,7 +269,7 @@ void PadBanker::set(std::vector<PadBankInput> inputs) {
   if (inputs != inputs_) inputs_ = std::move(inputs);
 }
 
-int PadBanker::bank(const std::string& port) const {
+int PadBanker::bank(const PortRef& port) const {
   const auto it = bank_.find(port);
   return it == bank_.end() ? 0 : it->second;
 }
@@ -279,16 +279,16 @@ PadBanker::Result PadBanker::process(const PortRef& from, const Message& m, Mess
     if (!(in.port == from)) continue;
     if (in.shift)
       if (const auto h = hit(*in.shift, from, m); h != TriggerHit::None) {
-        if (h == TriggerHit::Press) shift_.insert(from.name);
-        else shift_.erase(from.name);
+        if (h == TriggerHit::Press) shift_.insert(from);
+        else shift_.erase(from);
         return Result::Pass;  // Shift may do more (Shift + Stop)
       }
     for (std::size_t i = 0; i < in.buttons.size(); ++i) {
       const auto h = hit(in.buttons[i], from, m);
       if (h == TriggerHit::None) continue;
       if (h == TriggerHit::Press) {
-        const int b = static_cast<int>(i) + (shift_.contains(from.name) ? static_cast<int>(in.buttons.size()) : 0);
-        if (b < static_cast<int>(in.notes.size())) bank_[from.name] = b;
+        const int b = static_cast<int>(i) + (shift_.contains(from) ? static_cast<int>(in.buttons.size()) : 0);
+        if (b < static_cast<int>(in.notes.size())) bank_[from] = b;
       }
       return Result::Swallow;
     }
@@ -297,8 +297,12 @@ PadBanker::Result PadBanker::process(const PortRef& from, const Message& m, Mess
     for (std::size_t i = 0; i < in.pads.size(); ++i) {
       const auto& pad = in.pads[i];
       if (pad.kind != MidiTrigger::Kind::Note || m.channel() != pad.channel || m.note() != pad.number) continue;
-      const auto key = std::make_pair(from.name, static_cast<int>(i));
-      int note = in.notes[static_cast<std::size_t>(bank(from.name))][i];
+      const auto key = std::make_pair(from, static_cast<int>(i));
+      // A bank chosen before set() gave fewer banks (or rows shorter than the pads): the first.
+      const auto b = static_cast<std::size_t>(bank(from));
+      const auto& row = in.notes[b < in.notes.size() ? b : 0];
+      if (i >= row.size()) return Result::Pass;
+      int note = row[i];
       if (type == Type::NoteOn) {
         playing_[key] = note;
       } else if (const auto it = playing_.find(key); it != playing_.end()) {

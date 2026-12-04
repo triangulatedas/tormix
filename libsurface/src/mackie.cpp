@@ -34,7 +34,8 @@ std::optional<Event> decode(const midi::Message& m) {
     case Type::PitchBend: {
       const int index = m.channel() - 1;
       if (index < 0 || index > kMaster) return std::nullopt;
-      return Event{Event::Kind::Fader, index, false, static_cast<float>(m.pitchBend() + 8192) / 16380.0f};
+      // 16380 is the top a fader sends; some send up to 16383: still 1.
+      return Event{Event::Kind::Fader, index, false, std::min(1.0f, static_cast<float>(m.pitchBend() + 8192) / 16380.0f)};
     }
     case Type::ControlChange: {
       const int c = m.controller();

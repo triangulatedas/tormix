@@ -983,27 +983,43 @@ TEST_CASE("controllers: the MPC's pad banks change what notes the pads play") {
   // Pad Bank B/F (note 36 on channel 1): pad 1 plays 54.
   CHECK(banker.process(pub, Message::noteOn(1, 36, 127), out) == PadBanker::Result::Swallow);
   CHECK(banker.process(pub, Message::noteOff(1, 36, 0), out) == PadBanker::Result::Swallow);
-  CHECK(banker.bank(pub.name) == 1);
+  CHECK(banker.bank(pub) == 1);
   CHECK(banker.process(pub, Message::noteOn(10, 37, 90), out) == PadBanker::Result::Play);
   CHECK(out.note() == 54);
   CHECK(out.velocity() == 90);
   CHECK(out.channel() == 10);
   // Held while the bank changes: its note off is still 54.
   banker.process(pub, Message::noteOn(1, 37, 127), out);  // Pad Bank C/G
-  CHECK(banker.bank(pub.name) == 2);
+  CHECK(banker.bank(pub) == 2);
   CHECK(banker.process(pub, Message::noteOff(10, 37, 0), out) == PadBanker::Result::Play);
   CHECK(out.note() == 54);
   // Shift + Pad Bank D/H: bank H; Shift itself is left for other things (Shift + Stop).
   CHECK(banker.process(pub, Message::noteOn(1, 49, 127), out) == PadBanker::Result::Pass);
   banker.process(pub, Message::noteOn(1, 38, 127), out);
   banker.process(pub, Message::noteOff(1, 49, 0), out);
-  CHECK(banker.bank(pub.name) == 7);
+  CHECK(banker.bank(pub) == 7);
   banker.process(pub, Message::noteOn(10, 37, 100), out);
   CHECK(out.note() == 19);
   // Not pads: buttons, another channel, another port.
   CHECK(banker.process(pub, Message::noteOn(1, 82, 127), out) == PadBanker::Result::Pass);  // Play
   CHECK(banker.process(keys, Message::noteOn(10, 37, 100), out) == PadBanker::Result::Pass);
   CHECK(banker.process(pub, Message::cc(1, 33, 64), out) == PadBanker::Result::Pass);  // the strip
+  // Fewer banks now (another profile): bank H no longer there, the pads play bank A.
+  auto fewer = banker.inputs();
+  for (auto& in : fewer) in.notes.resize(2);
+  banker.set(fewer);
+  CHECK(banker.process(pub, Message::noteOn(10, 37, 100), out) == PadBanker::Result::Play);
+  CHECK(out.note() == 37);  // as bank A plays it (above)
+}
+
+TEST_CASE("ports: one device's ports with the same name stay apart") {
+  const PortRef a{.name = "USB MIDI", .index = 0, .location = 0x14200000, .sibling = 0};
+  const PortRef b{.name = "USB MIDI", .index = 1, .location = 0x14200000, .sibling = 1};
+  CHECK(a != b);
+  // A twin elsewhere unplugged: the index moves, the identity doesn't.
+  auto moved = b;
+  moved.index = 3;
+  CHECK(moved == b);
 }
 
 TEST_CASE("help: what an input's message would do (learned, pad bank, free, the tracks it plays)") {

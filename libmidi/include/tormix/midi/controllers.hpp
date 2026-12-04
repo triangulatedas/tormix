@@ -91,14 +91,15 @@ class PadBanker {
   // its note set to the bank's).
   enum class Result : std::uint8_t { Pass, Swallow, Play };
   Result process(const PortRef& from, const Message& m, Message& out);
-  [[nodiscard]] int bank(const std::string& port) const;  // 0 = A .. 7 = H
+  [[nodiscard]] int bank(const PortRef& port) const;  // 0 = A .. 7 = H
   [[nodiscard]] const std::vector<PadBankInput>& inputs() const { return inputs_; }
 
  private:
   std::vector<PadBankInput> inputs_;
-  std::map<std::string, int, std::less<>> bank_;       // by port name
-  std::set<std::string, std::less<>> shift_;           // ports whose Shift is held
-  std::map<std::pair<std::string, int>, int> playing_;  // (port, pad) -> the note it started
+  // By port (two identical controllers bank on their own).
+  std::map<PortRef, int> bank_;
+  std::set<PortRef> shift_;                       // ports whose Shift is held
+  std::map<std::pair<PortRef, int>, int> playing_;  // (port, pad) -> the note it started
 };
 
 // How lit a control is: off, dim (it does something), on (its command is on).

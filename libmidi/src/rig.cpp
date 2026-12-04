@@ -137,7 +137,7 @@ bool Rig::playsIgnoringSelection(const Track& t) const {
 }
 
 Performance Rig::capture(std::string name) const {
-  return {std::move(name), tracks, static_cast<int>(playMode), selected};
+  return {.name = std::move(name), .tracks = tracks, .playMode = static_cast<int>(playMode), .selected = selected, .scene = {}};
 }
 
 void Rig::recall(std::size_t index) {
