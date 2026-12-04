@@ -1,4 +1,5 @@
 #include "tormix/audio/encode.hpp"
+#include "tormix/platform/text.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -230,8 +231,7 @@ std::string formatName(const Encoding& e) {
 }
 
 Encoding encodingFor(const std::filesystem::path& file, Encoding e) {
-  auto ext = file.extension().string();
-  std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  const auto ext = platform::lower(file.extension().string());
   if (ext == ".wav" && extension(e.format) != "wav") e.format = e.format == Format::Flac16 ? Format::Wav16 : Format::Wav24;
   else if (ext == ".flac" && e.format != Format::Flac16 && e.format != Format::Flac24) e.format = e.format == Format::Wav16 ? Format::Flac16 : Format::Flac24;
   else if (ext == ".mp3") e.format = Format::Mp3;

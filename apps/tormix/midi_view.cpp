@@ -1,4 +1,5 @@
 #include "midi_view.hpp"
+#include "tormix/platform/text.hpp"
 
 #include <algorithm>
 #include <numbers>
@@ -43,10 +44,7 @@ constexpr ImU32 kLightOn = theme::kLightOn;
 constexpr ImU32 kLightOff = theme::kLightOff;
 constexpr double kLightTime = 0.15;  // seconds a light stays on after a message
 
-std::string lower(std::string s) {
-  std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return s;
-}
+using platform::lower;
 
 // A small round activity light at the cursor, `size` px wide.
 void light(bool on, float size, const char* tip) {
@@ -1376,15 +1374,11 @@ void MidiView::drawSupportedControllers(const std::vector<std::string>& connecte
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##find", "Search maker or model", supportedSearch_.data(), supportedSearch_.size());
-    std::string want = supportedSearch_.data();
-    for (auto& c : want) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const std::string_view want = supportedSearch_.data();
     if (ImGui::BeginTable("##all", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY,
                           ImVec2(0, std::min(360.0f, ImGui::GetFrameHeightWithSpacing() * static_cast<float>(known.size() + 1))))) {
-      for (const auto& k : known) {
-        std::string name = k.name;
-        for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (want.empty() || name.contains(want)) row(k);
-      }
+      for (const auto& k : known)
+        if (platform::containsNoCase(k.name, want)) row(k);
       ImGui::EndTable();
     }
     ImGui::EndPopup();

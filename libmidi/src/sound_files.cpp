@@ -1,4 +1,5 @@
 #include "tormix/midi/sound_files.hpp"
+#include "tormix/platform/text.hpp"
 #include "tormix/midi/cubase.hpp"
 
 #include <algorithm>
@@ -16,17 +17,9 @@ namespace tormix::midi::soundfiles {
 
 namespace {
 
-std::string trim(std::string_view s) {
-  const auto a = s.find_first_not_of(" \t\r\n");
-  if (a == std::string_view::npos) return {};
-  return std::string(s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1));
-}
+std::string trim(std::string_view s) { return std::string(platform::trim(s)); }  // owned: callers keep it
 
-std::string lower(std::string_view s) {
-  std::string out(s);
-  for (auto& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  return out;
-}
+using platform::lower;
 
 std::vector<std::string_view> lines(std::string_view text) {
   std::vector<std::string_view> out;

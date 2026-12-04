@@ -1,4 +1,5 @@
 #include "tormix/midi/cubase.hpp"
+#include "tormix/platform/text.hpp"
 #include "tormix/platform/files.hpp"
 
 #include <algorithm>
@@ -38,11 +39,7 @@ std::string encodeEntities(std::string_view s) {
   return out;
 }
 
-std::string trim(std::string s) {
-  const auto a = s.find_first_not_of(" \t");
-  if (a == std::string::npos) return {};
-  return s.substr(a, s.find_last_not_of(" \t") - a + 1);
-}
+std::string trim(std::string_view s) { return std::string(platform::trim(s)); }  // owned: callers keep it
 
 }  // namespace
 

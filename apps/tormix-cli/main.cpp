@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "tormix/midi/sound_files.hpp"
+#include "tormix/platform/text.hpp"
 #include "tormix/platform/files.hpp"
 #include "tormix/midi/sound_import.hpp"
 #include "tormix/midi/screen.hpp"
@@ -393,11 +394,8 @@ int cmdGet(const Options& o) {
 }
 
 // ---------- set ----------
+using tormix::platform::lower;
 std::optional<float> parseValue(const tormix::Param& p, std::string text) {
-  auto lower = [](std::string t) {
-    std::ranges::transform(t, t.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return t;
-  };
   text = lower(text);
   // A choice by its name ("Analogue in 3").
   if (p.info.kind == tormix::ParamKind::Enum)
@@ -592,10 +590,6 @@ int cmdMeters(const Options& o) {
 }
 
 // ---------- midi ----------
-std::string lower(std::string s) {
-  std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return s;
-}
 
 double secondsSince(std::chrono::steady_clock::time_point start, std::int64_t ns) {
   const auto t = std::chrono::steady_clock::time_point(std::chrono::nanoseconds(ns));

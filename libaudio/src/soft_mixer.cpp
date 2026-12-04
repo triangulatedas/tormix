@@ -1,4 +1,5 @@
 #include "tormix/audio/soft_mixer.hpp"
+#include "tormix/platform/text.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -149,11 +150,7 @@ std::atomic<double> limit{20.0};
 std::atomic<unsigned> frames{128};
 std::vector<std::string> anyway;
 
-std::string lower(std::string_view t) {
-  std::string s(t);
-  for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  return s;
-}
+using platform::lower;
 }  // namespace
 
 void attach(const std::string& device, std::shared_ptr<SoftMixer> mixer, bool isDefaultOutput) {

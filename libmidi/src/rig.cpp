@@ -1,4 +1,5 @@
 #include "tormix/midi/rig.hpp"
+#include "tormix/platform/text.hpp"
 
 #include <algorithm>
 #include <format>
@@ -187,8 +188,7 @@ bool Rig::plays(const Track& t) const {
 }
 
 bool isControlSurfacePort(std::string_view name) {
-  std::string lower(name);
-  std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  const std::string lower = platform::lower(name);
   // Whole words only: "Quantum HD 8 Control" is a control port, a keyboard called
   // "Controller 49" is not.
   static constexpr std::array<std::string_view, 6> kWords{"daw", "control", "x-touch", "mackie", "mcu", "hui"};

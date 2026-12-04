@@ -1,4 +1,5 @@
 #include "tormix/audio/output.hpp"
+#include "tormix/platform/text.hpp"
 #include "tormix/audio/devices.hpp"
 
 #ifdef __APPLE__
@@ -72,14 +73,10 @@ std::vector<std::string> inputNames(std::string_view device) {
   if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &all, 0, nullptr, &size) != noErr) return out;
   std::vector<AudioObjectID> ids(size / sizeof(AudioObjectID));
   if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &all, 0, nullptr, &size, ids.data()) != noErr) return out;
-  auto lower = [](std::string t) {
-    for (auto& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return t;
-  };
   for (const auto id : ids) {
     const std::string name = text(id, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, 0);
     // RtAudio names a device "<maker>: <name>"; Settings may hold either, or part of it.
-    if (device.empty() || !(lower(std::string(device)).contains(lower(name)) || lower(name).contains(lower(std::string(device))))) continue;
+    if (device.empty() || !(platform::containsNoCase(device, name) || platform::containsNoCase(name, device))) continue;
     AudioObjectPropertyAddress cfg{kAudioDevicePropertyStreamConfiguration, kAudioDevicePropertyScopeInput, kAudioObjectPropertyElementMain};
     if (AudioObjectGetPropertyDataSize(id, &cfg, 0, nullptr, &size) != noErr || size == 0) continue;
     std::vector<std::byte> raw(size);
@@ -193,10 +190,6 @@ std::expected<void, std::string> Output::open(const Settings& settings, Render r
   // By its full name ("Fender: Quantum HD 8"), else by part of it ("Quantum").
   unsigned id = 0;
   RtAudio::DeviceInfo info;
-  auto lower = [](std::string t) {
-    for (auto& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return t;
-  };
   for (const bool exact : {true, false}) {
     for (const unsigned d : rt.getDeviceIds()) {
       auto i = rt.getDeviceInfo(d);
@@ -204,7 +197,7 @@ std::expected<void, std::string> Output::open(const Settings& settings, Render r
       if (i.outputChannels == 0 && !(settings.inputs && !settings.device.empty() && i.inputChannels > 0)) continue;
       const bool match = settings.device.empty() ? i.isDefaultOutput
                          : exact                 ? i.name == settings.device
-                                                 : lower(i.name).contains(lower(settings.device));
+                                                 : platform::containsNoCase(i.name, settings.device);
       if (match) {
         id = d;
         info = std::move(i);
@@ -271,9 +264,8 @@ int Output::channels() const { return impl_->channels; }
 int Output::inputChannels() const { return isOpen() ? impl_->inChannels : 0; }
 
 std::vector<int> inputsFor(const std::vector<std::string>& names, std::string_view label) {
-  auto lower = [](std::string_view t) {
-    std::string s(t);
-    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  auto lower = [](std::string_view t) {  // and without '/'
+    std::string s = platform::lower(t);
     std::erase(s, '/');
     return s;
   };

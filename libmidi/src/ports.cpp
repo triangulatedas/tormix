@@ -1,4 +1,5 @@
 #include "tormix/midi/ports.hpp"
+#include "tormix/platform/text.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -18,10 +19,7 @@ constexpr std::string_view kClientName = "Tormix";
 
 // Display name, with stray spaces trimmed (the MIDISPORT 2x2 reports "MIDISPORT 2x2 Anniv A ").
 std::string portName(const libremidi::port_information& p) {
-  std::string_view n = p.display_name.empty() ? p.port_name : p.display_name;
-  const auto first = n.find_first_not_of(" \t");
-  if (first == std::string_view::npos) return {};
-  return std::string(n.substr(first, n.find_last_not_of(" \t") - first + 1));
+  return std::string(platform::trim(p.display_name.empty() ? p.port_name : p.display_name));
 }
 
 std::int64_t nowNs() {

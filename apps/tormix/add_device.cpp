@@ -1,4 +1,5 @@
 #include "add_device.hpp"
+#include "tormix/platform/text.hpp"
 
 #include <algorithm>
 #include <array>
@@ -17,10 +18,7 @@ namespace {
 constexpr std::array<SDL_DialogFileFilter, 2> kFilter{
     {{"Sound lists (Cubase scripts, Cakewalk .ins, MIDNAM, CSV)", "txt;ins;midnam;csv"}, {"All files", "*"}}};
 
-std::string lower(std::string s) {
-  for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  return s;
-}
+using platform::lower;
 
 }  // namespace
 

@@ -1,4 +1,5 @@
 #include "tormix/audio/instrument.hpp"
+#include "tormix/platform/text.hpp"
 
 #include <algorithm>
 #include <array>
@@ -71,11 +72,7 @@ constexpr int kEvents = 512;     // per block
 constexpr int kParams = 128;     // parameters changed per block (room made up front: no allocation)
 constexpr int kEditParams = 96;  // ... of which an editor's edits may take (the rest: MIDI CCs)
 
-std::string lower(std::string_view s) {
-  std::string out(s);
-  for (auto& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  return out;
-}
+using platform::lower;
 
 // Where a plug-in's editor asks for another size.
 class Frame : public IPlugFrame {

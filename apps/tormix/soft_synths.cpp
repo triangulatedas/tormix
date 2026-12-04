@@ -1,4 +1,5 @@
 #include "soft_synths.hpp"
+#include "tormix/platform/text.hpp"
 #include "tormix/platform/files.hpp"
 
 #include <algorithm>
@@ -27,10 +28,7 @@ namespace tormix::desktop {
 
 namespace {
 
-std::string lower(std::string s) {
-  for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  return s;
-}
+using platform::lower;
 
 
 // "Steinberg Media Technologies" -> "Steinberg"; short enough for lists.

@@ -89,19 +89,15 @@ std::expected<Cache, std::string> cacheFromJson(std::string_view text) {
 }
 
 std::filesystem::path snapshot(const std::filesystem::path& file, std::string_view classId) {
-  auto lower = [](std::string s) {
-    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return s;
-  };
-  const auto id = lower(std::string(classId));
+  const auto id = platform::lower(std::string(classId));
   std::filesystem::path best;
   std::error_code ec;
   for (const auto& e : std::filesystem::directory_iterator(file / "Contents" / "Resources" / "Snapshots", ec)) {
-    const auto name = lower(e.path().filename().string());
+    const auto name = platform::lower(e.path().filename().string());
     if (id.empty() || !name.starts_with(id) || e.path().extension() != ".png") continue;
     // The 2x one is sharper on Retina screens; otherwise the first found.
     const bool sharp = name.contains("_2.0");
-    if (best.empty() || (sharp && !lower(best.filename().string()).contains("_2.0"))) best = e.path();
+    if (best.empty() || (sharp && !platform::lower(best.filename().string()).contains("_2.0"))) best = e.path();
   }
   return best;
 }

@@ -1,4 +1,5 @@
 #include "sysex_tool.hpp"
+#include "tormix/platform/text.hpp"
 #include "tormix/platform/files.hpp"
 
 #include <algorithm>
@@ -402,12 +403,8 @@ void SysexTool::drawTarget(const std::vector<Device>& list) {
         backupListFor_.clear();
         // A known device named like the port ("GX-700" -> "Boss GX-700").
         const auto types = midi::soundimport::deviceTypes();
-        auto low = [](std::string x) {
-          for (auto& c : x) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-          return x;
-        };
         for (std::size_t t = 0; t < types.size(); ++t)
-          if (low(types[t].name).contains(low(d.name))) type_ = static_cast<int>(t);
+          if (platform::containsNoCase(types[t].name, d.name)) type_ = static_cast<int>(t);
       }
     }
     ImGui::EndCombo();

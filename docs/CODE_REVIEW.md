@@ -141,7 +141,7 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 ## 7. Duplication
 
 - [x] D1 Atomic file write ×7 + in-place writes ×6 → `writeFileAtomic` (flush, fsync, close check, rename, cleanup). Also `readFile`.
-- [ ] D2 `lower`/`trim`/`containsNoCase` ×20 → `text.hpp`.
+- [x] D2 `lower`/`trim`/`containsNoCase` ×20 → `text.hpp`.
 - [ ] D3 dB↔gain ×25 with floors −60/−80/−96/−100/−120, two `dbToGain` → `levels.hpp` with named floors.
 - [x] D4 Plug-in cache load/scan/save + lookup-by-name (different match rules) → libaudio `plugins::loadCache/saveCache/findInstrument`.
 - [ ] D5 Rig instrument → `Rack::Spec` + pair fallback (CLI vs GUI).

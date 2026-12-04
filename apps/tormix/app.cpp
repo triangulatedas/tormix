@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "tormix/platform/text.hpp"
 
 #include <algorithm>
 #include <array>
@@ -731,10 +732,6 @@ void App::stripSelection(int n) {
 }
 
 void App::connectLoopbacks() {
-  auto lower = [](std::string t) {
-    for (auto& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return t;
-  };
   auto firstNumber = [](const std::string& t) {
     int n = 0;
     bool in = false;
@@ -748,7 +745,7 @@ void App::connectLoopbacks() {
   std::set<std::pair<std::string, std::string>> keep;
   const int instruments = midi_->instrumentsPair();
   for (const auto& t : recorder_.surfaceTracks()) {
-    if (!t.audio || !lower(t.source).starts_with("usb") || firstNumber(t.source) - 1 == instruments) continue;
+    if (!t.audio || !platform::lower(t.source).starts_with("usb") || firstNumber(t.source) - 1 == instruments) continue;
     auto& out = result[t.id];
     // The track's channel: its id is "in:<device id>:<channel>" (recordId).
     const auto colon = t.id.rfind(':');
@@ -776,7 +773,7 @@ void App::connectLoopbacks() {
     bool fresh = false;
     for (int pass = 0; pass < 2 && !chosen; ++pass)
       for (const auto& mix : m.mixes) {
-        if (!lower(mix.hardwareLabel).starts_with("loopback")) continue;
+        if (!platform::lower(mix.hardwareLabel).starts_with("loopback")) continue;
         if (std::ranges::any_of(keep, [&](const auto& k) { return k.first == deviceId && k.second.starts_with("mix." + mix.id + "."); }))
           continue;  // taken by another track this frame
         std::vector<int> senders;
