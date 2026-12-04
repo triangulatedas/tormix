@@ -26,7 +26,9 @@
 //
 // Common options: --backend quantum|scarlett2|mock (default quantum), --host H, --port P
 
+#include <cerrno>
 #include <cstdlib>
+#include <type_traits>
 #include <iterator>
 #include <fstream>
 #include <set>
@@ -157,6 +159,23 @@ void usage() {
                "                                  --meters also shows levels for 5 s (or --seconds N)");
 }
 
+// A whole option value as a number within [lo, hi], or nothing ("12x", "", out of range).
+template <class T>
+std::optional<T> number(const std::string& text, T lo, T hi) {
+  T v{};
+  if constexpr (std::is_floating_point_v<T>) {
+    char* end = nullptr;
+    errno = 0;
+    v = static_cast<T>(std::strtod(text.c_str(), &end));
+    if (text.empty() || end != text.c_str() + text.size() || errno == ERANGE || !std::isfinite(v)) return std::nullopt;
+  } else {
+    const auto r = std::from_chars(text.data(), text.data() + text.size(), v);
+    if (r.ec != std::errc{} || r.ptr != text.data() + text.size()) return std::nullopt;
+  }
+  if (v < lo || v > hi) return std::nullopt;
+  return v;
+}
+
 std::optional<Options> parseArgs(std::span<char*> argv) {
   Options o;
   for (std::size_t i = 1; i < argv.size(); ++i) {
@@ -175,8 +194,9 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       o.backendOptions.host = *v;
     } else if (a == "--port") {
       auto v = value();
-      if (!v) return std::nullopt;
-      o.backendOptions.port = static_cast<std::uint16_t>(std::stoi(*v));
+      const auto n = v ? number<std::uint16_t>(*v, 1, 65535) : std::nullopt;
+      if (!n) return std::nullopt;
+      o.backendOptions.port = *n;
     } else if (a == "--params") {
       o.params = true;
     } else if (a == "--filter") {
@@ -185,8 +205,9 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       o.filter = *v;
     } else if (a == "--seconds") {
       auto v = value();
-      if (!v) return std::nullopt;
-      o.seconds = std::stoi(*v);
+      const auto n = v ? number<int>(*v, 0, 24 * 3600) : std::nullopt;
+      if (!n) return std::nullopt;
+      o.seconds = *n;
     } else if (a == "--in") {
       auto v = value();
       if (!v) return std::nullopt;
@@ -197,12 +218,14 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       o.midiOut = *v;
     } else if (a == "--ch") {
       auto v = value();
-      if (!v) return std::nullopt;
-      o.outChannel = std::stoi(*v);
+      const auto n = v ? number<int>(*v, 0, 16) : std::nullopt;
+      if (!n) return std::nullopt;
+      o.outChannel = *n;
     } else if (a == "--transpose") {
       auto v = value();
-      if (!v) return std::nullopt;
-      o.transpose = std::stoi(*v);
+      const auto n = v ? number<int>(*v, -127, 127) : std::nullopt;
+      if (!n) return std::nullopt;
+      o.transpose = *n;
     } else if (a == "--patch" || a == "--profile" || a == "--save" || a == "--rig") {
       auto v = value();
       if (!v) return std::nullopt;
@@ -213,12 +236,14 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       (a == "--device" ? o.device : o.pair) = *v;
     } else if (a == "--level") {
       auto v = value();
-      if (!v) return std::nullopt;
-      o.level = std::stod(*v);
+      const auto n = v ? number<double>(*v, -200.0, 0.0) : std::nullopt;
+      if (!n) return std::nullopt;
+      o.level = *n;
     } else if (a == "--buffer") {
       auto v = value();
-      if (!v) return std::nullopt;
-      o.buffer = static_cast<unsigned>(std::stoul(*v));
+      const auto n = v ? number<unsigned>(*v, 16u, 4096u) : std::nullopt;
+      if (!n) return std::nullopt;
+      o.buffer = *n;
     } else if (a == "--preset") {
       auto v = value();
       if (!v) return std::nullopt;
@@ -1508,8 +1533,8 @@ int cmdAudio(const Options& o) {
     return 2;
   }
   const int seconds = o.seconds > 0 ? o.seconds : 3;
+  std::atomic<audio::Tone*> tone{nullptr};  // before `out`: the stream stops before this goes
   audio::Output out;
-  std::atomic<audio::Tone*> tone{nullptr};
   auto opened = out.open({o.device, o.buffer}, [&](const float*, int, float* buf, int channels, int frames) {
     if (auto* t = tone.load(std::memory_order_acquire)) t->render(buf, channels, frames, first);
   });
@@ -1584,11 +1609,11 @@ int cmdPluginTest(const Options& o) {
     return 1;
   }
   const int wait = o.seconds > 0 ? o.seconds : 3;
-  std::atomic<bool> stop{false};
-  std::jthread renderer([&] {
+  // A jthread: every return below stops it (and joins) before `inst` goes.
+  std::jthread renderer([&](std::stop_token st) {
     std::vector<float> buf(kFrames * kCh);
     auto next = std::chrono::steady_clock::now();
-    while (!stop) {
+    while (!st.stop_requested()) {
       std::fill(buf.begin(), buf.end(), 0.0f);
       (*inst)->process(buf.data(), kCh, kFrames, 0);
       next += std::chrono::microseconds(kFrames * 1000000 / 48000);
@@ -1655,7 +1680,7 @@ int cmdPluginTest(const Options& o) {
     (*inst)->send(off);
     pump(1.0, "after release:");
   }
-  stop = true;
+  renderer.request_stop();
   renderer.join();
   std::println("  {} failed blocks", (*inst)->failed());
   return 0;
@@ -1685,8 +1710,8 @@ int cmdPluginPlay(const Options& o) {
   if (first < 0) return usage(), 2;
 
   // Audio first (the plug-in runs at its rate), then the plug-in, then MIDI.
+  std::atomic<audio::Instrument*> playing{nullptr};  // before `out`: the stream stops before this goes
   audio::Output out;
-  std::atomic<audio::Instrument*> playing{nullptr};
   auto opened = out.open({o.device.empty() ? std::string("Quantum") : o.device, o.buffer},
                          [&](const float*, int, float* buf, int channels, int frames) {
                            if (auto* i = playing.load(std::memory_order_acquire)) i->process(buf, channels, frames, first);
@@ -1708,6 +1733,15 @@ int cmdPluginPlay(const Options& o) {
   }
   const auto loadMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
   if (!loadPresetFor(**inst, o.preset)) return 1;
+  // Every way out (an early return too) stops the stream before the instrument goes.
+  struct Silence {
+    std::atomic<audio::Instrument*>& playing;
+    audio::Output& out;
+    ~Silence() {
+      playing.store(nullptr, std::memory_order_release);
+      out.close();
+    }
+  } silence{playing, out};
   playing.store(inst->get(), std::memory_order_release);
   std::println("{} loaded in {} ms; {} Hz, buffer {} frames, latency {:.1f} ms, into {} outputs {}", (*inst)->name(), loadMs,
                out.rate(), out.bufferFrames(), out.latencyMs(), out.device(), audio::pairName(first));
@@ -1754,7 +1788,7 @@ int cmdPluginPlay(const Options& o) {
   (*inst)->panic();
   std::this_thread::sleep_for(50ms);
   playing.store(nullptr, std::memory_order_release);
-  out.close();
+  out.close();  // (Silence does it again, harmlessly)
   std::println("stopped; {} late blocks, {} failed blocks, {} dropped messages", out.underruns(), (*inst)->failed(),
                (*inst)->dropped());
   return 0;
