@@ -11,8 +11,8 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] C2 `recorder_view.cpp:407-452` Open reel / New reel while recording loses the take (finished into the old tracks, then `setTracks` overwrites). Disable while recording or finish + save first.
 - [x] C3 `app.cpp:347`, `deck.cpp`, `audio_tape.cpp:207` Quit while recording loses the take (saveNow before deck finishes it); `~AudioTape` stops the writer without draining the ring or writing ARMED's caught audio.
 - [x] C4 `reel.cpp:63` + `tape.cpp:150` MIDI events saved on a 1 ms grid, take begin/end exact: `flatten` drops the first note of ARMED / pre-roll takes (and re-struck notes after a cut) after reload. Round begin/end/pre to the grid or give flatten a tolerance.
-- [ ] C5 `audio_tape.cpp:413,564` + `recorder_audio.cpp:155-174` A writer is bound to a source index; sources are rebuilt every frame, so a mid-take change records another track's input. Bind by track id / freeze the input for the take.
-- [ ] C6 `tape.cpp:559-606` Pre-roll shift of the reel by `by` isn't applied to `w.fileStart`: audio of that pass plays `by` early.
+- [x] C5 `audio_tape.cpp:413,564` + `recorder_audio.cpp:155-174` A writer is bound to a source index; sources are rebuilt every frame, so a mid-take change records another track's input. Bind by track id / freeze the input for the take.
+- [x] C6 `tape.cpp:559-606` Pre-roll shift of the reel by `by` isn't applied to `w.fileStart`: audio of that pass plays `by` early.
 - [x] C7 `app.cpp:321,347` + `layout.cpp:282-293` A broken layout.json is replaced by defaults on the next save; `LayoutStore::save` renames without checking the stream.
 - [x] C8 Uncaught `nlohmann::type_error` terminates: `controllers.cpp:66-133` (`controllerFromJson`), `reel.cpp:299-330` (`loadReel`), `quantum_backend.cpp:197,224,311` + `model.cpp:153,319,328` (UCNet packets on the I/O thread).
 - [x] C9 `audio_tape.cpp:144,459-499`, `recorder_audio.cpp:43`, `recorder_view.cpp:1335` fwrite/fclose unchecked, ring drops never counted (file shifts earlier), a failed fopen is never reported finished (stop returns a nonexistent file; live pass stuck in Closing).
@@ -46,8 +46,8 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [ ] M10 `calibration_page.cpp:481,115` MIDI-level dial rebuilt from the int each frame: slow/fine drags do nothing.
 - [ ] M11 `recorder_audio.cpp:93-95` "No input matches" check runs before out-of-range inputs are erased: empty take without warning.
 - [ ] M12 `recorder_audio.cpp:116,136-148,185` `files_.clear()` blocks on pending futures; cache keyed by bare name serves another reel's audio.
-- [ ] M13 `recorder_view.cpp:3381,2133` + `tape.cpp:189,601` Audio track removable while recording → recreated as MIDI track, take file dropped.
-- [ ] M14 `tape.cpp:509-545` + `audio_tape.cpp:417,523` ARMED record with reel shift: `startAudio` before `tellClock` → take off by `by`.
+- [x] M13 `recorder_view.cpp:3381,2133` + `tape.cpp:189,601` Audio track removable while recording → recreated as MIDI track, take file dropped.
+- [x] M14 `tape.cpp:509-545` + `audio_tape.cpp:417,523` ARMED record with reel shift: `startAudio` before `tellClock` → take off by `by`.
 - [ ] M15 `recorder_view.cpp:2672,161-381` `rebuildLanes()` every frame incl. full-reel `audioPeaks` allocations.
 - [ ] L1 `midi_view.cpp:2097-2124` On-screen key stuck if the keyboard stops being drawn while held.
 - [ ] L2 `midi_view.cpp:344,831` Performance pedal during the "Unsaved changes" dialog, then the dialog recalls the old index.
@@ -63,12 +63,12 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [ ] L12 `main.cpp:151,160,169-172` `stoi` throws on args; `.front()` on empty arg.
 - [ ] L13 `main.cpp:281` + `mac_app.mm:266` Late ScreenCaptureKit completion writes to a dead stack frame.
 - [ ] L14 `recorder_view.cpp:377-420` / `audio_tape.cpp:377` `start()` while recording replaces writers without closing them.
-- [ ] L15 `tape.cpp:511-519,562` Reel shift doesn't move L/R markers and tempo grid.
+- [x] L15 `tape.cpp:511-519,562` Reel shift doesn't move L/R markers and tempo grid. (markers move; the tempo grid has no offset — bar 1 is 0:00 — won't fix)
 - [ ] L16 `recorder_view.cpp:1966` `renameReel` allowed during the live pass.
 - [ ] L17 `recorder_view.cpp:3030` Tempo-marker chip ID contains its bar: drag moves one bar only.
 - [ ] L18 `recorder_view.cpp:459,2693` `std::system("open -R …")` with user names: shell injection. Use NSWorkspace.
 - [ ] L19 `audio_tape.cpp:632,810`, `recorder_view.cpp:1060,1389` Rate mismatch: nearest-sample playback vs export refusal.
-- [ ] L20 `recorder_view.cpp:3588`, `tape.cpp:189,662` "Remove and delete recording" deletes no WAVs; undo resurrects the track.
+- [x] L20 `recorder_view.cpp:3588`, `tape.cpp:189,662` "Remove and delete recording" deletes no WAVs; undo resurrects the track.
 - [ ] L21 `recorder_view.cpp:61` Time text rounds 59.97 → "00:60.0".
 
 ## 4. Other bugs — libraries and backends

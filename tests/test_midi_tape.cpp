@@ -633,6 +633,29 @@ TEST_CASE("audio: an audio track records a take with its file; newer takes cover
   CHECK(cut[0].to == doctest::Approx(4.0).epsilon(0.01));
 }
 
+TEST_CASE("audio: a pre-roll pickup before 0:00 moves the reel, and the audio recorded with it") {
+  Tape tape;
+  FakeAudio audio;
+  tape.setAudio(&audio);
+  tape.ensure("piano").record = true;
+  auto& vox = tape.ensure("in:q:1");
+  vox.audio = true;
+  vox.record = true;
+  tape.setMarkers({.left = 4.0, .right = 8.0});
+  tape.setPreRoll(2.0);
+  std::vector<TapeOut> out;
+  tape.record(100.0, out);
+  CHECK(audio.at == doctest::Approx(-2.0));  // the file starts with the pre-roll
+  tape.input("piano", Message::noteOn(1, 55, 90), 101.5);  // half a second before 0:00
+  tape.input("piano", Message::noteOff(1, 55), 101.8);
+  tape.pause(103.0, out);
+  CHECK(tape.track("piano")->events.front().time == doctest::Approx(0.0));
+  // What was heard at 101.5 is 1.5 s into the file, and now at 0:00: the file starts at -1.5.
+  REQUIRE(tape.track("in:q:1")->takes.size() == 1);
+  CHECK(tape.track("in:q:1")->takes[0].fileStart == doctest::Approx(-1.5));
+  CHECK(tape.markers().left == doctest::Approx(4.5));
+}
+
 TEST_CASE("audio: ARMED starts a marked audio track's take where it began to sound") {
   Tape tape;
   FakeAudio audio;

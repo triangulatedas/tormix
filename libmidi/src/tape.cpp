@@ -187,7 +187,9 @@ TapeTrack& Tape::ensure(const std::string& id) {
 }
 
 void Tape::remove(const std::string& id) {
-  std::erase_if(tracks_, [&](const TapeTrack& t) { return t.id == id; });
+  auto before = tracks_;
+  if (std::erase_if(tracks_, [&](const TapeTrack& t) { return t.id == id; }) == 0) return;
+  saveUndo(std::move(before));  // its files stay: undo brings it back
   ++version_;
 }
 
@@ -510,10 +512,7 @@ void Tape::record(double now, std::vector<TapeOut>& out) {
   takeStart_ = pos - caught;
   if (takeStart_ < 0) {
     const double by = -takeStart_;
-    for (auto& t : tracks_) {
-      for (auto& k : t.takes) shiftTake(k, by);
-      for (auto& e : t.events) e.time += by;
-    }
+    shiftReel(by);
     pos += by;
     takeStart_ = 0;
   }
@@ -542,7 +541,22 @@ void Tape::record(double now, std::vector<TapeOut>& out) {
   startPos_ = pos;
   startWall_ = now;
   playing_ = recording_ = true;
+  // The audio side hears where the tape is first (it may have moved to make room), so the
+  // take's first block isn't placed by the old position.
+  tellClock(now);
   startAudio(pos, caught > 0 ? std::optional<double>(from) : std::nullopt);
+}
+
+void Tape::shiftReel(double by) {
+  for (auto& t : tracks_) {
+    for (auto& k : t.takes) shiftTake(k, by);
+    for (auto& e : t.events) e.time += by;
+  }
+  // The loop range stays on the music it was set on (the tempo grid starts at 0:00 and can't).
+  if (markers_.range()) {
+    markers_.left += by;
+    markers_.right += by;
+  }
 }
 
 void Tape::startAudio(double at, std::optional<double> caughtFrom) {
@@ -559,12 +573,10 @@ void Tape::finishTake(double now, std::optional<double> endAt) {
   double earliest = 0;
   for (const auto& [id, events] : take_)
     for (const auto& e : events) earliest = std::min(earliest, e.time);
+  double shifted = 0;  // what the audio files, placed in the old timeline, move by too
   if (earliest < 0) {
-    const double by = -earliest;
-    for (auto& t : tracks_) {
-      for (auto& k : t.takes) shiftTake(k, by);
-      for (auto& e : t.events) e.time += by;
-    }
+    const double by = shifted = -earliest;
+    shiftReel(by);
     for (auto& [id, events] : take_)
       for (auto& e : events) e.time += by;
     takeStart_ += by;
@@ -599,7 +611,8 @@ void Tape::finishTake(double now, std::optional<double> endAt) {
     for (auto& w : audio_->stop()) {
       if (w.file.empty()) continue;
       auto& t = ensure(w.track);
-      TapeTake take{nextTake_++, begin, end, pre, {}, std::move(w.file), w.fileStart};
+      t.audio = true;  // even when it was removed while recording (it comes back, with its take)
+      TapeTake take{nextTake_++, begin, end, pre, {}, std::move(w.file), w.fileStart + shifted};
       lastTake_ = {t.id, take.id};
       t.takes.push_back(std::move(take));
       any = true;

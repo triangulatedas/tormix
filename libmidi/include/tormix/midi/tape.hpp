@@ -322,6 +322,7 @@ class Tape {
   std::vector<std::string> recAudio_;  // audio tracks being recorded
   TapeAudio* audio_ = nullptr;
   void startAudio(double at, std::optional<double> caughtFrom = std::nullopt);
+  void shiftReel(double by);  // everything on the tape later by `by` (room before 0:00)
   // The clock as last told to audio_.
   bool toldPlaying_ = false;
   double toldPos_ = -1, toldWall_ = 0;

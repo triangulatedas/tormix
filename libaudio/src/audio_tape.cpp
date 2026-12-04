@@ -406,8 +406,11 @@ void AudioTape::start(const std::vector<std::string>& tracks, double at, double 
         break;
       }
     }
+    Recording::Input input;
+    if (src.instrumentsPair >= 0) input = {src.instrumentsPair, src.instrumentsPair + 1, true};
+    else if (!src.inputs.empty()) input = {src.inputs[0], src.inputs.size() > 1 ? src.inputs[1] : -1, false};
     rec->writers.push_back(w.get());
-    rec->source.push_back(static_cast<int>(i));
+    rec->input.push_back(input);
     writers_.push_back(std::move(w));
   }
   if (rec->writers.empty()) return;
@@ -553,6 +556,40 @@ void AudioTape::process(const float* in, int inChannels, float* out, int channel
   const auto* src = sources_.load(std::memory_order_acquire);
   const auto* rec = playing ? recording_.load(std::memory_order_acquire) : nullptr;
   if (rec && seenSeq_ < rec->seq) rec = nullptr;  // started after a clock change this block hasn't seen
+  // Recording first: ARMED's buffers still hold what came before this block.
+  if (rec) {
+    const double heard = wallNow() - latency_.load(std::memory_order_relaxed) / 2 - dur;
+    for (std::size_t w = 0; w < rec->writers.size(); ++w) {
+      const auto& input = rec->input[w];
+      const float* buf = input.fromOutput ? out : in;
+      const int stride = input.fromOutput ? channels : inChannels;
+      if (!buf || input.a < 0 || input.a >= stride || input.b >= stride) continue;  // not in this stream
+      auto* writer = rec->writers[w];
+      if (std::isnan(writer->firstPos.load(std::memory_order_relaxed))) {
+        // Its first block: with what ARMED caught since `caughtFrom` before it (what the
+        // buffer still holds of that), so the file starts back then. Only a buffer still being
+        // filled (up to this block) holds what was just heard.
+        std::uint64_t caught = 0, preHead = 0;
+        if (const auto* pre = writer->pre.get(); pre && !std::isnan(writer->caughtFrom) &&
+                                                 std::fabs(pre->headWall.load(std::memory_order_relaxed) - heard) < 2 * dur + 0.05) {
+          preHead = pre->head.load(std::memory_order_relaxed);
+          const auto want = static_cast<std::uint64_t>(std::max(0.0, (heard - writer->caughtFrom) * rate));
+          const auto keep = static_cast<std::uint64_t>((pre->seconds - kPreMargin) * pre->rate);
+          caught = std::min({want, keep, preHead});
+        }
+        writer->preFrom = preHead - caught;
+        writer->preTo = preHead;
+        writer->preReady.store(true, std::memory_order_release);
+        writer->firstPos.store(pos - static_cast<double>(caught) / rate, std::memory_order_release);
+      }
+      float frame[2];
+      for (int f = 0; f < frames; ++f) {
+        frame[0] = buf[f * stride + input.a];
+        if (writer->channels == 2) frame[1] = input.b >= 0 ? buf[f * stride + input.b] : frame[0];
+        writer->ring.push(frame, static_cast<std::size_t>(writer->channels));
+      }
+    }
+  }
   if (src) {
     for (std::size_t s = 0; s < src->list.size(); ++s) {
       const auto& source = src->list[s];
@@ -580,31 +617,6 @@ void AudioTape::process(const float* in, int inChannels, float* out, int channel
       auto* pre = s < src->pre.size() ? src->pre[s].get() : nullptr;
       const std::uint64_t preHead = pre ? pre->head.load(std::memory_order_relaxed) : 0;
       const double heard = pre ? wallNow() - latency_.load(std::memory_order_relaxed) / 2 - dur : 0;
-      if (rec)
-        for (std::size_t w = 0; w < rec->writers.size(); ++w) {
-          if (rec->source[w] != static_cast<int>(s) || s >= src->list.size()) continue;
-          auto* writer = rec->writers[w];
-          if (std::isnan(writer->firstPos.load(std::memory_order_relaxed))) {
-            // Its first block: with what ARMED caught since `caughtFrom` before it (what the
-            // buffer still holds of that), so the file starts back then.
-            std::uint64_t caught = 0;
-            if (writer->pre.get() == pre && pre && !std::isnan(writer->caughtFrom)) {
-              const auto want = static_cast<std::uint64_t>(std::max(0.0, (heard - writer->caughtFrom) * rate));
-              const auto keep = static_cast<std::uint64_t>((pre->seconds - kPreMargin) * pre->rate);
-              caught = std::min({want, keep, preHead});
-            }
-            writer->preFrom = preHead - caught;
-            writer->preTo = preHead;
-            writer->preReady.store(true, std::memory_order_release);
-            writer->firstPos.store(pos - static_cast<double>(caught) / rate, std::memory_order_release);
-          }
-          float frame[2];
-          for (int f = 0; f < frames; ++f) {
-            frame[0] = buf[f * stride + a];
-            if (writer->channels == 2) frame[1] = b >= 0 ? buf[f * stride + b] : frame[0];
-            writer->ring.push(frame, static_cast<std::size_t>(writer->channels));
-          }
-        }
       if (pre) {
         const auto ch = static_cast<std::size_t>(pre->channels);
         for (int f = 0; f < frames; ++f) {

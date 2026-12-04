@@ -169,7 +169,13 @@ class AudioTape {
   std::map<std::string, std::shared_ptr<PreBuffer>> preBuffers_;  // under mutex_, by track
   struct Recording {
     std::vector<Writer*> writers;  // owned by writers_
-    std::vector<int> source;       // each writer's index in the sources
+    // Each writer's input, fixed for the take (the sources may change meanwhile): channels a
+    // and b (-1: mono) of the input, or of the output (Tormix's instruments).
+    struct Input {
+      int a = -1, b = -1;
+      bool fromOutput = false;
+    };
+    std::vector<Input> input;
     std::uint64_t seq = 0;         // the clock it starts with (a block on an older one waits)
   };
   struct Playback {

@@ -2145,9 +2145,17 @@ void RecorderView::addAudio(const std::string& id, const std::string& name, cons
 
 void RecorderView::removeTrack(const std::string& id) {
   if (!deck_) return;
+  bool busy = false;
   deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
-    if (const auto* t = tape.track(id); t && t->audio) tape.remove(id);
+    const auto* t = tape.track(id);
+    if (!t || !t->audio) return;
+    busy = tape.recording() && t->record;  // its take is being written
+    if (!busy) tape.remove(id);
   });
+  if (busy) {
+    status_ = "It's recording: stop first, then remove it";
+    return;
+  }
   if (selected_ == id) selected_.clear();
   sync();
 }
@@ -3399,7 +3407,7 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
       ImGui::TextDisabled("It still records when marked, and ARMED still listens to it.\n"
                           "It comes back by itself when it gets a recording.");
     }
-    if (t.kind == Track::Kind::Audio && ImGui::MenuItem("Remove from the recorder")) {
+    if (t.kind == Track::Kind::Audio && ImGui::MenuItem("Remove from the recorder", nullptr, false, !(recording_ && t.record))) {
       if (recordedSeconds(t) > 0) removeAsk_ = id;  // it holds a recording: ask first
       else removeTrack(id);
     }
@@ -3606,9 +3614,9 @@ void RecorderView::drawRemoveAsk() {
   }
   if (!ImGui::IsPopupOpen("##removeask")) ImGui::OpenPopup("##removeask");
   if (ImGui::BeginPopupModal("##removeask", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
-    ImGui::Text("Remove %s and delete its recording (%s)?", it->name.c_str(), clock(recordedSeconds(*it), false).c_str());
-    ImGui::TextDisabled("This can't be undone.");
-    if (ImGui::Button("Remove and delete")) {
+    ImGui::Text("Remove %s and its recording (%s) from the reel?", it->name.c_str(), clock(recordedSeconds(*it), false).c_str());
+    ImGui::TextDisabled("Undo brings it back; its sound files stay in the reel's folder.");
+    if (ImGui::Button("Remove")) {
       removeTrack(removeAsk_);
       removeAsk_.clear();
       ImGui::CloseCurrentPopup();
