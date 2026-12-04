@@ -1087,7 +1087,7 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
           const int pct = static_cast<int>(std::lround(t.pan * 100.0));
           st.knob = static_cast<float>((t.pan + 1.0) * 0.5);
           st.knobCentred = true;
-          st.knobText = pct == 0 ? "C" : pct < 0 ? std::format("L{}", -pct) : std::format("R{}", pct);
+          st.knobText = panText(pct);
         }
       }
       snap.strips.push_back(std::move(st));
@@ -1148,7 +1148,7 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
           const int pct = static_cast<int>(std::lround((p - 0.5f) * 200.0f));
           s.knob = p;
           s.knobCentred = true;
-          s.knobText = pct == 0 ? "C" : pct < 0 ? std::format("L{}", -pct) : std::format("R{}", pct);
+          s.knobText = panText(pct);
         }
         break;
       }

@@ -63,6 +63,10 @@ void copyToBuffer(std::span<char> buf, std::string_view text) {
   std::ranges::fill(std::ranges::copy(text.substr(0, n), buf.begin()).out, buf.end(), '\0');
 }
 
+std::string panText(int offset) {
+  return offset == 0 ? std::string("C") : offset < 0 ? std::format("L{}", -offset) : std::format("R{}", offset);
+}
+
 float buttonWidth(const std::string& label) {
   return ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().FramePadding.x * 2;
 }

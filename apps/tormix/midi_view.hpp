@@ -342,6 +342,15 @@ class MidiView {
   [[nodiscard]] int soundPosition(const midi::Track& t, const std::vector<int>& steps) const;
   [[nodiscard]] std::string soundName(const midi::Track& t, int step) const;
   void setSound(midi::Track& t, int step);
+  // The INST encoder: the sound it shows (the one turned to but not loaded yet, when pending),
+  // the position it turns to from there, and loading the pending one.
+  struct ShownSound {
+    int pos = -1;  // in the steps; -1 = none
+    bool pending = false;
+  };
+  [[nodiscard]] ShownSound shownSound(const midi::Track& t, const std::vector<int>& steps) const;
+  [[nodiscard]] int turnedSound(const midi::Track& t, const std::vector<int>& steps, int delta) const;
+  void loadPendingSound(midi::Track& t);
   std::map<std::string, int> instPending_;  // track id -> step index waiting for a push
   bool instLoadOnPush_ = false;             // X-Touch INST: false = change the sound right away
   bool showKeyboard_ = true;

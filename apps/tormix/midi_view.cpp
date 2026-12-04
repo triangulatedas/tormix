@@ -219,7 +219,10 @@ std::string transposeText(int st) {
   return std::format("{:+} semitone{}", st, st == 1 || st == -1 ? "" : "s");
 }
 
-std::string curveText(int c) { return c == 0 ? "Linear" : c > 0 ? std::format("Soft {}", c) : std::format("Hard {}", -c); }
+// A velocity curve (-100 hard .. +100 soft) as text; `gap` between the word and the amount.
+std::string curveText(int c, std::string_view gap = " ") {
+  return c == 0 ? "Linear" : c > 0 ? std::format("Soft{}{}", gap, c) : std::format("Hard{}{}", gap, -c);
+}
 
 
 
@@ -980,10 +983,8 @@ void MidiView::drawClockOut() {
 
 namespace {
 
-std::string panText(int pan) {
-  if (pan < 0 || pan == 64) return "C";
-  return pan < 64 ? std::format("L{}", 64 - pan) : std::format("R{}", pan - 64);
-}
+// A track's MIDI pan (0..127, centre 64; < 0 = not sent) as a knob shows it.
+std::string midiPanText(int pan) { return panText(pan < 0 ? 0 : pan - 64); }
 
 bool sceneMode(const midi::Track& t, const midi::InstrumentProfile* p) { return p && p->scenes.count > 0 && t.scene >= 0; }
 
@@ -1286,31 +1287,36 @@ std::pair<std::string, std::string> MidiView::selectedSound() const {
   if (!it) return {};
   const auto steps = soundSteps(*it);
   if (steps.empty()) return {it->name, ""};
-  int pos = soundPosition(*it, steps);
-  std::string prefix;
-  if (auto p = instPending_.find(it->id); p != instPending_.end() && p->second != pos) {
-    pos = p->second;
-    prefix = ">";
-  }
-  return {it->name, pos < 0 ? std::string("-") : prefix + soundName(*it, steps[static_cast<std::size_t>(pos)])};
+  const auto [pos, pending] = shownSound(*it, steps);
+  return {it->name, pos < 0 ? std::string("-") : (pending ? ">" : "") + soundName(*it, steps[static_cast<std::size_t>(pos)])};
 }
 
 void MidiView::browseSelectedSound(int delta) {
   auto* it = selectedTrack();
   if (!it) return;
   const auto steps = soundSteps(*it);
-  if (steps.empty()) return;
-  int pos = soundPosition(*it, steps);
-  if (auto p = instPending_.find(it->id); p != instPending_.end()) pos = p->second;
-  instPending_[it->id] = std::clamp((pos < 0 ? 0 : pos) + delta, 0, static_cast<int>(steps.size()) - 1);
+  if (!steps.empty()) instPending_[it->id] = turnedSound(*it, steps, delta);
 }
 
 void MidiView::loadSelectedSound() {
-  auto* it = selectedTrack();
-  if (!it) return;
-  if (auto p = instPending_.find(it->id); p != instPending_.end()) {
-    const auto steps = soundSteps(*it);
-    if (p->second >= 0 && p->second < static_cast<int>(steps.size())) setSound(*it, steps[static_cast<std::size_t>(p->second)]);
+  if (auto* it = selectedTrack()) loadPendingSound(*it);
+}
+
+MidiView::ShownSound MidiView::shownSound(const midi::Track& t, const std::vector<int>& steps) const {
+  const int pos = soundPosition(t, steps);
+  if (auto p = instPending_.find(t.id); p != instPending_.end() && p->second != pos) return {p->second, true};
+  return {pos, false};
+}
+
+int MidiView::turnedSound(const midi::Track& t, const std::vector<int>& steps, int delta) const {
+  const int pos = shownSound(t, steps).pos;
+  return std::clamp((pos < 0 ? 0 : pos) + delta, 0, static_cast<int>(steps.size()) - 1);
+}
+
+void MidiView::loadPendingSound(midi::Track& t) {
+  if (auto p = instPending_.find(t.id); p != instPending_.end()) {
+    const auto steps = soundSteps(t);
+    if (p->second >= 0 && p->second < static_cast<int>(steps.size())) setSound(t, steps[static_cast<std::size_t>(p->second)]);
     instPending_.erase(p);
   }
 }
@@ -1703,7 +1709,7 @@ std::vector<surface::SurfaceStrip> MidiView::surfaceStrips(surface::EncoderMode 
         if (panOk) {
           s.knob = static_cast<float>(t.pan < 0 ? 64 : t.pan) / 127.0f;
           s.knobCentred = true;
-          s.knobText = panText(t.pan);
+          s.knobText = midiPanText(t.pan);
         }
         break;
       case M::Track:
@@ -1714,20 +1720,15 @@ std::vector<surface::SurfaceStrip> MidiView::surfaceStrips(surface::EncoderMode 
       case M::Inst: {
         const auto steps = soundSteps(t);
         if (steps.empty()) break;
-        int pos = soundPosition(t, steps);
-        std::string prefix;
-        if (auto it = instPending_.find(t.id); it != instPending_.end() && it->second != pos) {
-          pos = it->second;
-          prefix = ">";  // turned to, push to load
-        }
+        const auto [pos, pending] = shownSound(t, steps);  // pending: turned to, push to load
         s.knob = steps.size() > 1 && pos >= 0 ? static_cast<float>(pos) / static_cast<float>(steps.size() - 1) : 0.0f;
-        s.knobText = pos < 0 ? "-" : prefix + soundName(t, steps[static_cast<std::size_t>(pos)]);
+        s.knobText = pos < 0 ? "-" : (pending ? ">" : "") + soundName(t, steps[static_cast<std::size_t>(pos)]);
         break;
       }
       case M::Plugin:
         s.knob = static_cast<float>(t.velCurve + 100) / 200.0f;
         s.knobCentred = true;
-        s.knobText = t.velCurve == 0 ? "Linear" : t.velCurve > 0 ? std::format("Soft{}", t.velCurve) : std::format("Hard{}", -t.velCurve);
+        s.knobText = curveText(t.velCurve, "");  // a controller's narrow display
         break;
       case M::Send:
       case M::Eq: break;  // nothing on a MIDI track
@@ -1839,9 +1840,7 @@ void MidiView::applySurface(const surface::SurfaceAction& a) {
         case M::Inst: {
           const auto steps = soundSteps(t);
           if (steps.empty()) break;
-          int pos = soundPosition(t, steps);
-          if (auto pit = instPending_.find(t.id); pit != instPending_.end()) pos = pit->second;
-          pos = std::clamp((pos < 0 ? 0 : pos) + a.delta, 0, static_cast<int>(steps.size()) - 1);
+          const int pos = turnedSound(t, steps, a.delta);
           if (instLoadOnPush_) {
             instPending_[t.id] = pos;
           } else {
@@ -1867,11 +1866,7 @@ void MidiView::applySurface(const surface::SurfaceAction& a) {
           changed();
           break;
         case M::Inst:
-          if (auto pit = instPending_.find(t.id); pit != instPending_.end()) {
-            const auto steps = soundSteps(t);
-            if (pit->second >= 0 && pit->second < static_cast<int>(steps.size())) setSound(t, steps[static_cast<std::size_t>(pit->second)]);
-            instPending_.erase(pit);
-          }
+          loadPendingSound(t);
           break;
         default: break;
       }
@@ -2845,8 +2840,7 @@ void MidiView::drawTrack(midi::Track& t, std::size_t index, std::size_t count, f
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (w - d) * 0.5f);
     if (panOk) {
       float v = t.pan < 0 ? 0.5f : static_cast<float>(t.pan) / 127.0f;
-      const std::string text = t.pan < 0 ? "Pan" : t.pan == 64 ? "C" : t.pan < 64 ? std::format("L{}", 64 - t.pan)
-                                                                                     : std::format("R{}", t.pan - 64);
+      const std::string text = t.pan < 0 ? "Pan" : midiPanText(t.pan);
       if (ui::knob("pan", &v, d, text.c_str(), t.pan < 0 ? theme::kUnset : 0, true, 64.0f / 127.0f)) {
         t.pan = std::clamp(static_cast<int>(v * 127.0f + 0.5f), 0, 127);
         changed();

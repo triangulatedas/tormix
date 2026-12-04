@@ -47,6 +47,8 @@ using ui::withAlpha;
 // `text` into a fixed char buffer for ImGui::InputText: cut to fit (between UTF-8 characters),
 // the rest zeroed, so it is always terminated.
 void copyToBuffer(std::span<char> buf, std::string_view text);
+// A pan position as a knob shows it, from its offset off centre: "C", "L12", "R30".
+std::string panText(int offset);
 // A place on the tape as the transport shows it: "01:23.4" (tenths) or "1:23" (whole seconds).
 std::string tapeClock(double seconds, bool tenths = true);
 float buttonWidth(const std::string& label);

@@ -305,14 +305,20 @@ void SoftSynths::startScan(bool rescan) {
   });
 }
 
-bool SoftSynths::pairItems(int& first, const AudioTarget& target) {
+namespace {
+// The pairs to choose from, as menu items or a combo's rows: the target's (those it can't mix
+// disabled, why on hover), or any of the first 16 outputs when it doesn't say. True when
+// another one was chosen into `first`.
+bool pairRows(int& first, const AudioTarget& target, bool menu) {
   std::vector<AudioPair> pairs = target.pairs;
   if (pairs.empty())
     for (int f = 0; f < 16; f += 2) pairs.push_back({f, {}, true, {}});
   bool changed = false;
   for (const auto& p : pairs) {
     ImGui::BeginDisabled(!p.usable);
-    if (ImGui::MenuItem(pairLabel(p).c_str(), nullptr, p.first == first, p.usable) && p.first != first) {
+    const bool picked = menu ? ImGui::MenuItem(pairLabel(p).c_str(), nullptr, p.first == first, p.usable)
+                             : ImGui::Selectable(pairLabel(p).c_str(), p.first == first);
+    if (picked && p.usable && p.first != first) {
       first = p.first;
       changed = true;
     }
@@ -321,6 +327,9 @@ bool SoftSynths::pairItems(int& first, const AudioTarget& target) {
   }
   return changed;
 }
+}  // namespace
+
+bool SoftSynths::pairItems(int& first, const AudioTarget& target) { return pairRows(first, target, true); }
 
 std::string SoftSynths::pairName(int first, const AudioTarget& target) {
   const auto it = std::ranges::find(target.pairs, first, &AudioPair::first);
@@ -328,29 +337,17 @@ std::string SoftSynths::pairName(int first, const AudioTarget& target) {
 }
 
 bool SoftSynths::pairCombo(const char* id, int& first, const AudioTarget& target, float width) {
-  std::vector<AudioPair> pairs = target.pairs;
-  if (pairs.empty())
-    for (int f = 0; f < 16; f += 2) pairs.push_back({f, {}, true, {}});
-  const auto cur = std::ranges::find(pairs, first, &AudioPair::first);
-  const std::string label = cur != pairs.end() ? pairLabel(*cur) : std::format("USB {}/{}", first + 1, first + 2);
+  const auto cur = std::ranges::find(target.pairs, first, &AudioPair::first);
   bool changed = false;
   ImGui::SetNextItemWidth(width);
-  if (ImGui::BeginCombo(id, label.c_str())) {
-    for (const auto& p : pairs) {
-      ImGui::BeginDisabled(!p.usable);
-      if (ImGui::Selectable(pairLabel(p).c_str(), p.first == first) && p.usable) {
-        first = p.first;
-        changed = true;
-      }
-      ImGui::EndDisabled();
-      if (!p.usable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", p.why.c_str());
-    }
+  if (ImGui::BeginCombo(id, pairName(first, target).c_str())) {
+    changed = pairRows(first, target, false);
     ImGui::EndCombo();
   }
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("Where it plays: a pair of the interface's USB playback channels,\n"
                       "a strip in the mixer view (fader, sends, meters)");
-  if (cur != pairs.end() && !cur->usable) {
+  if (cur != target.pairs.end() && !cur->usable) {
     ImGui::SameLine();
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "not heard");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", cur->why.c_str());
