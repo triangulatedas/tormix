@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "file_dialog.hpp"
 #include "tormix/midi/profiles.hpp"
 #include "tormix/midi/sound_files.hpp"
 
@@ -38,9 +39,7 @@ class AddDeviceWindow {
   std::array<char, 64> name_{};
   int port_ = -1;  // index into the ports; -1 = none yet
 
-  // The file dialog answers on another thread; picked up in draw().
-  std::mutex dialogMutex_;
-  std::optional<std::string> pendingOpen_;
+  FileDialog dialog_;  // picked up in draw()
 };
 
 }  // namespace tormix::desktop

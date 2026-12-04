@@ -49,11 +49,11 @@ Severity: **C** data loss/crash · **H** high · **M** medium · **L** low · **
 - [x] M13 `recorder_view.cpp:3381,2133` + `tape.cpp:189,601` Audio track removable while recording → recreated as MIDI track, take file dropped.
 - [x] M14 `tape.cpp:509-545` + `audio_tape.cpp:417,523` ARMED record with reel shift: `startAudio` before `tellClock` → take off by `by`.
 - [x] M15 `recorder_view.cpp:2672,161-381` `rebuildLanes()` every frame incl. full-reel `audioPeaks` allocations.
-- [ ] L1 `midi_view.cpp:2097-2124` On-screen key stuck if the keyboard stops being drawn while held.
-- [ ] L2 `midi_view.cpp:344,831` Performance pedal during the "Unsaved changes" dialog, then the dialog recalls the old index.
-- [ ] L3 `sysex_tool.cpp:793,65,184` Restore pace down to 0 ms; capture ignores input while closed (stalls handshake dumps).
-- [ ] L4 `soft_synths.cpp:204` Temp .vstpreset left on failed `loadPreset`.
-- [ ] L5 `sysex_tool.cpp:438,531`, `add_device.cpp:107` SDL dialog callbacks capture raw `this`.
+- [x] L1 `midi_view.cpp:2097-2124` On-screen key stuck if the keyboard stops being drawn while held.
+- [x] L2 `midi_view.cpp:344,831` Performance pedal during the "Unsaved changes" dialog, then the dialog recalls the old index.
+- [x] L3 `sysex_tool.cpp:793,65,184` Restore pace down to 0 ms; capture ignores input while closed (stalls handshake dumps).
+- [x] L4 `soft_synths.cpp:204` Temp .vstpreset left on failed `loadPreset`.
+- [x] L5 `sysex_tool.cpp:438,531`, `add_device.cpp:107` SDL dialog callbacks capture raw `this`.
 - [ ] L6 `midi_view.cpp:171,482` Keyboard visibility never saved.
 - [ ] L7 `app.hpp:208,237`, `app.cpp:376` `surfaceDevice_`/`prefsDevice_` are indexes into a rebuilt vector; store ids.
 - [ ] L8 `app.cpp:848` Stereo balance clamped before halving.

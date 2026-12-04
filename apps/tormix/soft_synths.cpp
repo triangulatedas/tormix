@@ -200,15 +200,22 @@ std::expected<std::unique_ptr<audio::Instrument>, std::string> SoftSynths::loadO
   // Its sound: the playing one's as it is now, else the one saved, else its preset.
   std::error_code ec;
   std::filesystem::path sound;
+  // The playing one's sound goes through a file of its own, removed however this ends.
+  struct Temp {
+    std::filesystem::path file;
+    ~Temp() {
+      std::error_code e;
+      if (!file.empty()) std::filesystem::remove(file, e);
+    }
+  } temp;
   if (rack_.has(si.id)) {
     const auto tmp = std::filesystem::temp_directory_path(ec) / std::format("tormix-export-{}.vstpreset", si.id);
-    if (rack_.saveState(si.id, tmp)) sound = tmp;
+    if (rack_.saveState(si.id, tmp)) sound = temp.file = tmp;
   }
   if (sound.empty() && !si.state.empty() && std::filesystem::exists(rigFolder_ / si.state, ec)) sound = rigFolder_ / si.state;
   if (sound.empty() && !si.preset.empty()) sound = si.preset;
   if (!sound.empty())
     if (auto r = (*inst)->loadPreset(sound); !r) return std::unexpected(std::format("{}: {}", si.name, r.error()));
-  if (sound.filename().string().starts_with("tormix-export-")) std::filesystem::remove(sound, ec);
   return inst;
 }
 

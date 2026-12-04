@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "file_dialog.hpp"
 #include "tormix/midi/backups.hpp"
 #include "tormix/midi/engine.hpp"
 #include "tormix/midi/profiles.hpp"
@@ -102,6 +103,7 @@ class SysexTool {
   std::string fileName_;
   int selected_ = -1;                    // in the details list (received)
   std::array<char, 4096> request_{"F0 7E 7F 06 01 F7"};
+  static constexpr int kMinPaceMs = 5;  // nothing takes SysEx back to back without dropping some
   int delayMs_ = 40;
   int importBank_ = -1;  // the bank chosen in the import popup
   float width_ = 640.0f;
@@ -150,9 +152,7 @@ class SysexTool {
   bool fwReady_ = false; // "I've followed the steps"
   bool fileForFirmware_ = false;  // the open dialog is for a firmware file
 
-  // File dialogs answer on another thread; their result is picked up in draw().
-  std::mutex dialogMutex_;
-  std::optional<std::string> pendingOpen_, pendingSave_;
+  FileDialog openDialog_, saveDialog_;  // picked up in draw()
 };
 
 }  // namespace tormix::desktop

@@ -262,6 +262,12 @@ void MidiView::update() {
   // Edits made since the last frame outside drawing (the X-Touch, a controller's encoder, the
   // SAVE button, a page that isn't shown) reach the engine now, before anything replaces rig_.
   if (started_) commit();
+  // An on-screen key held when the keyboard stopped being drawn (hidden, another page) or
+  // the mouse button came up elsewhere: nothing else would release it.
+  if (screenNote_ >= 0 && (keyboardFrame_ + 1 < ImGui::GetFrameCount() || !ImGui::IsMouseDown(ImGuiMouseButton_Left))) {
+    engine_.playFromScreen(midi::Message::noteOff(1, screenNote_, 0));
+    screenNote_ = -1;
+  }
   std::vector<std::string> log;
   const bool refsChanged = engine_.poll(log);
   if (!log.empty()) status_ = "MIDI " + log.back();
@@ -678,6 +684,7 @@ void MidiView::drawToolbar(Toolbar& tb) {
 // ---- Performances -------------------------------------------------------------------
 
 void MidiView::recallPerformance(std::size_t index) {
+  pendingRecall_ = -1;  // a switch made meanwhile (the pedal) answers the question: the dialog closes
   if (index >= rig_.performances.size()) return;
   rig_.recall(index);
   if (const auto& scene = rig_.performances[index].scene; !scene.empty() && mixerScenes.recall) mixerScenes.recall(scene);
@@ -868,6 +875,11 @@ void MidiView::drawUnsavedChanges() {
   const auto& perfs = rig_.performances;
   if (pendingRecall_ >= 0 && !ImGui::IsPopupOpen("Unsaved changes")) ImGui::OpenPopup("Unsaved changes");
   if (ImGui::BeginPopupModal("Unsaved changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (pendingRecall_ < 0) {  // switched meanwhile (the performance pedal)
+      ImGui::CloseCurrentPopup();
+      ImGui::EndPopup();
+      return;
+    }
     const std::string curName = rig_.currentPerformance >= 0 ? perfs[static_cast<std::size_t>(rig_.currentPerformance)].name : "";
     ImGui::Text("\"%s\" has changes that aren't saved.", curName.c_str());
     auto finish = [&] {
@@ -2162,6 +2174,7 @@ void MidiView::drawKeyboard(float height) {
       if (screenNote_ >= 0) engine_.playFromScreen(midi::Message::noteOff(1, screenNote_, 0));
       screenNote_ = -1;
     }
+    keyboardFrame_ = ImGui::GetFrameCount();
     if (screenNote_ >= 0) {  // the key being played, lit
       const ImVec2 a(g.left(screenNote_), ky0), b(g.right(screenNote_), isBlack(screenNote_) ? ky0 + blackH : ky1);
       dl->AddRectFilled(a, b, (theme::kBrandElectric & 0x00FFFFFF) | 0x66000000u, 2.0f);

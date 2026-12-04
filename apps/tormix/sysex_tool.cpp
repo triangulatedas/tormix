@@ -62,7 +62,9 @@ void SysexTool::setRequest(const std::string& text) {
 }
 
 void SysexTool::capture(std::span<const midi::Engine::Received> incoming, bool windowOpen) {
-  if (!windowOpen || !in_) return;
+  // Closed: only a transfer already going on (a handshake dump, requests sent) still listens;
+  // the device would otherwise wait for an answer that never comes.
+  if (!in_ || (!windowOpen && handshakeBlocks_ < 0 && asking_.empty())) return;
   for (const auto& r : incoming) {
     if (r.from != *in_) continue;
     lastIn_ = ImGui::GetTime();
@@ -259,10 +261,10 @@ void SysexTool::saveFile(const std::string& path) {
 }
 
 void SysexTool::draw(bool* open, midi::Engine& engine, const PortName& portName) {
-  {
-    std::lock_guard lock(dialogMutex_);
-    if (pendingOpen_) openFile(*std::exchange(pendingOpen_, std::nullopt));
-    if (pendingSave_) saveFile(*std::exchange(pendingSave_, std::nullopt));
+  if (const auto path = openDialog_.take()) openFile(*path);
+  if (auto path = saveDialog_.take()) {
+    if (!path->ends_with(".syx")) *path += ".syx";
+    saveFile(*path);
   }
   const auto list = devices(engine, portName);
   const Device* dev = nullptr;
@@ -437,14 +439,7 @@ void SysexTool::drawTarget(const std::vector<Device>& list) {
 
 void SysexTool::chooseFile(bool firmware) {
   fileForFirmware_ = firmware;  // each dialog says what it is for (a cancelled one leaves nothing behind)
-  SDL_ShowOpenFileDialog(
-      [](void* self, const char* const* files, int) {
-        if (!files || !files[0]) return;
-        auto* t = static_cast<SysexTool*>(self);
-        std::lock_guard lock(t->dialogMutex_);
-        t->pendingOpen_ = files[0];
-      },
-      this, nullptr, kSyxFilter.data(), static_cast<int>(kSyxFilter.size()), nullptr, false);
+  openDialog_.open(kSyxFilter);
 }
 
 void SysexTool::drawGet(midi::Engine& engine, const Device& dev) {
@@ -530,16 +525,7 @@ void SysexTool::drawGet(midi::Engine& engine, const Device& dev) {
     ImGui::SetTooltip("Kept in Tormix's Backups folder under the device's name, by date: restore it from here later");
   ImGui::SameLine();
   if (ImGui::Button("Save as .syx file..."))
-    SDL_ShowSaveFileDialog(
-        [](void* self, const char* const* files, int) {
-          if (!files || !files[0]) return;
-          auto* t = static_cast<SysexTool*>(self);
-          std::string path = files[0];
-          if (!path.ends_with(".syx")) path += ".syx";
-          std::lock_guard lock(t->dialogMutex_);
-          t->pendingSave_ = path;
-        },
-        this, nullptr, kSyxFilter.data(), static_cast<int>(kSyxFilter.size()), nullptr);
+    saveDialog_.save(kSyxFilter);
   ImGui::SameLine();
   if (ImGui::Button("Clear")) {
     received_.clear();
@@ -791,7 +777,7 @@ void SysexTool::drawDetails(midi::Engine& engine) {
   ImGui::TextUnformatted("Pace");
   ImGui::SameLine();
   ImGui::SetNextItemWidth(180);
-  ImGui::SliderInt("##pace", &delayMs_, 0, 200, "%d ms between messages");
+  ImGui::SliderInt("##pace", &delayMs_, kMinPaceMs, 200, "%d ms between messages", ImGuiSliderFlags_AlwaysClamp);
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("When sending many messages. Older devices need 20-50 ms to store each one");
 
   // What was received.

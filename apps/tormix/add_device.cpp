@@ -45,13 +45,9 @@ void AddDeviceWindow::show(int index) {
 }
 
 std::optional<AddDeviceWindow::Result> AddDeviceWindow::draw(bool* open, const std::vector<std::string>& ports) {
-  {
-    std::lock_guard lock(dialogMutex_);
-    if (pendingOpen_) {
-      const auto path = *std::exchange(pendingOpen_, std::nullopt);
-      chosen_ = std::filesystem::path(path).filename().string();
-      load(path);
-    }
+  if (const auto path = dialog_.take()) {
+    chosen_ = std::filesystem::path(*path).filename().string();
+    load(*path);
   }
   ImGui::SetNextWindowSize(ImVec2(760, 520), ImGuiCond_Appearing);
   if (!ImGui::Begin("Add a device", open, ImGuiWindowFlags_NoCollapse)) {
@@ -104,14 +100,7 @@ std::optional<AddDeviceWindow::Result> AddDeviceWindow::draw(bool* open, const s
     ImGui::Spacing();
   }
   if (ImGui::Button("Open a file...", ImVec2(-FLT_MIN, 0)))
-    SDL_ShowOpenFileDialog(
-        [](void* self, const char* const* files, int) {
-          if (!files || !files[0]) return;
-          auto* w = static_cast<AddDeviceWindow*>(self);
-          std::lock_guard lock(w->dialogMutex_);
-          w->pendingOpen_ = files[0];
-        },
-        this, nullptr, kFilter.data(), static_cast<int>(kFilter.size()), nullptr, false);
+    dialog_.open(kFilter);
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("Cakewalk instrument definitions (.ins), MIDNAM (.midnam), a Cubase patch name script (.txt),\n"
                       "or a CSV with a header line: bank msb, bank lsb, program, name, group");
