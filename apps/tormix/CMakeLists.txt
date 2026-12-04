@@ -50,9 +50,20 @@ add_executable(tormix MACOSX_BUNDLE
   ui_common.cpp
   file_dialog.cpp
   midi_view.cpp
+  midi_view_ui.cpp
+  midi_page.cpp
+  midi_track_panel.cpp
+  midi_settings.cpp
+  integra_link.cpp
+  controller_feedback.cpp
+  cubase_names.cpp
   xtouch_link.cpp
   controller_screen.cpp
   recorder_view.cpp
+  recorder_lanes.cpp
+  recorder_mixer.cpp
+  recorder_toolbar.cpp
+  recorder_export_window.cpp
   daw_watch.cpp
   screenshot.cpp
   logo.cpp
@@ -61,6 +72,7 @@ add_executable(tormix MACOSX_BUNDLE
   add_device.cpp
   soft_synths.cpp
   recorder_audio.cpp
+  tape_export.cpp
   calibration_page.cpp
   device_set.cpp
   key_bindings.cpp
