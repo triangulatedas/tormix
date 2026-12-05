@@ -569,7 +569,7 @@ TEST_CASE("tape: a track marked while recording joins the take from there, unmar
   CHECK_FALSE(b->record);
 }
 
-TEST_CASE("clips: recordings over each other make one clip, a lane each; apart, a clip each") {
+TEST_CASE("clips: recordings over each other make one clip, a lane each - apart, a clip each") {
   Tape tape;
   tape.ensure("piano").record = true;
   std::vector<TapeOut> out;
@@ -627,7 +627,7 @@ TEST_CASE("clips: a loop's passes are one clip, a take lane each") {
   }
 }
 
-TEST_CASE("clips: overdub silences what's under it only where it has notes; replace, all its span") {
+TEST_CASE("clips: overdub silences what's under it only where it has notes - replace, all its span") {
   for (const bool overdub : {false, true}) {
     CAPTURE(overdub);
     Tape tape;
@@ -748,7 +748,7 @@ std::vector<int> notesOf(const std::vector<TapeEvent>& events) {
 }
 }  // namespace
 
-TEST_CASE("segments: copy keeps the notes that start in them, with their ends; paste is new takes") {
+TEST_CASE("segments: copy keeps the notes that start in them, with their ends - paste is new takes") {
   Tape tape = twoTakes();
   const std::vector<TapeSegment> segs{{"piano", 1, 0.5, 2.0}, {"piano", 2, 2.0, 4.0}};
   const auto c = tape.copySegments(segs, {"piano"});
@@ -816,7 +816,7 @@ TEST_CASE("segments: delete takes out what's in them, the rest of the take stays
   for (const auto& e : k[0].events) CHECK_FALSE(e.msg.type() == Type::ControlChange);
 }
 
-TEST_CASE("segments: Combine makes the clip's segments its one take, the comp; the rest goes") {
+TEST_CASE("segments: Combine makes the clip's segments its one take, the comp - the rest goes") {
   Tape tape = twoTakes();
   const int clip = tape.track("piano")->takes[0].clip;
   CHECK(tape.combine("piano", clip, {{"piano", 1, 0.0, 2.0}, {"piano", 2, 2.0, 4.0}}));

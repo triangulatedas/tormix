@@ -689,7 +689,7 @@ TEST_CASE("xtouch: in the recorder ZOOM puts the jog wheel on the zoom, and back
   CHECK(x.handle(Message::cc(1, 60, 1))[0].kind == SurfaceAction::Kind::Scrub);
 }
 
-TEST_CASE("keylab: in the recorder the jog moves the playhead; its push goes zoom, sound, playhead") {
+TEST_CASE("keylab: in the recorder the jog moves the playhead - its push goes zoom, sound, playhead") {
   XTouch k;
   k.setModel(*surfaceModel("keylab-mk2"));
   k.setTime(0.0);

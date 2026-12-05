@@ -273,8 +273,8 @@ void RecorderView::drawTakes(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b)
       if (sg.track != t.id || sg.lane > t.lanes) continue;
       const float y0 = rowOf(sg.lane), xa = timeToX(sg.from, a.x), xb = timeToX(sg.to, a.x);
       if (xb < a.x || xa > b.x) continue;
-      if (sg.selected) dl->AddRectFilled(ImVec2(xa, y0 + 1.0f), ImVec2(xb, y0 + kTakeRow - 1.0f), IM_COL32(255, 255, 255, 34), 2.0f);
-      dl->AddRect(ImVec2(xa, y0 + 1.0f), ImVec2(xb, y0 + kTakeRow - 1.0f), sg.selected ? IM_COL32(255, 255, 255, 235) : IM_COL32(255, 255, 255, 90),
+      if (sg.selected) dl->AddRectFilled(ImVec2(xa, y0 + 1.0f), ImVec2(xb, y0 + kTakeRow - 1.0f), theme::kSegmentFill, 2.0f);
+      dl->AddRect(ImVec2(xa, y0 + 1.0f), ImVec2(xb, y0 + kTakeRow - 1.0f), sg.selected ? theme::kSegmentEdgeSelected : theme::kSegmentEdge,
                   2.0f, 0, sg.selected ? 1.5f : 1.0f);
     }
     // A segment being dragged out: over every lane from where it was pressed to the mouse.
@@ -283,8 +283,8 @@ void RecorderView::drawTakes(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b)
       const float xa = timeToX(std::min(segDrag_->anchor, segDrag_->now), a.x), xb = timeToX(std::max(segDrag_->anchor, segDrag_->now), a.x);
       for (int lane = l0; lane <= l1; ++lane) {
         const float y0 = rowOf(lane);
-        dl->AddRectFilled(ImVec2(xa, y0 + 1.0f), ImVec2(xb, y0 + kTakeRow - 1.0f), IM_COL32(255, 255, 255, 34), 2.0f);
-        dl->AddRect(ImVec2(xa, y0 + 1.0f), ImVec2(xb, y0 + kTakeRow - 1.0f), IM_COL32(255, 255, 255, 235), 2.0f, 0, 1.5f);
+        dl->AddRectFilled(ImVec2(xa, y0 + 1.0f), ImVec2(xb, y0 + kTakeRow - 1.0f), theme::kSegmentFill, 2.0f);
+        dl->AddRect(ImVec2(xa, y0 + 1.0f), ImVec2(xb, y0 + kTakeRow - 1.0f), theme::kSegmentEdgeSelected, 2.0f, 0, 1.5f);
       }
     }
   }
