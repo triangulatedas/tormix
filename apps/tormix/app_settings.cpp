@@ -52,7 +52,7 @@ constexpr auto kKeyLab = std::to_array<Row>({
     {"Stop, Play, Record", "the recorder: stop, play / pause, record"},
     {"Loop", "loop between the markers"},
     {"Punch In / Punch Out", "punch in / out"},
-    {"Save", "save the performance (in slot mode: store a sound)"},
+    {"Save", "save what the view shows: the scene, the performance, the reel (in slot mode: store a sound)"},
     {"Fader 9", "the level of the mix the faders control"},
     {"Encoder 9", "the aux mix's level"},
     {"Display", "what you move; else the performance and track"},
@@ -63,7 +63,7 @@ constexpr auto kMap = std::to_array<Row>({
     {"Faders, Mute, Solo, Select, REC, encoders", "the strips (REC: record on its track)"},
     {"Bank / Channel", "move the faders along"},
     {"Pan, Track, Send, Inst, Plug-in, EQ", "what the encoders do"},
-    {"Inputs, MIDI Tracks, Global View", "what the faders show"},
+    {"Inputs, Aux, MIDI Tracks, Audio Tracks", "the app's view: mixer, mixer on the aux mix, MIDI, recorder"},
     {"F1 - F8", "mixer: scenes 1-8; MIDI: performances 1-8; recorder: nothing"},
     {"Rewind / Forward", "wind back / forward (with Shift: previous / next performance)"},
     {"Stop, Play, Record", "the recorder (Shift+Stop: panic, Shift+Record: ARMED)"},
@@ -71,9 +71,8 @@ constexpr auto kMap = std::to_array<Row>({
     {"Cycle", "loop between the markers"},
     {"Drop", "punch in / out"},
     {"Jog wheel, Enter, Cancel", "browse the setlist; in the recorder the playhead (Zoom: zoom)"},
-    {"Flip", "faders: Main L/R or the last aux mix"},
-    {"Save", "save the performance (in slot mode: store a sound)"},
-    {"Write", "save what the view shows: mixer the scene, MIDI the performance, recorder the reel (lit: changes to save)"},
+    {"Flip", "mixer: the faders on Main L/R or the last aux mix"},
+    {"Save", "save what the view shows: mixer the scene, MIDI the performance, recorder the reel (lit: changes to save)"},
     {"Name/Value", "what the scribble strips show"},
     {"Master fader", "the level of the mix the faders control"},
 });
@@ -187,7 +186,7 @@ void App::drawControllerPrefs() {
     ImGui::Dummy(ImVec2(0, 8));
   }
   caption("BUTTONS");
-  ImGui::TextDisabled("Free buttons (Marker, Nudge, Click, Punch In ...) can run commands: Settings > Commands > MIDI.");
+  ImGui::TextDisabled("Free buttons (Write, Nudge, Replace, Read, Trim, Touch, Latch, Group ...) can run commands: Settings > Commands > MIDI.");
   ImGui::Dummy(ImVec2(0, 10));
   caption("OTHER CONTROLLERS");
   midi_->drawControllerProfiles();

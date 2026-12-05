@@ -881,7 +881,15 @@ void MidiView::clearSolos() {
 }
 
 void MidiView::savePerformance() {
-  if (!rig_.performanceModified()) return;
+  const int i = rig_.currentPerformance;
+  if (i < 0 || i >= static_cast<int>(rig_.performances.size())) {
+    status_ = "No performance loaded to save into: add one in the setlist first";
+    return;
+  }
+  if (!rig_.performanceModified()) {
+    status_ = std::format("Performance {} has no changes to save: {}", i + 1, rig_.performances[static_cast<std::size_t>(i)].name);
+    return;
+  }
   rig_.updatePerformance();
   status_ = std::format("Saved performance {}: {}", rig_.currentPerformance + 1,
                         rig_.performances[static_cast<std::size_t>(rig_.currentPerformance)].name);

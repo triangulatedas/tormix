@@ -126,6 +126,7 @@ struct SurfaceStrip {
   std::optional<float> fader;      // 0..1; nullopt = no fader (it parks at the bottom)
   bool mute = false, solo = false, selected = false;
   bool record = false;  // marked to record (the strip's REC button)
+  bool audio = false;   // an audio track in the recorder: its fader is the playback volume, the encoder only pans
   // The encoder in the current mode: its ring (0..1; from the centre when centred) and the
   // text for the bottom line. nullopt = this strip has nothing in this mode.
   std::optional<float> knob;

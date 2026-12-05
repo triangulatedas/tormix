@@ -197,6 +197,10 @@ TEST_CASE("xtouch: pages, follow the app, commands") {
   CHECK(contains(lit, mackie::led(note::AudioTracks, true)));
   CHECK(contains(lit, mackie::led(note::Aux, false)));
 
+  // FLIP: the mixer's faders only.
+  CHECK(x.handle(Message::noteOn(1, note::Flip, 127)).empty());
+  s.view = SurfaceSnapshot::View::Mixer;
+  (void)x.update(s);
   auto flip = x.handle(Message::noteOn(1, note::Flip, 127));
   REQUIRE(flip.size() == 1);
   CHECK(flip[0].command == Command::ToggleMainAux);
@@ -309,21 +313,16 @@ TEST_CASE("xtouch master section: performances, scenes, jog, save, display") {
   x.handle(Message::noteOn(1, note::Cancel, 127));
   CHECK(x.handle(Message::noteOn(1, note::Enter, 127)).empty());
 
-  // SAVE: lit with unsaved changes; pressing it asks the app to save.
-  s.performanceModified = true;
+  // SAVE: lit when the view has changes to save; pressing it asks the app to save what the
+  // view shows (the scene, the performance, the reel). WRITE is free.
+  s.saveLit = true;
   CHECK(contains(x.update(s), mackie::led(note::Save, true)));
   auto save = x.handle(Message::noteOn(1, note::Save, 127));
   REQUIRE(save.size() == 1);
-  CHECK(save[0].command == Command::PerformanceSave);
-
-  // WRITE: lit when the view has changes to save; pressing it asks the app to save what the view shows.
-  s.saveLit = true;
-  CHECK(contains(x.update(s), mackie::led(note::Write, true)));
-  auto write = x.handle(Message::noteOn(1, note::Write, 127));
-  REQUIRE(write.size() == 1);
-  CHECK(write[0].command == Command::Save);
+  CHECK(save[0].command == Command::Save);
+  CHECK(x.handle(Message::noteOn(1, note::Write, 127)).empty());
   s.saveLit = false;
-  CHECK(contains(x.update(s), mackie::led(note::Write, false)));
+  CHECK(contains(x.update(s), mackie::led(note::Save, false)));
 
   // NAME/VALUE: the bottom line shows the strip's detail.
   s.strips[0].detail = "In 1";
@@ -426,6 +425,7 @@ TEST_CASE("surface models: the KeyLab mkII in Cubase mode") {
   // changes light Save (54).
   CHECK(std::ranges::none_of(out, [](const midi::Message& m) { return m.bytes[0] == 0x90 && m.bytes[1] == 55 && m.bytes[2] != 0; }));
   s.performanceModified = true;
+  s.saveLit = true;
   out = k.update(s);
   CHECK(std::ranges::any_of(out, [](const midi::Message& m) { return m.bytes[0] == 0x90 && m.bytes[1] == 54 && m.bytes[2] != 0; }));
   s.transport.click = true;
@@ -1064,4 +1064,63 @@ TEST_CASE("help: the KeyLab's buttons by their own labels - a free one says so")
   h = explainSurface(x, Message::cc(1, 24, 1));
   REQUIRE(h);
   CHECK(h->title.starts_with("Aux level"));
+}
+
+TEST_CASE("help: the recorder's strips - no solo, an audio track's fader and pan") {
+  XTouch x;
+  x.setAppPage(SurfacePage::MidiTracks);
+  SurfaceSnapshot s;
+  s.page = SurfacePage::MidiTracks;
+  s.view = SurfaceSnapshot::View::Recorder;
+  s.transport.jogMovesTape = true;
+  s.strips.push_back({.id = "piano", .name = "Piano", .fader = 0.5f});
+  s.strips.push_back({.id = "vox", .name = "Vocal", .fader = 0.5f, .audio = true});
+  (void)x.update(s);
+  auto h = explainSurface(x, Message::noteOn(1, note::Solo, 127));
+  REQUIRE(h);
+  CHECK(h->title == "Solo: not in the recorder");
+  h = explainSurface(x, Message::pitchBend(1, 0));  // fader 1: a MIDI track, CC 7
+  REQUIRE(h);
+  CHECK(h->text.contains("CC 7"));
+  h = explainSurface(x, Message::pitchBend(2, 0));  // fader 2: the audio track's playback
+  REQUIRE(h);
+  CHECK(h->title == "Volume: Vocal");
+  CHECK(h->text.contains("playback volume"));
+  (void)x.handle(Message::noteOn(1, note::AssignTrack, 127));  // encoders: Track (transpose)
+  h = explainSurface(x, Message::cc(1, 17, 1));     // encoder 2 on the audio track
+  REQUIRE(h);
+  CHECK(h->text.contains("only pan"));
+  // FLIP: nothing outside the mixer.
+  h = explainSurface(x, Message::noteOn(1, note::Flip, 127));
+  REQUIRE(h);
+  CHECK_FALSE(h->command);
+}
+
+TEST_CASE("help: the KeyLab's select buttons and Save in slot mode") {
+  XTouch k;
+  k.setModel(*surfaceModel("keylab-mk2"));
+  k.setAppPage(SurfacePage::MidiTracks);
+  k.setTime(0.0);
+  SurfaceSnapshot s;
+  s.page = SurfacePage::MidiTracks;
+  s.view = SurfaceSnapshot::View::Midi;
+  s.strips.push_back({.id = "piano", .name = "Piano", .fader = 0.5f});
+  (void)k.update(s);
+  auto press = [](int n) { return midi::Message{{0x90, static_cast<std::uint8_t>(n), 0x7F}}; };
+  auto release = [](int n) { return midi::Message{{0x90, static_cast<std::uint8_t>(n), 0x00}}; };
+  auto h = explainSurface(k, press(note::Select));
+  REQUIRE(h);
+  CHECK(h->text.contains("Held a second"));
+  CHECK(explainSurface(k, press(54))->title != "Store a sound in a slot");  // Save: the performance
+  k.handle(press(note::Select));  // held a second: slots
+  k.setTime(1.5);
+  (void)k.update(s);
+  k.handle(release(note::Select));
+  REQUIRE(k.selectsAreSlots());
+  h = explainSurface(k, press(54));
+  REQUIRE(h);
+  CHECK(h->title == "Store a sound in a slot");
+  h = explainSurface(k, press(note::Select + 3));
+  REQUIRE(h);
+  CHECK(h->title == "Sound slot 4");
 }

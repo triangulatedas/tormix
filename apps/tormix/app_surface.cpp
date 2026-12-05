@@ -153,6 +153,7 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
       st.solo = false;
       st.record = t.record;
       st.selected = t.selected;
+      st.audio = t.audio;
       st.level = t.audio ? std::max(midi_->recorderAudio().level(t.id), midi_->recorderAudio().playLevel(t.id)) : meters_.midiBlink(t.id, midi_->trackActivity(t.id));
       if (t.audio) {
         st.fader = static_cast<float>(t.volumeDb <= -60.0 ? 0.0 : dbToFader(t.volumeDb));

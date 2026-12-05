@@ -103,8 +103,11 @@ Said encoderSaid(SurfacePage page, EncoderMode mode, const std::string& name) {
   const std::string who = name.empty() ? std::string("each strip") : name;
   const auto modeName = std::string(XTouch::modeName(mode));
   if (page == SurfacePage::Inputs) switch (mode) {
-      case EncoderMode::Pan: return {std::format("Pan: {}", who), std::format("Pans {} (on a stereo pair: its width). Push: back to the centre.", who)};
-      case EncoderMode::Track: return {std::format("Gain: {}", who), std::format("Sets {}'s input gain (trim on digital inputs). Push: trim back to 0 dB.", who)};
+      case EncoderMode::Pan:
+        return {std::format("Pan: {}", who), std::format("Pans {} (on a stereo pair: its width). Push: back to the centre (a pair: full width).", who)};
+      case EncoderMode::Track:
+        return {std::format("Gain: {}", who),
+                std::format("Sets {}'s input gain (trim on digital inputs). Push: trim back to 0 dB; the gain stays as it is.", who)};
       case EncoderMode::Send: return {std::format("Send: {}", who), std::format("Sets {}'s send to the chosen aux mix. Push: the next aux mix.", who)};
       default: break;
     }
@@ -125,6 +128,20 @@ std::optional<Said> said(const SurfaceAction& a, const XTouch& unit, const std::
   const auto& snap = unit.lastSnapshot();
   const bool tracks = a.page == SurfacePage::MidiTracks;
   const std::string who = !whoElse.empty() ? whoElse : a.strip.empty() ? std::string() : nameOf(snap, a.strip);
+  // The recorder: no solo; an audio track has its playback volume and pan only.
+  const bool recorder = snap.view == SurfaceSnapshot::View::Recorder && tracks;
+  const auto* strip = a.strip.empty() ? nullptr : stripById(snap, a.strip);
+  if (recorder && a.kind == K::Solo) return Said{"Solo: not in the recorder", "The recorder has no solo: mute the other tracks instead."};
+  if (recorder && strip && strip->audio) switch (a.kind) {
+      case K::Fader:
+      case K::FaderTouch: return Said{std::format("Volume: {}", who), std::format("Sets the audio track {}'s playback volume.", who)};
+      case K::Encoder:
+      case K::EncoderPush:
+        if (a.mode == EncoderMode::Pan) return Said{std::format("Pan: {}", who), std::format("Pans the audio track {}'s playback. Push: back to the centre.", who)};
+        return Said{std::format("{}: nothing here", XTouch::modeName(a.mode)), "On an audio track the encoders only pan (PAN)."};
+      default: break;
+    }
+  const bool slotsHere = unit.model().selectSlots && (snap.view == SurfaceSnapshot::View::Midi || snap.view == SurfaceSnapshot::View::Recorder);
   switch (a.kind) {
     case K::Command:
       if (const auto* info = commandInfo(a.command)) return Said{std::string(info->label), std::string(info->description), a.command};
@@ -139,7 +156,10 @@ std::optional<Said> said(const SurfaceAction& a, const XTouch& unit, const std::
                                                                               : "Sets the level of the mix the faders show (Main L/R or the aux mix)."};
     case K::Mute: return Said{std::format("Mute: {}", who), std::format("Mutes {}; again: unmutes.", who)};
     case K::Solo: return Said{std::format("Solo: {}", who), std::format("Solo on {}: only the soloed ones are heard; again: off.", who)};
-    case K::Select: return Said{std::format("Select: {}", who), std::format("Selects {} in the app (its settings show).", who)};
+    case K::Select:
+      return Said{std::format("Select: {}", who),
+                  std::format("Selects {} in the app (its settings show).{}", who,
+                              slotsHere ? " Held a second: the select buttons become the selected track's 8 sound slots." : "")};
     case K::Record:
       return Said{std::format("Record mark: {}", who), std::format("Marks {} to record (or not): RECORD then records on the marked tracks.", who)};
     case K::Encoder:
@@ -153,7 +173,9 @@ std::optional<Said> said(const SurfaceAction& a, const XTouch& unit, const std::
     case K::RecallScene: return Said{std::format("Scene {}", a.delta + 1), std::format("Recalls the interface's scene {}: its mix and the channels it shows.", a.delta + 1)};
     case K::RecallSlot:
       return Said{std::format("Sound slot {}", a.delta + 1),
-                  std::format("Puts the selected track's sound from slot {} on it. Each track has 8; a performance keeps them.", a.delta + 1)};
+                  std::format("Puts the selected track's sound from slot {} on it. Each track has 8; a performance keeps them. "
+                              "SAVE, then a slot: stores a sound there. Held a second: back to selecting tracks.",
+                              a.delta + 1)};
     case K::StoreSlot:
       return Said{std::format("Store in sound slot {}", a.delta + 1), "Stores the selected track's sound in this slot; the same again empties it."};
     case K::SoundBrowse:
@@ -192,6 +214,10 @@ std::optional<Said> ownSaid(int meant, const XTouch& unit) {
       default: return EncoderMode::Pan;
     }
   };
+  // In slot mode, SAVE waits for the slot to store in (the next select button).
+  if (meant == note::Save && unit.selectsAreSlots())
+    return Said{"Store a sound in a slot",
+                "Then press a slot (a select button) within 4 seconds: the selected track's sound is stored there; the same sound again empties it."};
   if (model.modeButtons && (meant == note::Left || meant == note::Right))
     return Said{meant == note::Right ? "Encoders: the next mode" : "Encoders: the previous mode",
                 "Changes what the encoders do: pan, transpose, velocity ... (the display says which)."};
@@ -212,7 +238,10 @@ std::optional<Said> ownSaid(int meant, const XTouch& unit) {
     case note::ChannelLeft:
     case note::ChannelRight:
       return Said{meant == note::ChannelLeft ? "Faders: one strip left" : "Faders: one strip right", "Moves the faders along by one channel or track."};
-    case note::GlobalView: return Said{"Faders follow the app", "The faders show what the window shows: the mixer's channels or the MIDI tracks."};
+    case note::GlobalView:
+      return Said{"Faders follow the app",
+                  "Always on: the faders show what the window shows (the mixer's channels, the MIDI tracks or the recorder's tracks). "
+                  "Pressing it changes nothing."};
     case note::NameValue: return Said{"Names or values", "The scribble strips' bottom line shows the values, or the names (sounds, inputs)."};
     case note::Cancel: return Said{"Stop browsing", "Stops browsing the setlist with the jog wheel."};
     case note::Enter: return Said{"Load the browsed performance", "After turning the jog wheel through the setlist: loads the performance shown."};

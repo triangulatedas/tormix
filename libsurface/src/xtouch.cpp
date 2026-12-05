@@ -36,13 +36,12 @@ std::string_view xtouchButtonUse(int n) {
   switch (n) {
     case AssignTrack: case AssignSend: case AssignPan: case AssignPlugin: case AssignEq: case AssignInst: return "what the encoders do";
     case BankLeft: case BankRight: case ChannelLeft: case ChannelRight: return "moving the faders along";
-    case Flip: return "faders: Main L/R or the last aux mix";
+    case Flip: return "mixer: the faders on Main L/R or the last aux mix";
     case GlobalView: return "the faders follow the app";
     case MidiTracks: case Inputs: case Aux: case AudioTracks: return "the app's view (MIDI, mixer, aux mix, recorder)";
     case NameValue: return "what the scribble strips show";
     case Shift: return "Shift";
-    case Save: return "saving the performance";
-    case Write: return "save: mixer the scene, MIDI the performance, recorder the reel";
+    case Save: return "save: mixer the scene, MIDI the performance, recorder the reel";
     case Cancel: case Enter: return "browsing the setlist";
     case Rewind: return "wind back (with Shift: the previous performance)";
     case Forward: return "wind forward (with Shift: the next performance)";
@@ -320,7 +319,10 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
                          : n == note::MidiTracks ? Command::ShowMidi : Command::ShowRecorder});
           break;
         case note::GlobalView: break;  // the surface always follows the app (lit)
-        case note::Flip: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::ToggleMainAux}); break;
+        case note::Flip:  // the mixer's faders only (the MIDI tracks and the recorder have no aux mixes)
+          if (last_.view == SurfaceSnapshot::View::Mixer || last_.view == SurfaceSnapshot::View::Aux)
+            out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::ToggleMainAux});
+          break;
         // The transport; with Shift, what these buttons did before the recorder.
         case note::Stop: {
           out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, shift_ ? Command::MidiPanic : Command::TransportStop});
@@ -332,8 +334,7 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
         case note::Record:
           out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, shift_ ? Command::TransportArmed : Command::TransportRecord});
           break;
-        case note::Save: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::PerformanceSave}); break;
-        case note::Write: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::Save}); break;
+        case note::Save: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::Save}); break;  // what the view shows
         case note::Drop: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportPunch}); break;
         case note::Marker:  // the left marker here; with Shift the right one
           out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, shift_ ? Command::TransportMarkerRight : Command::TransportMarkerLeft});
@@ -597,8 +598,7 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
       colorNextAt_ = now_ + 0.03;
     }
   }
-  led(note::Save, s.performanceModified);
-  led(note::Write, s.saveLit);
+  led(note::Save, s.saveLit);
   led(note::NameValue, names_);
   if (std::exchange(greet_, false)) greetUntil_ = now_ + kGreetingSeconds;
   if (model_.arturiaLcd) {

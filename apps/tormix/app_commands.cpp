@@ -122,8 +122,7 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
     case surface::Command::PerformanceSave: midi_->savePerformance(); break;
     case surface::Command::Save:
       if (midiView()) {
-        if (midi_->performanceModified()) midi_->savePerformance();
-        else status_ = "The performance has no changes to save";
+        midi_->savePerformance();  // says why when there is nothing to save
       } else if (recorderView()) {
         recorder_.saveByHand();
       } else if (mp && lp) {

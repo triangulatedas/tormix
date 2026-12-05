@@ -42,7 +42,7 @@ find a hidden one. It changes and recalls nothing.
 - A scene made on the device itself (no channels stored yet) shows every channel.
 - A device without scenes (the Scarlett) keeps only the channel choice.
 - X-Touch: F1-F8 recall the first 8 scenes in the mixer view.
-- **Save** (Cmd+S, the X-Touch's WRITE) stores the loaded scene in the mixer view, the
+- **Save** (Cmd+S, SAVE on the X-Touch and the KeyLab) stores the loaded scene in the mixer view, the
   performance in the MIDI view, the reel in the recorder.
 
 ## Performances

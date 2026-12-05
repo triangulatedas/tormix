@@ -81,8 +81,8 @@ inline constexpr std::array kCommands{
     CommandInfo{Command::PerformanceNext, "performance.next", "Next performance", "PageDown", "Loads the next performance in the setlist."},
     CommandInfo{Command::PerformanceSave, "performance.save", "Save the changes to the current performance", "", "Stores what you changed (sounds, levels, splits) in the performance that is loaded."},
     CommandInfo{Command::Save, "view.save", "Save: the scene, the performance or the reel", "Cmd+S", "Saves what the view shows: in the mixer the scene that is loaded (on the interface), in the MIDI view the performance, in the recorder the reel."},
-    CommandInfo{Command::TrackPrev, "track.prev", "Select the previous track", "UpArrow", "Selects the MIDI track above the selected one."},  // as in Cubase
-    CommandInfo{Command::TrackNext, "track.next", "Select the next track", "DownArrow", "Selects the MIDI track below the selected one."},
+    CommandInfo{Command::TrackPrev, "track.prev", "Select the previous track", "UpArrow", "MIDI view: selects the track above the selected one. Mixer: the channel to the left."},  // as in Cubase
+    CommandInfo{Command::TrackNext, "track.next", "Select the next track", "DownArrow", "MIDI view: selects the track below the selected one. Mixer: the channel to the right."},
     CommandInfo{Command::PlayModeToggle, "playmode.toggle", "Play all tracks, or only the selected one", "P", "The keyboard plays every track, or only the selected one."},
     CommandInfo{Command::TrackMute, "track.mute", "Mute the selected track", "M", "Mutes the selected MIDI track; again: unmutes it."},
     CommandInfo{Command::TrackSolo, "track.solo", "Solo the selected track", "S", "Only the selected MIDI track plays; again: all of them."},
@@ -109,7 +109,7 @@ inline constexpr std::array kCommands{
     CommandInfo{Command::TransportHome, "transport.home", "Recorder: back to the start", "Home", "Moves the recorder's playhead to the start."},
     CommandInfo{Command::TransportRewind, "transport.rewind", "Recorder: wind back", "Comma", "Winds the recorder's playhead back."},  // Cubase: numpad -
     CommandInfo{Command::TransportForward, "transport.forward", "Recorder: wind forward", "Period", "Winds the recorder's playhead forward."},
-    CommandInfo{Command::TransportPunch, "transport.punch", "Recorder: punch in / out (a footswitch)", "", "Punches in to record while the tape plays; again: punches out."},
+    CommandInfo{Command::TransportPunch, "transport.punch", "Recorder: punch in / out", "", "Punches in to record while the tape plays; again: punches out."},
     CommandInfo{Command::TransportPunchIn, "transport.punchin", "Recorder: punch in", "", "Starts recording on the marked tracks while the tape plays."},
     CommandInfo{Command::TransportPunchOut, "transport.punchout", "Recorder: punch out", "", "Stops recording; the tape plays on."},
     CommandInfo{Command::TransportMarkerLeft, "transport.marker.left", "Recorder: left marker here", "I", "Puts the left marker where the playhead is."},

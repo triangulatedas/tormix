@@ -49,9 +49,26 @@ void ControllerHelp::readInputs(const KeyMap& keys, const std::function<bool(con
     const std::string chord = chordName(key);
     Card c{ui::Icon::Keyboard, "Computer keyboard", keyText(chord), {}, {}, {}, {}, {}, "key"};
     const auto it = std::ranges::find_if(surface::kCommands, [&](const surface::CommandInfo& i) { return keyFor(keys, i) == chord; });
+    // Keys that are no command: fixed ones of the app and the recorder (recorder_lanes.cpp).
+    static constexpr std::pair<const char*, std::pair<const char*, const char*>> kFixed[] = {
+        {"Cmd+Comma", {"Settings", "Opens Settings."}},
+        {"Cmd+Z", {"Recorder: undo", "Takes back the last recording or edit in the recorder."}},
+        {"Cmd+Shift+Z", {"Recorder: redo", "Does the last undone recording or edit again."}},
+        {"Cmd+E", {"Recorder: export", "Opens the reel's export (not while recording)."}},
+        {"C", {"Recorder: cut at the playhead", "Cuts the selected take in two at the playhead; with none selected, every take there."}},
+        {"Delete", {"Recorder: delete", "Deletes what is selected: takes, the notes in segments, or a range on a control lane."}},
+        {"Backspace", {"Recorder: delete", "Deletes what is selected: takes, the notes in segments, or a range on a control lane."}},
+        {"Cmd+C", {"Recorder: copy", "Copies the notes in the selected segments, or the selected clip."}},
+        {"Cmd+X", {"Recorder: cut", "Copies the notes in the selected segments (or the clip) and takes them out."}},
+        {"Cmd+V", {"Recorder: paste", "Pastes what was copied at the playhead, from the selected MIDI track down."}},
+    };
+    const auto fixed = std::ranges::find_if(kFixed, [&](const auto& f) { return chord == f.first; });
     if (it != surface::kCommands.end()) {
       c.title = std::string(it->label);
       c.text = std::string(it->description);
+    } else if (fixed != std::end(kFixed)) {
+      c.title = fixed->second.first;
+      c.text = fixed->second.second;
     } else {
       c.title = "No command";
       c.text = "No command has this key here. Settings > Commands gives keys to commands.";

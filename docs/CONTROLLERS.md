@@ -41,7 +41,7 @@ The surfaces always show what the window shows. The view buttons switch the wind
 GLOBAL VIEW stays lit and does nothing: the faders always follow the app. A strip without a
 level (a track whose instrument has no MIDI volume) parks its fader at the bottom and shows
 "no vol". The **master fader** sets the level of the mix the faders show; in the recorder it is
-the recorder's master. **FLIP** switches the faders between Main L/R and the last aux mix.
+the recorder's master. **FLIP** switches the faders between Main L/R and the last aux mix (in the mixer view only).
 
 The mixer and MIDI views mark the strips that are on the surfaces.
 
@@ -87,8 +87,7 @@ In the recorder, MIDI tracks work as in the MIDI view; audio tracks have pan onl
 | Control | Does | With SHIFT |
 |---|---|---|
 | F1-F8 | mixer: recall scene 1-8; MIDI: load performance 1-8; recorder: nothing | MIDI: nothing |
-| SAVE | update the current performance; lit with unsaved changes | |
-| WRITE | save what the view shows: the scene, the performance, the reel; lit with unsaved changes (mixer, MIDI) | |
+| SAVE | save what the view shows: the scene (mixer), the performance (MIDI), the reel (recorder); lit with unsaved changes (mixer, MIDI) | |
 | PLAY | play; again: pause | |
 | STOP | stop; stopped: back to the start | MIDI panic |
 | RECORD | record on the marked tracks | ARMED on/off |
@@ -110,7 +109,7 @@ while browsing). In the recorder, or while the tape plays, it shows the tape cou
 (minutes.seconds.tenths, or bar.beat.16th.tick), and a countdown during a pre-roll. For 3 seconds
 after connecting it shows the version (`TOR  <version>`).
 
-The rest (the automation row except WRITE, OPTION, CONTROL, ALT, the cursor keys, NUDGE,
+The rest (the automation row, OPTION, CONTROL, ALT, the cursor keys, NUDGE,
 REPLACE, SCRUB, the transport SOLO, BUSES, OUTPUTS, USER, AUDIO INST) is free: commands can be learned
 onto it in Settings > Commands.
 
@@ -138,7 +137,7 @@ buttons send other Mackie notes than their labels say; Tormix maps them back:
 | Prev / Next (Live lit) | move the faders by 8 |
 | Jog wheel | the selected track's sounds; push loads one |
 | Jog wheel in the recorder | the playhead; push goes zoom, sound, playhead |
-| Save | update the performance; in slot mode: store a sound |
+| Save | save what the view shows (scene, performance, reel); in slot mode: store a sound |
 | Metro | click on/off |
 | Punch In / Punch Out | punch in / punch out |
 | Loop, Stop, Play, Record, Rewind, Forward | as on the X-Touch |

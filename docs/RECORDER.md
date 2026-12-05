@@ -90,7 +90,7 @@ Settings > Commands.
 | Tap tempo | T | — | Tap Tempo |
 | Free or bars | click the counter | SMPTE/BEATS | — |
 | Undo the last take or edit | Cmd+Z | UNDO | Undo |
-| Save the reel | Cmd+S | WRITE | — |
+| Save the reel | Cmd+S | SAVE (KeyLab: Save) | — |
 
 - Winding moves 5 s, or a bar in bars mode.
 - On the X-Touch, Shift+◀◀/▶▶ step through performances and Shift+STOP is MIDI panic.
