@@ -91,7 +91,9 @@ Tormix is a personal project, built for one real studio and growing one device a
 
 ## Getting it
 
-There are no downloads yet, so you build it yourself. You need **CMake 3.28+** and a **C++23** compiler (Xcode's clang on macOS). All libraries are fetched automatically.
+**Download:** the Mac app (macOS 13.3 or newer, Apple Silicon) is on the [Releases page](https://github.com/triangulatedas/tormix/releases/latest). It isn't notarized by Apple yet: the release notes say how to open it the first time.
+
+**Build it yourself:** you need **CMake 3.28+** and a **C++23** compiler (Xcode's clang on macOS). All libraries are fetched automatically.
 
 ```sh
 cmake -B build -DCMAKE_BUILD_TYPE=Release
