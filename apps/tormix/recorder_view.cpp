@@ -347,6 +347,10 @@ void RecorderView::loadSettings() {
     armedSeconds_ = std::clamp(j.value("armedSeconds", 15.0), 5.0, 600.0);
     overdub_ = j.value("overdub", false);
     lower_ = j.value("lower", std::string()) == "mixer" ? Lower::Mixer : Lower::Sound;
+    editorHeight_ = std::clamp(j.value("lowerHeight", 340.0f), 140.0f, 4000.0f);
+    if (const auto e = j.find("takeLanes"); e != j.end() && e->is_array())
+      for (const auto& id : *e)
+        if (id.is_string()) expanded_.insert(id.get<std::string>());
     exportDir_ = j.value("exportDir", std::string());
     if (const auto e = j.find("export"); e != j.end() && e->is_object()) {
       const int fmt = e->value("format", 0);
@@ -377,6 +381,8 @@ void RecorderView::saveSettings() {
                            {"preRollBars", preRollBars_},
                            {"armedSeconds", armedSeconds_},
                            {"lower", lower_ == Lower::Mixer ? "mixer" : "sound"},
+                           {"lowerHeight", editorHeight_},
+                           {"takeLanes", expanded_},
                            {"exportDir", exportDir_.string()}};
   j["export"] = {{"format", static_cast<int>(encoding_.format)},
                  {"mp3Kbps", encoding_.mp3Kbps},

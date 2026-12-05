@@ -329,6 +329,42 @@ int capturePlugin(const std::string& name, const std::filesystem::path& out) {
 }
 #endif
 
+// The main window's place and size between runs (window.txt in the settings folder): its
+// normal frame, and whether it was maximized or full screen.
+namespace {
+struct WindowFrame {
+  int x = 0, y = 0, w = 0, h = 0;
+  bool maximized = false, fullscreen = false;
+};
+
+std::optional<WindowFrame> loadWindowFrame(const std::filesystem::path& file) {
+  std::ifstream in(file);
+  WindowFrame f;
+  int max = 0, full = 0;
+  if (!(in >> f.x >> f.y >> f.w >> f.h >> max >> full) || f.w < 400 || f.h < 300) return std::nullopt;
+  f.maximized = max != 0;
+  f.fullscreen = full != 0;
+  // Only where a screen is now (a display unplugged since: the default place).
+  int n = 0;
+  SDL_DisplayID* displays = SDL_GetDisplays(&n);
+  bool onScreen = false;
+  const SDL_Rect r{f.x, f.y, f.w, f.h};
+  for (int i = 0; i < n && !onScreen; ++i) {
+    SDL_Rect b{};
+    SDL_Rect cut{};
+    if (SDL_GetDisplayUsableBounds(displays[i], &b) && SDL_GetRectIntersection(&r, &b, &cut)) onScreen = cut.w >= 100 && cut.h >= 50;
+  }
+  SDL_free(displays);
+  if (!onScreen) return std::nullopt;
+  return f;
+}
+
+void saveWindowFrame(const std::filesystem::path& file, const WindowFrame& f) {
+  if (f.w < 400 || f.h < 300) return;
+  (void)tormix::platform::writeFileAtomic(file, std::format("{} {} {} {} {} {}\n", f.x, f.y, f.w, f.h, f.maximized ? 1 : 0, f.fullscreen ? 1 : 0));
+}
+}  // namespace
+
 int main(int argc, char** argv) {
   // A plug-in scan's child process: reads one VST3 file, prints what's in it, exits (see
   // tormix::audio::plugins::scan). Before anything else starts: no window, no MIDI.
@@ -527,8 +563,34 @@ int main(int argc, char** argv) {
 #else
     const bool startHidden = false;
 #endif
+    // Where the window was last time (not for screenshots: those keep the default size).
+    const bool keepFrame = opts->screenshot.empty();
+    const auto frameFile = dir / "window.txt";
+    WindowFrame winFrame{};
+    SDL_GetWindowPosition(window, &winFrame.x, &winFrame.y);
+    SDL_GetWindowSize(window, &winFrame.w, &winFrame.h);
+    const auto saved = keepFrame ? loadWindowFrame(frameFile) : std::nullopt;
+    if (saved) {
+      winFrame = *saved;
+      SDL_SetWindowSize(window, winFrame.w, winFrame.h);
+      SDL_SetWindowPosition(window, winFrame.x, winFrame.y);
+    }
+    // The normal frame follows the window while it is neither maximized nor full screen.
+    auto noteFrame = [&] {
+      const auto flags = SDL_GetWindowFlags(window);
+      winFrame.maximized = (flags & SDL_WINDOW_MAXIMIZED) != 0;
+      winFrame.fullscreen = (flags & SDL_WINDOW_FULLSCREEN) != 0;
+      if (winFrame.maximized || winFrame.fullscreen || (flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN))) return;
+      SDL_GetWindowPosition(window, &winFrame.x, &winFrame.y);
+      SDL_GetWindowSize(window, &winFrame.w, &winFrame.h);
+    };
+    auto keepWindowFrame = [&] {
+      if (keepFrame) saveWindowFrame(frameFile, winFrame);
+    };
     if (startHidden) hide();
     else show();
+    if (saved && saved->maximized) SDL_MaximizeWindow(window);
+    if (saved && saved->fullscreen) SDL_SetWindowFullscreen(window, true);
 
     std::string title;
     bool running = true;
@@ -539,7 +601,12 @@ int main(int argc, char** argv) {
       while (SDL_PollEvent(&e)) {
         ImGui_ImplSDL3_ProcessEvent(&e);
         if (e.type == SDL_EVENT_QUIT) running = false;
+        if (e.window.windowID == SDL_GetWindowID(window) &&
+            (e.type == SDL_EVENT_WINDOW_MOVED || e.type == SDL_EVENT_WINDOW_RESIZED || e.type == SDL_EVENT_WINDOW_MAXIMIZED ||
+             e.type == SDL_EVENT_WINDOW_RESTORED || e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || e.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN))
+          noteFrame();
         if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == SDL_GetWindowID(window)) {
+          keepWindowFrame();
           if (app.keepRunning() && tray) hide();
           else running = false;
         }
@@ -610,6 +677,7 @@ int main(int argc, char** argv) {
       }
       SDL_GL_SwapWindow(window);
     }
+    keepWindowFrame();
     if (tray) SDL_DestroyTray(tray);
 #ifdef __APPLE__
     tormix::desktop::onReopen({});

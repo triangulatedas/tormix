@@ -1189,6 +1189,7 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
   if (takesClicked) {
     if (expanded_.erase(id)) std::erase_if(segments_, [&](const Segment& s) { return s.track == id; });  // closed: its segments go
     else expanded_.insert(id);
+    saveSettings();  // which tracks show their take lanes, kept for next time
   }
   if (recClicked) toggleRecordMark(id);
   if (muteClicked) editTrack(id, [](midi::TapeTrack& x) { x.mute = !x.mute; });
@@ -1566,6 +1567,7 @@ void RecorderView::drawBody(float height) {
   ImGui::SetCursorScreenPos(ImVec2(origin.x, sy));
   ImGui::InvisibleButton("##split", ImVec2(width, kSplitter));
   if (ImGui::IsItemActive()) editorHeight_ -= io.MouseDelta.y;
+  if (ImGui::IsItemDeactivated()) saveSettings();  // its size is kept for next time
   const bool splitHot = ImGui::IsItemHovered() || ImGui::IsItemActive();
   if (splitHot) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
   dl->AddLine(ImVec2(origin.x + width * 0.5f - 16.0f, sy + kSplitter * 0.5f), ImVec2(origin.x + width * 0.5f + 16.0f, sy + kSplitter * 0.5f),

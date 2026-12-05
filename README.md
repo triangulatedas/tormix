@@ -81,7 +81,7 @@ Other gear may well work; device-specific features need someone to add them.
 
 ## Status
 
-Tormix is a personal project, built for one real studio and growing one device at a time. It's **early (0.2.x)**: it works every day on **macOS**, while Windows and Linux are planned but not tested. Things will change, and saved files may change with them until 1.0.
+Tormix is a personal project, built for one real studio and growing one device at a time. It's **early (0.6.x)**: it works every day on **macOS**, while Windows and Linux are planned but not tested. Things will change, and saved files may change with them until 1.0.
 
 ## Getting it
 
