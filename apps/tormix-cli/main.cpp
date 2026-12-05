@@ -409,9 +409,11 @@ std::optional<float> parseValue(const tormix::Param& p, std::string text) {
   if (text == "off" || text == "false") return 0.0f;
   const bool db = text.ends_with("db");
   if (db) text.resize(text.size() - 2);
-  float v = 0;
-  auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), v);
-  if (ec != std::errc{} || ptr != text.data() + text.size()) return std::nullopt;
+  // strtof, not from_chars: floating-point from_chars needs macOS 26 (the CLI keeps the "C" locale).
+  if (text.empty() || std::isspace(static_cast<unsigned char>(text[0]))) return std::nullopt;
+  char* end = nullptr;
+  const float v = std::strtof(text.c_str(), &end);
+  if (end != text.c_str() + text.size()) return std::nullopt;
   if (!db) return v;
   if (p.info.curve == tormix::Curve::Fader) return static_cast<float>(tormix::dbToFader(v));
   if (p.info.curve == tormix::Curve::Volume) return static_cast<float>(tormix::dbToVolume(v));

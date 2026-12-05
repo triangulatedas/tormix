@@ -91,7 +91,7 @@ target_link_libraries(tormix PRIVATE tormix_backends tormix_surface tormix_midi 
 if(APPLE)
   set(TORMIX_MIN_MACOS "${CMAKE_OSX_DEPLOYMENT_TARGET}")
   if(NOT TORMIX_MIN_MACOS)
-    set(TORMIX_MIN_MACOS "13.0")
+    set(TORMIX_MIN_MACOS "13.3")
   endif()
   set(TORMIX_ICNS "${PROJECT_SOURCE_DIR}/design/logo/Tormix.icns")
   target_sources(tormix PRIVATE "${TORMIX_ICNS}" mac_app.mm)

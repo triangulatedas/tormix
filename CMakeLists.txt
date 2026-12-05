@@ -1,4 +1,8 @@
 cmake_minimum_required(VERSION 3.28)
+# The oldest macOS Tormix runs on: std::format with decimals needs 13.3. Before project().
+if(CMAKE_HOST_APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+  set(CMAKE_OSX_DEPLOYMENT_TARGET 13.3 CACHE STRING "Oldest macOS to run on" FORCE)
+endif()
 project(tormix VERSION 0.6.3 LANGUAGES C CXX)  # version: the git tag vX.Y.Z wins (libversion)
 if(APPLE)
   enable_language(OBJCXX)  # the Scarlett's USB transport uses Apple's IOUSBHost framework
