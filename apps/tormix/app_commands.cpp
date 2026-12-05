@@ -135,7 +135,18 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
     case surface::Command::TrackPrev:
     case surface::Command::TrackNext: {
       const int by = command == surface::Command::TrackNext ? 1 : -1;
-      if (midiView()) midi_->stepTrack(by);
+      if (recorderView()) {
+        // The recorder's tracks as its lanes show them; a MIDI track is selected in the MIDI
+        // view too (as a strip's SELECT does).
+        const auto tracks = recorder_.surfaceTracks();
+        if (tracks.empty()) break;
+        const auto sel = std::ranges::find_if(tracks, &RecorderView::SurfaceTrack::selected);
+        const auto n = static_cast<std::ptrdiff_t>(tracks.size());
+        const auto at = sel == tracks.end() ? (by > 0 ? 0 : n - 1) : std::clamp(sel - tracks.begin() + by, std::ptrdiff_t{0}, n - 1);
+        surface::SurfaceAction a{surface::SurfaceAction::Kind::Select, surface::SurfacePage::MidiTracks,
+                                 tracks[static_cast<std::size_t>(at)].id};
+        applySurface(a);
+      } else if (midiView()) midi_->stepTrack(by);
       else if (mp && lp) stepInput(*mp, *lp, by);
       break;
     }
