@@ -1,5 +1,6 @@
 #include "key_bindings.hpp"
 
+#include <cctype>
 #include <map>
 #include <string_view>
 #include <utility>
@@ -50,6 +51,18 @@ std::string keyTextFor(const KeyMap& keys, std::optional<surface::Command> c) {
   return key.empty() ? std::string() : keyText(key);
 }
 
+std::string keyboardText(const std::string& shown) {
+  if (shown.empty()) return {};
+  std::string out = "computer keyboard " + shown;
+#ifdef __APPLE__
+  // The last part is the key itself: F1 to F12 are the Mac's own keys unless fn is held.
+  const auto last = shown.rfind(' ');
+  const std::string key = last == std::string::npos ? shown : shown.substr(last + 1);
+  if (key.size() >= 2 && key.size() <= 3 && key[0] == 'F' && std::isdigit(static_cast<unsigned char>(key[1]))) out += " (hold fn)";
+#endif
+  return out;
+}
+
 bool bindable(ImGuiKey k) {
   if (k >= ImGuiKey_MouseLeft && k <= ImGuiKey_MouseWheelY) return false;
   if (k >= ImGuiKey_GamepadStart && k <= ImGuiKey_GamepadRStickDown) return false;
@@ -58,9 +71,19 @@ bool bindable(ImGuiKey k) {
   return k != ImGuiKey_Escape;
 }
 
+bool cmdHeld() {
+  const auto& io = ImGui::GetIO();
+  return io.ConfigMacOSXBehaviors ? io.KeyCtrl : io.KeySuper;
+}
+
+bool ctrlHeld() {
+  const auto& io = ImGui::GetIO();
+  return io.ConfigMacOSXBehaviors ? io.KeySuper : io.KeyCtrl;
+}
+
 std::string chordName(ImGuiKey key) {
   const auto& io = ImGui::GetIO();
-  return std::string(io.KeySuper ? "Cmd+" : "") + (io.KeyCtrl ? "Ctrl+" : "") + (io.KeyAlt ? "Opt+" : "") +
+  return std::string(cmdHeld() ? "Cmd+" : "") + (ctrlHeld() ? "Ctrl+" : "") + (io.KeyAlt ? "Opt+" : "") +
          (io.KeyShift ? "Shift+" : "") + ImGui::GetKeyName(key);
 }
 
@@ -87,7 +110,7 @@ std::vector<surface::Command> KeyBindings::pressed(const KeyMap& keys) {
   const auto& io = ImGui::GetIO();
   std::vector<surface::Command> out;
   for (const auto& c : chords_)
-    if (c.cmd == io.KeySuper && c.ctrl == io.KeyCtrl && c.opt == io.KeyAlt && c.shift == io.KeyShift &&
+    if (c.cmd == cmdHeld() && c.ctrl == ctrlHeld() && c.opt == io.KeyAlt && c.shift == io.KeyShift &&
         ImGui::IsKeyPressed(c.key, false))
       out.push_back(c.command);
   return out;

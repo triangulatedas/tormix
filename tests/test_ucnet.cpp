@@ -154,3 +154,15 @@ TEST_CASE("ZM payload is u32 compressed size + zlib JSON") {
   REQUIRE(text);
   CHECK(*text == json);
 }
+
+TEST_CASE("announcement: ucdaemon's TCP port and the mixer endpoint, as captured after it started again on 62804") {
+  const unsigned char da[] = {0x55, 0x43, 0x00, 0x01, 0x54, 0xf5, 0x44, 0x41, 0x66, 0x00, 0x00, 0x00, 0x02, 0x00,
+                              0x00, 0x80, 'Q', 'u', 'a', 'n', 't', 'u', 'm', 0x00};
+  const auto a = tormix::ucnet::parseAnnouncement(std::as_bytes(std::span(da)));
+  REQUIRE(a);
+  CHECK(a->port == 62804);
+  CHECK(a->mixer == 0x66);
+  const unsigned char other[] = {0x55, 0x43, 0x00, 0x01, 0x54, 0xf5, 0x4b, 0x41};  // "KA": not an announcement
+  CHECK_FALSE(tormix::ucnet::parseAnnouncement(std::as_bytes(std::span(other))));
+  CHECK_FALSE(tormix::ucnet::parseAnnouncement(std::as_bytes(std::span(da).first(5))));
+}

@@ -42,6 +42,7 @@ std::string_view xtouchButtonUse(int n) {
     case NameValue: return "what the scribble strips show";
     case Shift: return "Shift";
     case Save: return "saving the performance";
+    case Write: return "save: mixer the scene, MIDI the performance, recorder the reel";
     case Cancel: case Enter: return "browsing the setlist";
     case Rewind: return "wind back (with Shift: the previous performance)";
     case Forward: return "wind forward (with Shift: the next performance)";
@@ -255,16 +256,19 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
         constexpr int kModes = static_cast<int>(EncoderMode::Eq) + 1;
         do  // with the jog wheel on sounds, the Sound mode would only double it
           mode_ = static_cast<EncoderMode>((static_cast<int>(mode_) + (n == note::Right ? 1 : kModes - 1)) % kModes);
-        while (model_.jogSounds && mode_ == EncoderMode::Inst);
+        while (model_.jogSounds && !last_.transport.jogMovesTape && mode_ == EncoderMode::Inst);  // the recorder: its jog wheel is the tape's
         modeUntil_ = now_ + 1.5;
         soundUntil_ = 0;
         break;
       }
-      // In the recorder, ZOOM (or the jog wheel's push, on a keyboard) switches the jog wheel
-      // between the playhead and the zoom.
+      // In the recorder, ZOOM switches the jog wheel between the playhead and the zoom; a
+      // keyboard's jog push goes playhead, zoom, the selected track's sound.
       if (last_.transport.jogMovesTape && (n == note::Zoom || (model_.jogSounds && n == note::Enter))) {
-        jogZoom_ = !jogZoom_;
-        out.push_back({SurfaceAction::Kind::JogZoom, pg, {}, jogZoom_ ? 1.0f : 0.0f});
+        if (n == note::Zoom) jog_ = jog_ == Jog::Zoom ? Jog::Playhead : Jog::Zoom;
+        else jog_ = jog_ == Jog::Playhead ? Jog::Zoom : jog_ == Jog::Zoom ? Jog::Sound : Jog::Playhead;
+        out.push_back({SurfaceAction::Kind::JogMode, pg, {}, static_cast<float>(jog_)});
+        jogUntil_ = now_ + 1.5;  // the display says which
+        modeUntil_ = soundUntil_ = 0;
         break;
       }
       if (model_.jogSounds && n == note::Enter) {
@@ -329,6 +333,7 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
           out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, shift_ ? Command::TransportArmed : Command::TransportRecord});
           break;
         case note::Save: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::PerformanceSave}); break;
+        case note::Write: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::Save}); break;
         case note::Drop: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportPunch}); break;
         case note::Marker:  // the left marker here; with Shift the right one
           out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, shift_ ? Command::TransportMarkerRight : Command::TransportMarkerLeft});
@@ -365,8 +370,14 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
       }
       break;
     case K::Jog: {
+      if (last_.transport.jogMovesTape && jog_ == Jog::Sound) {  // the recorder: the sound, as it turns
+        out.push_back({SurfaceAction::Kind::SoundBrowse, pg, {}, 1.0f});
+        out.back().delta = e->delta;
+        soundUntil_ = now_ + 4.0;
+        break;
+      }
       if (last_.transport.jogMovesTape) {  // the recorder: move the playhead, or zoom
-        out.push_back({jogZoom_ ? SurfaceAction::Kind::Zoom : SurfaceAction::Kind::Scrub, pg, {}, shift_ ? 1.0f : 0.0f});
+        out.push_back({jog_ == Jog::Zoom ? SurfaceAction::Kind::Zoom : SurfaceAction::Kind::Scrub, pg, {}, shift_ ? 1.0f : 0.0f});
         out.back().delta = e->delta;
         break;
       }
@@ -587,6 +598,7 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     }
   }
   led(note::Save, s.performanceModified);
+  led(note::Write, s.saveLit);
   led(note::NameValue, names_);
   if (std::exchange(greet_, false)) greetUntil_ = now_ + kGreetingSeconds;
   if (model_.arturiaLcd) {
@@ -603,19 +615,35 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
     else if (now_ < storeUntil_) lines = {"Store in which", "slot? Press 1-8"};
     else if (now_ < slotsUntil_) lines = {"Select buttons:", selectsAreSlots() ? "sound slots" : "tracks"};
     else if (now_ < auxUntil_) lines = {s.auxName.empty() ? std::string("No aux mix") : s.auxName, s.auxValue};
+    else if (now_ < jogUntil_ && s.transport.jogMovesTape)
+      lines = {"Jog wheel", jog_ == Jog::Zoom ? "Zoom" : jog_ == Jog::Sound ? "Track sound" : "Playhead"};
     else if (now_ < modeUntil_) lines = {"Encoders", std::string(modeName(mode_))};
     else if (now_ < soundUntil_) lines = {s.soundTrack.empty() ? std::string("No track") : s.soundTrack, s.soundText.empty() ? std::string("no sounds") : s.soundText};
     else if (browse_) lines = {perfText(*browse_, false), "Push to load"};
     else if (st && !focusFader_ && st->knob) lines = {st->name, std::format("{} {}", modeName(mode_), st->knobText)};
     else if (st) lines = {st->name, focusFader_ || !st->knob ? (st->fader ? "Level " + st->value : std::string("no level")) : st->knobText};
-    else {
+    else if (s.transport.jogMovesTape) {
+      // The recorder: the selected MIDI track and its sound (what the jog's sound mode and the
+      // knobs change; an audio track has none); the jog wheel's mode at the right when it isn't
+      // on the playhead.
+      if (s.soundTrack.empty()) lines = {"Recorder", "No MIDI track"};
+      else lines = {s.soundTrack, s.soundText.empty() ? std::string("no sounds") : s.soundText};
+      if (jog_ != Jog::Playhead) {
+        const std::string tag = jog_ == Jog::Zoom ? "Zoom" : "Snd";
+        std::string top = lines.first.substr(0, std::min<std::size_t>(lines.first.size(), 16 - tag.size() - 1));
+        top.resize(16 - tag.size(), ' ');
+        lines.first = top + tag;
+      }
+    } else {
       const auto sel = std::ranges::find_if(last_.strips, &SurfaceStrip::selected);
       lines = {perfText(s.currentPerformance, s.performanceModified),
                sel != last_.strips.end() ? sel->name : std::string(page() == SurfacePage::Inputs ? "Mixer" : "MIDI tracks")};
     }
-    if (shown_.lcd != lines && (now_ >= lcdNextAt_ || !shown_.lcd)) {
+    const bool stale = shown_.lcd && now_ >= lcdSentAt_ + kLcdRefresh;  // the KeyLab may have written over it
+    if ((shown_.lcd != lines || stale) && (now_ >= lcdNextAt_ || !shown_.lcd)) {
       shown_.lcd = lines;
       lcdNextAt_ = now_ + kLcdInterval;
+      lcdSentAt_ = now_;
       out.push_back(arturiaLcd(lines.first, lines.second));
     }
   }
@@ -650,7 +678,7 @@ std::vector<midi::Message> XTouch::update(const SurfaceSnapshot& s) {
   // The transport: PLAY while playing, REC while recording, REC blinking while ARMED.
   led(note::Play, s.transport.playing);
   led(note::Record, s.transport.recording || (s.transport.armed && std::fmod(now_, 1.0) < 0.5));
-  led(note::Zoom, s.transport.jogMovesTape && jogZoom_);
+  led(note::Zoom, s.transport.jogMovesTape && jog_ == Jog::Zoom);
   led(note::Cycle, s.transport.loop);
   led(note::Click, s.transport.click);
   led(note::LedSmpte, s.transport.showTime && !s.transport.bars);

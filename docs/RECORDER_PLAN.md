@@ -184,8 +184,62 @@ Recording no longer overwrites: **every recording is a take**, a box on its trac
   - **Undo/redo with many levels** (Cmd+Z, Cmd+Shift+Z): every take and every edit, while the
     reel is open.
 - No separate "versions": takes and undo are the versions (pushback, agreed).
-- Not now: editing notes inside a take, quantising, moving takes between tracks, comping.
+- Not now: editing notes inside a take, quantising, comping. (Moving takes between tracks: see
+  "Clips, take lanes, copy/paste and combine", 2026-12-05.)
 - On disk: a MIDI file per take, plus one per track with what plays (for Cubase).
+
+## Clips, take lanes, copy/paste and combine (planned 2026-12-05)
+
+Replaces "a take is a box on the lane, newest on top" from step 3b, and takes back "not now:
+moving takes between tracks". The user's design, agreed 2026-12-05; not built yet.
+
+**Clips and takes**
+- A **clip** is one recorded region on a track: Record to Stop. A **take** is one pass in it.
+  Loop recording makes one clip over the loop range, with a new take each time it goes round
+  (12 passes: a clip with 12 takes).
+- Recording over a clip (assumed, to confirm): the new pass is another take of that clip; a
+  pass that reaches past the clip makes the clip grow to cover both. Not touching any clip: a
+  new clip.
+- **Take lanes are numbered by take:** lane 1 is take 1 in every clip, lane N take N. A track
+  shows as many lanes as its clip with the most takes; a clip with fewer takes leaves its
+  other lanes empty. Moving or pasting never renumbers other clips' takes.
+- The track's **top lane is the clip**: what plays. Until you choose, the newest take plays
+  (assumed, as now).
+
+**Replace or overdub** (when recording over a clip)
+- An icon toggle on the recorder's toolbar, next to the record controls, with a tooltip. Not
+  in the Settings dialog.
+- Replace: the new pass silences what was under it, Record to Stop (as now). Overdub: old
+  material only goes quiet where you played.
+
+**Selecting**
+- Drag inside a take lane: a white box (a range in that take). Shift+drag: another box, in any
+  lane of the clip. Click outside: no boxes.
+- Click a clip on the top lane: the clip is selected (all its takes).
+
+**What can be done with a selection**
+- **Move**
+  - A clip dragged on the top lane: the whole clip (all its takes, control data with them),
+    in time and onto another track of the same kind.
+  - A take dragged by its tag (the left end of its lane): only that take, in time, onto
+    another take lane of the same clip, or onto another track.
+- **Cmd+C / Cmd+X, Cmd+V:** copy or cut what is in the boxes (or the selected clip). Cmd+V
+  pastes at the playhead on the selected MIDI track, any track; the boxes keep their lanes and
+  their places relative to each other, nothing is merged. Cut leaves the boxes' ranges empty.
+- **Combine** (right-click, or a key): what is in the boxes becomes the clip's one take, the
+  master on the top lane; all its takes are deleted. Data outside the boxes is lost: the boxes
+  are the choice. Boxes overlapping in time in different lanes: both kept, layered (assumed).
+- **Set as master** (right-click a take): that take becomes the clip; all the others are
+  deleted.
+- Backspace: deletes what is in the boxes.
+- Every one is an edit: one step of undo.
+
+**Storage:** the reel gets clips (each with its takes) instead of a flat take list per track.
+Old reels open as before: each track's overlapping takes become one clip, the others a clip
+each.
+
+**Open, to confirm while building:** recording over part of a clip (above); which take plays
+before a choice (the newest, above); layered boxes (above).
 
 ## Pre-roll and punch (decided 2026-12-01)
 

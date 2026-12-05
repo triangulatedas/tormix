@@ -111,10 +111,17 @@ class MidiView {
   [[nodiscard]] bool performanceModified() const { return rig_.performanceModified(); }
   void stepPerformance(int by);              // asks first when there are unsaved changes
   // For a reel's links (docs/SCENES_PLAN.md): the rig as it is, loading a performance by name
-  // (false: there is none; asks first about unsaved changes), and putting a reel's copy of
+  // (false: there is none; asks first about unsaved changes; the current one is not loaded
+  // again: the reel's own check shows what differs), and putting a reel's copy of
   // the tracks back (the performance shows as changed), with its instruments' sounds.
   [[nodiscard]] const midi::Rig& rig() const { return rig_; }
   bool recallByName(const std::string& name);
+  // The selected track, and selecting only that one (the recorder selects the same track).
+  [[nodiscard]] const std::string& selectedTrackId() const { return selected_; }
+  [[nodiscard]] std::uint32_t rigSaves() const { return rigSaves_; }  // counts each save of the rig
+  void selectOnly(const std::string& id) {
+    if (std::ranges::contains(rig_.tracks, id, &midi::Track::id)) selectTrack(id, false);
+  }
   [[nodiscard]] bool recallPending() const { return pendingRecall_ >= 0; }  // waiting for "unsaved changes"
   void applyTracks(std::vector<midi::Track> tracks);
   std::expected<void, std::string> saveInstrumentSound(const std::string& id, const std::filesystem::path& file) {
@@ -126,7 +133,7 @@ class MidiView {
   // The selected track's sound, for a controller's jog wheel: its name and the sound (">"
   // first while browsing); browse by `delta` steps, then load what was browsed to.
   [[nodiscard]] std::pair<std::string, std::string> selectedSound() const;
-  void browseSelectedSound(int delta);
+  void browseSelectedSound(int delta, bool loadNow = false);  // loadNow: as it turns, whatever the setting
   void loadSelectedSound();         // at once, like a pedal (the SAVE LED warns)
   void savePerformance();                    // Update, when there are changes
   // Commands (keys, controller buttons) on the selected track.
@@ -146,6 +153,8 @@ class MidiView {
   void stopLearn() { engine_.setLearning(false); }
   std::optional<midi::MidiTrigger> takeLearned() { return engine_.takeLearned(); }
   [[nodiscard]] const midi::MidiTrigger* trigger(std::string_view command) const;
+  // The command that the same message (input, kind, channel, number, held button) runs now, other than `except`; "" = none.
+  [[nodiscard]] std::string triggerUser(const midi::MidiTrigger& t, std::string_view except) const;
   void setTrigger(const std::string& command, std::optional<midi::MidiTrigger> t);  // nullopt: none
   [[nodiscard]] std::string triggerLabel(const midi::MidiTrigger& t) const;
   // Short, for a table cell: the control's name from its controller's profile ("MPC: Track
@@ -341,6 +350,7 @@ class MidiView {
   bool naming_ = false;
   midi::PortRef namingPort_;
   std::optional<midi::MidiTrigger> namingControl_;
+  bool namingFocus_ = false;  // put the cursor in Name once, when a control comes in
   std::array<char, 40> namingName_{}, namingGroup_{};
   int namingKind_ = 0;
   void saveControlName();
@@ -363,6 +373,22 @@ class MidiView {
   [[nodiscard]] int turnedSound(const midi::Track& t, const std::vector<int>& steps, int delta) const;
   void loadPendingSound(midi::Track& t);
   std::map<std::string, int> instPending_;  // track id -> step index waiting for a push
+  // Turning a track's sound (INST encoder, jog wheel). An INTEGRA-7 patch track first asks the
+  // INTEGRA what that part plays now (it may have been changed on the device): the turn waits
+  // for the answer, then steps from there.
+  void turnSound(midi::Track& t, int delta, bool loadNow = false);
+  void stepSound(midi::Track& t, int delta, bool loadNow = false);  // from what Tormix knows now
+  int integraPart(const midi::Track& t) const;  // the part (1..16) on the track's channel; 0 = none known / not one
+  struct HeldTurn {
+    std::string track;
+    int delta = 0;
+    int part = 0;       // 0: all parts asked (which one is on the channel wasn't known)
+    double askedAt = 0;
+    bool loadNow = false;
+  };
+  std::optional<HeldTurn> heldTurn_;
+  std::map<std::string, double> lastTurnAt_;  // track id -> when its sound was last turned
+  void finishHeldTurn();
   bool instLoadOnPush_ = false;             // X-Touch INST: false = change the sound right away
   bool showKeyboard_ = true;
   int screenNote_ = -1;  // the on-screen key being played (-1: none)
@@ -375,7 +401,7 @@ class MidiView {
   void saveUiPrefs();
   bool showSysex_ = false;     // Tools > SysEx
   bool showInstruments_ = false;                  // Tools > Instruments
-  bool showAddDevice_ = false;                    // its "Add a device" window
+  bool showAddDevice_ = false;                    // its "Add a sound list" window
   AddDeviceWindow addDevice_;
   std::optional<midi::PortRef> instrumentsFocus_; // the device to highlight there
   SysexTool sysex_;
@@ -386,6 +412,7 @@ class MidiView {
   [[nodiscard]] std::string sceneName(const midi::InstrumentProfile& p, int index) const;
   std::string importInstrument(midi::InstrumentProfile profile, const std::string& devicePort);
   std::string selected_;       // id of the track shown in the left panel
+  std::uint32_t rigSaves_ = 0;
   [[nodiscard]] const midi::Track* selectedTrack() const;  // nullptr: none selected
   [[nodiscard]] midi::Track* selectedTrack() { return const_cast<midi::Track*>(std::as_const(*this).selectedTrack()); }
   std::set<std::string> sceneMode_;  // tracks switched to "Studio Set" before one is chosen

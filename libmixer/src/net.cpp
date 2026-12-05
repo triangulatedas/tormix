@@ -186,4 +186,23 @@ std::expected<UdpSocket, Error> UdpSocket::bindLoopback() {
   return sock;
 }
 
+std::expected<UdpSocket, Error> UdpSocket::bindShared(std::uint16_t port) {
+  ensureInit();
+  auto fd = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (fd == static_cast<decltype(fd)>(kInvalid)) return std::unexpected(ioError("socket"));
+  UdpSocket sock{static_cast<Handle>(fd)};
+  int on = 1;
+  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&on), sizeof(on));
+#if defined(SO_REUSEPORT)
+  setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, reinterpret_cast<const char*>(&on), sizeof(on));
+#endif
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_ANY);
+  addr.sin_port = htons(port);
+  if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return std::unexpected(ioError("bind"));
+  sock.port_ = port;
+  return sock;
+}
+
 }  // namespace tormix::platform

@@ -282,6 +282,10 @@ class Tape {
   void locate(double position, double now, std::vector<TapeOut>& out);
   // Record; while recording: stop recording and play on (punch out).
   void record(double now, std::vector<TapeOut>& out);
+  // Marks a track to record (the red dot) or not. While recording, a MIDI track joins the take
+  // from here (its take starts where it was marked), or leaves it here (its take ends there and
+  // what it had plays on). An audio track's mark counts from the next take.
+  void setRecord(const std::string& track, bool on, double now);
   void setArmed(bool on, double now);
   // Undo and redo: every take and every edit.
   bool undo(double now, std::vector<TapeOut>& out);
@@ -296,6 +300,10 @@ class Tape {
 
   // ---- editing takes (each one undoable) ----
   bool moveTake(const std::string& track, int take, double by);
+  // Takes to another track of the same kind (MIDI to MIDI, audio to audio), moved `by` in time
+  // too: one take, or (nullopt) all the track holds, its control data with it. They go on top
+  // there. False when nothing moved.
+  bool moveTakesTo(const std::string& from, std::optional<int> take, const std::string& to, double by);
   bool trimTake(const std::string& track, int take, double begin, double end);
   bool deleteTake(const std::string& track, int take);
   bool deletePre(const std::string& track, int take);  // its pre-recording
@@ -337,7 +345,9 @@ class Tape {
   std::vector<std::string> recAudio_;  // audio tracks being recorded
   TapeAudio* audio_ = nullptr;
   void startAudio(double at, std::optional<double> caughtFrom = std::nullopt);
-  void shiftReel(double by);  // everything on the tape later by `by` (room before 0:00)
+  // Everything on the tape later by at least `by` (room before 0:00), in whole bars of the
+  // first tempo so the music stays on the grid and the click; returns how far it moved.
+  double shiftReel(double by);
   // The clock as last told to audio_.
   bool toldPlaying_ = false;
   double toldPos_ = -1, toldWall_ = 0;
@@ -356,6 +366,11 @@ class Tape {
   void chase(const TapeTrack& t, std::vector<TapeOut>& out);
   std::vector<std::vector<TapeTrack>> undo_, redo_;
   std::optional<std::vector<TapeTrack>> beforeTake_;  // the tape when Record was pressed
+  // Tracks marked or unmarked during the take: where their part of it starts and ends.
+  struct Span {
+    double begin = -1e300, end = 1e300;
+  };
+  std::map<std::string, Span> spans_;
   double takePre_ = 0;
   int nextTake_ = 1;
   std::pair<std::string, int> lastTake_;

@@ -15,11 +15,25 @@
 
 namespace tormix::ucnet {
 
-inline constexpr std::uint16_t kDefaultPort = 49154;
+inline constexpr std::uint16_t kDefaultPort = 49154;  // where ucdaemon usually listens, not always
+// ucdaemon announces each device on this UDP port every few seconds ("DA").
+inline constexpr std::uint16_t kDiscoveryPort = 47809;
+
+// What an announcement tells: ucdaemon's TCP port (it picks a new one when it starts again,
+// not always 49154) and the device's mixer endpoint (a new one each time the device comes
+// back: 0x66, then 0x69 after switching it off and on).
+struct Announcement {
+  std::uint16_t port = 0;
+  std::uint8_t mixer = 0;
+  bool operator==(const Announcement&) const = default;
+};
+// "UC\0\1", the port little-endian (where other packets have their length), "DA", the mixer
+// endpoint as the source; nullopt for anything else.
+[[nodiscard]] std::optional<Announcement> parseAnnouncement(std::span<const std::byte> datagram);
 
 // Endpoints inside ucdaemon, addressed by the dst byte of the cbytes.
 inline constexpr std::uint8_t kEndpointMidi = 0x65;
-inline constexpr std::uint8_t kEndpointMixer = 0x66;
+inline constexpr std::uint8_t kEndpointMixer = 0x66;  // the first; a device that comes back gets another (Announcement)
 inline constexpr std::uint8_t kEndpointDevices = 0x67;
 
 struct Packet {

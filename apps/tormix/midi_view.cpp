@@ -1,6 +1,7 @@
 #include "midi_view.hpp"
 
 #include <algorithm>
+#include <ranges>
 #include <cmath>
 #include <format>
 #include <fstream>
@@ -81,6 +82,13 @@ void MidiView::update() {
   if (screenNote_ >= 0 && (keyboardFrame_ + 1 < ImGui::GetFrameCount() || !ImGui::IsMouseDown(ImGuiMouseButton_Left))) {
     engine_.playFromScreen(midi::Message::noteOff(1, screenNote_, 0));
     screenNote_ = -1;
+  }
+  // A sound turn waiting for the INTEGRA's answer: on it, or after 0.4 s without one.
+  if (heldTurn_) {
+    const int part = heldTurn_->part;
+    // All 16 asked (which one is on the channel wasn't known): they answer in order, part 16 last.
+    const bool answered = integra_.partReadAt(part > 0 ? part : 16) >= heldTurn_->askedAt;
+    if (answered || ImGui::GetTime() - heldTurn_->askedAt > (part > 0 ? 0.4 : 1.0)) finishHeldTurn();
   }
   std::vector<std::string> log;
   const bool refsChanged = engine_.poll(log);
@@ -246,6 +254,7 @@ void MidiView::save() {
   if (rigFile_.empty()) return;
   if (soft_.saveStates(rig_)) engine_.setRig(rig_);  // where their sounds are now
   if (auto r = midi::saveRig(rig_, rigFile_); !r) status_ = r.error();
+  else ++rigSaves_;
   // Slot snapshots no track and no performance uses any more (reels keep their own copies).
   // Not after a rig that couldn't be read: they may belong to it.
   if (rigLoadFailed_) return;
@@ -378,7 +387,9 @@ bool MidiView::recallByName(const std::string& name) {
   const auto it = std::ranges::find(rig_.performances, name, &midi::Performance::name);
   if (it == rig_.performances.end()) return false;
   const auto index = static_cast<std::size_t>(it - rig_.performances.begin());
-  if (static_cast<int>(index) != rig_.currentPerformance || rig_.performanceModified()) requestRecall(index);
+  // The current one stays as it is, changes and all: the reel's "Recorded with" check lists
+  // what differs and offers "As recorded" (asking about unsaved changes here only confused).
+  if (static_cast<int>(index) != rig_.currentPerformance) requestRecall(index);
   return true;
 }
 
@@ -629,6 +640,13 @@ const midi::MidiTrigger* MidiView::trigger(std::string_view command) const {
   return nullptr;
 }
 
+std::string MidiView::triggerUser(const midi::MidiTrigger& t, std::string_view except) const {
+  for (const auto& x : rig_.triggers)
+    if (x.command != except && x.port == t.port && x.kind == t.kind && x.channel == t.channel && x.number == t.number && x.with == t.with)
+      return x.command;
+  return {};
+}
+
 void MidiView::setTrigger(const std::string& command, std::optional<midi::MidiTrigger> t) {
   std::erase_if(rig_.triggers, [&](const midi::MidiTrigger& x) {
     // One trigger per command, one command per message.
@@ -711,11 +729,67 @@ std::pair<std::string, std::string> MidiView::selectedSound() const {
   return {it->name, pos < 0 ? std::string("-") : (pending ? ">" : "") + soundName(*it, steps[static_cast<std::size_t>(pos)])};
 }
 
-void MidiView::browseSelectedSound(int delta) {
-  auto* it = selectedTrack();
-  if (!it) return;
-  const auto steps = soundSteps(*it);
-  if (!steps.empty()) instPending_[it->id] = turnedSound(*it, steps, delta);
+void MidiView::browseSelectedSound(int delta, bool loadNow) {
+  if (auto* it = selectedTrack()) turnSound(*it, delta, loadNow);
+}
+
+void MidiView::stepSound(midi::Track& t, int delta, bool loadNow) {
+  const auto steps = soundSteps(t);
+  if (steps.empty()) return;
+  const int pos = turnedSound(t, steps, delta);
+  // The setting says whether a push loads it (X-Touch INST encoder, KeyLab jog wheel).
+  if (instLoadOnPush_ && !loadNow) instPending_[t.id] = pos;
+  else setSound(t, steps[static_cast<std::size_t>(pos)]);
+}
+
+int MidiView::integraPart(const midi::Track& t) const {
+  const auto* p = rig_.profile(t.profile);
+  if (!p || p->id != midi::kProfileIntegra7 || sceneMode(t, p) || !integra_.done() || !t.out.isPort() ||
+      t.out.port.name != integra_.output().name)
+    return -1;  // not an INTEGRA-7 patch track
+  const int ch = t.outChannel ? t.outChannel : t.inChannel ? t.inChannel : 1;
+  for (const auto& part : integra_.parts())
+    if (part && part->receive && part->channel == ch) return part->number;
+  return 0;
+}
+
+void MidiView::turnSound(midi::Track& t, int delta, bool loadNow) {
+  const double now = ImGui::GetTime();
+  // Turns while one waits for the INTEGRA's answer add up.
+  if (heldTurn_ && heldTurn_->track == t.id) {
+    heldTurn_->delta += delta;
+    return;
+  }
+  const bool turning = lastTurnAt_.contains(t.id) && now - lastTurnAt_[t.id] < 2.0;
+  lastTurnAt_[t.id] = now;
+  const int part = integraPart(t);
+  if (part < 0 || turning) {  // not an INTEGRA patch track, or still turning: from where it is
+    stepSound(t, delta, loadNow);
+    return;
+  }
+  if (heldTurn_) finishHeldTurn();  // another track's turn: done now
+  heldTurn_ = HeldTurn{t.id, delta, part, now, loadNow};
+  if (part > 0) integra_.readPart(part);
+  else integra_.readParts();
+}
+
+void MidiView::finishHeldTurn() {
+  if (!heldTurn_) return;
+  const auto held = *std::exchange(heldTurn_, std::nullopt);
+  const auto it = std::ranges::find(rig_.tracks, held.track, &midi::Track::id);
+  if (it == rig_.tracks.end()) return;
+  auto& t = *it;
+  // What the part plays now: the step starts there (it was changed on the device).
+  const int part = held.part > 0 ? held.part : integraPart(t);
+  if (part > 0 && integra_.partReadAt(part) >= held.askedAt)
+    if (const auto& p = integra_.parts()[static_cast<std::size_t>(part - 1)];
+        p && (p->bankMsb != t.bankMsb || p->bankLsb != t.bankLsb || p->program != t.program)) {
+      t.bankMsb = p->bankMsb;
+      t.bankLsb = p->bankLsb;
+      t.program = p->program;
+      instPending_.erase(t.id);
+    }
+  stepSound(t, held.delta, held.loadNow);
 }
 
 void MidiView::loadSelectedSound() {
@@ -972,17 +1046,7 @@ void MidiView::applySurface(const surface::SurfaceAction& a) {
           t.velCurve = std::clamp(t.velCurve + a.delta * 2, -100, 100);
           changed();
           break;
-        case M::Inst: {
-          const auto steps = soundSteps(t);
-          if (steps.empty()) break;
-          const int pos = turnedSound(t, steps, a.delta);
-          if (instLoadOnPush_) {
-            instPending_[t.id] = pos;
-          } else {
-            setSound(t, steps[static_cast<std::size_t>(pos)]);
-          }
-          break;
-        }
+        case M::Inst: turnSound(t, a.delta); break;
         default: break;
       }
       break;
@@ -1046,7 +1110,9 @@ std::string MidiView::importInstrument(midi::InstrumentProfile profile, const st
       return std::format("Can't save {} in {}", profile.name, dir.string());
   }
   const auto count = profile.patches.size() + profile.scenes.names.size();
-  const auto summary = std::format("Imported {}: {} sounds. Pick it as a track's instrument", profile.name, count);
+  const auto summary = devicePort.empty()
+                           ? std::format("Imported {}: {} sounds. Add it to a device in Instruments (the device's lists) to use it", profile.name, count)
+                           : std::format("Imported {}: {} sounds for {}. Pick it as a track's instrument", profile.name, count, devicePort);
   // A device whose lists are set up by hand gets this one too (else it is its default anyway).
   if (!devicePort.empty())
     for (const auto& o : engine_.outputs())

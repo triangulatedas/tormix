@@ -232,6 +232,33 @@ TEST_CASE("tape export: the master's plan - software instruments' parts, hardwar
   CHECK(plan.hardwareEnd == doctest::Approx(9));
 }
 
+TEST_CASE("tape export: the master leaves out an audio track a replayed device comes back on") {
+  // INTEGRA-7 recorded as audio on "ch:9" and played by a MIDI track: replayed, so the recording
+  // would sound twice. A guitar on another channel stays.
+  std::vector<TapeTrack> tape{audioTrack("ch:9", "Integra7", "i.wav", 4), audioTrack("ch:4", "Gtr", "g.wav", 4), midiTrack("t2")};
+  auto sound = [](const std::string& id) {
+    tx::TrackSound s;
+    if (id == "t2") s.device = "INTEGRA-7";
+    return s;
+  };
+  auto where = [](const std::string& port) { return port == "INTEGRA-7" ? tx::DeviceReturn{"ch:9", "S/PDIF 1/2"} : tx::DeviceReturn{}; };
+  CHECK(tx::replayedChannels(tape, {}, sound, where) == std::map<std::string, std::string>{{"ch:9", "INTEGRA-7"}});
+  auto plan = tx::planMaster(tape, 0, {}, sound, where);
+  REQUIRE(plan.job.clips.size() == 1);
+  CHECK(plan.job.clips[0].file == "g.wav");
+  REQUIRE(plan.hardware.size() == 1);
+  // Its MIDI track off (or muted): the recording is used.
+  CHECK(tx::replayedChannels(tape, {"t2"}, sound, where).empty());
+  plan = tx::planMaster(tape, 0, {"t2"}, sound, where);
+  CHECK(plan.job.clips.size() == 2);
+  CHECK(plan.hardware.empty());
+  tape[2].mute = true;
+  CHECK(tx::planMaster(tape, 0, {}, sound, where).job.clips.size() == 2);
+  // No return known: nothing is replaced (and the export asks where it comes back).
+  tape[2].mute = false;
+  CHECK(tx::planMaster(tape, 0, {}, sound).job.clips.size() == 2);
+}
+
 TEST_CASE("tape export: hardware comes back on a channel each - one channel recorded once") {
   const std::vector<tx::MasterPlan::Hardware> hw{{"JV-1080", "JV"}, {"MidiVerb", "Verb"}, {"D-50", "D-50"}};
   auto where = [](const std::string& port) {

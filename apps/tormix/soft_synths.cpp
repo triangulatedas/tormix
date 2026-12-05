@@ -138,6 +138,9 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
     }
   }
   if (!rack_.output().isOpen()) {
+    // Another device chosen while the last one couldn't open (gone, switched off): tried at
+    // once, not at the next retry.
+    if (wanted != opened_) retryAudioAt_ = {};
     if (now < retryAudioAt_) return;
     opened_ = wanted;
     if (auto r = rack_.open(wanted); !r) {

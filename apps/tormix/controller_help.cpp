@@ -191,7 +191,7 @@ void ControllerHelp::draw() {
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("The same on the computer keyboard");
       ImGui::SameLine(0, 6);
       ImGui::AlignTextToFramePadding();
-      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kTextMuted), "%s", c.keys.c_str());
+      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kTextMuted), "%s", keyboardText(c.keys).c_str());
     }
     // Earlier: the presses before, newest first; one clicked shows again.
     if (cards_.size() > 1) {

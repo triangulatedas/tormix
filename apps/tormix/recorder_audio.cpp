@@ -117,7 +117,12 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
     masterDb_ = tape.masterDb();
     tracks_.clear();
     for (const auto& tt : tape.tracks())
-      if (tt.audio) tracks_.push_back({tt.id, tt.name, tt.source, tt.mute, tt.volumeDb, tt.pan, midi::audioPieces(tt)});
+      if (tt.audio) {
+        Track t{tt.id, tt.name, tt.source, tt.mute, tt.volumeDb, tt.pan, midi::audioPieces(tt), {}};
+        for (const auto& k : tt.takes)
+          if (!k.file.empty()) t.files.push_back(k.file);
+        tracks_.push_back(std::move(t));
+      }
   });
   // The built-in click wants the stream too (it sounds in Tormix's own pair); a MIDI click
   // plays on its track's module (the deck sends it).
@@ -162,7 +167,7 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
   captureReady_ = true;
   for (const auto& c : capture_) {
     std::string why;
-    auto s = resolve(Track{c.id, c.name, c.input, false, 0, 0, {}}, stream, why);
+    auto s = resolve(Track{c.id, c.name, c.input, false, 0, 0, {}, {}}, stream, why);
     if (!why.empty()) {
       problems_[c.id] = why;
       captureReady_ = false;
@@ -193,7 +198,7 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
       published_.reset();  // something more to play
     }
   for (const auto& t : tracks_)
-    for (const auto& p : t.pieces) load(p.file);
+    for (const auto& f : t.files) load(f);
 
   recording_ = std::move(recording);
   publishPlayback(stream.instrumentsPair);

@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include "tormix/platform/files.hpp"
+#include "tormix/platform/paths.hpp"
 
 namespace tormix::midi {
 
@@ -407,7 +408,7 @@ std::expected<Rig, std::string> loadRig(const std::filesystem::path& file) {
   auto text = platform::readFile(file);
   if (!text) return std::unexpected(text.error());
   auto rig = rigFromJson(*text);
-  if (!rig) return std::unexpected(std::format("{}: {}", file.string(), rig.error()));
+  if (!rig) return std::unexpected(std::format("{}: {}", platform::tildePath(file), rig.error()));
   return rig;
 }
 

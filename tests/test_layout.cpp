@@ -39,6 +39,10 @@ TEST_CASE("scenes: a scene shows its channels - hiding one changes the scene") {
   CHECK(l.sceneChannels.at("Band") == std::set<int>{1, 2});
   l.setVisible(3, true);
   CHECK(l.sceneModified);
+  l.setVisible(3, false);  // back as the scene has it: not changed any more
+  CHECK_FALSE(l.sceneModified);
+  l.setVisible(3, true);
+  CHECK(l.sceneModified);
 
   // A scene with no channels stored (made on the device): every channel.
   l.setVisible(1, false);

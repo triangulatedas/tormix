@@ -303,7 +303,7 @@ void RecorderView::handleLane(Track& t, ImVec2 a, ImVec2 b, float x0) {
     } else if (box) {
       selTrack_ = t.id;
       selTake_ = box->id;
-      drag_ = Drag{nearEdge(*box).value_or(Drag::Kind::Move), t.id, box->id, tm, box->begin, box->end, tm};
+      drag_ = Drag{nearEdge(*box).value_or(Drag::Kind::Move), t.id, box->id, tm, box->begin, box->end, tm, {}};
     } else {
       selTake_ = 0;
       scrubbing_ = true;
@@ -313,7 +313,19 @@ void RecorderView::handleLane(Track& t, ImVec2 a, ImVec2 b, float x0) {
     if (drag_ && drag_->track == t.id) {
       drag_->now = snapDrag(*drag_, tm);
       const double d = drag_->now - drag_->grabbedAt;
-      if (std::abs(d) > 0.005) ImGui::SetTooltip("%s%.2f s", d > 0 ? "+" : "", d);
+      // Up or down onto another track of the same kind: it goes there.
+      drag_->over.clear();
+      if (drag_->kind == Drag::Kind::Move)
+        for (const auto& s : laneSpans_)
+          if (io.MousePos.y >= s.y0 && io.MousePos.y < s.y1 && s.id != t.id && s.audio == (t.kind == Track::Kind::Audio))
+            drag_->over = s.id;
+      if (!drag_->over.empty()) {
+        const auto to = std::ranges::find(tracks_, drag_->over, &Track::id);
+        const std::string name = to == tracks_.end() ? drag_->over : to->name;
+        ImGui::SetTooltip("%s", std::format("This take to {} (its notes and control data)", name).c_str());
+      } else if (std::abs(d) > 0.005) {
+        ImGui::SetTooltip("%s%.2f s", d > 0 ? "+" : "", d);
+      }
     } else if (scrubbing_ && std::abs(tm - playhead_) > 1e-3) {
       locate(tm);
     }
@@ -323,7 +335,11 @@ void RecorderView::handleLane(Track& t, ImVec2 a, ImVec2 b, float x0) {
     drag_.reset();
     snapLine_.reset();
     const double by = d.now - d.grabbedAt;
-    if (std::abs(by) > 0.005) {
+    if (!d.over.empty()) {  // to another track: the take grabbed (the selected one), with its control data
+      bool moved = false;
+      editTape([&](midi::Tape& tape) { return moved = tape.moveTakesTo(d.track, d.take, d.over, std::abs(by) > 0.005 ? by : 0.0); });
+      if (moved) selected_ = selTrack_ = d.over;
+    } else if (std::abs(by) > 0.005) {
       editTape([&](midi::Tape& tape) {
         switch (d.kind) {
           case Drag::Kind::Move: return tape.moveTake(d.track, d.take, by);
@@ -865,7 +881,6 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
   ImGui::SetCursorScreenPos(a);
   ImGui::InvisibleButton("##hdr", ImVec2(b.x - a.x, b.y - a.y));
   if (ImGui::IsItemClicked()) selected_ = id;
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click: show it below.  Right-click: more");
   if (ImGui::BeginPopupContextItem("##hdrmenu")) {
     ImGui::TextDisabled("%s", t.name.c_str());
     if (t.kind == Track::Kind::Midi) {
@@ -1101,9 +1116,9 @@ void RecorderView::drawBody(float height) {
   drawExportWindow();
   drawProjectWindow();
   if (!ImGui::GetIO().WantTextInput) {
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Super | ImGuiKey_Z)) undo();
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Super | ImGuiKey_E) && !recording_) showExport_ = true;
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Super | ImGuiMod_Shift | ImGuiKey_Z)) redo();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z)) undo();  // ImGuiMod_Ctrl = Cmd on the Mac
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_E) && !recording_) showExport_ = true;
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z)) redo();
     if (ImGui::IsKeyChordPressed(ImGuiKey_C)) cutAtPlayhead();
     if (ImGui::IsKeyChordPressed(ImGuiKey_Backspace) || ImGui::IsKeyChordPressed(ImGuiKey_Delete)) deleteSelected();
   }
@@ -1194,16 +1209,20 @@ void RecorderView::drawBody(float height) {
     auto* ldl = ImGui::GetWindowDrawList();
     const ImVec2 lo = ImGui::GetCursorScreenPos();
     float y = lo.y;
+    laneSpans_.clear();
     for (std::size_t i = 0; i < tracks_.size(); ++i) {
       auto& t = tracks_[i];
       ImGui::PushID(t.id.c_str());
       const float h = laneHeight(t), ch = controlHeight(t);
+      laneSpans_.push_back({t.id, t.kind == Track::Kind::Audio, y, y + h});
       const ImVec2 la(x0, y), lb(x1, y + kLaneHeight - 1.0f), all(x1, y + h - 1.0f - ch);
       ldl->AddRectFilled(la, all, i % 2 ? theme::kSurfaceWell : theme::kSurfaceSlot);
       drawTakes(ldl, t, la, all);
       drawLaneContent(ldl, t, la, lb, false);
       handleLane(t, la, all, x0);
       if (ch > 0) drawControlLane(ldl, t, ImVec2(x0, y + h - ch), ImVec2(x1, y + h - 2.0f), x0);
+      if (drag_ && drag_->over == t.id)  // a take dragged here goes onto this track
+        ldl->AddRect(ImVec2(x0 + 1.0f, y + 1.0f), ImVec2(x1 - 1.0f, y + h - 3.0f), theme::kSelectPrimary, 3.0f, 0, 2.0f);
       drawTrackHeader(t, ImVec2(origin.x, y), ImVec2(x0 - 1.0f, y + h - 1.0f));
       // A line under each track, header and lane, so the tracks don't run together.
       ldl->AddRectFilled(ImVec2(origin.x, y + h - 2.0f), ImVec2(x1, y + h), theme::kBorderDivider);

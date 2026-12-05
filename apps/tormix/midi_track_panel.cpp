@@ -249,7 +249,7 @@ void MidiView::drawOutputCard(midi::Track& t, float w) {
 void MidiView::drawKeysCard(midi::Track& t, float w) {
   const bool whole = t.lowNote == 0 && t.highNote == 127;
   const bool split = !whole || splitMode_.contains(t.id);
-  std::string summary = split ? std::format("{}–{}", midi::noteName(t.lowNote), midi::noteName(t.highNote)) : "Whole keyboard";
+  std::string summary = split ? std::format("{} to {}", midi::noteName(t.lowNote), midi::noteName(t.highNote)) : "Whole keyboard";
   if (t.transpose != 0) summary = transposeText(t.transpose) + " · " + summary;
   Card card("keys", "Keys", summary, w, true, ui::Icon::Keyboard);
   if (card.open()) {
@@ -259,6 +259,7 @@ void MidiView::drawKeysCard(midi::Track& t, float w) {
     if (ImGui::Button("-##oct", ImVec2(btn, 0)) && t.transpose > -48) {
       t.transpose = std::max(-48, t.transpose - 12);
       changed();
+      status_ = std::format("{}: transpose {}", t.name.empty() ? t.id : t.name, t.transpose ? transposeText(t.transpose) : "none");
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("One octave down");
     ImGui::SameLine(0, 2);
@@ -271,6 +272,7 @@ void MidiView::drawKeysCard(midi::Track& t, float w) {
     if (ImGui::Button("+##oct", ImVec2(btn, 0)) && t.transpose < 48) {
       t.transpose = std::min(48, t.transpose + 12);
       changed();
+      status_ = std::format("{}: transpose {}", t.name.empty() ? t.id : t.name, t.transpose ? transposeText(t.transpose) : "none");
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("One octave up");
 
@@ -315,7 +317,7 @@ void MidiView::drawVelocityCard(midi::Track& t, float w) {
   const auto colors = stripColors(parseRgb(t.color), kTrackFallback, false);
   const bool linear = t.velCurve == 0 && t.velMin <= 1 && t.velMax >= 127;
   std::string summary = linear ? "As played" : curveText(t.velCurve);
-  if (t.velMin > 1 || t.velMax < 127) summary += std::format(" · {}–{}", t.velMin, t.velMax);
+  if (t.velMin > 1 || t.velMax < 127) summary += std::format(" · {}-{}", t.velMin, t.velMax);
   Card card("vel", "Velocity", summary, w, false, ui::Icon::Curve);
   if (card.open()) {
     const float cw = card.width();
@@ -341,28 +343,43 @@ void MidiView::drawVelocityCard(midi::Track& t, float w) {
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("How hard you play (across) becomes how loud it sounds (up).\nThe faint diagonal is \"as played\".");
 
-    float rw = row("Response", cw);
-    ImGui::SetNextItemWidth(rw);
+    // Three knobs in a row, each named above with its value below: drag up/down (Shift = fine),
+    // the wheel turns it, double-click puts it back.
     {
-      int shown = t.velCurve;
-      const std::string fmt = curveText(t.velCurve);
-      if (ImGui::DragInt("##vc", &shown, 0.5f, -100, 100, fmt.c_str())) {
-        t.velCurve = shown;
-        changed();
-      }
+      const float d = 34.0f, colW = cw / 3.0f;
+      const float y0 = ImGui::GetCursorPosY(), x0 = ImGui::GetCursorPosX();
+      auto knobAt = [&](int col, const char* name, const char* id, float* v, const std::string& text, bool centre, float detent) {
+        const float cx = x0 + colW * static_cast<float>(col) + colW * 0.5f;
+        ImGui::SetCursorPos(ImVec2(cx - ImGui::CalcTextSize(name).x * 0.5f, y0));
+        ImGui::TextDisabled("%s", name);
+        ImGui::SetCursorPos(ImVec2(cx - d * 0.5f, y0 + ImGui::GetTextLineHeightWithSpacing()));
+        const bool moved = ui::knob(id, v, d, text.c_str(), colors.header, centre, detent);
+        const bool reset = ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+        return std::pair{moved, reset};
+      };
+      // Response: -100 (soft) .. +100 (hard), as played in the middle.
+      float vc = (static_cast<float>(t.velCurve) + 100.0f) / 200.0f;
+      auto [m1, r1] = knobAt(0, "Response", "##vc", &vc, curveText(t.velCurve), true, 0.5f);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Soft: light playing already sounds loud.\nHard: you must play harder to get loud.\nDrag up or down; double-click: as played.");
+      if (r1) t.velCurve = 0, changed();
+      else if (m1) t.velCurve = std::clamp(static_cast<int>(std::lround(vc * 200.0f - 100.0f)), -100, 100), changed();
+      // Softest and Loudest: 1..127, the one never past the other.
+      float vmin = static_cast<float>(t.velMin - 1) / 126.0f;
+      auto [m2, r2] = knobAt(1, "Softest", "##vmin", &vmin, std::to_string(t.velMin), false, -1.0f);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("How loud your lightest touch sounds (1-127).\nRaise it if quiet notes disappear.\nDouble-click: 1.");
+      if (r2) t.velMin = 1, changed();
+      else if (m2) t.velMin = std::clamp(1 + static_cast<int>(std::lround(vmin * 126.0f)), 1, t.velMax), changed();
+      float vmax = static_cast<float>(t.velMax - 1) / 126.0f;
+      auto [m3, r3] = knobAt(2, "Loudest", "##vmax", &vmax, std::to_string(t.velMax), false, -1.0f);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("How loud your hardest hit sounds (1-127).\nLower it to tame a module that is too bright or loud.\nSoftest = Loudest: every note the same.  Double-click: 127.");
+      if (r3) t.velMax = 127, changed();
+      else if (m3) t.velMax = std::clamp(1 + static_cast<int>(std::lround(vmax * 126.0f)), t.velMin, 127), changed();
+      ImGui::SetCursorPos(ImVec2(x0, y0 + ImGui::GetTextLineHeightWithSpacing() + d + ImGui::GetTextLineHeight() + 6.0f));
+      ImGui::Dummy(ImVec2(cw, 0));
     }
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("Soft: light playing already sounds loud.\nHard: you must play harder to get loud.\nDrag sideways; double-click to type.");
-    rw = row("Softest", cw);
-    ImGui::SetNextItemWidth(rw);
-    if (ImGui::SliderInt("##vmin", &t.velMin, 1, t.velMax, "%d")) changed();
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("How loud your lightest touch sounds (1-127).\nRaise it if quiet notes disappear.");
-    rw = row("Loudest", cw);
-    ImGui::SetNextItemWidth(rw);
-    if (ImGui::SliderInt("##vmax", &t.velMax, t.velMin, 127, "%d")) changed();
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("How loud your hardest hit sounds (1-127).\nLower it to tame a module that is too bright or loud.\nSoftest = Loudest: every note the same.");
     if (!linear) {
       if (ImGui::Button("Reset to as played", ImVec2(cw, 0))) {
         t.velCurve = 0;

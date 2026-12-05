@@ -152,6 +152,8 @@ struct SurfaceSnapshot {
   std::vector<std::string> performances;
   int currentPerformance = -1;
   bool performanceModified = false;
+  // The view has changes Save would keep (lights WRITE): the scene in the mixer, the performance in MIDI.
+  bool saveLit = false;
   // The selected MIDI track and its sound (">" first while browsing), for a unit whose jog
   // wheel browses sounds.
   std::string soundTrack, soundText;
@@ -186,10 +188,10 @@ struct SurfaceAction {
     Command,      // a surface::Command (Flip, Stop, Save ...)
     RecallPerformance,  // performance `delta` (0-based): F1-F8, << >>, jog + ENTER
     RecallScene,        // the mixer's scene `delta` (0-based): Shift + F1-F8
-    SoundBrowse,        // the selected track's sound: `delta` steps on (loaded at SoundLoad)
+    SoundBrowse,        // the selected track's sound: `delta` steps on (loaded at SoundLoad; `value` 1: at once)
     Scrub,              // the recorder's playhead: `delta` jog clicks; `value` 1 = fine (Shift)
     Zoom,               // the recorder's zoom: `delta` jog clicks (+ = in); `value` 1 = fine (Shift)
-    JogZoom,            // the jog wheel switched to zoom (`value` 1) or back to the playhead (0)
+    JogMode,            // the recorder's jog wheel switched: `value` 0 playhead, 1 zoom, 2 the selected track's sound
     SoundLoad,
     AuxLevel,           // the aux mix's level: `delta` steps (+ = up)
     RecallSlot,         // the selected track's sound slot `delta` (0-based): a KeyLab's select button in slot mode
@@ -254,6 +256,9 @@ class XTouch {
   void setTime(double seconds) { now_ = seconds; }
   static constexpr double kHandHold = 0.5;     // seconds after the last move or touch
   static constexpr double kLcdInterval = 0.1;  // Arturia's display lags behind a flood: at most 10 a second
+  // The KeyLab writes its display itself too (a pedal's value, "Sus Val:0"), unseen here: the
+  // same lines again this often.
+  static constexpr double kLcdRefresh = 1.5;
 
   // First strip shown on the current page, and how many (for the desktop's bracket).
   [[nodiscard]] int bankStart() const { return bank_[pageIndex()]; }
@@ -297,7 +302,9 @@ class XTouch {
 
  private:
   bool names_ = false;                // NAME/VALUE: bottom line shows names
-  bool jogZoom_ = false;              // in the recorder: the jog wheel zooms (ZOOM, or the jog's push)
+  // In the recorder, what the jog wheel does: ZOOM switches playhead/zoom; a keyboard's jog
+  // push goes round all three (it has no other way to change a sound there).
+  enum class Jog : std::uint8_t { Playhead, Zoom, Sound } jog_ = Jog::Playhead;
   std::optional<int> browse_;         // jog: the performance browsed to (ENTER recalls it)
   double browseUntil_ = 0;            // browsing ends by itself then
   std::array<double, mackie::kStrips> faderValueUntil_{};  // bottom line shows the fader value until then
@@ -305,7 +312,9 @@ class XTouch {
   bool focusFader_ = false;     // ... by its fader
   double focusUntil_ = 0;
   double lcdNextAt_ = 0;       // Arturia's display: not sooner than this
+  double lcdSentAt_ = 0;       // ... when it was last written
   double modeUntil_ = 0;        // the display shows the encoder mode until then
+  double jogUntil_ = 0;         // ... the recorder's jog wheel mode (just switched)
   double soundUntil_ = 0;       // ... the selected track's sound
   double auxUntil_ = 0;         // ... the aux mix's level
   std::array<int, 2> bank_{0, 0};

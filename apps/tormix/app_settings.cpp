@@ -47,7 +47,7 @@ constexpr auto kKeyLab = std::to_array<Row>({
     {"Encoders 1-8", "the strips"},
     {"< > below the display", "what the encoders do: Pan, Track, Send, Plug-in, EQ"},
     {"Part 1 / Part 2", "move the faders along"},
-    {"Jog wheel", "the selected track's sound (push: load it); in the recorder the playhead (push: zoom)"},
+    {"Jog wheel", "the selected track's sound (push: load it); in the recorder the playhead, its push: zoom, then the sound (it changes as you turn)"},
     {"Rewind / Forward", "wind back / forward"},
     {"Stop, Play, Record", "the recorder: stop, play / pause, record"},
     {"Loop", "loop between the markers"},
@@ -72,6 +72,7 @@ constexpr auto kMap = std::to_array<Row>({
     {"Jog wheel, Enter, Cancel", "browse the setlist; in the recorder the playhead (Zoom: zoom)"},
     {"Flip", "faders: Main L/R or the last aux mix"},
     {"Save", "save the performance (in slot mode: store a sound)"},
+    {"Write", "save what the view shows: mixer the scene, MIDI the performance, recorder the reel (lit: changes to save)"},
     {"Name/Value", "what the scribble strips show"},
     {"Master fader", "the level of the mix the faders control"},
 });
@@ -357,7 +358,20 @@ void App::drawShortcutsTable() {
     ImGui::TableSetupColumn("MIDI", ImGuiTableColumnFlags_WidthFixed, 170);
     ImGui::TableSetupColumn("##reset", ImGuiTableColumnFlags_WidthFixed, 60);
     ImGui::TableHeadersRow();
-    for (const auto& info : surface::kCommands) {
+    // By name, A to Z (case ignored): "Recorder: ..." and the like end up together.
+    static const auto sorted = [] {
+      std::vector<const surface::CommandInfo*> v;
+      for (const auto& info : surface::kCommands) v.push_back(&info);
+      const auto lower = [](std::string_view t) {
+        std::string out(t);
+        for (auto& ch : out) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return out;
+      };
+      std::ranges::stable_sort(v, {}, [&](const surface::CommandInfo* i) { return lower(i->label); });
+      return v;
+    }();
+    for (const auto* infoPtr : sorted) {
+      const auto& info = *infoPtr;
       const std::string id(info.id);
       ImGui::PushID(id.c_str());
       ImGui::TableNextRow();
@@ -387,10 +401,16 @@ void App::drawShortcutsTable() {
             const auto ik = static_cast<ImGuiKey>(k);
             if (!bindable(ik) || !ImGui::IsKeyPressed(ik, false)) continue;
             const std::string name = chordName(ik);
-            for (const auto& other : surface::kCommands)  // one key, one command
-              if (other.id != info.id && keyFor(layouts_.shortcuts, other) == name) layouts_.shortcuts[std::string(other.id)] = "";
-            layouts_.shortcuts[id] = name;
             capturingCommand_.clear();
+            // One key, one command: another that has it is asked about first.
+            const auto other = std::ranges::find_if(surface::kCommands, [&](const surface::CommandInfo& o) {
+              return o.id != info.id && keyFor(layouts_.shortcuts, o) == name;
+            });
+            if (other != surface::kCommands.end()) {
+              clash_ = BindingClash{.command = id, .other = std::string(other->id), .key = name, .trigger = {}};
+              break;
+            }
+            layouts_.shortcuts[id] = name;
             markLayoutDirty();
             break;
           }
@@ -431,8 +451,11 @@ void App::drawShortcutsTable() {
             if (got->kind == midi::MidiTrigger::Kind::Control && got->number == 64)
               status_ = "Learned the sustain pedal (CC 64): it runs the command now and no longer sustains. "
                         "A second footswitch is better";
-            midi_->setTrigger(id, std::move(*got));
             learningCommand_.clear();
+            if (auto other = midi_->triggerUser(*got, id); !other.empty())
+              clash_ = BindingClash{.command = id, .other = std::move(other), .key = {}, .trigger = std::move(*got)};
+            else
+              midi_->setTrigger(id, std::move(*got));
           } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
             midi_->stopLearn();
             learningCommand_.clear();
@@ -453,6 +476,42 @@ void App::drawShortcutsTable() {
     }
     ImGui::EndTable();
   }
+  drawBindingClash();
+}
+
+void App::drawBindingClash() {
+  if (!clash_) return;
+  constexpr const char* kTitle = "Already in use";
+  if (!ImGui::IsPopupOpen(kTitle)) ImGui::OpenPopup(kTitle);
+  if (!ImGui::BeginPopupModal(kTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+  const auto label = [](const std::string& id) {
+    const auto it = std::ranges::find(surface::kCommands, id, &surface::CommandInfo::id);
+    return it != surface::kCommands.end() ? std::string(it->label) : id;
+  };
+  const auto& c = *clash_;
+  const std::string what = c.trigger ? midi_->triggerShort(*c.trigger) : keyText(c.key);
+  ImGui::TextUnformatted(std::format("{} ({}) is used on \"{}\".", c.trigger ? "This button" : "This key", what, label(c.other)).c_str());
+  ImGui::TextDisabled("%s", std::format("Use it for \"{}\" instead? \"{}\" then has none.", label(c.command), label(c.other)).c_str());
+  ImGui::Spacing();
+  bool done = false;
+  if (ImGui::Button("Move it here")) {
+    if (c.trigger) {
+      midi_->setTrigger(c.command, *c.trigger);  // takes it from the other command too
+    } else {
+      layouts_.shortcuts[c.other] = "";
+      layouts_.shortcuts[c.command] = c.key;
+      markLayoutDirty();
+    }
+    status_ = std::format("{} moved from \"{}\" to \"{}\"", what, label(c.other), label(c.command));
+    done = true;
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("Keep it there") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) done = true;
+  if (done) {
+    clash_.reset();
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::EndPopup();
 }
 
 }  // namespace tormix::desktop

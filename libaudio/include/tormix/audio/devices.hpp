@@ -35,6 +35,9 @@ std::vector<SystemDevice> systemDevices();
 bool matchDevice(std::string_view name, std::string_view setting);
 // The device a setting means: the one of that very name, else the first matchDevice() finds.
 std::optional<SystemDevice> findSystemDevice(std::string_view setting);
+// Whether the system has an audio device a setting means (matchDevice), cheaply: names only,
+// fine once a second. Where the system can't tell (no Core Audio here): true.
+bool systemDevicePresent(std::string_view setting);
 
 // The time sound takes through a device, at `frames` per block: from a key press (or the
 // moment Tormix makes it) until it leaves the outputs, and from an input to the outputs

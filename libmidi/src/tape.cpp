@@ -428,6 +428,7 @@ void Tape::record(double now, std::vector<TapeOut>& out) {
   recTracks_.clear();
   recAudio_.clear();
   take_.clear();
+  spans_.clear();
   for (const auto& t : tracks_) {
     if (t.record && !t.audio) recTracks_.push_back(t.id);
     if (t.record && t.audio && audio_) recAudio_.push_back(t.id);
@@ -493,7 +494,7 @@ void Tape::record(double now, std::vector<TapeOut>& out) {
           recTracks_.push_back(id);
     }
   }
-  if (recTracks_.empty() && recAudio_.empty()) return;  // nothing marked and nothing caught
+  // Nothing marked (and nothing caught): it records all the same, for tracks marked while it runs.
 
   // Where the take goes: back in time, where it was played, ending where the tape is. When
   // that reaches before 0:00, the whole reel moves later to make room.
@@ -501,10 +502,9 @@ void Tape::record(double now, std::vector<TapeOut>& out) {
   const double caught = now - from;
   takeStart_ = pos - caught;
   if (takeStart_ < 0) {
-    const double by = -takeStart_;
-    shiftReel(by);
+    const double by = shiftReel(-takeStart_);
     pos += by;
-    takeStart_ = 0;
+    takeStart_ += by;
   }
   takePre_ = pos;  // the caught seconds end here
   countEnd_ = 0;
@@ -537,7 +537,12 @@ void Tape::record(double now, std::vector<TapeOut>& out) {
   startAudio(pos, caught > 0 ? std::optional<double>(from) : std::nullopt);
 }
 
-void Tape::shiftReel(double by) {
+double Tape::shiftReel(double need) {
+  // Whole bars: what was played to the click stays on its beats (the grid starts at 0:00).
+  const double bar = tempo_.barSeconds(0.0);
+  const int bars = std::max(1, static_cast<int>(std::ceil(need / bar - 1e-9)));
+  const double by = bars * bar;
+  for (auto& c : tempo_.changes) c.bar += bars;  // tempo changes stay on their music
   for (auto& t : tracks_) {
     for (auto& k : t.takes) shiftTake(k, by);
     for (auto& e : t.events) e.time += by;
@@ -547,6 +552,7 @@ void Tape::shiftReel(double by) {
     markers_.left += by;
     markers_.right += by;
   }
+  return by;
 }
 
 void Tape::startAudio(double at, std::optional<double> caughtFrom) {
@@ -559,14 +565,13 @@ void Tape::finishTake(double now, std::optional<double> endAt) {
   auto before = beforeTake_ ? std::move(*beforeTake_) : tracks_;
   beforeTake_.reset();
   bool any = false;
-  // Notes played in a pre-roll that started before 0:00: the whole reel moves later.
+  // Notes played in a pre-roll that started before 0:00: the whole reel moves later, by whole bars.
   double earliest = 0;
   for (const auto& [id, events] : take_)
     for (const auto& e : events) earliest = std::min(earliest, e.time);
   double shifted = 0;  // what the audio files, placed in the old timeline, move by too
   if (earliest < 0) {
-    const double by = shifted = -earliest;
-    shiftReel(by);
+    const double by = shifted = shiftReel(-earliest);
     for (auto& [id, events] : take_)
       for (auto& e : events) e.time += by;
     takeStart_ += by;
@@ -585,7 +590,12 @@ void Tape::finishTake(double now, std::optional<double> endAt) {
     // The take starts where it was recorded; a pre-roll's part only from its first note.
     double begin = std::max(0.0, takeStart_);
     if (takePre_ > begin && countEnd_ > 0) begin = std::min(takePre_, events.front().time);
-    TapeTake take{nextTake_++, begin, std::max(takeEnd, begin + 1e-3), std::clamp(takePre_, begin, takeEnd), std::move(events)};
+    double end = takeEnd;
+    if (const auto sp = spans_.find(id); sp != spans_.end()) {  // marked or unmarked during the take
+      begin = std::max(begin, sp->second.begin + shifted);
+      end = std::min(end, sp->second.end + shifted);
+    }
+    TapeTake take{nextTake_++, begin, std::max(end, begin + 1e-3), std::clamp(takePre_, begin, std::max(end, begin)), std::move(events)};
     lastTake_ = {id, take.id};
     t.takes.push_back(std::move(take));
     flatten(t);
@@ -598,8 +608,11 @@ void Tape::finishTake(double now, std::optional<double> endAt) {
     const double begin = countEnd_ > 0 ? std::max(0.0, takePre_) : std::max(0.0, takeStart_);
     const double end = std::max(takeEnd, begin + 1e-3);
     const double pre = countEnd_ > 0 ? begin : std::clamp(takePre_, begin, end);
+    // Stopped during the count-in: it never reached the punch-in, so no take (the file only
+    // holds the count-in).
+    const bool countInOnly = countEnd_ > 0 && takeEnd < takePre_;
     for (auto& w : audio_->stop()) {
-      if (w.file.empty()) continue;
+      if (w.file.empty() || countInOnly) continue;
       auto& t = ensure(w.track);
       t.audio = true;  // even when it was removed while recording (it comes back, with its take)
       TapeTake take{nextTake_++, begin, end, pre, {}, std::move(w.file), w.fileStart + shifted};
@@ -609,6 +622,7 @@ void Tape::finishTake(double now, std::optional<double> endAt) {
     }
   }
   take_.clear();
+  spans_.clear();
   recTracks_.clear();
   recAudio_.clear();
   if (any) saveUndo(std::move(before));
@@ -699,6 +713,44 @@ bool Tape::moveTake(const std::string& track, int take, double by) {
   auto before = tracks_;
   shiftTake(*k, by);
   flatten(*t);
+  saveUndo(std::move(before));
+  ++version_;
+  return true;
+}
+
+bool Tape::moveTakesTo(const std::string& from, std::optional<int> take, const std::string& to, double by) {
+  if (recording_ || from == to) return false;
+  auto* src = track(from);
+  auto* dst = track(to);
+  if (!src || !dst || src->audio != dst->audio) return false;
+  auto before = tracks_;
+  // A track with events but no takes (loaded as they are): they are its one take.
+  if (src->takes.empty() && !src->events.empty())
+    src->takes.push_back({nextTake_++, 0.0, src->events.back().time + 1e-3, 0.0, src->events});
+  if (dst->takes.empty() && !dst->events.empty())
+    dst->takes.push_back({nextTake_++, 0.0, dst->events.back().time + 1e-3, 0.0, dst->events});
+  std::vector<TapeTake> moving;
+  if (take) {
+    const auto it = std::ranges::find(src->takes, *take, &TapeTake::id);
+    if (it == src->takes.end()) return false;
+    moving.push_back(std::move(*it));
+    src->takes.erase(it);
+  } else {
+    moving = std::move(src->takes);
+    src->takes.clear();
+  }
+  if (moving.empty()) return false;
+  double earliest = moving.front().begin;
+  for (const auto& k : moving) earliest = std::min(earliest, k.begin);
+  by = std::max(by, -earliest);  // not before 0:00
+  for (auto& k : moving) {
+    if (by != 0) shiftTake(k, by);
+    dst->takes.push_back(std::move(k));
+  }
+  if (src->takes.empty()) src->events.clear();  // nothing left: nothing plays
+  else flatten(*src);
+  dst->hidden = false;
+  flatten(*dst);
   saveUndo(std::move(before));
   ++version_;
   return true;
@@ -829,8 +881,28 @@ void Tape::input(const std::string& id, const Message& m, double now) {
     // Keep a little more than the ARMED seconds: a silence is looked for before them.
     while (!buf.empty() && buf.front().wall < now - armedSeconds_ - kSilence) buf.pop_front();
   }
-  if (recording_)
+  if (recording_ && std::ranges::contains(recTracks_, id))
     if (auto* events = takeFor(id)) events->push_back({position(now), m});
+}
+
+void Tape::setRecord(const std::string& id, bool on, double now) {
+  auto* t = track(id);
+  if (!t || t->record == on) return;
+  t->record = on;
+  ++version_;
+  if (!recording_ || t->audio) return;
+  const double pos = position(now);
+  if (on && !std::ranges::contains(recTracks_, id)) {
+    recTracks_.push_back(id);
+    if (!takeFor(id)) {
+      take_.emplace_back(id, std::vector<TapeEvent>{});
+      spans_[id].begin = pos;  // new in this take: from here
+    }
+    spans_[id].end = 1e300;  // marked again: on to the end (from where it first joined)
+  } else if (!on && std::ranges::contains(recTracks_, id)) {
+    std::erase(recTracks_, id);
+    spans_[id].end = pos;
+  }
 }
 
 void Tape::playUpTo(double pos, std::vector<TapeOut>& out) {

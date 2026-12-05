@@ -969,7 +969,10 @@ bool dropButton(const char* id, const std::string& label, float width, const Dro
 bool dropItem(const char* id, const std::string& label, const std::string& caption, bool current, ImU32 dot, ImU32 swatch,
               ImU32 markBar) {
   const float h = ImGui::GetFrameHeight();
-  const float w = std::max(ImGui::GetContentRegionAvail().x, 220.0f);
+  // Wide enough for the label, a gap and the caption (a popup sizes itself to its widest item).
+  const float need = 4.0f + (dot || swatch ? 14.0f : 0.0f) + ImGui::CalcTextSize(label.c_str()).x +
+                     (caption.empty() ? 0.0f : 24.0f + ImGui::CalcTextSize(caption.c_str()).x) + 4.0f;
+  const float w = std::max({ImGui::GetContentRegionAvail().x, 220.0f, need});
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const bool chosen = ImGui::Selectable(id, current, ImGuiSelectableFlags_None, ImVec2(w, h));
   auto* dl = ImGui::GetWindowDrawList();

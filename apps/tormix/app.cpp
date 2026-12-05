@@ -55,7 +55,8 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
       midi_(std::make_unique<MidiView>(std::move(rigFile), midi)), layoutFile_(std::move(layoutFile)), help_(*midi_),
       reels_(*midi_, devices_, layouts_,
              {.status = [this](std::string text) { status_ = std::move(text); },
-              .setParam = [this](MixerSession& s, std::string_view id, ParamValue v) { return setParam(s, id, v); }}),
+              .setParam = [this](MixerSession& s, std::string_view id, ParamValue v) { return setParam(s, id, v); },
+              .currentReel = [this] { return recorder_.reelFolder(); }}),
       surfaces_(midi) {
   // What lights up on a controller: the app's own commands here, MIDI ones in the MIDI view.
   midi_->commandIsOn = [this](std::string_view command) {
@@ -108,6 +109,8 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
     return RecorderView::MidiSide::Sound{std::move(s.instrument), std::move(s.device), std::move(s.deviceName), s.channel,
                                          std::move(s.setup)};
   };
+  recorder_.midiSide.selected = [this] { return midi_->selectedTrackId(); };
+  recorder_.midiSide.select = [this](const std::string& track) { midi_->selectOnly(track); };
   recorder_.midiSide.deviceReturn = [this](const std::string& device) {
     const auto r = midi_->deviceReturn(device);
     return RecorderView::MidiSide::Return{r.channel, r.input};
@@ -146,7 +149,8 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
   midi_->mixerScenes.recall = [this](const std::string& name) {
     if (auto* s = devices_.sceneSession()) recallScene(*s->model(), layouts_.forDevice(s->model()->info.id), name);
   };
-  recorder_.links.recordingStarted = [this](const std::filesystem::path& dir) { reels_.recordingStarted(dir); };
+  recorder_.links.recordingStarted = [this](const std::filesystem::path& dir) { reels_.store(dir); };
+  recorder_.links.saved = [this](const std::filesystem::path& dir) { reels_.saved(dir); };
   recorder_.links.opened = [this](const std::filesystem::path& dir) { reels_.opened(dir); };
   midi_->openSettings = [this](MidiView::SettingsPage p) {
     openPrefs(p == MidiView::SettingsPage::Midi ? Prefs::Midi : Prefs::Audio);
@@ -345,7 +349,7 @@ void App::draw() {
   help_.draw();
   reels_.draw();
   // ⌘, opens Settings, as everywhere on macOS.
-  if (ImGui::GetIO().KeySuper && ImGui::IsKeyPressed(ImGuiKey_Comma, false)) openPrefs(prefsPage_);
+  if (cmdHeld() && ImGui::IsKeyPressed(ImGuiKey_Comma, false)) openPrefs(prefsPage_);
   if (showAbout_) {
     placeWindow(&showAbout_);
     drawAboutWindow(&showAbout_);

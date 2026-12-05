@@ -58,12 +58,13 @@ One press changes what all 8 encoders do; the button lights, the second scribble
 | **Jog wheel** | browse performances on the display; **ENTER** recalls, **CANCEL** goes back |
 | **F1–F8** | performance 1–8; **Shift+F1–F8** Quantum scene 1–8 |
 | **SAVE** | Update the current performance |
+| **WRITE** | Save what the view shows: mixer the loaded scene (on the Quantum), MIDI the performance, recorder the reel (as Cmd+S); lit when there are changes to save |
 | **STOP** | MIDI panic |
 | **FLIP** | faders: Main L/R ↔ last aux (the app's G) |
 | **NAME/VALUE** | second scribble line: names or values |
 | 7-segment display | performance number, play mode |
 | Footswitches | next / previous performance |
-| Automation row, UNDO, cursor keys, MARKER … | unbound (decided: nothing for now) |
+| Rest of the automation row, UNDO, cursor keys, MARKER … | unbound (decided: nothing for now) |
 
 ## What the unit sends (captured 2026-11-29, port "X-Touch INT", MC mode over USB)
 
@@ -102,7 +103,7 @@ Buttons send note on (velocity 127) when pressed and note off when released. The
 ## Learned on the unit (2026-11-29)
 
 - **The motor drives each fader to the last position it was sent**, by itself: when a touch ends, and all the time on a fader whose touch isn't sensed. So the app tells the unit where the hand left a fader (at once on touch release; once the fader has been still for 0.5 s when no touch was reported), and only then sends app changes again. Sending positions while a hand moves a fader makes the motor drag.
-- **Touch is capacitive** (skin on the cap, not a fingernail) and X-Touches are known for grounding problems. On the user's unit **faders 1–4 report touch, 5–8 never do**, not even with the other hand on the chassis: likely a fault in that group's sensing. The app copes with it (above).
+- **Touch is capacitive** (skin on the cap, not a fingernail) and X-Touches are known for grounding problems. On firmware 1.22 the user's unit reported touch only on faders 1–4, never on 5–8. Since the update to 1.25 (2026-11-30) **all eight report touch** (seen 2026-12-05 in "What does a button do?"): it was the firmware, not the hardware. The app still copes with a fader that reports no touch (above).
 - **Scribble-strip colours** (`F0 00 00 66 14 72 c1..c8 F7`) work: 7 colours (red, green, yellow, blue, magenta, cyan, white). The app picks the nearest by hue.
 - `TORMIX_XTOUCH_LOG=file` makes the desktop app log every message to and from the unit.
 

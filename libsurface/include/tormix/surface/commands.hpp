@@ -14,6 +14,7 @@ enum class Command {
   PerformancePrev,  // MIDI: previous performance in the setlist
   PerformanceNext,  // MIDI: next performance
   PerformanceSave,  // MIDI: update the current performance with the changes made
+  Save,             // what the view shows: mixer the scene, MIDI the performance, recorder the reel
   TrackPrev,        // MIDI: select the previous track
   TrackNext,        // MIDI: select the next track
   PlayModeToggle,   // MIDI: play all tracks / only the selected one
@@ -79,6 +80,7 @@ inline constexpr std::array kCommands{
     CommandInfo{Command::PerformancePrev, "performance.prev", "Previous performance", "PageUp", "Loads the performance before this one in the setlist."},
     CommandInfo{Command::PerformanceNext, "performance.next", "Next performance", "PageDown", "Loads the next performance in the setlist."},
     CommandInfo{Command::PerformanceSave, "performance.save", "Save the changes to the current performance", "", "Stores what you changed (sounds, levels, splits) in the performance that is loaded."},
+    CommandInfo{Command::Save, "view.save", "Save: the scene, the performance or the reel", "Cmd+S", "Saves what the view shows: in the mixer the scene that is loaded (on the interface), in the MIDI view the performance, in the recorder the reel."},
     CommandInfo{Command::TrackPrev, "track.prev", "Select the previous track", "UpArrow", "Selects the MIDI track above the selected one."},  // as in Cubase
     CommandInfo{Command::TrackNext, "track.next", "Select the next track", "DownArrow", "Selects the MIDI track below the selected one."},
     CommandInfo{Command::PlayModeToggle, "playmode.toggle", "Play all tracks, or only the selected one", "P", "The keyboard plays every track, or only the selected one."},

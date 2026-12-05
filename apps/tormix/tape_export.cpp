@@ -170,9 +170,26 @@ Result renderMix(const MixJob& job) {
 
 // ---------- the master ----------
 
+std::map<std::string, std::string> replayedChannels(std::span<const midi::TapeTrack> tape, const std::set<std::string>& out,
+                                                    const std::function<TrackSound(const std::string& track)>& sound,
+                                                    const std::function<DeviceReturn(const std::string& port)>& where) {
+  std::map<std::string, std::string> channels;
+  if (!sound || !where) return channels;
+  for (const auto& tt : tape) {
+    if (tt.audio || tt.mute || out.contains(tt.id) || tt.events.empty()) continue;
+    const auto snd = sound(tt.id);
+    if (!snd.instrument.empty() || snd.device.empty()) continue;
+    if (const auto r = where(snd.device); !r.channel.empty())
+      channels.try_emplace(r.channel, snd.deviceName.empty() ? snd.device : snd.deviceName);
+  }
+  return channels;
+}
+
 MasterPlan planMaster(std::span<const midi::TapeTrack> tape, double masterDb, const std::set<std::string>& out,
-                      const std::function<TrackSound(const std::string& track)>& sound) {
+                      const std::function<TrackSound(const std::string& track)>& sound,
+                      const std::function<DeviceReturn(const std::string& port)>& where) {
   MasterPlan plan;
+  const auto replayed = replayedChannels(tape, out, sound, where);
   auto& job = plan.job;
   auto shortOf = [](const midi::Message& m) -> std::optional<audio::ShortMessage> {
     if (m.bytes.empty() || m.status() < 0x80 || m.status() >= 0xF0) return std::nullopt;
@@ -181,6 +198,7 @@ MasterPlan planMaster(std::span<const midi::TapeTrack> tape, double masterDb, co
   for (const auto& tt : tape) {
     if (tt.mute || out.contains(tt.id)) continue;
     if (tt.audio) {
+      if (replayed.contains(tt.id)) continue;  // its device plays it again
       for (const auto& p : midi::audioPieces(tt)) {
         job.clips.push_back({p.file, p.fileStart, p.from, p.to, tt.volumeDb, tt.pan, masterDb, false});
         job.end = std::max(job.end, p.to);

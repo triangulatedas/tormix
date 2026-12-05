@@ -112,9 +112,13 @@ void App::drawViewSwitch(Toolbar& tb) {
       using C = surface::Command;
       const std::array show{C::ShowMixer, C::ShowMidi, C::ShowRecorder};
       std::string keys;
-      if (auto k = keyTextFor(layouts_.shortcuts, show[i]); !k.empty()) keys = std::format("\nKey: {}", k);
+      if (auto k = keyTextFor(layouts_.shortcuts, show[i]); !k.empty()) keys = std::format("\nKey: {}", keyboardText(k));
       if (auto k = keyTextFor(layouts_.shortcuts, C::ToggleView); i < 2 && !k.empty())
-        keys += std::format("\n{} switches between Mixer and MIDI", k);
+        {
+        auto line = keyboardText(k);
+        line[0] = 'C';  // it starts the line
+        keys += std::format("\n{}: switches between Mixer and MIDI", line);
+      }
       ImGui::SetTooltip("%s%s", i == 0   ? "Mixer\nYour devices: mixer, routing, levels"
                                 : i == 1 ? "MIDI\nMIDI tracks: keyboards to sound modules"
                                          : "Recorder\nA tape machine for your MIDI tracks and audio inputs",
@@ -157,19 +161,47 @@ void App::drawStatusBar() {
   const auto join = [](std::string a, const std::string& b) { return b.empty() ? a : a.empty() ? b : a + "     " + b; };
   std::string text;
   if (midiView()) {
-    text = fresh ? status_ : midi_->status();
+    // The newer of the two: an app message (a scene recalled) must not hide a later one of
+    // the MIDI page's own (the performance it recalled next).
+    const auto& own = midi_->status();
+    if (own != midiStatusSeen_) {
+      midiStatusSeen_ = own;
+      midiStatusChangedAt_ = ImGui::GetTime();
+    }
+    text = fresh && statusChangedAt_ >= midiStatusChangedAt_ ? status_ : own;
   } else if (recorderView()) {
     text = join(recorder_.info(), recorder_.status());
     if (fresh) text = join(text, status_);
   } else {
-    text = status_.empty() && !log.empty() ? log.back().text : status_;
+    text = fresh ? status_ : log.empty() ? std::string() : log.back().text;
   }
-  ImGui::TextDisabled("%s", text.c_str());
   auto hint = std::string("Shift = fine  |  wheel adjusts");
   if (const auto audio = midi_->audioStatus(); !audio.empty()) hint += "  |  " + audio;
-  if (layouts_.showFps) hint += std::format("  |  {:.0f} fps", ImGui::GetIO().Framerate);
-  ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - ImGui::CalcTextSize(hint.c_str()).x);
+  // The frame rate in a slot of its own, as wide as three digits, so nothing left of it moves as it changes.
+  std::string fps;
+  float fpsWidth = 0.0f;
+  if (layouts_.showFps) {
+    hint += "  |  ";
+    fps = std::format("{:.0f} fps", std::min(ImGui::GetIO().Framerate, 999.0f));
+    fpsWidth = ImGui::CalcTextSize("000 fps").x;
+  }
+  // The message ends before the hint (cut with ".."), never under it; its tooltip shows it all.
+  const float right = ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x;
+  // Placed by its widest form ("CPU 100%"), so the words stay put as the CPU figure changes.
+  auto widest = hint;
+  if (const auto c = widest.find("CPU "); c != std::string::npos)
+    if (const auto pct = widest.find('%', c); pct != std::string::npos) widest.replace(c + 4, pct - c - 4, "100");
+  const float hintX = right - fpsWidth - ImGui::CalcTextSize(widest.c_str()).x;
+  const float room = hintX - ImGui::GetCursorPosX() - ImGui::GetFontSize();
+  const std::string shown = fitText(text, std::max(room, 0.0f));
+  ImGui::TextDisabled("%s", shown.c_str());
+  if (shown != text && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", text.c_str());
+  ImGui::SameLine(hintX);
   ImGui::TextDisabled("%s", hint.c_str());
+  if (!fps.empty()) {
+    ImGui::SameLine(right - ImGui::CalcTextSize(fps.c_str()).x, 0.0f);
+    ImGui::TextDisabled("%s", fps.c_str());
+  }
 }
 
 void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {

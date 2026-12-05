@@ -78,7 +78,7 @@ struct Options {
   bool controllerHelp = false;  // --controller-help: open "What does it do?" (screenshots)
   bool sysex = false;             // --sysex: start with the SysEx utility open
   bool instruments = false;       // --instruments: start with the Instruments page open
-  bool addDevice = false;         // --add-device: ... and its "Add a device" window
+  bool addDevice = false;         // --add-device: ... and its "Add a sound list" window
 };
 
 // The macOS icon set (icon_16x16.png ... icon_512x512@2x.png) from the logo.
@@ -587,6 +587,13 @@ int main(int argc, char** argv) {
       app.draw();
       ImGui::Render();
 
+#ifdef __APPLE__
+      // A plug-in window that draws with OpenGL (CS-80 V4) makes its own context current on this
+      // thread and leaves it so; SDL doesn't notice (it skips a MakeCurrent it thinks is done), and
+      // the window would show its last frame for good. Make ours current again, for real.
+      SDL_GL_MakeCurrent(window, nullptr);
+      SDL_GL_MakeCurrent(window, gl);
+#endif
       int fbW = 0, fbH = 0;
       SDL_GetWindowSizeInPixels(window, &fbW, &fbH);
       glViewport(0, 0, fbW, fbH);

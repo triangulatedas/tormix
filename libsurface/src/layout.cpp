@@ -54,7 +54,11 @@ void DeviceLayout::setVisible(int channel, bool visible) {
   auto& c = channels[channel];
   if (c.visible != visible) {
     c.visible = visible;
-    sceneModified = !activeScene.empty();
+    // Changed while it differs from the scene: ticking a channel back undoes the change.
+    const auto it = sceneChannels.find(activeScene);
+    sceneModified = !activeScene.empty() && std::ranges::any_of(channels, [&](const auto& kv) {
+                      return kv.second.visible != (it == sceneChannels.end() || it->second.contains(kv.first));
+                    });
   }
 }
 

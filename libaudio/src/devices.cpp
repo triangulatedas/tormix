@@ -131,6 +131,10 @@ std::vector<SystemDevice> systemDevices() {
   return out;
 }
 
+bool systemDevicePresent(std::string_view setting) {
+  return std::ranges::any_of(deviceIds(), [&](AudioObjectID id) { return matchDevice(fullName(id), setting); });
+}
+
 std::uint32_t coreAudioId(std::string_view device) {
   const auto id = findId(device);
   return id == kAudioObjectUnknown ? 0 : id;
@@ -248,6 +252,7 @@ std::vector<SystemDevice> systemDevices() {
   return out;
 }
 Latency latencyOf(std::string_view, unsigned) { return {}; }
+bool systemDevicePresent(std::string_view) { return true; }
 std::uint32_t coreAudioId(std::string_view) { return 0; }
 std::vector<VolumeControl> volumeControls(std::string_view) { return {}; }
 std::optional<double> volumeDb(std::string_view, bool, int) { return std::nullopt; }

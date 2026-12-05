@@ -54,6 +54,8 @@ class UdpSocket : public Socket {
  public:
   UdpSocket() = default;
   static std::expected<UdpSocket, Error> bindLoopback();  // ephemeral port on 127.0.0.1
+  // `port` on every address, shared with other programs listening there (announcements).
+  static std::expected<UdpSocket, Error> bindShared(std::uint16_t port);
   [[nodiscard]] std::uint16_t port() const { return port_; }
 
  private:

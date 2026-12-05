@@ -96,12 +96,14 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
     snap.slotCurrent[i] = midi_->soundSlotPlaying(n);
   }
   snap.performanceModified = midi_->performanceModified();
+  snap.saveLit = snap.view == V::Midi && snap.performanceModified;
   std::tie(snap.soundTrack, snap.soundText) = midi_->selectedSound();
   const auto& model = session().model();
   auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
   if (model) {
     snap.master = session().getFloat(std::format("mix.{}.level", layout->mix));
     if (snap.view == V::Mixer && layout->mix != "main") snap.view = V::Aux;
+    if (snap.view == V::Mixer || snap.view == V::Aux) snap.saveLit = layout->sceneModified && !layout->activeScene.empty();
     if (const auto aux = auxMix(*model, *layout); !aux.empty())
       for (const auto& mix : model->mixes)
         if (mix.id == aux) {
@@ -307,12 +309,14 @@ void App::applySurface(const surface::SurfaceAction& a) {
     recorder_.zoomBy(std::pow(a.value > 0.5f ? 1.03 : 1.15, a.delta));
     return;
   }
-  if (a.kind == K::JogZoom) {
-    recorder_.note(a.value > 0.5f ? "Jog wheel: zoom (ZOOM or the jog's push again: the playhead)" : "Jog wheel: the playhead");
+  if (a.kind == K::JogMode) {
+    recorder_.note(a.value > 1.5f   ? "Jog wheel: the selected track's sound, as you turn (push: the playhead)"
+                   : a.value > 0.5f ? "Jog wheel: zoom (ZOOM: the playhead; a keyboard's jog push: sounds)"
+                                    : "Jog wheel: the playhead");
     return;
   }
   if (a.kind == K::SoundBrowse) {
-    midi_->browseSelectedSound(a.delta);
+    midi_->browseSelectedSound(a.delta, a.value > 0.5f);
     return;
   }
   if (a.kind == K::SoundLoad) {

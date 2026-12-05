@@ -214,7 +214,10 @@ std::expected<void, std::string> Output::open(const Settings& settings, Render r
 void Output::close() {
   impl_->unwatch();
   auto& rt = impl_->rt;
-  if (rt.isStreamRunning()) rt.stopStream();
+  // Aborted, not stopped: stopStream waits (with no time limit) for the callback to play out
+  // what it holds, and a device that went away (switched off, unplugged) never calls back
+  // again, so it would hang the app. Closing has nothing left to play anyway.
+  if (rt.isStreamRunning()) rt.abortStream();
   if (rt.isStreamOpen()) rt.closeStream();
   impl_->render = nullptr;
 }

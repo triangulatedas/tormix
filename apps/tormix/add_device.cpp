@@ -48,7 +48,7 @@ std::optional<AddDeviceWindow::Result> AddDeviceWindow::draw(bool* open, const s
     load(*path);
   }
   ImGui::SetNextWindowSize(ImVec2(760, 520), ImGuiCond_Appearing);
-  if (!ImGui::Begin("Add a device", open, ImGuiWindowFlags_NoCollapse)) {
+  if (!ImGui::Begin("Add a sound list", open, ImGuiWindowFlags_NoCollapse)) {
     ImGui::End();
     return std::nullopt;
   }
@@ -158,17 +158,17 @@ std::optional<AddDeviceWindow::Result> AddDeviceWindow::draw(bool* open, const s
     ImGui::EndChild();
     // The port the device is on: its tracks get this list.
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("On port");
-    ImGui::SameLine(70);
+    ImGui::TextUnformatted("For device");
+    ImGui::SameLine(80);
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (port_ >= static_cast<int>(ports.size())) port_ = -1;
-    if (ImGui::BeginCombo("##port", port_ < 0 ? "Not connected yet" : ports[static_cast<std::size_t>(port_)].c_str())) {
-      if (ImGui::Selectable("Not connected yet", port_ < 0)) port_ = -1;
+    if (ImGui::BeginCombo("##port", port_ < 0 ? "None yet (add it to a device later)" : ports[static_cast<std::size_t>(port_)].c_str())) {
+      if (ImGui::Selectable("None yet (add it to a device later)", port_ < 0)) port_ = -1;
       for (std::size_t i = 0; i < ports.size(); ++i)
         if (ImGui::Selectable(ports[i].c_str(), port_ == static_cast<int>(i))) port_ = static_cast<int>(i);
       ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Tracks to this port get the list by default");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The device that plays these sounds: it shows the list in Instruments,\nand its tracks get it by default");
     ImGui::BeginDisabled(std::string_view(name_.data()).empty());
     if (ImGui::Button("Add", ImVec2(120, 0))) {
       Result r{p, port_ < 0 ? std::string{} : ports[static_cast<std::size_t>(port_)]};

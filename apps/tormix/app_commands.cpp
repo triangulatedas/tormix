@@ -63,7 +63,7 @@ void App::toggleSelectedInput(const DeviceModel& m, const surface::DeviceLayout&
 }
 
 void App::handleShortcuts(const DeviceModel* m, surface::DeviceLayout* layout) {
-  if (!capturingCommand_.empty() || ImGui::GetIO().WantTextInput) return;
+  if (!capturingCommand_.empty() || clash_ || ImGui::GetIO().WantTextInput) return;
   for (const auto command : keys_.pressed(layouts_.shortcuts)) run(command, m, layout);
 }
 
@@ -120,6 +120,18 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
     case surface::Command::PerformancePrev: midi_->stepPerformance(-1); break;
     case surface::Command::PerformanceNext: midi_->stepPerformance(1); break;
     case surface::Command::PerformanceSave: midi_->savePerformance(); break;
+    case surface::Command::Save:
+      if (midiView()) {
+        if (midi_->performanceModified()) midi_->savePerformance();
+        else status_ = "The performance has no changes to save";
+      } else if (recorderView()) {
+        recorder_.saveByHand();
+      } else if (mp && lp) {
+        if (lp->activeScene.empty() || !std::ranges::contains(session().scenes(), lp->activeScene))
+          status_ = "No scene loaded to save into: use \"Store as a new scene...\" in the scene menu";
+        else storeScene(*mp, *lp, lp->activeScene);
+      }
+      break;
     // In the mixer view, the track commands work on the selected channel.
     case surface::Command::TrackPrev:
     case surface::Command::TrackNext: {

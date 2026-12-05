@@ -230,6 +230,7 @@ void RecorderView::stopAndSave() {
   // A take being recorded ends here and is saved with this reel, before another replaces it.
   deck_->edit([](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) { tape.pause(now, out); });
   saveNow();
+  if (links.saved) links.saved(reelFolder());  // its sounds as they are now, before another reel replaces them
 }
 
 void RecorderView::openReel(const std::filesystem::path& dir) {
@@ -285,8 +286,8 @@ void RecorderView::newReel() {
   scroll_ = 0;
 }
 
-void RecorderView::saveNow() {
-  if (!deck_ || reelsDir_.empty() || reelName_.empty()) return;
+bool RecorderView::saveNow() {
+  if (!deck_ || reelsDir_.empty() || reelName_.empty()) return false;
   std::vector<midi::TapeTrack> tracks;
   midi::TapeMarkers markers;
   midi::TapeTempo tempo;
@@ -296,19 +297,32 @@ void RecorderView::saveNow() {
     version = tape.version();
     if (version != savedVersion_) tracks = tape.tracks(), markers = tape.markers(), master = tape.masterDb(), tempo = tape.tempo();
   });
-  if (version == savedVersion_) return;
+  if (version == savedVersion_) return true;
   // Nothing recorded on a reel that has never been saved: no folder yet.
   const bool anything = std::ranges::any_of(tracks, [](const midi::TapeTrack& t) { return !t.events.empty() || t.audio; });
   if (!anything && !std::filesystem::exists(reelsDir_ / reelName_)) {
     savedVersion_ = version;
-    return;
+    return true;
   }
   if (auto r = midi::saveReel(reelsDir_ / reelName_, tracks, [&](const std::string& id) { return nameOf(id); }, markers, master, tempo);
       !r) {
     status_ = r.error();  // not saved: tried again at the next change
-    return;
+    return false;
   }
   savedVersion_ = version;
+  return true;
+}
+
+void RecorderView::saveByHand() {
+  if (!deck_ || reelsDir_.empty() || reelName_.empty()) return;
+  if (!saveNow()) return;
+  std::error_code ec;
+  if (!std::filesystem::exists(reelFolder(), ec)) {
+    status_ = "Nothing to save yet: the reel is empty";
+    return;
+  }
+  if (links.saved) links.saved(reelFolder());
+  status_ = std::format("Reel saved: {} (with the tracks, sounds and mix as they are now)", reelName_);
 }
 
 void RecorderView::loadSettings() {
@@ -353,8 +367,11 @@ void RecorderView::saveSettings() {
                  {"oggQuality", encoding_.oggQuality},
                  {"loudness", static_cast<int>(loudness_)},
                  {"ownLufs", ownLufs_}};
+  constexpr std::string_view kNotSaved = "Recorder settings not saved: ";
   if (auto r = platform::writeFileAtomic(reelsDir_ / "recorder.json", j.dump(2) + '\n'); !r)
-    status_ = std::format("Recorder settings not saved: {}", r.error());
+    status_ = std::format("{}{}", kNotSaved, r.error());
+  else if (status_.starts_with(kNotSaved))
+    status_.clear();  // saved again: the old failure no longer holds
 }
 
 // ---------- tracks ----------
@@ -365,7 +382,12 @@ bool RecorderView::recordMarked(const std::string& id) const {
 }
 
 void RecorderView::toggleRecordMark(const std::string& id) {
-  editTrack(id, [](midi::TapeTrack& t) { t.record = !t.record; });
+  if (!deck_) return;
+  // Through the tape: while recording, a track joins or leaves the take from here.
+  deck_->edit([&](midi::Tape& tape, double now, std::vector<midi::TapeOut>&) {
+    if (const auto* t = tape.track(id)) tape.setRecord(id, !t->record, now);
+  });
+  sync();  // show it this frame
 }
 
 void RecorderView::editTrack(const std::string& id, const std::function<void(midi::TapeTrack&)>& f) {
@@ -487,8 +509,8 @@ void RecorderView::record() {
   if (!deck_ || livePass_.active()) return;
   deck_->edit([](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) { tape.record(now, out); });
   sync();
-  if (!recording_ && !armed_ && std::ranges::none_of(tape_, &midi::TapeTrack::record))
-    status_ = "Nothing to record: mark a track with its red dot first";
+  if (recording_ && !armed_ && std::ranges::none_of(tape_, &midi::TapeTrack::record))
+    status_ = "Recording, but no track is marked: click a track's red dot to record on it from there";
 }
 
 void RecorderView::punch() {
@@ -500,8 +522,8 @@ void RecorderView::punchIn() {
   if (!deck_ || livePass_.active()) return;
   deck_->edit([](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) { tape.punchIn(now, out); });
   sync();
-  if (!recording_ && !armed_ && std::ranges::none_of(tape_, &midi::TapeTrack::record))
-    status_ = "Nothing to record: mark a track with its red dot first";
+  if (recording_ && !armed_ && std::ranges::none_of(tape_, &midi::TapeTrack::record))
+    status_ = "Recording, but no track is marked: click a track's red dot to record on it from there";
 }
 
 void RecorderView::punchOut() {
@@ -689,8 +711,29 @@ void RecorderView::sync() {
   }
 }
 
+void RecorderView::syncSelection() {
+  if (!midiSide.selected || !midiSide.select) return;
+  const auto midiNow = midiSide.selected();
+  auto isMidi = [&](const std::string& id) {
+    return std::ranges::any_of(tracks_, [&](const Track& t) { return t.id == id && t.kind == Track::Kind::Midi; });
+  };
+  if (tracks_.empty()) return;
+  if (!synced_) {
+    synced_ = true;
+    if (isMidi(midiNow)) selected_ = midiNow;
+  } else if (selected_ != syncedSelected_) {
+    // Chosen here (a click, the X-Touch): the MIDI view follows, so the keyboard plays it.
+    if (isMidi(selected_) && selected_ != midiNow) midiSide.select(selected_);
+  } else if (midiNow != syncedMidiSelected_ && isMidi(midiNow)) {
+    selected_ = midiNow;  // chosen there (the MIDI view, the KeyLab): shown here
+  }
+  syncedSelected_ = selected_;
+  syncedMidiSelected_ = midiSide.selected();
+}
+
 void RecorderView::update(double) {
   if (!deck_) return;
+  syncSelection();
   if (!started_) {
     started_ = true;
     loadSettings();

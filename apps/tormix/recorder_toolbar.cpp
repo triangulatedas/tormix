@@ -23,7 +23,7 @@ using namespace recorder_ui;
 
 // ---------- tempo ----------
 
-void RecorderView::setTempo(const midi::TapeTempo& t) {
+void RecorderView::setTempo(midi::TapeTempo t) {
   if (!deck_) return;
   // While a field or marker is dragged: shown at once, the reel retimed once it's let go
   // (each retiming moves every MIDI take, in every undo step, under the lock MIDI waits on).

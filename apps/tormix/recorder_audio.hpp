@@ -101,6 +101,7 @@ class RecorderAudio : public midi::TapeAudio {
     bool mute = false;
     double volumeDb = 0, pan = 0;
     std::vector<midi::AudioPiece> pieces;
+    std::vector<std::string> files;  // every take's file, the covered ones too (their rows show their waves)
   };
   // Where a track records from; sets `why` when it can't.
   audio::AudioTape::Source resolve(const Track& t, const Stream& stream, std::string& why);

@@ -1,5 +1,5 @@
 #pragma once
-// "Add a device" (Instruments page): a sound list for a device Tormix doesn't know, from a
+// "Add a sound list" (Instruments page): a sound list for a device Tormix doesn't know, from a
 // file (CSV, Cubase script, Cakewalk .ins, MIDNAM), or, only when Cubase is installed, from Cubase's own library
 // of patch name scripts (read from its folders; Tormix ships none of them). Shows what
 // it holds, asks which port the device is on, and hands the list back to be saved.

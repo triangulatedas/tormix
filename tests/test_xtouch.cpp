@@ -316,6 +316,15 @@ TEST_CASE("xtouch master section: performances, scenes, jog, save, display") {
   REQUIRE(save.size() == 1);
   CHECK(save[0].command == Command::PerformanceSave);
 
+  // WRITE: lit when the view has changes to save; pressing it asks the app to save what the view shows.
+  s.saveLit = true;
+  CHECK(contains(x.update(s), mackie::led(note::Write, true)));
+  auto write = x.handle(Message::noteOn(1, note::Write, 127));
+  REQUIRE(write.size() == 1);
+  CHECK(write[0].command == Command::Save);
+  s.saveLit = false;
+  CHECK(contains(x.update(s), mackie::led(note::Write, false)));
+
   // NAME/VALUE: the bottom line shows the strip's detail.
   s.strips[0].detail = "In 1";
   x.handle(Message::noteOn(1, note::NameValue, 127));
@@ -428,6 +437,50 @@ TEST_CASE("surface models: the KeyLab mkII in Cubase mode") {
   auto fader = k.handle(midi::Message{{0xE0, 0x00, 0x40}});
   REQUIRE(fader.size() == 1);
   CHECK(fader[0].kind == SurfaceAction::Kind::Fader);
+}
+
+TEST_CASE("keylab: the display says the recorder's jog mode when its push switches it, and while off the playhead") {
+  SurfaceSnapshot s;
+  s.performances = {"Song A"};
+  s.currentPerformance = 0;
+  s.transport.jogMovesTape = true;
+  XTouch k;
+  k.setModel(*surfaceModel("keylab-mk2"));
+  auto lcd = [](const std::vector<midi::Message>& out) {
+    std::string text;
+    for (const auto& m : out)
+      if (m.bytes.size() > 10 && m.bytes[0] == 0xF0 && m.bytes[3] == 0x6B && m.bytes[8] == 0x60)
+        for (std::size_t i = 10; i + 1 < m.bytes.size(); ++i) text += m.bytes[i] >= 0x20 ? static_cast<char>(m.bytes[i]) : '|';
+    return text;
+  };
+  k.reset();
+  double t = XTouch::kGreetingSeconds + 1.0;
+  k.setTime(t);
+  (void)k.update(s);
+  k.handle(Message::noteOn(1, 84, 127));  // the jog's push: zoom
+  k.setTime(t += 0.5);
+  CHECK(lcd(k.update(s)) == "Jog wheel||Zoom|");
+  k.setTime(t += 2.0);
+  CHECK(lcd(k.update(s)) == "Recorder    Zoom||No MIDI track|");
+  k.handle(Message::noteOn(1, 84, 127));  // sound
+  k.setTime(t += 0.5);
+  CHECK(lcd(k.update(s)) == "Jog wheel||Track sound|");
+  k.handle(Message::noteOn(1, 84, 127));  // the playhead
+  k.setTime(t += 0.5);
+  CHECK(lcd(k.update(s)) == "Jog wheel||Playhead|");
+  k.setTime(t += 2.0);
+  CHECK(lcd(k.update(s)) == "Recorder||No MIDI track|");  // on the playhead: no mode shown
+  // The selected MIDI track and its sound, also with an audio track selected in the recorder.
+  s.strips.push_back({.id = "in:q:3", .name = "Vocal", .selected = true, .detail = "In 3"});
+  s.soundTrack = "Piano";
+  s.soundText = "001 Full Grand";
+  k.setTime(t += 0.5);
+  CHECK(lcd(k.update(s)) == "Piano||001 Full Grand|");
+  // Unchanged: not again at once, but after a while (the KeyLab writes over it itself: a pedal).
+  k.setTime(t += 0.5);
+  CHECK(lcd(k.update(s)).empty());
+  k.setTime(t += XTouch::kLcdRefresh);
+  CHECK(lcd(k.update(s)) == "Piano||001 Full Grand|");
 }
 
 TEST_CASE("surface models: the KeyLab's display shows what a hand moved, then the performance") {
@@ -623,7 +676,7 @@ TEST_CASE("xtouch: in the recorder ZOOM puts the jog wheel on the zoom, and back
   x.update(s);
   auto a = x.handle(Message::noteOn(1, note::Zoom, 127));
   REQUIRE(a.size() == 1);
-  CHECK(a[0].kind == SurfaceAction::Kind::JogZoom);
+  CHECK(a[0].kind == SurfaceAction::Kind::JogMode);
   CHECK(a[0].value == 1.0f);
   CHECK(contains(x.update(s), mackie::led(note::Zoom, true)));
   a = x.handle(Message::cc(1, 60, 2));
@@ -636,7 +689,7 @@ TEST_CASE("xtouch: in the recorder ZOOM puts the jog wheel on the zoom, and back
   CHECK(x.handle(Message::cc(1, 60, 1))[0].kind == SurfaceAction::Kind::Scrub);
 }
 
-TEST_CASE("keylab: in the recorder the jog moves the playhead and its push switches to zoom") {
+TEST_CASE("keylab: in the recorder the jog moves the playhead; its push goes zoom, sound, playhead") {
   XTouch k;
   k.setModel(*surfaceModel("keylab-mk2"));
   k.setTime(0.0);
@@ -646,13 +699,59 @@ TEST_CASE("keylab: in the recorder the jog moves the playhead and its push switc
   CHECK(k.handle(Message::cc(1, 60, 1))[0].kind == SurfaceAction::Kind::Scrub);
   auto a = k.handle(Message::noteOn(1, 84, 127));  // the jog's push (Marker)
   REQUIRE(a.size() == 1);
-  CHECK(a[0].kind == SurfaceAction::Kind::JogZoom);
+  CHECK(a[0].kind == SurfaceAction::Kind::JogMode);
   CHECK(k.handle(Message::cc(1, 60, 1))[0].kind == SurfaceAction::Kind::Zoom);
+  a = k.handle(Message::noteOn(1, 84, 127));  // again: the selected track's sound
+  REQUIRE(a.size() == 1);
+  CHECK(a[0].value == 2.0f);
+  a = k.handle(Message::cc(1, 60, 1));
+  REQUIRE(a.size() == 1);
+  CHECK(a[0].kind == SurfaceAction::Kind::SoundBrowse);
+  CHECK(a[0].value == 1.0f);  // loaded as it turns: the push is taken
+  CHECK(a[0].delta == 1);
+  a = k.handle(Message::noteOn(1, 84, 127));  // and round to the playhead
+  REQUIRE(a.size() == 1);
+  CHECK(a[0].value == 0.0f);
+  CHECK(k.handle(Message::cc(1, 60, 1))[0].kind == SurfaceAction::Kind::Scrub);
+  // The knobs have their Sound mode in the recorder (the jog wheel is the tape's there).
+  bool inst = false;
+  for (int i = 0; i < 8 && !inst; ++i) {
+    k.handle(Message::noteOn(1, note::Right, 127));
+    const auto e = k.handle(Message::cc(1, 16, 1));
+    inst = !e.empty() && e[0].mode == EncoderMode::Inst;
+  }
+  CHECK(inst);
   // Outside the recorder: the sounds, as before.
   s.transport.jogMovesTape = false;
   k.update(s);
   CHECK(k.handle(Message::cc(1, 60, 1))[0].kind == SurfaceAction::Kind::SoundBrowse);
   CHECK(k.handle(Message::noteOn(1, 84, 127))[0].kind == SurfaceAction::Kind::SoundLoad);
+}
+
+TEST_CASE("keylab: the recorder's jog mode sticks through track changes, banking and page changes") {
+  XTouch k;
+  k.setModel(*surfaceModel("keylab-mk2"));
+  k.setTime(0.0);
+  auto s = inputs(8);
+  s.page = SurfacePage::MidiTracks;
+  s.transport.jogMovesTape = true;
+  k.update(s);
+  k.handle(Message::noteOn(1, 84, 127));
+  k.handle(Message::noteOn(1, 84, 127));  // sound
+  auto turn = [&] { const auto a = k.handle(Message::cc(1, 60, 1)); return a.empty() ? SurfaceAction::Kind::Command : a[0].kind; };
+  CHECK(turn() == SurfaceAction::Kind::SoundBrowse);
+  k.handle(Message::noteOn(1, note::Select + 1, 127));  // another track
+  k.setTime(0.1);
+  k.handle(Message::noteOn(1, note::Select + 1, 0));
+  k.update(s);
+  CHECK(turn() == SurfaceAction::Kind::SoundBrowse);
+  k.handle(Message::noteOn(1, 49, 127));  // Next
+  k.update(s);
+  CHECK(turn() == SurfaceAction::Kind::SoundBrowse);
+  s.strips[0].selected = true;  // the selection moved
+  k.setTime(5.0);
+  k.update(s);
+  CHECK(turn() == SurfaceAction::Kind::SoundBrowse);
 }
 
 TEST_CASE("xtouch: MARKER sets the left marker, Shift+MARKER the right - CYCLE loops") {
@@ -934,7 +1033,7 @@ TEST_CASE("help: a surface's button says what it would do, without doing it") {
   h = explainSurface(x, press(note::Zoom));
   REQUIRE(h);
   REQUIRE(h->views.size() == 3);
-  CHECK(h->views[2].title == "Jog wheel: playhead or zoom");
+  CHECK(h->views[2].title == "Jog wheel: playhead, zoom or sound");
   h = explainSurface(x, Message::cc(1, 60, 1));
   REQUIRE(h);
   REQUIRE(h->views.size() == 3);

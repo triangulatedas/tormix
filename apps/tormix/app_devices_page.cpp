@@ -94,10 +94,13 @@ void App::drawHardwarePrefs(std::size_t device) {
   if (model->info.backend == "system") ImGui::TextDisabled("Kept by Tormix for the %s", model->info.name.c_str());
   else ImGui::TextDisabled("Stored in the %s itself", model->info.name.c_str());
   ImGui::Dummy(ImVec2(0, 4));
+  const auto rows = settingRows(*model);
+  float labelW = 200.0f;  // as wide as the longest label, so none runs under its control
+  for (const auto& [id, label] : rows) labelW = std::max(labelW, ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().CellPadding.x * 2 + 8.0f);
   if (ImGui::BeginTable("##settings", 2, ImGuiTableFlags_RowBg)) {
-    ImGui::TableSetupColumn("Setting", ImGuiTableColumnFlags_WidthFixed, 200);
+    ImGui::TableSetupColumn("Setting", ImGuiTableColumnFlags_WidthFixed, labelW);
     ImGui::TableSetupColumn("Value");
-    for (const auto& [id, label] : settingRows(*model)) {
+    for (const auto& [id, label] : rows) {
       const auto* p = session().param(id);
       if (!p) continue;
       ImGui::PushID(id.c_str());
@@ -523,6 +526,7 @@ void App::drawDevicesPopup() {
   // The cables, and where the input they land on starts.
   const ImVec2 mouse = ImGui::GetIO().MousePos;
   std::optional<std::size_t> hotCable;
+  std::string hotCableText;  // "<device> ADAT out 1-8 into <device>, from ADAT 1"
   for (std::size_t i = 0; i < layouts_.links.size(); ++i) {
     const auto& l = layouts_.links[i];
     auto* fb = findBox(l.from);
@@ -536,7 +540,10 @@ void App::drawDevicesPopup() {
       if (j.key == l.toFirst) in = &j;
     if (!in) continue;
     const bool hot = ImGui::IsWindowHovered() && nearCable(o->pos, in->pos, mouse);
-    if (hot) hotCable = i;
+    if (hot) {
+      hotCable = i;
+      hotCableText = std::format("{} {} into {}, from {}", fb->title, o->label, tb->title, l.toFirst);
+    }
     cable(o->pos, in->pos, hot ? theme::kBrandSpark : theme::kBrandElectric, hot ? 4.0f : 3.0f);
     dl->AddCircleFilled(o->pos, 4.0f, theme::kBrandSpark);
     dl->AddCircleFilled(in->pos, 4.0f, theme::kBrandElectric);
@@ -571,8 +578,7 @@ void App::drawDevicesPopup() {
   // Click a cable: where it starts on the inputs, or remove it.
   auto& editing = cableEditing_;
   if (hotCable && !dragging) {
-    const auto& l = layouts_.links[*hotCable];
-    ImGui::SetTooltip("%s into %s, from %s\nClick to change or remove", l.fromPrefix.c_str(), shortName(l.to).c_str(), l.toFirst.c_str());
+    ImGui::SetTooltip("%s\nClick to change or remove", hotCableText.c_str());
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
       editing = *hotCable;
       ImGui::OpenPopup("##cable");

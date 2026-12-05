@@ -53,6 +53,12 @@ class IntegraLink {
   void readParts();
   void readPartsIn(double seconds);
   void readPartsAfterEdit();
+  // One part, ahead of other requests (a sound turned on the device: what does it play now?),
+  // and when each part (1..16) last answered (-1 = not since it was connected).
+  void readPart(int number);
+  [[nodiscard]] double partReadAt(int number) const {
+    return number >= 1 && number <= 16 ? s_.partReadAt[static_cast<std::size_t>(number - 1)] : -1.0;
+  }
 
   // System Master Level: once read; set (the newest value only waits to go out); read again.
   [[nodiscard]] std::optional<int> masterLevel() const { return s_.masterLevel; }
@@ -72,6 +78,7 @@ class IntegraLink {
     std::vector<std::string> studioSets;  // 64 once read; empty until then
     std::string currentSet;               // name of the loaded Studio Set
     std::array<std::optional<midi::integra::Part>, 16> parts{};
+    std::array<double, 16> partReadAt{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
     double partsDueAt = -1;            // when to read the parts; -1 = not due
     std::vector<midi::Message> outbox;  // requests, sent a few ms apart (it drops bursts)
     double levelSetAt = -10.0;          // when the Master Level was last set

@@ -9,7 +9,7 @@ add_library(tormix_backend_quantum STATIC
 target_include_directories(tormix_backend_quantum PUBLIC quantum/include)
 target_link_libraries(tormix_backend_quantum
   PUBLIC tormix_mixer nlohmann_json::nlohmann_json
-  PRIVATE ZLIB::ZLIB tormix_warnings)
+  PRIVATE ZLIB::ZLIB tormix_audio tormix_warnings)
 
 # Focusrite Scarlett 2nd gen (and later Scarlett 2 protocol devices): direct USB control.
 if(APPLE)

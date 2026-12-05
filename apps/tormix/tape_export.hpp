@@ -130,9 +130,19 @@ struct MasterPlan {
   std::vector<Hardware> hardware;  // each device once, in tape order
   double hardwareEnd = 0;          // the last event a device plays
 };
-// Muted tracks and those in `out` are left out; MIDI tracks that play nowhere too.
+// The mixer channels hardware comes back on while the master replays it, each with the device's
+// name: an audio track recorded from one of them is left out of the master, as the device plays
+// its notes again (else it would sound twice). Only MIDI tracks that play (not muted, not in
+// `out`, with events) count.
+[[nodiscard]] std::map<std::string, std::string> replayedChannels(std::span<const midi::TapeTrack> tape, const std::set<std::string>& out,
+                                                                  const std::function<TrackSound(const std::string& track)>& sound,
+                                                                  const std::function<DeviceReturn(const std::string& port)>& where);
+// Muted tracks and those in `out` are left out; MIDI tracks that play nowhere too; and audio
+// tracks recorded from a channel replayed hardware comes back on (replayedChannels; no `where`:
+// none).
 [[nodiscard]] MasterPlan planMaster(std::span<const midi::TapeTrack> tape, double masterDb, const std::set<std::string>& out,
-                                    const std::function<TrackSound(const std::string& track)>& sound);
+                                    const std::function<TrackSound(const std::string& track)>& sound,
+                                    const std::function<DeviceReturn(const std::string& port)>& where = {});
 
 // What the real-time pass records with (the app's RecorderAudio): inputs besides the tracks
 // (ids "export:<n>"; level() and problem() take them too, as they take tracks), whether they

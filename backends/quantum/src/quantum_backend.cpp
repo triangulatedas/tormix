@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
 #include <format>
 #include <mutex>
 #include <optional>
@@ -14,6 +17,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "tormix/audio/devices.hpp"
 #include "tormix/mixer/event_queue.hpp"
 #include "tormix/platform/net.hpp"
 #include "tormix/quantum/model.hpp"
@@ -31,7 +35,9 @@ using Clock = std::chrono::steady_clock;
 constexpr std::uint8_t kClientDevices = 0x64;
 constexpr std::uint8_t kClientMixer = 0x6a;
 constexpr auto kKeepAliveInterval = 1s;
+constexpr auto kPresenceInterval = 1s;  // how often the system is asked whether the Quantum is there
 constexpr auto kReconnectDelay = 2s;
+constexpr auto kNoStateWait = 5s;  // the Quantum there but no state from ucdaemon this long: connect again
 constexpr auto kMeterInterval = 33ms;  // publish meter peaks ~30 times a second
 constexpr auto kDeviceListGrace = 1s;  // wait this long for UpdateDevices before using defaults
 
@@ -51,7 +57,8 @@ std::string subscribeJson() {
 class QuantumBackend final : public IMixerBackend {
  public:
   explicit QuantumBackend(BackendOptions options) : options_(std::move(options)) {
-    if (options_.port == 0) options_.port = ucnet::kDefaultPort;
+    portGiven_ = options_.port != 0;  // --port: that one only
+    if (!portGiven_) options_.port = ucnet::kDefaultPort;
   }
   ~QuantumBackend() override { stop(); }
 
@@ -75,15 +82,15 @@ class QuantumBackend final : public IMixerBackend {
     if (!native) return std::unexpected(Error{Error::Code::NotFound, std::format("unknown parameter '{}'", paramId)});
     std::optional<ucnet::Packet> packet;
     if (const auto* f = std::get_if<float>(&value)) {
-      packet = ucnet::makeParamValue(kClientMixer, ucnet::kEndpointMixer, *native, std::clamp(*f, 0.0f, 1.0f));
+      packet = ucnet::makeParamValue(kClientMixer, mixerEp_.load(), *native, std::clamp(*f, 0.0f, 1.0f));
     } else {
       const auto& text = std::get<std::string>(value);
       if (native->ends_with("/color")) {  // colors travel as "#RRGGBB" (or "" for none) and go out as PC
         auto abgr = colorToDevice(text);
         if (!abgr) return std::unexpected(Error{Error::Code::InvalidArgument, "color must be #RRGGBB or empty"});
-        packet = ucnet::makeColorValue(kClientMixer, ucnet::kEndpointMixer, *native, *abgr);
+        packet = ucnet::makeColorValue(kClientMixer, mixerEp_.load(), *native, *abgr);
       } else {
-        packet = ucnet::makeStringValue(kClientMixer, ucnet::kEndpointMixer, *native, text);
+        packet = ucnet::makeStringValue(kClientMixer, mixerEp_.load(), *native, text);
       }
     }
     std::scoped_lock lock(mutex_);
@@ -108,7 +115,7 @@ class QuantumBackend final : public IMixerBackend {
       return std::unexpected(Error{Error::Code::InvalidArgument, "invalid scene name"});
     std::scoped_lock lock(mutex_);
     if (deviceId_.empty()) return std::unexpected(Error{Error::Code::NotConnected, "no device"});
-    outgoing_.push_back(ucnet::makeFileRequest(kClientMixer, ucnet::kEndpointMixer, nextFileRequest_++, "Dele" + sceneFile(name)));
+    outgoing_.push_back(ucnet::makeFileRequest(kClientMixer, mixerEp_.load(), nextFileRequest_++, "Dele" + sceneFile(name)));
     return {};
   }
 
@@ -128,7 +135,7 @@ class QuantumBackend final : public IMixerBackend {
   void queueSceneListLocked() {
     const auto id = nextFileRequest_++;
     sceneListRequests_.insert(id);
-    outgoing_.push_back(ucnet::makeFileRequest(kClientMixer, ucnet::kEndpointMixer, id, "Listscene"));
+    outgoing_.push_back(ucnet::makeFileRequest(kClientMixer, mixerEp_.load(), id, "Listscene"));
   }
 
   std::expected<void, Error> presetCommand(std::string_view command, std::string_view name) {
@@ -139,7 +146,7 @@ class QuantumBackend final : public IMixerBackend {
     msg["presetFile"] = sceneFile(name);
     std::scoped_lock lock(mutex_);
     if (deviceId_.empty()) return std::unexpected(Error{Error::Code::NotConnected, "no device"});
-    outgoing_.push_back(ucnet::makeJson(kClientMixer, ucnet::kEndpointMixer, msg.dump()));
+    outgoing_.push_back(ucnet::makeJson(kClientMixer, mixerEp_.load(), msg.dump()));
     return {};
   }
 
@@ -148,7 +155,7 @@ class QuantumBackend final : public IMixerBackend {
       auto reason = session(st);
       if (st.stop_requested()) break;
       if (!currentDevice().empty()) events_.push(DisconnectedEvent{currentDevice(), reason});
-      else log(LogEvent::Level::Warn, reason);
+      else log(reason.ends_with(" is back") ? LogEvent::Level::Info : LogEvent::Level::Warn, reason);
       std::unique_lock lock(mutex_);
       // What was asked of that connection isn't for the next one (it may be another Quantum,
       // or changed meanwhile in Universal Control).
@@ -159,9 +166,43 @@ class QuantumBackend final : public IMixerBackend {
     }
   }
 
+  // The next announcement from ucdaemon on `udp` (waiting up to `wait`); nullopt when none came.
+  static std::optional<ucnet::Announcement> announcement(platform::UdpSocket& udp, std::chrono::milliseconds wait, std::stop_token st) {
+    std::array<std::byte, 2048> buf{};
+    const auto until = Clock::now() + wait;
+    do {
+      auto n = udp.recv(buf, std::min<std::chrono::milliseconds>(wait, 200ms));
+      if (!n) return std::nullopt;
+      if (*n > 0)
+        if (auto a = ucnet::parseAnnouncement(std::span(buf.data(), *n))) return a;
+    } while (!st.stop_requested() && Clock::now() < until);
+    return std::nullopt;
+  }
+  // Takes what an announcement says; true when it differs from what is used now.
+  bool follow(const ucnet::Announcement& a) {
+    bool moved = false;
+    if (!portGiven_ && a.port != options_.port) {
+      options_.port = a.port;
+      moved = true;
+    }
+    if (a.mixer != mixerEp_.load()) {
+      mixerEp_ = a.mixer;
+      moved = true;
+    }
+    return moved;
+  }
+
   // One connection lifetime; returns the reason it ended.
   std::string session(std::stop_token st) {
+    // ucdaemon's announcements: where it listens and where the Quantum's mixer is, both of
+    // which change (it started again; the Quantum was switched off and on).
+    auto discovery = platform::UdpSocket::bindShared(ucnet::kDiscoveryPort);
     auto tcp = platform::TcpSocket::connect(options_.host, options_.port, 2s);
+    if (!tcp && discovery)
+      if (const auto a = announcement(*discovery, 4s, st); a && follow(*a)) {
+        log(LogEvent::Level::Info, std::format("ucdaemon announces port {}, mixer {:#04x}", options_.port, mixerEp_.load()));
+        tcp = platform::TcpSocket::connect(options_.host, options_.port, 2s);
+      }
     if (!tcp) return std::format("cannot reach ucdaemon at {}:{}: {}", options_.host, options_.port, tcp.error().message);
     auto udp = platform::UdpSocket::bindLoopback();
     if (!udp) return "cannot open UDP meter socket: " + udp.error().message;
@@ -173,7 +214,7 @@ class QuantumBackend final : public IMixerBackend {
     };
     const auto sub = subscribeJson();
     for (auto [client, endpoint] : {std::pair{kClientDevices, ucnet::kEndpointDevices},
-                                    std::pair{kClientMixer, ucnet::kEndpointMixer}}) {
+                                    std::pair{kClientMixer, mixerEp_.load()}}) {
       if (auto r = send(ucnet::makeUdpAnnounce(endpoint, udp->port())); !r) return r.error().message;
       if (auto r = send(ucnet::makeJson(client, endpoint, sub)); !r) return r.error().message;
     }
@@ -185,13 +226,26 @@ class QuantumBackend final : public IMixerBackend {
     std::optional<json> pendingSync;
     auto pendingSince = Clock::now();
     std::optional<DeviceInfo> deviceInfo;
+    bool listedEmpty = false;  // ucdaemon said it has no device: no model from a Synchronize
     std::optional<DeviceModel> model;
     std::vector<float> meterPeaks;  // max per meter slot since the last MetersEvent
     auto lastMeters = Clock::now();
+    // ucdaemon keeps a Quantum that is switched off in its list, with the state it had: the
+    // system's USB audio device is what tells. Gone (twice in a row, a second apart): this
+    // connection ends, the app shows it lost. Not there when the model came: held back until
+    // it is, then a fresh connection (ucdaemon's state from before is stale).
+    auto lastPresence = Clock::now() - kPresenceInterval;
+    int absent = 0;
+    bool heldBack = false;
+    const auto connectedAt = Clock::now();
+    const auto present = [&](const std::string& name) { return audio::systemDevicePresent(name); };
 
     while (!st.stop_requested()) {
       auto n = tcp->recv(buf, 10ms);
       if (!n) return n.error().message;
+      if (discovery)
+        if (const auto a = announcement(*discovery, 0ms, st); a && follow(*a))
+          return std::format("ucdaemon moved the Quantum (port {}, mixer {:#04x}): connecting there", options_.port, mixerEp_.load());
       decoder.feed(std::span(buf.data(), *n));
 
       while (auto packet = decoder.next()) {
@@ -207,8 +261,22 @@ class QuantumBackend final : public IMixerBackend {
             auto msg = json::parse(*text, nullptr, false);
             if (msg.is_discarded()) continue;
             const auto id = msg.value("id", std::string{});
+            if (static const char* logFile = std::getenv("TORMIX_UCNET_LOG"); logFile) {
+              if (std::FILE* f = std::fopen(logFile, "a")) {
+                std::fprintf(f, "%s\n", id == "Synchronize" ? "{\"id\":\"Synchronize\",\"logged\":\"content left out\"}" : msg.dump().c_str());
+                std::fclose(f);
+              }
+            }
             if (id == "UpdateDevices") {
-              deviceInfo = parseDeviceInfo(msg);
+              // ucdaemon runs on when the Quantum is switched off or unplugged: the device leaves
+              // its list then, and comes back to it. Gone: this connection ends (the app shows it
+              // lost and connects again). Back: connect again, the subscription brings its state.
+              auto listed = parseDeviceInfo(msg);
+              if (model && (!listed || listed->id != model->info.id))
+                return std::format("{} is gone (switched off or unplugged)", model->info.name);
+              if (!model && listed && listedEmpty) return std::format("{} is back", listed->name);
+              listedEmpty = !listed;
+              deviceInfo = std::move(listed);
             } else if (id == "Synchronize") {
               pendingSync = std::move(msg);
               pendingSince = Clock::now();
@@ -264,7 +332,28 @@ class QuantumBackend final : public IMixerBackend {
         }
       }
 
+      if (Clock::now() - lastPresence >= kPresenceInterval && (model || deviceInfo)) {
+        lastPresence = Clock::now();
+        const auto& name = model ? model->info.name : deviceInfo->name;
+        const bool here = present(name);
+        if (model) {
+          absent = here ? 0 : absent + 1;
+          if (absent >= 2) return std::format("{} is gone (switched off or unplugged)", name);
+        } else if (here && (heldBack || Clock::now() - connectedAt > kNoStateWait)) {
+          // Back: a fresh connection gets its state (ucdaemon doesn't send it to a connection
+          // made while the Quantum was off).
+          return std::format("{} is back", name);
+        }
+      }
+
       // Publish the model once we have Synchronize (+ device list, or after a grace period).
+      if (pendingSync && listedEmpty) pendingSync.reset();
+      if (pendingSync && deviceInfo && !present(deviceInfo->name)) {  // switched off: its state is old
+        pendingSync.reset();
+        if (!heldBack)
+          log(LogEvent::Level::Info, std::format("{}: waiting for it in the system's audio devices (switched off?)", deviceInfo->name));
+        heldBack = true;
+      }
       if (pendingSync && (deviceInfo || Clock::now() - pendingSince > kDeviceListGrace)) {
         DeviceInfo info = deviceInfo.value_or(DeviceInfo{.id = "quantum-0", .name = "Quantum", .backend = "quantum"});
         auto built = [&]() -> std::expected<DeviceModel, Error> {
@@ -314,7 +403,7 @@ class QuantumBackend final : public IMixerBackend {
       if (Clock::now() - lastKeepAlive >= kKeepAliveInterval) {
         lastKeepAlive = Clock::now();
         if (auto r = send(ucnet::makeKeepAlive(kClientDevices, ucnet::kEndpointDevices)); !r) return r.error().message;
-        if (auto r = send(ucnet::makeKeepAlive(kClientMixer, ucnet::kEndpointMixer)); !r) return r.error().message;
+        if (auto r = send(ucnet::makeKeepAlive(kClientMixer, mixerEp_.load())); !r) return r.error().message;
       }
 
       std::vector<ucnet::Packet> out;
@@ -350,7 +439,10 @@ class QuantumBackend final : public IMixerBackend {
     deviceId_ = std::move(id);
   }
 
-  BackendOptions options_;
+  BackendOptions options_;  // its port: the one ucdaemon was last found on (the backend thread only)
+  bool portGiven_ = false;
+  // The Quantum's mixer endpoint in ucdaemon, as last announced (the commands read it too).
+  std::atomic<std::uint8_t> mixerEp_{ucnet::kEndpointMixer};
   EventQueue<BackendEvent> events_;
   std::mutex mutex_;
   std::condition_variable_any wake_;

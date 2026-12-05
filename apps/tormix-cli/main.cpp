@@ -1538,6 +1538,15 @@ std::optional<tormix::audio::plugins::Plugin> findInstrument(const std::string& 
 // --preset TEXT: the instrument's first preset whose path contains TEXT; without it, its first
 // preset (many instruments are silent until a sound is loaded).
 bool loadPresetFor(tormix::audio::Instrument& inst, const std::string& text) {
+  // A .vstpreset file by its path (a reel's or a slot's sound): that one.
+  if (std::error_code ec; text.ends_with(".vstpreset") && std::filesystem::is_regular_file(text, ec)) {
+    if (auto r = inst.loadPreset(text); !r) {
+      std::println(stderr, "{}", r.error());
+      return false;
+    }
+    std::println("preset: {}", text);
+    return true;
+  }
   const auto all = inst.presets();
   for (const auto& p : all) {
     if (!text.empty() && !lower(p.string()).contains(lower(text))) continue;
@@ -1699,12 +1708,22 @@ int cmdPluginPlay(const Options& o) {
   using namespace tormix::midi;
   Ports ports;
   std::vector<PortEvent> events;
-  ports.poll(events);
   // --in, else the first hardware input (a keyboard, most likely).
   const std::string want = lower(o.midiIn);
+  const auto matches = [&](const PortEvent& e) {
+    return e.port.direction == Direction::In && e.kind == PortEvent::Kind::Added &&
+           (want.empty() ? e.port.hardware : lower(e.port.ref.label()).contains(want));
+  };
+  // Right after another program let go of MIDI (Tormix quit), the ports can take a moment
+  // to be listed: look again for up to 2 s.
+  ports.poll(events);
+  for (int tries = 0; tries < 20 && std::ranges::none_of(events, matches); ++tries) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    ports.poll(events);
+  }
   std::unique_ptr<Input> input;
   for (const auto& e : events)
-    if (e.port.direction == Direction::In && !input && (want.empty() ? e.port.hardware : lower(e.port.ref.label()).contains(want))) {
+    if (matches(e) && !input) {
       auto* target = inst->get();
       auto in = ports.openInput(e.port.ref, {.sysex = false}, [target](const Message& m) { target->send(m.bytes); });
       if (!in) {

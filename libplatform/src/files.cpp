@@ -1,4 +1,5 @@
 #include "tormix/platform/files.hpp"
+#include "tormix/platform/paths.hpp"
 
 #include <cerrno>
 #include <cstring>
@@ -49,7 +50,7 @@ std::expected<void, std::string> writeFileAtomic(const std::filesystem::path& fi
   auto fail = [&](std::string why) -> std::expected<void, std::string> {
     std::error_code ignored;
     std::filesystem::remove(tmp, ignored);
-    return std::unexpected(std::format("cannot write {}: {}", file.string(), why));
+    return std::unexpected(std::format("cannot write {}: {}", tildePath(file), why));
   };
 #if defined(_WIN32)
   {
@@ -74,10 +75,10 @@ std::expected<void, std::string> writeFileAtomic(const std::filesystem::path& fi
 
 std::expected<std::string, std::string> readFile(const std::filesystem::path& file) {
   std::ifstream in(file, std::ios::binary);
-  if (!in) return std::unexpected(std::format("cannot read {}", file.string()));
+  if (!in) return std::unexpected(std::format("cannot read {}", tildePath(file)));
   std::ostringstream ss;
   ss << in.rdbuf();
-  if (in.bad()) return std::unexpected(std::format("cannot read {}", file.string()));
+  if (in.bad()) return std::unexpected(std::format("cannot read {}", tildePath(file)));
   return std::move(ss).str();
 }
 

@@ -48,6 +48,7 @@ std::optional<std::string> IntegraLink::update(const midi::Rig& rig, std::span<c
         s_.studioSets[static_cast<std::size_t>(n->index)] = n->name;
       } else if (auto p = integra::partReply(r.msg)) {
         s_.parts[static_cast<std::size_t>(p->number - 1)] = *p;
+        s_.partReadAt[static_cast<std::size_t>(p->number - 1)] = ImGui::GetTime();
       } else if (auto c = integra::studioSetCurrentNameReply(r.msg)) {
         s_.currentSet = *c;
       } else if (auto l = integra::masterLevelReply(r.msg)) {
@@ -126,6 +127,13 @@ void IntegraLink::readParts() {
   for (int n = 1; n <= 16; ++n) requests.push_back(integra::partRequest(n));
   std::erase_if(s_.outbox, [&](const midi::Message& m) { return std::ranges::contains(requests, m); });
   s_.outbox.insert(s_.outbox.end(), requests.begin(), requests.end());
+}
+
+void IntegraLink::readPart(int number) {
+  if (s_.state != State::Done || number < 1 || number > 16) return;
+  const auto request = integra::partRequest(number);
+  std::erase(s_.outbox, request);
+  s_.outbox.insert(s_.outbox.begin(), request);
 }
 
 void IntegraLink::readPartsIn(double seconds) { s_.partsDueAt = ImGui::GetTime() + seconds; }

@@ -1,9 +1,10 @@
 // What the MIDI view draws outside its page: Settings > MIDI (ports, performance switch,
 // clock, port labels), > Controller, > Audio, and its windows (Instruments, Add a software
-// instrument, Add a device, SysEx, Unsaved changes). Its state is in midi_view.cpp.
+// instrument, Add a sound list, SysEx, Unsaved changes). Its state is in midi_view.cpp.
 #include "midi_view.hpp"
 
 #include <algorithm>
+#include <utility>
 #include <cfloat>
 #include <format>
 #include <string>
@@ -88,13 +89,15 @@ void MidiView::drawUnsavedChanges() {
 
 void MidiView::drawInstrumentsWindow() {
   ImGui::SetNextWindowSize(ImVec2(640, 0), ImGuiCond_Appearing);
+  // Never taller than the main window (it scrolls instead of running off the bottom).
+  ImGui::SetNextWindowSizeConstraints(ImVec2(480, 200), ImVec2(FLT_MAX, ImGui::GetMainViewport()->WorkSize.y - 40.0f));
   if (!ImGui::Begin("Instruments", &showInstruments_, ImGuiWindowFlags_NoCollapse)) {
     ImGui::End();
     return;
   }
   // Top: what this is, and adding a device Tormix doesn't know.
   {
-    const char* add = "Add a device...";
+    const char* add = "Add a sound list...";
     const float bw = ImGui::CalcTextSize(add).x + ImGui::GetStyle().FramePadding.x * 2;
     const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
     ImGui::AlignTextToFramePadding();
@@ -442,12 +445,13 @@ void MidiView::drawClockOut() {
 }
 
 void MidiView::drawControllerOptions() {
-  if (ImGui::Checkbox("INST encoder: show the name, push to load", &instLoadOnPush_)) {
+  if (ImGui::Checkbox("Sound browsing: show the name, push to load", &instLoadOnPush_)) {
     instPending_.clear();
     saveUiPrefs();
   }
   if (ImGui::IsItemHovered())
-    ImGui::SetTooltip("Off: turning the encoder changes the sound right away.\nOn: turning shows the sound's name (>Name); pushing the encoder loads it.");
+    ImGui::SetTooltip("The X-Touch's INST encoder and the KeyLab's and MPC's jog wheels.\n"
+                      "Off: turning changes the sound right away.\nOn: turning shows the sound's name (>Name); pushing loads it.");
 }
 
 void MidiView::drawAudioSettings() {
@@ -526,6 +530,7 @@ void MidiView::drawNamingDialog() {
         if (auto got = engine_.takeLearned()) {
           if (got->port == namingPort_) {
             namingControl_ = got;
+            namingFocus_ = true;
             const auto* known = midi::controlFor(controllers_, *got);
             namingName_.fill('\0');
             namingGroup_.fill('\0');
@@ -551,7 +556,8 @@ void MidiView::drawNamingDialog() {
         ImGui::TextDisabled("Name");
         ImGui::SameLine(110);
         ImGui::SetNextItemWidth(220);
-        if (ImGui::IsWindowAppearing() || !ImGui::IsAnyItemActive()) ImGui::SetKeyboardFocusHere();
+        // Once per control: focusing every frame would raise this window over the Type list when it opens.
+        if (std::exchange(namingFocus_, false)) ImGui::SetKeyboardFocusHere();
         const bool enter = ImGui::InputTextWithHint("##ctlname", "e.g. Play, Pad 1", namingName_.data(), namingName_.size(),
                                                     ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::SameLine();

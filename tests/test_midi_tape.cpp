@@ -118,16 +118,17 @@ TEST_CASE("tape: ARMED catches what was played, from after the last silence, on 
   // REC at 25 s with the tape at its start, then STOP right away: keep the moment.
   std::vector<TapeOut> out;
   tape.record(25.0, out);
-  CHECK(tape.position(25.0) == doctest::Approx(5.0));  // the tape moved on to make room
+  // The tape moved on to make room: 5 s caught, in whole bars (3 bars of 2 s at 120 BPM 4/4).
+  CHECK(tape.position(25.0) == doctest::Approx(6.0));
   tape.pause(25.0, out);
   const auto& piano = tape.track("piano")->events;
   REQUIRE(piano.size() == 4);  // from 20 s: the 10 s phrase was before the silence
-  CHECK(piano[0].time == doctest::Approx(0.0));
+  CHECK(piano[0].time == doctest::Approx(1.0));
   CHECK(piano[0].msg == Message::noteOn(1, 60, 100));
-  CHECK(piano[3].time == doctest::Approx(4.0));
+  CHECK(piano[3].time == doctest::Approx(5.0));
   const auto& bass = tape.track("bass")->events;
   REQUIRE(bass.size() == 2);
-  CHECK(bass[0].time == doctest::Approx(0.2));
+  CHECK(bass[0].time == doctest::Approx(1.2));
   CHECK(tape.track("pad")->events.empty());
 }
 
@@ -151,7 +152,10 @@ TEST_CASE("tape: ARMED with nothing played and nothing marked records nothing") 
   tape.setArmed(true, 0.0);
   std::vector<TapeOut> out;
   tape.record(30.0, out);
-  CHECK_FALSE(tape.recording());
+  CHECK(tape.recording());  // it runs, for a track marked while it does
+  tape.pause(31.0, out);
+  CHECK(tape.track("piano")->takes.empty());
+  CHECK_FALSE(tape.canUndo());
 }
 
 TEST_CASE("tape: playback skips muted tracks and the tracks being recorded") {
@@ -365,7 +369,8 @@ TEST_CASE("pre-roll: from 0:00 nothing moves unless a pickup lands before it") {
   tape.input("piano", Message::noteOff(1, 60), 102.5);
   tape.pause(103.0, out);
   CHECK(tape.track("piano")->events.front().time == doctest::Approx(0.0));
-  // Again, with a pickup half a second before 0:00: the reel moves half a second.
+  // Again, with a pickup half a second before 0:00: the reel moves a whole bar (2 s at
+  // 120 BPM 4/4), so the downbeat stays on the grid: the pickup at 1.5 s, the downbeat on bar 2.
   Tape t2;
   t2.ensure("piano").record = true;
   t2.setPreRoll(2.0);
@@ -376,8 +381,9 @@ TEST_CASE("pre-roll: from 0:00 nothing moves unless a pickup lands before it") {
   t2.input("piano", Message::noteOff(1, 60), 102.5);
   t2.pause(103.0, out);
   const auto& e = t2.track("piano")->events;
-  CHECK(e.front().time == doctest::Approx(0.0));
-  CHECK(e[2].time == doctest::Approx(0.5));
+  CHECK(e.front().time == doctest::Approx(1.5));
+  CHECK(e[2].time == doctest::Approx(2.0));
+  CHECK(t2.tempo().barBeat(e[2].time) == std::pair{2, 1});
 }
 
 TEST_CASE("tape: tidy drops note-offs that end nothing") {
@@ -521,6 +527,90 @@ TEST_CASE("loop: markers swap when set the wrong way round - loop off without a 
   CHECK_FALSE(empty.looping());
 }
 
+TEST_CASE("tape: a track marked while recording joins the take from there, unmarked leaves it") {
+  Tape tape;
+  tape.ensure("piano");  // not marked when Record is pressed
+  tape.ensure("bass");
+  {
+    std::vector<TapeOut> o;
+    tape.record(0.0, o);  // nothing marked: it records all the same
+    CHECK(tape.recording());
+    tape.pause(0.0, o);
+    CHECK_FALSE(tape.canUndo());  // nothing recorded, nothing to undo
+  }
+  tape.ensure("bass").record = true;
+  std::vector<TapeOut> out;
+  tape.record(0.0, out);
+  REQUIRE(tape.recording());
+  tape.input("piano", Message::noteOn(1, 60, 100), 1.0);  // not marked yet: not recorded
+  tape.input("piano", Message::noteOff(1, 60), 1.5);
+  tape.setRecord("piano", true, 2.0);
+  tape.input("piano", Message::noteOn(1, 62, 100), 3.0);
+  tape.input("piano", Message::noteOff(1, 62), 3.5);
+  tape.input("bass", Message::noteOn(2, 36, 100), 3.0);
+  tape.input("bass", Message::noteOff(2, 36), 3.2);
+  tape.setRecord("bass", false, 4.0);  // unmarked: its take ends here
+  tape.input("bass", Message::noteOn(2, 38, 100), 5.0);
+  tape.input("bass", Message::noteOff(2, 38), 5.2);
+  tape.pause(6.0, out);
+  const auto* p = tape.track("piano");
+  REQUIRE(p->takes.size() == 1);
+  CHECK(p->takes[0].begin == doctest::Approx(2.0));
+  CHECK(p->takes[0].end == doctest::Approx(6.0));
+  REQUIRE(p->events.size() == 2);
+  CHECK(p->events[0].msg.note() == 62);
+  CHECK(p->record);
+  const auto* b = tape.track("bass");
+  REQUIRE(b->takes.size() == 1);
+  CHECK(b->takes[0].begin == doctest::Approx(0.0));
+  CHECK(b->takes[0].end == doctest::Approx(4.0));
+  REQUIRE(b->events.size() == 2);  // the note after 4 s isn't in it
+  CHECK(b->events[0].msg.note() == 36);
+  CHECK_FALSE(b->record);
+}
+
+TEST_CASE("tape: takes move to another track - one take, or all a track holds (its control data too)") {
+  Tape tape;
+  tape.ensure("piano").record = true;
+  tape.ensure("bass");
+  auto& vox = tape.ensure("vox");
+  vox.audio = true;
+  std::vector<TapeOut> out;
+  auto take = [&](double at, int note) {
+    tape.locate(at, 100.0 + at, out);
+    tape.record(100.0 + at, out);
+    tape.input("piano", Message::noteOn(1, note, 100), 100.5 + at);
+    tape.input("piano", Message::cc(1, 1, 90), 100.6 + at);  // control data, in the take
+    tape.input("piano", Message::noteOff(1, note), 100.8 + at);
+    tape.pause(101.0 + at, out);
+  };
+  take(0.0, 60);
+  take(4.0, 64);
+  REQUIRE(tape.track("piano")->takes.size() == 2);
+  const int second = tape.track("piano")->takes[1].id;
+  // One take, a second later too.
+  CHECK(tape.moveTakesTo("piano", second, "bass", 1.0));
+  REQUIRE(tape.track("piano")->takes.size() == 1);
+  REQUIRE(tape.track("bass")->takes.size() == 1);
+  CHECK(tape.track("bass")->takes[0].begin == doctest::Approx(5.0));
+  REQUIRE(tape.track("bass")->events.size() == 3);
+  CHECK(tape.track("bass")->events[0].time == doctest::Approx(5.5).epsilon(0.01));
+  CHECK(tape.track("bass")->events[1].msg == Message::cc(1, 1, 90));
+  // All of a track: its takes go on top of what the other holds; nothing is left behind.
+  CHECK(tape.moveTakesTo("piano", std::nullopt, "bass", 0.0));
+  CHECK(tape.track("piano")->takes.empty());
+  CHECK(tape.track("piano")->events.empty());
+  CHECK(tape.track("bass")->takes.size() == 2);
+  CHECK(tape.track("bass")->events.size() == 6);
+  // MIDI to audio: no. Undo: back as it was.
+  CHECK_FALSE(tape.moveTakesTo("bass", std::nullopt, "vox", 0.0));
+  tape.undo(200.0, out);
+  CHECK(tape.track("piano")->takes.size() == 1);
+  tape.undo(200.0, out);
+  CHECK(tape.track("piano")->takes.size() == 2);
+  CHECK(tape.track("bass")->takes.empty());
+}
+
 TEST_CASE("loop: recording in a loop makes a take each time round") {
   Tape tape;
   tape.ensure("piano").record = true;
@@ -588,6 +678,47 @@ struct FakeAudio : TapeAudio {
 };
 }  // namespace
 
+TEST_CASE("loop: recording from the left marker with a pre-roll - every pass a take, audio too") {
+  Tape tape;
+  FakeAudio audio;
+  tape.setAudio(&audio);
+  tape.ensure("piano").record = true;
+  auto& vox = tape.ensure("in:q:1");
+  vox.audio = true;
+  vox.record = true;
+  tape.setLeft(2.0);
+  tape.setRight(6.0);
+  tape.setLoop(true);
+  tape.setPreRoll(2.0);
+  std::vector<TapeOut> out;
+  tape.locate(2.0, 0.0, out);
+  tape.record(0.0, out);  // the pre-roll from 0:00, then the first pass at 0:02
+  double wall = 0;
+  for (int pass = 0; pass < 3; ++pass) {
+    const double at = 2.0 + 4.0 * pass + 1.0;  // a second into each pass (the first after the pre-roll)
+    playUntil(tape, wall, at);
+    tape.input("piano", Message::noteOn(1, 60 + pass, 100), at);
+    tape.input("piano", Message::noteOff(1, 60 + pass), at + 0.5);
+    wall = at;
+  }
+  playUntil(tape, wall, 16.0);  // halfway into the fourth pass
+  tape.pause(16.0, out);
+  const auto* p = tape.track("piano");
+  REQUIRE(p->takes.size() == 3);  // the fourth pass played nothing
+  for (int i = 0; i < 3; ++i) {
+    INFO("take " << i + 1);
+    REQUIRE(!p->takes[i].events.empty());
+    CHECK(p->takes[i].events[0].msg.note() == 60 + i);
+    CHECK(p->takes[i].events[0].time == doctest::Approx(3.0).epsilon(0.01));
+  }
+  const auto* v = tape.track("in:q:1");
+  REQUIRE(v->takes.size() == 4);  // audio: every pass, the stopped one too
+  for (const auto& k : v->takes) CHECK(!k.file.empty());
+  CHECK(v->takes[0].begin == doctest::Approx(2.0));
+  CHECK(v->takes[0].end == doctest::Approx(6.0));
+}
+
+
 TEST_CASE("audio: an audio track records a take with its file - newer takes cover older ones") {
   Tape tape;
   FakeAudio audio;
@@ -650,11 +781,35 @@ TEST_CASE("audio: a pre-roll pickup before 0:00 moves the reel, and the audio re
   tape.input("piano", Message::noteOn(1, 55, 90), 101.5);  // half a second before 0:00
   tape.input("piano", Message::noteOff(1, 55), 101.8);
   tape.pause(103.0, out);
-  CHECK(tape.track("piano")->events.front().time == doctest::Approx(0.0));
-  // What was heard at 101.5 is 1.5 s into the file, and now at 0:00: the file starts at -1.5.
+  // The reel moves a whole bar (2 s): the pickup lands at 1.5 s.
+  CHECK(tape.track("piano")->events.front().time == doctest::Approx(1.5));
+  // What was heard at 101.5 is 1.5 s into the file, and now at 1.5 s: the file starts at 0:00.
   REQUIRE(tape.track("in:q:1")->takes.size() == 1);
-  CHECK(tape.track("in:q:1")->takes[0].fileStart == doctest::Approx(-1.5));
-  CHECK(tape.markers().left == doctest::Approx(4.5));
+  CHECK(tape.track("in:q:1")->takes[0].fileStart == doctest::Approx(0.0));
+  CHECK(tape.markers().left == doctest::Approx(6.0));
+}
+
+TEST_CASE("audio: stopped during the count-in, an audio track gets no take") {
+  Tape tape;
+  FakeAudio audio;
+  tape.setAudio(&audio);
+  auto& vox = tape.ensure("in:q:1");
+  vox.audio = true;
+  vox.record = true;
+  tape.setPreRoll(2.0);
+  std::vector<TapeOut> out;
+  tape.locate(5.0, 0.0, out);
+  tape.record(100.0, out);
+  tape.pause(101.0, out);  // a second before the punch-in
+  CHECK(audio.started.empty());  // the recorder was stopped all the same
+  CHECK(tape.track("in:q:1")->takes.empty());
+  CHECK_FALSE(tape.canUndo());
+  // Past the punch-in it is a take, from the punch-in.
+  tape.locate(5.0, 200.0, out);
+  tape.record(200.0, out);
+  tape.pause(203.0, out);
+  REQUIRE(tape.track("in:q:1")->takes.size() == 1);
+  CHECK(tape.track("in:q:1")->takes[0].begin == doctest::Approx(5.0));
 }
 
 TEST_CASE("audio: ARMED starts a marked audio track's take where it began to sound") {

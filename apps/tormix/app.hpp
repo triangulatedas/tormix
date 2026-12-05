@@ -124,6 +124,8 @@ class App {
   // since many come from actions that don't belong to the view shown (reel links, slots).
   std::string statusSeen_;
   double statusChangedAt_ = -1e9;
+  std::string midiStatusSeen_;  // the MIDI page's own line, and when it last changed
+  double midiStatusChangedAt_ = -1e9;
   bool devicesChanged_ = false;  // Settings > Devices changed the list: syncDevices() at the next update()
   bool layoutDirty_ = false;
   std::chrono::steady_clock::time_point layoutChanged_{};
@@ -266,6 +268,14 @@ class App {
   std::string prefsDevice_;       // Prefs::Hardware: whose settings (its backend id: indexes change)
   std::string capturingCommand_;  // shortcuts window: command waiting for a key
   std::string learningCommand_;   // ... command waiting for a MIDI message (learn)
+  // A key or MIDI message another command uses already: asked before it moves.
+  struct BindingClash {
+    std::string command, other;                 // the one being set, the one that has it now
+    std::string key;                            // a key ("Cmd+S"), or
+    std::optional<midi::MidiTrigger> trigger;  // a MIDI message
+  };
+  std::optional<BindingClash> clash_;
+  void drawBindingClash();
 
   // ---- calibration_page.cpp: Settings > Calibration, the interface's input levels by name ----
   void drawCalibrationPrefs();

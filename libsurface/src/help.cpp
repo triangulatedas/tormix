@@ -162,7 +162,9 @@ std::optional<Said> said(const SurfaceAction& a, const XTouch& unit, const std::
     case K::SoundLoad: return Said{"Load the sound", "Loads the sound the jog wheel turned to, on the selected track."};
     case K::Scrub: return Said{"Playhead", "Moves the recorder's playhead (with Shift: finer)."};
     case K::Zoom: return Said{"Zoom", "Zooms the recorder in and out around the playhead (with Shift: finer)."};
-    case K::JogZoom: return Said{"Jog wheel: playhead or zoom", "Switches the jog wheel between moving the playhead and zooming."};
+    case K::JogMode:
+      return Said{"Jog wheel: playhead, zoom or sound",
+                  "Switches what the jog wheel does in the recorder. ZOOM: the playhead or zooming. A keyboard's jog push: the playhead, zooming, then the selected track's sound (it changes as you turn)."};
     case K::AuxLevel:
       return Said{snap.auxName.empty() ? std::string("Aux level") : std::format("Aux level: {}", snap.auxName),
                   "Sets the level of the aux mix FLIP shows."};
@@ -288,7 +290,7 @@ std::optional<Meaning> meaningOn(const XTouch& u, const midi::Message& m, const 
   if (e->kind != K::Button) {
     if (auto s = firstSaid(run(u, {m}), u)) {
       fill(*s);
-      if (e->kind == K::Jog && u.lastSnapshot().transport.jogMovesTape) r.other = "ZOOM switches it between the playhead and zooming.";
+      if (e->kind == K::Jog && u.lastSnapshot().transport.jogMovesTape) r.other = "ZOOM switches it between the playhead and zooming; a keyboard's jog push also to the selected track's sound.";
     } else if (auto o = stripElsewhere(u, *e, -1)) {
       fill(*o);
     } else if (e->kind == K::Jog) {

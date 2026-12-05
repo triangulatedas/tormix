@@ -78,14 +78,16 @@ class RecorderView {
   }
   // Tempo and time signature (docs/TEMPO_PLAN.md): a guide; the click on and off; tap tempo.
   [[nodiscard]] const midi::TapeTempo& tempo() const { return tempo_; }
-  void setTempo(const midi::TapeTempo& t);
+  void setTempo(midi::TapeTempo t);  // by value: callers pass *pendingTempo_, which it resets
   void toggleClick();
   void tapTempo(int bar = 0);  // the tempo at the playhead (bar 0), or from `bar`
   void undo();  // the last take or edit
   void redo();
   // Follows the tape (and saves the reel after a change); call once a frame.
   void update(double dt);
-  void saveNow();
+  bool saveNow();  // false: it could not be written (the status says why)
+  // Save by hand (Cmd+S, the X-Touch WRITE): the reel, and what it plays with now (tracks, sounds, mix).
+  void saveByHand();
   // Ends a take being recorded (it joins the reel), then saves: before the reel goes away.
   void stopAndSave();
   [[nodiscard]] const std::string& status() const { return status_; }
@@ -178,6 +180,10 @@ class RecorderView {
     // software instrument, loaded offline (main thread); the audio stream's rate (0 = closed).
     using Sound = tape_export::TrackSound;
     std::function<Sound(const std::string& track)> sound;
+    // The MIDI view's selected track (what the keyboard plays in play mode "Selected"), and
+    // selecting one there: the two views select the same MIDI track.
+    std::function<std::string()> selected;
+    std::function<void(const std::string& track)> select;
     std::function<std::expected<std::unique_ptr<audio::Instrument>, std::string>(const std::string& instrument, unsigned rate)>
         loadOffline;
     std::function<unsigned()> rate;
@@ -195,6 +201,7 @@ class RecorderView {
   struct Links {
     std::function<void(const std::filesystem::path& dir)> recordingStarted;
     std::function<void(const std::filesystem::path& dir)> opened;
+    std::function<void(const std::filesystem::path& dir)> saved;  // stopAndSave: before another reel opens, at quit
   } links;
  private:
   bool wasRecording_ = false;
@@ -263,6 +270,9 @@ class RecorderView {
   std::uint64_t lanesLoaded_ = ~0ull;  // audio.loadedCount() the lanes were drawn with
   int hiddenCount_ = 0;
   std::string selected_;
+  std::string syncedSelected_, syncedMidiSelected_;  // as last matched with the MIDI view (syncSelection)
+  bool synced_ = false;                               // matched once: at first the MIDI view's choice wins
+  void syncSelection();
   std::string status_;
   // The transport as of the last sync().
   double playhead_ = 0, length_ = 0;
@@ -295,8 +305,16 @@ class RecorderView {
     int take = 0;
     double grabbedAt = 0, begin = 0, end = 0;  // the take as it was when grabbed
     double now = 0;                            // where the mouse is (tape time)
+    std::string over;  // another track of the same kind the mouse is over: the take goes there
   };
   std::optional<Drag> drag_;
+  // Where each track's lanes are this frame (screen y), for dragging takes onto another track.
+  struct LaneSpan {
+    std::string id;
+    bool audio = false;
+    float y0 = 0, y1 = 0;
+  };
+  std::vector<LaneSpan> laneSpans_;
   std::optional<double> snapLine_;  // where a dragged edge snapped (drawn as a guide)
   double snapDrag(const Drag& d, double mouse);
   bool scrubbing_ = false;  // dragging the playhead along a lane
@@ -339,6 +357,7 @@ class RecorderView {
     enum class Kind : std::uint8_t { Audio, Soft, Hardware } kind = Kind::Audio;
     bool muted = false;             // muted on the tape: never in it
     std::string port;               // hardware: its MIDI output (where it comes back is by this)
+    std::string replayed;           // an audio track: the device replayed into its channel (then never in it)
   };
   [[nodiscard]] std::vector<MasterRow> masterRows() const;
   audio::Encoding encoding_;  // the last format chosen (recorder.json)

@@ -8,11 +8,19 @@
 #include <imgui.h>
 
 #include "device_set.hpp"
+#include "tormix/platform/files.hpp"
 #include "midi_view.hpp"
 
 namespace tormix::desktop {
 
-void ReelLinks::recordingStarted(const std::filesystem::path& reelDir) {
+void ReelLinks::saved(const std::filesystem::path& reelDir) {
+  // A reel whose question is still open keeps what it has: it is what the question is about.
+  if (opened_ && opened_->dir == reelDir) return;
+  std::error_code ec;
+  if (!reelDir.empty() && std::filesystem::is_directory(reelDir, ec)) store(reelDir);
+}
+
+void ReelLinks::store(const std::filesystem::path& reelDir) {
   if (reelDir.empty()) return;
   midi::RecordedWith w;
   const auto& rig = midi_.rig();
@@ -57,9 +65,25 @@ void ReelLinks::opened(const std::filesystem::path& reelDir) {
   opened_ = std::move(l);
 }
 
-std::vector<std::string> ReelLinks::changes(const midi::RecordedWith& w) {
+std::set<std::string> ReelLinks::changedSounds(const std::filesystem::path& reelDir, const midi::RecordedWith& w) {
+  std::set<std::string> out;
+  std::error_code ec;
+  const auto now = std::filesystem::temp_directory_path(ec) / "tormix-sound-now.vstpreset";
+  for (const auto& [id, file] : w.sounds) {
+    if (!midi_.instrumentLoaded(id)) continue;
+    const auto then = platform::readFile(reelDir / file);
+    if (!then || !midi_.saveInstrumentSound(id, now)) continue;
+    const auto cur = platform::readFile(now);
+    if (cur && *cur != *then) out.insert(id);
+  }
+  std::filesystem::remove(now, ec);
+  return out;
+}
+
+std::vector<std::string> ReelLinks::changes(const std::filesystem::path& reelDir, const midi::RecordedWith& w) {
   std::vector<std::string> out;
   const auto& rig = midi_.rig();
+  const auto sounds = changedSounds(reelDir, w);
   const bool exists = std::ranges::contains(rig.performances, w.performance, &midi::Performance::name);
   if (!w.performance.empty() && !exists) out.push_back(std::format("Performance \"{}\" no longer exists", w.performance));
   for (const auto& t : w.tracks) {
@@ -69,7 +93,9 @@ std::vector<std::string> ReelLinks::changes(const midi::RecordedWith& w) {
       continue;
     }
     std::vector<std::string> what;
-    if (it->program != t.program || it->bankMsb != t.bankMsb || it->bankLsb != t.bankLsb || it->scene != t.scene) what.emplace_back("sound");
+    if (it->program != t.program || it->bankMsb != t.bankMsb || it->bankLsb != t.bankLsb || it->scene != t.scene ||
+        (!it->out.isPort() && sounds.contains(it->out.instrument)))
+      what.emplace_back("sound");
     if (it->volume != t.volume) what.emplace_back("volume");
     if (it->pan != t.pan) what.emplace_back("pan");
     if (it->transpose != t.transpose) what.emplace_back("transpose");
@@ -116,42 +142,49 @@ void ReelLinks::applyRecorded(const std::filesystem::path& reelDir, const midi::
   if (auto* s = devices_.sessionOf(w.mixDevice))
     for (const auto& [id, v] : w.mix)
       if (const auto cur = s->getFloat(id); cur && std::abs(*cur - v) > 0.005f) hooks_.setParam(*s, id, v);
-  hooks_.status(problems.empty() ? std::string("As recorded: the tracks, sounds and mix of the recording (the performance shows *)")
-                                 : "As recorded, but:" + problems);
+  hooks_.status(problems.empty() ? std::string("As saved: the tracks, sounds and mix of the reel (the performance shows *)")
+                                 : "As saved, but:" + problems);
 }
 
 void ReelLinks::draw() {
+  // A sound or program changed (the rig saves itself then): the open reel keeps it.
+  if (const auto n = midi_.rigSaves(); n != rigSaves_) {
+    rigSaves_ = n;
+    if (hooks_.currentReel) saved(hooks_.currentReel());
+  }
   if (!opened_) return;
   auto& l = *opened_;
   if (!l.ask) {
     if (ImGui::GetTime() < l.checkAt || midi_.recallPending()) return;
-    l.changes = changes(l.with);
+    l.changes = changes(l.dir, l.with);
     if (l.changes.empty()) {
-      hooks_.status(l.with.performance.empty() ? std::string("Reel: everything as it was recorded")
-                                               : std::format("Reel: \"{}\", as it was recorded", l.with.performance));
+      hooks_.status(l.with.performance.empty() ? std::string("Reel: everything as it was saved")
+                                               : std::format("Reel: \"{}\", as it was saved", l.with.performance));
       opened_.reset();
       return;
     }
     l.ask = true;
-    ImGui::OpenPopup("Recorded with");
+    ImGui::OpenPopup("Saved with the reel");
   }
-  if (!ImGui::IsPopupOpen("Recorded with")) ImGui::OpenPopup("Recorded with");
-  if (ImGui::BeginPopupModal("Recorded with", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-    ImGui::TextUnformatted(l.with.performance.empty() ? "Changed since this reel was recorded:"
-                                                       : std::format("Changed since this reel was recorded with \"{}\":", l.with.performance).c_str());
+  if (!ImGui::IsPopupOpen("Saved with the reel")) ImGui::OpenPopup("Saved with the reel");
+  if (ImGui::BeginPopupModal("Saved with the reel", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::TextUnformatted(l.with.performance.empty() ? "Changed since this reel was last saved:"
+                                                       : std::format("Changed since this reel was last saved with \"{}\":", l.with.performance).c_str());
     for (const auto& c : l.changes) ImGui::BulletText("%s", c.c_str());
-    if (!l.with.sounds.empty()) ImGui::TextDisabled("Software instruments' sounds can't be compared; As recorded loads them too.");
     ImGui::Spacing();
     bool done = false;
-    if (ImGui::Button("As recorded")) {
+    if (ImGui::Button("As saved")) {
       applyRecorded(l.dir, l.with);
       done = true;
     }
     if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("The tracks, sounds and mixer as they were when it was recorded.\nThe performance shows as changed (*): update it, or load it again to go back.");
+      ImGui::SetTooltip("The tracks, sounds and mixer as they were when the reel was last saved.\nThe performance shows as changed (*): update it, or load it again to go back.");
     ImGui::SameLine();
-    if (ImGui::Button("As now") || ImGui::IsKeyPressed(ImGuiKey_Escape)) done = true;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keep the rig and the mixer as they are now");
+    if (ImGui::Button("As now") || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+      hooks_.status("As now: the tracks, sounds and mix stay as they are (the reel keeps them when it is saved)");
+      done = true;
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keep the rig and the mixer as they are now (the reel keeps them when it is saved)");
     if (done) {
       ImGui::CloseCurrentPopup();
       opened_.reset();

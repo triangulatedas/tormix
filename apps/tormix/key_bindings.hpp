@@ -21,8 +21,15 @@ using KeyMap = decltype(surface::LayoutStore::shortcuts);  // command id -> key 
 [[nodiscard]] std::string keyText(std::string name);
 // The key bound to a command, as shown; "" = none bound, or no command.
 [[nodiscard]] std::string keyTextFor(const KeyMap& keys, std::optional<surface::Command> c);
+// A key as said to the user, so it can't be taken for a controller's button: "computer keyboard F3";
+// on a Mac an F key adds "(hold fn)", since the Mac takes F1-F12 for itself unless fn is held.
+[[nodiscard]] std::string keyboardText(const std::string& shown);
 // Keys that can be bound: keyboard keys only (no mouse buttons, gamepad or bare modifiers), not Esc.
 [[nodiscard]] bool bindable(ImGuiKey k);
+// The keys marked Cmd and Ctrl, held now. On the Mac ImGui swaps them (io.KeyCtrl is the
+// Cmd key, so its own Ctrl shortcuts are Cmd ones); these name the keys as printed on them.
+[[nodiscard]] bool cmdHeld();
+[[nodiscard]] bool ctrlHeld();
 // `key` with the modifiers held now, named as stored ("Cmd+Shift+R").
 [[nodiscard]] std::string chordName(ImGuiKey key);
 

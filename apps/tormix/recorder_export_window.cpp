@@ -106,8 +106,11 @@ void RecorderView::drawExportWindow() {
   const Kind kinds[] = {
       {ExportKind::Midi, ui::Icon::Midi, "MIDI file", "Every MIDI track in one MIDI file, for Cubase or any other program"},
       {ExportKind::Master, ui::Icon::Speaker, "Master",
-       "Everything mixed to one stereo file: the audio tracks, and the MIDI tracks\n"
-       "played through their software instruments, faster than real time"},
+       "Everything mixed to one stereo file.\n"
+       "Audio tracks: their recordings, as recorded.\n"
+       "MIDI tracks: their notes played again (software instruments rendered fast,\n"
+       "hardware recorded where it comes back, in real time). An audio track recorded\n"
+       "from a device that is replayed is left out: it would sound twice."},
       {ExportKind::Mix, ui::Icon::Fader, "Mix", "The audio tracks mixed to one stereo file, as you hear them"},
       {ExportKind::Stems, ui::Icon::AllTracks, "Stems", "A folder with one file per audio track, all lined up from 0:00"},
       {ExportKind::Project, ui::Icon::Tape, "Cubase",
@@ -153,7 +156,7 @@ void RecorderView::drawExportWindow() {
   bool possible = true;
   std::string problem;
   const auto rows = exportKind_ == ExportKind::Master ? masterRows() : std::vector<MasterRow>{};
-  auto inMaster = [&](const MasterRow& r) { return !r.muted && !masterOut_.contains(r.id); };
+  auto inMaster = [&](const MasterRow& r) { return !r.muted && r.replayed.empty() && !masterOut_.contains(r.id); };
   const int midiAll = static_cast<int>(std::ranges::count_if(tape_, [](const midi::TapeTrack& t) { return !t.audio && !t.events.empty(); }));
   switch (exportKind_) {
     case ExportKind::Midi:
@@ -221,7 +224,8 @@ void RecorderView::drawExportWindow() {
       ImGui::PushID(static_cast<int>(i));
       // On/off: dark either way, the logo's colour when in, dimmed when out.
       const ImVec2 p0 = ImGui::GetCursorScreenPos(), p1(p0.x + h, p0.y + h);
-      ImGui::BeginDisabled(row.muted);
+      const bool fixed = row.muted || !row.replayed.empty();  // not the user's to turn on here
+      ImGui::BeginDisabled(fixed);
       if (ImGui::InvisibleButton("##on", ImVec2(h, h))) {
         if (on) masterOut_.insert(row.id);
         else masterOut_.erase(row.id);
@@ -229,11 +233,14 @@ void RecorderView::drawExportWindow() {
       ImGui::EndDisabled();
       auto* dl = ImGui::GetWindowDrawList();
       const bool hover = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
-      dl->AddRectFilled(p0, p1, hover && !row.muted ? theme::kControlButtonHover : theme::kControlButton, theme::kRadiusFrame);
+      dl->AddRectFilled(p0, p1, hover && !fixed ? theme::kControlButtonHover : theme::kControlButton, theme::kRadiusFrame);
       ui::drawIcon(dl, ui::Icon::Power, ImVec2((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f), h * 0.7f,
                    on ? theme::kBrandElectric : theme::kTextMuted);
       if (hover)
-        ImGui::SetTooltip("%s", row.muted ? "Muted on the tape: not in the master" : on ? "In the master. Click: leave it out" : "Left out. Click: put it in");
+        ImGui::SetTooltip("%s", row.muted              ? "Muted on the tape: not in the master"
+                                : !row.replayed.empty() ? "Left out: its MIDI track plays the device again into this channel"
+                                : on                    ? "In the master. Click: leave it out"
+                                                        : "Left out. Click: put it in");
       // What it is: an icon and the track's name.
       ImGui::SameLine(0, 4);
       const ImVec2 ic = ImGui::GetCursorScreenPos();
@@ -241,9 +248,12 @@ void RecorderView::drawExportWindow() {
       const ImU32 text = on ? ImGui::GetColorU32(ImGuiCol_Text) : theme::kTextMuted;
       ImGui::Dummy(ImVec2(h, h));
       if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s", row.kind == MasterRow::Kind::Audio  ? "Audio track: its recording, with its fader and pan"
-                                : row.kind == MasterRow::Kind::Soft ? "MIDI track on a software instrument: rendered, faster than real time"
-                                                                    : "MIDI track on hardware: recorded where it comes back, in real time");
+        ImGui::SetTooltip("%s", row.kind == MasterRow::Kind::Audio
+                                    ? "Audio track: its recording as it is, with its fader and pan"
+                                : row.kind == MasterRow::Kind::Soft
+                                    ? "MIDI track on a software instrument: its notes played again, rendered faster than real time"
+                                    : "MIDI track on hardware: its notes played again and recorded where it comes back, in real time.\n"
+                                      "An audio track recorded from that channel earlier is left out.");
       ui::drawIcon(dl, icon, ImVec2(ic.x + h * 0.5f, ic.y + h * 0.5f), h * 0.65f, text);
       ImGui::SameLine(0, 6);
       ImGui::AlignTextToFramePadding();
@@ -252,19 +262,37 @@ void RecorderView::drawExportWindow() {
       ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(text), "%s", row.name.c_str());
       ImGui::PopClipRect();
       ImGui::SameLine(labelW);
-      if (row.kind != MasterRow::Kind::Hardware) {
+      if (!row.replayed.empty() && !row.muted) {
+        // The device's MIDI track is replayed into this channel: this recording would sound twice.
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kTextMuted), "%s",
-                           row.kind == MasterRow::Kind::Soft ? std::format("{}  ·  rendered", row.caption).c_str() : row.caption.c_str());
+                           std::format("{}  ·  left out: the {} is replayed", row.caption, row.replayed).c_str());
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("%s", std::format("The {}'s MIDI track is played again and recorded on this channel,\n"
+                                              "so this recording is not used. Turn that track off above to use it instead.",
+                                              row.replayed)
+                                      .c_str());
+      } else if (row.muted) {
+        // Said, not only greyed: a muted track is easy to miss, and the export leaves it out.
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s",
+                           std::format("{}  ·  muted on the tape: left out", row.caption).c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Unmute it in the recorder (its M button) to put it in the master");
+      } else if (row.kind != MasterRow::Kind::Hardware) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kTextMuted), "%s",
+                           row.kind == MasterRow::Kind::Soft ? std::format("{}  ·  replayed, rendered", row.caption).c_str()
+                                                                             : std::format("{}  ·  as recorded", row.caption).c_str());
       } else if (midiSide.deviceReturn) {
         const auto r = midiSide.deviceReturn(row.port);
         const auto it = std::ranges::find(choices, r.channel, &AudioChoice::id);
-        const std::string shown = r.channel.empty()       ? std::format("{}  ·  comes back on ...", row.caption)
-                                  : it != choices.end() ? std::format("{}  ·  {}  ({})", row.caption, it->name, it->source)
-                                                        : std::format("{}  ·  {}", row.caption, r.input);
+        const std::string shown = r.channel.empty()       ? std::format("{}  ·  replayed, comes back on ...", row.caption)
+                                  : it != choices.end() ? std::format("{}  ·  replayed into {}", row.caption, it->source)
+                                                        : std::format("{}  ·  replayed into {}", row.caption, r.input);
         ImGui::BeginDisabled(!on);
         if (ui::dropButton("##ret", shown, fieldW)) ImGui::OpenPopup("##retlist");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The mixer channel %s comes back on: recorded there", row.caption.c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", it != choices.end() ? std::format("Its notes are played to the {} again and recorded on {} ({})", row.caption, it->name, it->source).c_str()
+                                                     : std::format("The mixer channel the {} comes back on: recorded there", row.caption).c_str());
         if (ImGui::BeginPopup("##retlist")) {
           for (std::size_t c = 0; c < choices.size(); ++c)
             if (ui::dropItem(std::format("##rc{}", c).c_str(), choices[c].name, choices[c].source, choices[c].id == r.channel)) {
@@ -540,17 +568,21 @@ void RecorderView::exportAudio(bool stems, const audio::Encoding& encoding, cons
 
 std::vector<RecorderView::MasterRow> RecorderView::masterRows() const {
   std::vector<MasterRow> rows;
+  const auto replayed = tape_export::replayedChannels(tape_, masterOut_, midiSide.sound, midiSide.deviceReturn);
   for (const auto& tt : tape_) {
     if (tt.audio) {
-      if (!tt.takes.empty()) rows.push_back({tt.id, tt.name.empty() ? tt.source : tt.name, tt.source, MasterRow::Kind::Audio, tt.mute, {}});
+      if (tt.takes.empty()) continue;
+      const auto by = replayed.find(tt.id);
+      rows.push_back({tt.id, tt.name.empty() ? tt.source : tt.name, tt.source, MasterRow::Kind::Audio, tt.mute, {},
+                      by != replayed.end() ? by->second : std::string{}});
       continue;
     }
     if (tt.events.empty() || !midiSide.sound) continue;
     const auto snd = midiSide.sound(tt.id);
     const auto ref = std::ranges::find(refs_, tt.id, &MidiTrackRef::id);
     const std::string where = ref != refs_.end() && !ref->output.empty() ? ref->output : snd.deviceName;
-    if (!snd.instrument.empty()) rows.push_back({tt.id, nameOf(tt.id), where, MasterRow::Kind::Soft, tt.mute, {}});
-    else if (!snd.device.empty()) rows.push_back({tt.id, nameOf(tt.id), where, MasterRow::Kind::Hardware, tt.mute, snd.device});
+    if (!snd.instrument.empty()) rows.push_back({tt.id, nameOf(tt.id), where, MasterRow::Kind::Soft, tt.mute, {}, {}});
+    else if (!snd.device.empty()) rows.push_back({tt.id, nameOf(tt.id), where, MasterRow::Kind::Hardware, tt.mute, snd.device, {}});
   }
   return rows;
 }
@@ -561,7 +593,7 @@ void RecorderView::exportMaster(const audio::Encoding& encoding, const std::file
   // What plays, read from the tape now: the audio tracks' pieces (as the mix), each MIDI track's
   // messages for the software instrument it plays, and the hardware devices the others play.
   auto plan = deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
-    return tape_export::planMaster(tape.tracks(), tape.masterDb(), masterOut_, midiSide.sound);
+    return tape_export::planMaster(tape.tracks(), tape.masterDb(), masterOut_, midiSide.sound, midiSide.deviceReturn);
   });
   auto& job = plan.job;
   job.folder = reelFolder();
