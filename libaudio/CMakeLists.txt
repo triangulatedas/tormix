@@ -40,6 +40,11 @@ if(APPLE)
 elseif(WIN32)
   target_sources(tormix_vst3sdk PRIVATE ${V}/public.sdk/source/vst/hosting/module_win32.cpp
                                         ${V}/public.sdk/source/common/threadchecker_win32.cpp)
+  # module_win32.cpp passes path::u8string() as a std::string, which C++20's char8_t breaks.
+  if(MSVC)
+    set_source_files_properties(${V}/public.sdk/source/vst/hosting/module_win32.cpp
+                                PROPERTIES COMPILE_OPTIONS "/Zc:char8_t-")
+  endif()
 else()
   target_sources(tormix_vst3sdk PRIVATE ${V}/public.sdk/source/vst/hosting/module_linux.cpp
                                         ${V}/public.sdk/source/common/threadchecker_linux.cpp)

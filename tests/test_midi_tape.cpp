@@ -1172,6 +1172,7 @@ TEST_CASE("dawproject: MIDI and audio tracks, lined up, in a zip Cubase reads") 
   REQUIRE(writeDawProject(file, e));
   std::ifstream f(file, std::ios::binary);
   const std::string zip((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  f.close();  // Windows can't remove a folder with an open file in it
   CHECK(zip.substr(0, 4) == std::string("PK\x03\x04", 4));
   CHECK(zip.find("project.xml") != std::string::npos);
   CHECK(zip.find("audio/Vocal-1.wav") != std::string::npos);

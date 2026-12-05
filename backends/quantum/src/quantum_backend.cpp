@@ -180,6 +180,9 @@ class QuantumBackend final : public IMixerBackend {
   }
   // Takes what an announcement says; true when it differs from what is used now.
   bool follow(const ucnet::Announcement& a) {
+    // --port: that daemon only. Another one announcing (Universal Control running on the same
+    // machine as a test's fake daemon, say) says nothing about this one's mixer.
+    if (portGiven_ && a.port != options_.port) return false;
     bool moved = false;
     if (!portGiven_ && a.port != options_.port) {
       options_.port = a.port;

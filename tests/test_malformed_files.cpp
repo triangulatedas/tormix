@@ -169,15 +169,22 @@ TEST_CASE("layout store: saving where it can't write is an error - the file ther
   write(dir / "file", "x");
   CHECK_FALSE(store.save(dir / "file" / "layout.json"));
 
-  // A read-only folder: the old file stays whole.
+  // A read-only folder (on Windows a read-only file: a folder's read-only flag doesn't stop
+  // writing in it): the old file stays whole.
   const auto file = dir / "ro" / "layout.json";
   LayoutStore old;
   old.view = tormix::surface::AppView::Mixer;
   fs::create_directories(file.parent_path());
   REQUIRE(old.save(file));
-  fs::permissions(file.parent_path(), fs::perms::owner_read | fs::perms::owner_exec);
+#if defined(_WIN32)
+  const auto locked = file;
+#else
+  const auto locked = file.parent_path();
+#endif
+  fs::permissions(locked, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write,
+                  fs::perm_options::remove);
   const auto r = store.save(file);
-  fs::permissions(file.parent_path(), fs::perms::owner_all);
+  fs::permissions(locked, fs::perms::owner_write, fs::perm_options::add);
   CHECK_FALSE(r);
   if (!r) CHECK(r.error().code == tormix::Error::Code::Io);
   const auto back = LayoutStore::load(file);

@@ -28,6 +28,9 @@ add_executable(tormix_tests
 # The recorder's export (apps/tormix/tape_export.*): app code without UI, compiled in here.
 target_include_directories(tormix_tests PRIVATE ${PROJECT_SOURCE_DIR}/apps/tormix)
 target_link_libraries(tormix_tests PRIVATE tormix_backends tormix_surface tormix_midi tormix_audio ZLIB::ZLIB doctest::doctest tormix_warnings)
+# doctest 2.4 declares std::basic_ostream and std::tuple itself instead of including them, which
+# MSVC's own headers then trip over. Have it include the real ones.
+target_compile_definitions(tormix_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)
 # Each test case is a ctest test of its own (ctest -R, -j). doctest's script lists them after
 # every build; a name may hold commas (escaped for doctest's filter) but no semicolons (CMake
 # would split it).

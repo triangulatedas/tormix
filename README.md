@@ -105,6 +105,14 @@ To keep a copy in your Applications folder that updates with every build, add `-
 
 Try it without any hardware: `tormix --backend mock` shows a pretend mixer.
 
+**Windows 11 (in progress):** only the libraries, `tormix-cli` and the tests build so far; the desktop app is being ported ([docs/PORT_PLAN.md](docs/PORT_PLAN.md)). You need Visual Studio 2026 (Community is fine) with *Desktop development with C++*, which includes the Windows 11 SDK, CMake and Ninja. In a *Developer PowerShell for VS*:
+
+```powershell
+cmake -B build-win -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DTORMIX_BUILD_DESKTOP=OFF
+cmake --build build-win
+ctest --test-dir build-win -j 8
+```
+
 ## The name
 
 **Tor** is Norwegian for Thor: the god of thunder, and a fair description of a loud rehearsal room. Quietly, it also stands for **T**he **O**pen **R**ig **Mix**er.

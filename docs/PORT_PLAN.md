@@ -1,13 +1,15 @@
 # Windows / Linux port: plan (draft 1)
 
-Status: **agreed 2026-12-05, not started.** The macOS version was declared feature complete on
+Status: **agreed 2026-12-05; Windows step 1 and 2 done** (libraries, `tormix-cli` and all 335
+tests build and pass with MSVC 14.52 / Visual Studio 2026; the desktop app is next). The macOS version was declared feature complete on
 2026-12-04; this is the last big item in docs/TODO.md.
 
 Decided (2026-12-05):
 - Targets: **Ubuntu 26.04.1 LTS and newer**, and **Windows 11** (not 10). APIs that only
   exist on these systems are fine, such as Windows MIDI Services and per-process loopback.
-- **Linux first**, then Windows.
-- Linux work happens on a Linux dev machine.
+- **Windows first** (changed 2026-12-05, was Linux first), then Linux. Windows work happens on
+  the user's Windows 11 PC; Linux work on a Linux dev machine. The steps below are written for
+  Linux; Windows follows the same order (see "Then Windows 11").
 - The goal is **the user's own rig on Linux**: Quantum HD 8, Scarlett 18i20 2nd gen,
   X-Touch, KeyLab mkII, MPC, the MIDI modules, VST3 instruments. Running well for other
   people is welcome, but the rig comes first.
