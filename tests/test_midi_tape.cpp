@@ -569,7 +569,92 @@ TEST_CASE("tape: a track marked while recording joins the take from there, unmar
   CHECK_FALSE(b->record);
 }
 
-TEST_CASE("tape: takes move to another track - one take, or all a track holds (its control data too)") {
+TEST_CASE("clips: recordings over each other make one clip, a lane each; apart, a clip each") {
+  Tape tape;
+  tape.ensure("piano").record = true;
+  std::vector<TapeOut> out;
+  auto take = [&](double at, double len, int note) {
+    tape.locate(at, 100.0 + at, out);
+    tape.record(100.0 + at, out);
+    tape.input("piano", Message::noteOn(1, note, 100), 100.2 + at);
+    tape.input("piano", Message::noteOff(1, note), 100.4 + at);
+    tape.pause(100.0 + at + len, out);
+  };
+  take(0.0, 4.0, 60);
+  take(1.0, 2.0, 62);   // over the first: its take 2
+  take(10.0, 2.0, 64);  // apart: a clip of its own
+  take(2.0, 1.0, 65);   // over the first again: take 3
+  const auto& k = tape.track("piano")->takes;
+  REQUIRE(k.size() == 4);
+  CHECK(k[0].clip == k[1].clip);
+  CHECK(k[0].lane == 1);
+  CHECK(k[1].lane == 2);
+  CHECK(k[2].clip != k[0].clip);
+  CHECK(k[2].lane == 1);
+  CHECK(k[3].clip == k[0].clip);
+  CHECK(k[3].lane == 3);
+}
+
+TEST_CASE("clips: a loop's passes are one clip, a take lane each") {
+  Tape tape;
+  tape.ensure("piano").record = true;
+  tape.setLeft(0.0);
+  tape.setRight(2.0);
+  tape.setLoop(true);
+  std::vector<TapeOut> out;
+  tape.record(0.0, out);
+  playUntil(tape, 0.0, 6.5);  // three passes and a bit
+  tape.pause(6.5, out);
+  // Only passes with notes make takes on a MIDI track: play in each.
+  Tape t2;
+  t2.ensure("piano").record = true;
+  t2.setLeft(0.0);
+  t2.setRight(2.0);
+  t2.setLoop(true);
+  t2.record(0.0, out);
+  for (int pass = 0; pass < 3; ++pass) {
+    playUntil(t2, pass * 2.0, pass * 2.0 + 0.5);
+    t2.input("piano", Message::noteOn(1, 60 + pass, 100), pass * 2.0 + 0.5);
+    t2.input("piano", Message::noteOff(1, 60 + pass), pass * 2.0 + 0.7);
+    playUntil(t2, pass * 2.0 + 0.5, pass * 2.0 + 2.1);
+  }
+  t2.pause(6.2, out);
+  const auto& k = t2.track("piano")->takes;
+  REQUIRE(k.size() == 3);
+  for (int i = 0; i < 3; ++i) {
+    CHECK(k[i].clip == k[0].clip);
+    CHECK(k[i].lane == i + 1);
+  }
+}
+
+TEST_CASE("clips: overdub silences what's under it only where it has notes; replace, all its span") {
+  for (const bool overdub : {false, true}) {
+    CAPTURE(overdub);
+    Tape tape;
+    tape.ensure("piano").record = true;
+    std::vector<TapeOut> out;
+    tape.record(0.0, out);  // the first take: notes at 1 s and 3 s
+    tape.input("piano", Message::noteOn(1, 60, 100), 1.0);
+    tape.input("piano", Message::noteOff(1, 60), 1.5);
+    tape.input("piano", Message::noteOn(1, 62, 100), 3.0);
+    tape.input("piano", Message::noteOff(1, 62), 3.5);
+    tape.pause(4.0, out);
+    tape.setOverdub(overdub);
+    tape.locate(0.0, 10.0, out);
+    tape.record(10.0, out);  // over all of it, playing only at 3 s
+    tape.input("piano", Message::noteOn(1, 64, 100), 13.0);
+    tape.input("piano", Message::noteOff(1, 64), 13.5);
+    tape.pause(14.0, out);
+    std::vector<int> notes;
+    for (const auto& e : tape.track("piano")->events)
+      if (e.msg.isNoteOn()) notes.push_back(e.msg.note());
+    if (overdub) CHECK(notes == std::vector<int>{60, 64});  // the first take's note at 1 s stays
+    else CHECK(notes == std::vector<int>{64});
+    CHECK(tape.track("piano")->takes[1].overdub == overdub);
+  }
+}
+
+TEST_CASE("clips: a whole clip, or one take, moves - in time, to another lane, to another track") {
   Tape tape;
   tape.ensure("piano").record = true;
   tape.ensure("bass");
@@ -585,30 +670,181 @@ TEST_CASE("tape: takes move to another track - one take, or all a track holds (i
     tape.pause(101.0 + at, out);
   };
   take(0.0, 60);
-  take(4.0, 64);
-  REQUIRE(tape.track("piano")->takes.size() == 2);
-  const int second = tape.track("piano")->takes[1].id;
-  // One take, a second later too.
-  CHECK(tape.moveTakesTo("piano", second, "bass", 1.0));
-  REQUIRE(tape.track("piano")->takes.size() == 1);
+  take(0.0, 62);  // the same clip, lane 2
+  take(4.0, 64);  // a clip of its own
+  const auto* p = tape.track("piano");
+  REQUIRE(p->takes.size() == 3);
+  const int clip = p->takes[0].clip, second = p->takes[1].id, lone = p->takes[2].id;
+  // One take to lane 1 of its clip: it swaps with the take there.
+  CHECK(tape.moveTakeTo("piano", second, "piano", 1, 0.0));
+  CHECK(p->takes[0].lane == 2);
+  CHECK(p->takes[1].lane == 1);
+  // One take to another track, a second later: its control data goes with it.
+  CHECK(tape.moveTakeTo("piano", lone, "bass", 0, 1.0));
   REQUIRE(tape.track("bass")->takes.size() == 1);
   CHECK(tape.track("bass")->takes[0].begin == doctest::Approx(5.0));
+  CHECK(tape.track("bass")->takes[0].lane == 1);
   REQUIRE(tape.track("bass")->events.size() == 3);
-  CHECK(tape.track("bass")->events[0].time == doctest::Approx(5.5).epsilon(0.01));
   CHECK(tape.track("bass")->events[1].msg == Message::cc(1, 1, 90));
-  // All of a track: its takes go on top of what the other holds; nothing is left behind.
-  CHECK(tape.moveTakesTo("piano", std::nullopt, "bass", 0.0));
+  // The whole clip to bass: both takes, lanes kept, a clip of its own there.
+  CHECK(tape.moveClip("piano", clip, "bass", 0.0));
   CHECK(tape.track("piano")->takes.empty());
   CHECK(tape.track("piano")->events.empty());
-  CHECK(tape.track("bass")->takes.size() == 2);
-  CHECK(tape.track("bass")->events.size() == 6);
+  REQUIRE(tape.track("bass")->takes.size() == 3);
+  CHECK(tape.track("bass")->takes[1].clip == tape.track("bass")->takes[2].clip);
+  CHECK(tape.track("bass")->takes[1].clip != tape.track("bass")->takes[0].clip);
   // MIDI to audio: no. Undo: back as it was.
-  CHECK_FALSE(tape.moveTakesTo("bass", std::nullopt, "vox", 0.0));
+  CHECK_FALSE(tape.moveClip("bass", tape.track("bass")->takes[0].clip, "vox", 0.0));
   tape.undo(200.0, out);
-  CHECK(tape.track("piano")->takes.size() == 1);
   tape.undo(200.0, out);
-  CHECK(tape.track("piano")->takes.size() == 2);
+  tape.undo(200.0, out);
+  CHECK(tape.track("piano")->takes.size() == 3);
   CHECK(tape.track("bass")->takes.empty());
+}
+
+TEST_CASE("clips: takes from before clips are grouped when the reel opens") {
+  Tape tape;
+  TapeTrack t{.id = "piano"};
+  t.takes.push_back({1, 0.0, 4.0, 0.0, {}});
+  t.takes.push_back({2, 1.0, 3.0, 1.0, {}});
+  t.takes.push_back({3, 8.0, 9.0, 8.0, {}});
+  tape.setTracks({t});
+  const auto& k = tape.track("piano")->takes;
+  CHECK(k[0].clip == k[1].clip);
+  CHECK(k[1].lane == 2);
+  CHECK(k[2].clip != k[0].clip);
+  CHECK(k[2].lane == 1);
+}
+
+namespace {
+// A clip on "piano" with two takes over 0..4 s: take 1 plays 60 at 1 s and 62 at 3 s (a
+// pedal pressed at 0.8, let go at 3.8), take 2 plays 64 at 1 s and 65 at 3 s.
+Tape twoTakes() {
+  Tape tape;
+  tape.ensure("piano").record = true;
+  tape.ensure("bass");
+  tape.ensure("organ");
+  std::vector<TapeOut> out;
+  auto take = [&](double wall, std::array<int, 2> notes, bool pedal) {
+    tape.locate(0.0, wall, out);
+    tape.record(wall, out);
+    if (pedal) tape.input("piano", Message::cc(1, 64, 127), wall + 0.8);
+    tape.input("piano", Message::noteOn(1, notes[0], 100), wall + 1.0);
+    tape.input("piano", Message::noteOff(1, notes[0]), wall + 2.5);  // past 2 s
+    tape.input("piano", Message::noteOn(1, notes[1], 100), wall + 3.0);
+    tape.input("piano", Message::noteOff(1, notes[1]), wall + 3.5);
+    if (pedal) tape.input("piano", Message::cc(1, 64, 0), wall + 3.8);
+    tape.pause(wall + 4.0, out);
+  };
+  take(100.0, {60, 62}, true);
+  take(200.0, {64, 65}, false);
+  return tape;
+}
+std::vector<int> notesOf(const std::vector<TapeEvent>& events) {
+  std::vector<int> n;
+  for (const auto& e : events)
+    if (e.msg.isNoteOn()) n.push_back(e.msg.note());
+  return n;
+}
+}  // namespace
+
+TEST_CASE("segments: copy keeps the notes that start in them, with their ends; paste is new takes") {
+  Tape tape = twoTakes();
+  const std::vector<TapeSegment> segs{{"piano", 1, 0.5, 2.0}, {"piano", 2, 2.0, 4.0}};
+  const auto c = tape.copySegments(segs, {"piano"});
+  REQUIRE(c.pieces.size() == 2);
+  CHECK(c.tracks() == 1);
+  CHECK(c.pieces[0].from == doctest::Approx(0.0));  // from the first segment's start
+  CHECK(c.pieces[0].lane == 1);
+  // 60 with its Note Off at 2.5 (after the segment), the pedal press and its release at the end.
+  CHECK(notesOf(c.pieces[0].events) == std::vector<int>{60});
+  CHECK(c.pieces[0].events.back().msg == Message::cc(1, 64, 0));
+  CHECK(c.pieces[0].events.size() == 4);
+  CHECK(notesOf(c.pieces[1].events) == std::vector<int>{65});
+  CHECK(c.pieces[1].from == doctest::Approx(1.5));
+  // Pasted on bass at 10 s: new takes, lanes kept, one clip, nothing merged.
+  CHECK(tape.paste(c, {"bass"}, 10.0));
+  const auto* b = tape.track("bass");
+  REQUIRE(b->takes.size() == 2);
+  CHECK(b->takes[0].begin == doctest::Approx(10.0));
+  CHECK(b->takes[0].end == doctest::Approx(12.0));  // its note ends at 12.0
+  CHECK(b->takes[1].begin == doctest::Approx(11.5));
+  CHECK(b->takes[0].lane == 1);
+  CHECK(b->takes[1].lane == 2);
+  CHECK(b->takes[0].clip == b->takes[1].clip);
+  CHECK(notesOf(b->events) == std::vector<int>{60, 65});
+  CHECK(tape.track("piano")->takes.size() == 2);  // the copy left it as it was
+  std::vector<TapeOut> out;
+  tape.undo(300.0, out);
+  CHECK(tape.track("bass")->takes.empty());
+}
+
+TEST_CASE("segments: copied from two tracks, pasted onto as many, going down") {
+  Tape tape = twoTakes();
+  std::vector<TapeOut> out;
+  tape.ensure("bass").record = true;
+  tape.track("piano")->record = false;
+  tape.locate(0.0, 300.0, out);
+  tape.record(300.0, out);
+  tape.input("bass", Message::noteOn(2, 36, 100), 301.0);
+  tape.input("bass", Message::noteOff(2, 36), 301.2);
+  tape.pause(302.0, out);
+  // Bass comes before piano in the view.
+  const auto c = tape.copySegments({{"piano", 1, 0.0, 2.0}, {"bass", 1, 0.0, 2.0}}, {"bass", "piano"});
+  REQUIRE(c.pieces.size() == 2);
+  CHECK(c.tracks() == 2);
+  CHECK(c.pieces[0].track == 1);  // piano: the second copied track
+  CHECK(c.pieces[1].track == 0);
+  CHECK(tape.paste(c, {"organ"}, 20.0));  // only one target: the rest is left out
+  CHECK(notesOf(tape.track("organ")->events) == std::vector<int>{36});
+  CHECK(tape.paste(c, {"organ", "bass"}, 40.0));
+  CHECK(notesOf(tape.track("bass")->events) == std::vector<int>{36, 60});
+}
+
+TEST_CASE("segments: delete takes out what's in them, the rest of the take stays") {
+  Tape tape = twoTakes();
+  CHECK(tape.deleteSegments({{"piano", 2, 2.0, 4.0}}));
+  const auto& k = tape.track("piano")->takes;
+  CHECK(notesOf(k[1].events) == std::vector<int>{64});
+  CHECK(k[1].begin == doctest::Approx(0.0));
+  CHECK(k[1].end == doctest::Approx(4.0));
+  CHECK(notesOf(k[0].events) == std::vector<int>{60, 62});
+  CHECK_FALSE(tape.deleteSegments({{"piano", 2, 2.0, 4.0}}));  // nothing left there
+  // The pedal pressed in a segment goes with its release; a note started before stays whole.
+  CHECK(tape.deleteSegments({{"piano", 1, 0.5, 2.0}}));
+  CHECK(notesOf(k[0].events) == std::vector<int>{62});
+  for (const auto& e : k[0].events) CHECK_FALSE(e.msg.type() == Type::ControlChange);
+}
+
+TEST_CASE("segments: Combine makes the clip's segments its one take, the comp; the rest goes") {
+  Tape tape = twoTakes();
+  const int clip = tape.track("piano")->takes[0].clip;
+  CHECK(tape.combine("piano", clip, {{"piano", 1, 0.0, 2.0}, {"piano", 2, 2.0, 4.0}}));
+  const auto* p = tape.track("piano");
+  REQUIRE(p->takes.size() == 1);
+  CHECK(p->takes[0].lane == 1);
+  CHECK(p->takes[0].clip == clip);
+  CHECK(p->takes[0].begin == doctest::Approx(0.0));
+  CHECK(p->takes[0].end == doctest::Approx(4.0));
+  CHECK(notesOf(p->takes[0].events) == std::vector<int>{60, 65});
+  CHECK(notesOf(p->events) == std::vector<int>{60, 65});
+  CHECK_FALSE(tape.combine("piano", clip, {{"piano", 3, 0.0, 4.0}}));  // no take there
+  std::vector<TapeOut> out;
+  tape.undo(300.0, out);
+  CHECK(tape.track("piano")->takes.size() == 2);
+}
+
+TEST_CASE("segments: Set as comp keeps that take on lane 1, the clip's others go") {
+  Tape tape = twoTakes();
+  const auto& k = tape.track("piano")->takes;
+  const int first = k[0].id, second = k[1].id;
+  CHECK(tape.setComp("piano", second));
+  REQUIRE(k.size() == 1);
+  CHECK(k[0].id == second);
+  CHECK(k[0].lane == 1);
+  CHECK(notesOf(tape.track("piano")->events) == std::vector<int>{64, 65});
+  CHECK_FALSE(tape.setComp("piano", second));  // already the clip
+  CHECK_FALSE(tape.setComp("piano", first));
 }
 
 TEST_CASE("loop: recording in a loop makes a take each time round") {

@@ -110,8 +110,7 @@ bool RecorderView::drawWave(ImDrawList* dl, const std::string& file, double file
 }
 
 float RecorderView::laneHeight(const Track& t) const {
-  return kLaneHeight + (expanded_.contains(t.id) && t.takes.size() > 1 ? kTakeRow * static_cast<float>(t.takes.size()) : 0.0f) +
-         controlHeight(t);
+  return kLaneHeight + (takeLanesShown(t) ? kTakeRow * static_cast<float>(t.lanes) : 0.0f) + controlHeight(t);
 }
 
 float RecorderView::controlHeight(const Track& t) const {
@@ -124,8 +123,15 @@ const RecorderView::Track::Box* RecorderView::takeAt(const Track& t, double time
       if (time >= it->begin && time < it->end) return &*it;
     return nullptr;
   }
-  const auto row = static_cast<std::size_t>((y - a.y - kLaneHeight) / kTakeRow);  // a take's own row
-  if (row < t.takes.size() && time >= t.takes[row].begin && time < t.takes[row].end) return &t.takes[row];
+  const int lane = static_cast<int>((y - a.y - kLaneHeight) / kTakeRow) + 1;  // a take lane: its takes there
+  for (auto it = t.takes.rbegin(); it != t.takes.rend(); ++it)
+    if (it->lane == lane && time >= it->begin && time < it->end) return &*it;
+  return nullptr;
+}
+
+const RecorderView::Track::Clip* RecorderView::clipAt(const Track& t, double time) const {
+  for (auto it = t.clips.rbegin(); it != t.clips.rend(); ++it)
+    if (time >= it->begin && time < it->end) return &*it;
   return nullptr;
 }
 
@@ -138,9 +144,11 @@ void RecorderView::drawTakes(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b)
   };
   auto spanOf = [&](const Track::Box& k) {
     Span s{k.begin, k.end, 0.0};
-    if (drag_ && drag_->track == t.id && drag_->take == k.id) {
+    const bool moved = drag_ && drag_->track == t.id &&
+                       (drag_->kind == Drag::Kind::MoveClip ? drag_->clip == k.clip : drag_->take == k.id);
+    if (moved) {
       const double d = drag_->now - drag_->grabbedAt;
-      if (drag_->kind == Drag::Kind::Move) s.begin = std::max(0.0, k.begin + d), s.end = s.begin + (k.end - k.begin), s.shift = s.begin - k.begin;
+      if (drag_->kind == Drag::Kind::Move || drag_->kind == Drag::Kind::MoveClip) s.begin = std::max(0.0, k.begin + d), s.end = s.begin + (k.end - k.begin), s.shift = s.begin - k.begin;
       else if (drag_->kind == Drag::Kind::TrimBegin) s.begin = std::clamp(k.begin + d, 0.0, k.end - 0.05);
       else s.end = std::max(k.begin + 0.05, k.end + d);
     }
@@ -207,16 +215,42 @@ void RecorderView::drawTakes(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b)
         dl->AddLine(ImVec2(x, y1), ImVec2(x + (y1 - y0), y0), withAlpha(theme::kStateArmed, 0.45f), 1.0f);
       dl->PopClipRect();
     }
+    if (top) {
+      dl->AddRect(ImVec2(xa, y0 + 1), ImVec2(xb, y1 - 1), withAlpha(col, 0.5f), 3.0f);
+      return;
+    }
     const bool sel = selTrack_ == t.id && selTake_ == k.id;
     dl->AddRect(ImVec2(xa, y0 + 1), ImVec2(xb, y1 - 1), sel ? theme::kSelectPrimary : col, 3.0f, 0, sel ? 2.0f : 1.0f);
+    // Its tag at the left end: grab it there to move the take (to another lane or track too).
+    if (xb - xa > 20.0f) {
+      const float gx = std::max(xa, a.x) + 4.0f, gy0 = y0 + kTakeRow * 0.35f, gy1 = y1 - kTakeRow * 0.2f;
+      for (int i = 0; i < 3; ++i) dl->AddLine(ImVec2(gx + 2.5f * static_cast<float>(i), gy0), ImVec2(gx + 2.5f * static_cast<float>(i), gy1), withAlpha(theme::kText, 0.55f), 1.0f);
+    }
   };
   for (const auto& k : t.takes) box(k, a.y, a.y + kLaneHeight, true);
-  // The takes, one on each row (when shown), with their own notes.
-  if (expanded_.contains(t.id) && t.takes.size() > 1) {
-    for (std::size_t i = 0; i < t.takes.size(); ++i) {
-      const auto& k = t.takes[i];
-      const float y0 = a.y + kLaneHeight + kTakeRow * static_cast<float>(i), y1 = y0 + kTakeRow;
-      dl->AddRectFilled(ImVec2(a.x, y0), ImVec2(b.x, y1), theme::kSurfaceWell);
+  // The clips on the top lane: one box each around all their takes (white when selected).
+  for (const auto& c : t.clips) {
+    double cb = 1e300, ce = -1e300;
+    for (const auto& k : t.takes)
+      if (k.clip == c.id) {
+        const Span s = spanOf(k);
+        cb = std::min(cb, s.begin), ce = std::max(ce, s.end);
+      }
+    const float xa = timeToX(cb, a.x), xb = timeToX(ce, a.x);
+    if (xb < a.x || xa > b.x) continue;
+    const bool sel = selTrack_ == t.id && selClip_ == c.id;
+    dl->AddRect(ImVec2(xa, a.y + 1), ImVec2(xb, a.y + kLaneHeight - 1), sel ? theme::kSelectPrimary : col, 3.0f, 0, sel ? 2.0f : 1.0f);
+  }
+  // The take lanes (when shown): lane N is take N of every clip, with its own notes.
+  if (takeLanesShown(t)) {
+    for (int lane = 1; lane <= t.lanes; ++lane) {
+      const float y0 = a.y + kLaneHeight + kTakeRow * static_cast<float>(lane - 1);
+      dl->AddRectFilled(ImVec2(a.x, y0), ImVec2(b.x, y0 + kTakeRow), theme::kSurfaceWell);
+      if (drag_ && drag_->kind == Drag::Kind::Move && drag_->lane == lane && (drag_->over.empty() ? drag_->track == t.id : drag_->over == t.id))
+        dl->AddRect(ImVec2(a.x + 1.0f, y0 + 1.0f), ImVec2(b.x - 1.0f, y0 + kTakeRow - 1.0f), theme::kSelectPrimary, 3.0f, 0, 2.0f);
+    }
+    for (const auto& k : t.takes) {
+      const float y0 = a.y + kLaneHeight + kTakeRow * static_cast<float>(k.lane - 1), y1 = y0 + kTakeRow;
       hidden(k, y0, y1, 3.0f, false);
       box(k, y0, y1, false);
       {
@@ -230,8 +264,28 @@ void RecorderView::drawTakes(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b)
         const float yb = y1 - 3.0f - static_cast<float>(n.pitch - t.lowPitch) * rowH;
         dl->AddRectFilled(ImVec2(x0, yb - std::max(1.5f, rowH)), ImVec2(x1, yb), withAlpha(col, 0.55f));
       }
-      dl->AddText(ImVec2(std::max(a.x, timeToX(k.begin, a.x)) + 4.0f, y0 + 2.0f), theme::kTextCaption,
-                  std::format("Take {}", i + 1).c_str());
+      dl->AddText(ImVec2(std::max(a.x, timeToX(k.begin, a.x)) + 14.0f, y0 + 2.0f), theme::kTextCaption,
+                  std::format("Take {}", k.lane).c_str());
+    }
+    // The segments: white boxes (selected: filled, a solid edge; the others: a faint edge).
+    auto rowOf = [&](int lane) { return a.y + kLaneHeight + kTakeRow * static_cast<float>(lane - 1); };
+    for (const auto& sg : segments_) {
+      if (sg.track != t.id || sg.lane > t.lanes) continue;
+      const float y0 = rowOf(sg.lane), xa = timeToX(sg.from, a.x), xb = timeToX(sg.to, a.x);
+      if (xb < a.x || xa > b.x) continue;
+      if (sg.selected) dl->AddRectFilled(ImVec2(xa, y0 + 1.0f), ImVec2(xb, y0 + kTakeRow - 1.0f), IM_COL32(255, 255, 255, 34), 2.0f);
+      dl->AddRect(ImVec2(xa, y0 + 1.0f), ImVec2(xb, y0 + kTakeRow - 1.0f), sg.selected ? IM_COL32(255, 255, 255, 235) : IM_COL32(255, 255, 255, 90),
+                  2.0f, 0, sg.selected ? 1.5f : 1.0f);
+    }
+    // A segment being dragged out: over every lane from where it was pressed to the mouse.
+    if (segDrag_ && segDrag_->track == t.id && segDrag_->kind == SegDrag::Kind::New && segDrag_->moved) {
+      const int l0 = std::min(segDrag_->lane0, segDrag_->lane1), l1 = std::max(segDrag_->lane0, segDrag_->lane1);
+      const float xa = timeToX(std::min(segDrag_->anchor, segDrag_->now), a.x), xb = timeToX(std::max(segDrag_->anchor, segDrag_->now), a.x);
+      for (int lane = l0; lane <= l1; ++lane) {
+        const float y0 = rowOf(lane);
+        dl->AddRectFilled(ImVec2(xa, y0 + 1.0f), ImVec2(xb, y0 + kTakeRow - 1.0f), IM_COL32(255, 255, 255, 34), 2.0f);
+        dl->AddRect(ImVec2(xa, y0 + 1.0f), ImVec2(xb, y0 + kTakeRow - 1.0f), IM_COL32(255, 255, 255, 235), 2.0f, 0, 1.5f);
+      }
     }
   }
   dl->PopClipRect();
@@ -252,7 +306,7 @@ double RecorderView::snapDrag(const Drag& d, double mouse) {
   if (markers_.right > 0) targets.push_back(markers_.right);
   for (const auto& t : tracks_)
     for (const auto& k : t.takes) {
-      if (t.id == d.track && k.id == d.take) continue;
+      if (t.id == d.track && (k.id == d.take || (d.kind == Drag::Kind::MoveClip && k.clip == d.clip))) continue;
       targets.push_back(k.begin);
       targets.push_back(k.end);
     }
@@ -287,73 +341,303 @@ void RecorderView::handleLane(Track& t, ImVec2 a, ImVec2 b, float x0) {
     if (std::abs(io.MousePos.x - timeToX(k.end, x0)) < 6.0f) return Drag::Kind::TrimEnd;
     return std::nullopt;
   };
-  if (hovered && !drag_) {
+  const bool onTop = io.MousePos.y < a.y + kLaneHeight;
+  // In a take lane: the take's tag (its left end) moves it.
+  auto onTag = [&](const Track::Box& k) {
+    const float xa = timeToX(k.begin, x0);
+    return io.MousePos.x >= xa + 3.0f && io.MousePos.x < xa + 16.0f;
+  };
+  const Track::Clip* clip = onTop && !box ? clipAt(t, tm) : nullptr;
+  if (onTop && box) clip = [&]() -> const Track::Clip* {
+    const auto it = std::ranges::find(t.clips, box->clip, &Track::Clip::id);
+    return it == t.clips.end() ? nullptr : &*it;
+  }();
+  // The take lane under the mouse (0: the top lane, or none shown), and a segment there.
+  const bool lanesShown = takeLanesShown(t);
+  const int laneUnder = !lanesShown || onTop ? 0 : std::clamp(static_cast<int>((io.MousePos.y - a.y - kLaneHeight) / kTakeRow) + 1, 1, t.lanes);
+  int segUnder = -1;
+  std::optional<SegDrag::Kind> segEdge;
+  if (laneUnder > 0 && tool_ == Tool::Select)
+    for (int i = 0; i < static_cast<int>(segments_.size()); ++i) {
+      const auto& sg = segments_[static_cast<std::size_t>(i)];
+      if (sg.track != t.id || sg.lane != laneUnder) continue;
+      const float xa = timeToX(sg.from, x0), xb = timeToX(sg.to, x0);
+      if (io.MousePos.x < xa - 5.0f || io.MousePos.x > xb + 5.0f) continue;
+      segUnder = i;
+      if (std::abs(io.MousePos.x - xa) < 5.0f) segEdge = SegDrag::Kind::Begin;
+      else if (std::abs(io.MousePos.x - xb) < 5.0f) segEdge = SegDrag::Kind::End;
+    }
+  const bool takeGrip = box && !onTop && (nearEdge(*box) || onTag(*box));
+  const bool segmentPress = laneUnder > 0 && tool_ == Tool::Select && (segEdge || !takeGrip);
+  if (hovered && !drag_ && !segDrag_ && segEdge) {
+    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+  } else if (hovered && !drag_ && !segDrag_) {
     if (tool_ == Tool::Razor) {
       dl->AddLine(ImVec2(io.MousePos.x, a.y), ImVec2(io.MousePos.x, b.y), theme::kStateRecord, 1.5f);
       if (box) ImGui::SetTooltip("Click to cut the take here");
+    } else if (onTop && clip) {
+      ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     } else if (box) {
-      ImGui::SetMouseCursor(nearEdge(*box) ? ImGuiMouseCursor_ResizeEW : ImGuiMouseCursor_Hand);
+      ImGui::SetMouseCursor(nearEdge(*box) ? ImGuiMouseCursor_ResizeEW : onTag(*box) ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_Arrow);
+      if (onTag(*box)) ImGui::SetTooltip("Drag to move this take: in time, to another take lane, or to another track");
     }
   }
+  if (hovered && !drag_ && !segDrag_ && segEdge) ImGui::SetTooltip("Drag to change the segment's range");
   if (ImGui::IsItemActivated()) {
     selected_ = t.id;
     scrubbing_ = false;
     if (tool_ == Tool::Razor) {
       if (box) editTape([&](midi::Tape& tape) { return tape.cutTake(t.id, box->id, tm); });
+    } else if (segmentPress) {  // a segment: a new one, or its edge, or a click on it
+      controlSel_.reset();
+      SegDrag d;
+      d.track = t.id;
+      d.pressX = io.MousePos.x, d.pressY = io.MousePos.y;
+      d.add = io.KeySuper || io.KeyCtrl;
+      d.range = io.KeyShift;
+      if (segEdge) {
+        d.kind = *segEdge;
+        d.index = segUnder;
+      } else {
+        d.index = segUnder;
+        d.lane0 = d.lane1 = laneUnder;
+        d.anchor = d.now = snapSegment(tm);
+        d.take = box ? box->id : 0;
+      }
+      segDrag_ = d;
+    } else if (onTop && clip) {  // the clip: all its takes, in time or to another track
+      segments_.clear();
+      selTrack_ = t.id;
+      selClip_ = clip->id;
+      selTake_ = 0;
+      drag_ = Drag{Drag::Kind::MoveClip, t.id, 0, tm, clip->begin, clip->end, tm, {}, clip->id, 0};
     } else if (box) {
+      if (!(io.KeySuper || io.KeyCtrl)) segments_.clear();
       selTrack_ = t.id;
       selTake_ = box->id;
-      drag_ = Drag{nearEdge(*box).value_or(Drag::Kind::Move), t.id, box->id, tm, box->begin, box->end, tm, {}};
+      selClip_ = 0;
+      if (const auto edge = nearEdge(*box)) drag_ = Drag{*edge, t.id, box->id, tm, box->begin, box->end, tm, {}, 0, 0};
+      else if (onTag(*box)) drag_ = Drag{Drag::Kind::Move, t.id, box->id, tm, box->begin, box->end, tm, {}, 0, 0};
     } else {
-      selTake_ = 0;
+      selTake_ = selClip_ = 0;
+      segments_.clear();
       scrubbing_ = true;
     }
   }
-  if (active) {
+  if (active && segDrag_ && segDrag_->track == t.id) {
+    auto& d = *segDrag_;
+    d.moved |= std::abs(io.MousePos.x - d.pressX) > 3.0f || std::abs(io.MousePos.y - d.pressY) > 3.0f;
+    const double at = snapSegment(tm);
+    if (d.kind == SegDrag::Kind::New) {
+      d.now = at;
+      if (lanesShown) d.lane1 = std::clamp(static_cast<int>((io.MousePos.y - a.y - kLaneHeight) / kTakeRow) + 1, 1, t.lanes);
+      if (d.moved) {
+        const int lanes = std::abs(d.lane1 - d.lane0) + 1;
+        ImGui::SetTooltip("%s", std::format("{}: {} to {}{}", lanes > 1 ? std::format("{} segments", lanes) : std::string("A segment"),
+                                            clock(std::min(d.anchor, d.now)), clock(std::max(d.anchor, d.now)),
+                                            d.add ? "  (one more)" : "").c_str());
+      }
+    } else if (d.index >= 0 && d.index < static_cast<int>(segments_.size())) {
+      auto& sg = segments_[static_cast<std::size_t>(d.index)];
+      if (d.kind == SegDrag::Kind::Begin) sg.from = std::min(at, sg.to - 0.01);
+      else sg.to = std::max(at, sg.from + 0.01);
+    }
+  } else if (active) {
     if (drag_ && drag_->track == t.id) {
       drag_->now = snapDrag(*drag_, tm);
       const double d = drag_->now - drag_->grabbedAt;
-      // Up or down onto another track of the same kind: it goes there.
+      // Where it goes: another track of the same kind, and (a take) the take lane the mouse is over.
       drag_->over.clear();
-      if (drag_->kind == Drag::Kind::Move)
-        for (const auto& s : laneSpans_)
-          if (io.MousePos.y >= s.y0 && io.MousePos.y < s.y1 && s.id != t.id && s.audio == (t.kind == Track::Kind::Audio))
-            drag_->over = s.id;
+      drag_->lane = 0;
+      const bool moving = drag_->kind == Drag::Kind::Move || drag_->kind == Drag::Kind::MoveClip;
+      if (moving)
+        for (const auto& s : laneSpans_) {
+          if (io.MousePos.y < s.y0 || io.MousePos.y >= s.y1 || s.audio != (t.kind == Track::Kind::Audio)) continue;
+          if (s.id != t.id) drag_->over = s.id;
+          if (drag_->kind == Drag::Kind::Move && s.lanes > 0) {
+            const int lane = static_cast<int>((io.MousePos.y - s.y0 - kLaneHeight) / kTakeRow) + 1;
+            if (io.MousePos.y >= s.y0 + kLaneHeight && lane <= s.lanes) drag_->lane = lane;
+          }
+        }
+      const std::string what = drag_->kind == Drag::Kind::MoveClip ? "The clip (all its takes)" : "This take";
+      std::string where;
       if (!drag_->over.empty()) {
         const auto to = std::ranges::find(tracks_, drag_->over, &Track::id);
-        const std::string name = to == tracks_.end() ? drag_->over : to->name;
-        ImGui::SetTooltip("%s", std::format("This take to {} (its notes and control data)", name).c_str());
-      } else if (std::abs(d) > 0.005) {
-        ImGui::SetTooltip("%s%.2f s", d > 0 ? "+" : "", d);
+        where = " to " + (to == tracks_.end() ? drag_->over : to->name);
       }
+      if (drag_->lane > 0) where += std::format("{}take lane {}", where.empty() ? " to " : ", ", drag_->lane);
+      if (std::abs(d) > 0.005) where += std::format("{}{:+.2f} s", where.empty() ? " " : ", ", d);
+      if (moving && !where.empty()) ImGui::SetTooltip("%s", (what + where).c_str());
+      else if (std::abs(d) > 0.005) ImGui::SetTooltip("%s%.2f s", d > 0 ? "+" : "", d);
     } else if (scrubbing_ && std::abs(tm - playhead_) > 1e-3) {
       locate(tm);
+    }
+  }
+  if (ImGui::IsItemDeactivated() && segDrag_ && segDrag_->track == t.id) {
+    const SegDrag d = *segDrag_;
+    segDrag_.reset();
+    const bool valid = d.index >= 0 && d.index < static_cast<int>(segments_.size());
+    if (d.kind != SegDrag::Kind::New) {
+      if (valid) {  // its new range: joined with any it now overlaps
+        Segment sg = segments_[static_cast<std::size_t>(d.index)];
+        segments_.erase(segments_.begin() + d.index);
+        addSegment(std::move(sg));
+        segAnchor_ = static_cast<int>(segments_.size()) - 1;
+      }
+    } else if (d.moved) {  // dragged out: a segment on each lane it crossed
+      if (!d.add) segments_.clear();
+      const double from = std::min(d.anchor, d.now), to = std::max(d.anchor, d.now);
+      for (int lane = std::min(d.lane0, d.lane1); lane <= std::max(d.lane0, d.lane1); ++lane) addSegment({t.id, lane, from, to, true});
+      segAnchor_ = segments_.empty() ? -1 : static_cast<int>(segments_.size()) - 1;
+      selTake_ = selClip_ = 0;
+      selTrack_ = t.id;
+    } else if (valid) {  // a click on a segment
+      auto& sg = segments_[static_cast<std::size_t>(d.index)];
+      const bool anchorOk = segAnchor_ >= 0 && segAnchor_ < static_cast<int>(segments_.size()) &&
+                            segments_[static_cast<std::size_t>(segAnchor_)].track == sg.track;
+      if (d.add) {  // in or out (a take's box: gone when out)
+        sg.selected = !sg.selected;
+        segAnchor_ = d.index;
+        if (!sg.selected && sg.take) segments_.erase(segments_.begin() + d.index), segAnchor_ = -1;
+      } else if (d.range && anchorOk) {  // the range from the last one clicked: in time, and the lanes between
+        const auto& an = segments_[static_cast<std::size_t>(segAnchor_)];
+        const double from = std::min(an.from, sg.from), to = std::max(an.to, sg.to);
+        const int l0 = std::min(an.lane, sg.lane), l1 = std::max(an.lane, sg.lane);
+        const std::string track = sg.track;
+        for (auto& o : segments_)
+          o.selected = o.track == track && o.lane >= l0 && o.lane <= l1 && o.from < to && from < o.to;
+      } else {  // only it: other takes' boxes go, drawn segments stay (not selected)
+        const Segment keep = sg;
+        std::erase_if(segments_, [&](const Segment& o) { return o.take && !(o.track == keep.track && o.take == keep.take); });
+        for (auto& o : segments_) o.selected = o.track == keep.track && o.lane == keep.lane && o.from == keep.from && o.to == keep.to;
+        segAnchor_ = static_cast<int>(std::ranges::find_if(segments_, &Segment::selected) - segments_.begin());
+      }
+      selTake_ = sg.take;
+      selClip_ = 0;
+      selTrack_ = t.id;
+    } else if (const auto k = std::ranges::find(t.takes, d.take, &Track::Box::id); d.take && k != t.takes.end()) {
+      // A click on a take: what it shows is selected, as a segment (Cmd: one more; Shift: a range).
+      Segment seg{t.id, k->lane, k->begin, k->end, true, k->id};
+      if (d.add) {
+        addSegment(seg);
+      } else if (d.range && segAnchor_ >= 0 && segAnchor_ < static_cast<int>(segments_.size()) &&
+                 segments_[static_cast<std::size_t>(segAnchor_)].track == t.id) {
+        const auto an = segments_[static_cast<std::size_t>(segAnchor_)];
+        const double from = std::min(an.from, seg.from), to = std::max(an.to, seg.to);
+        const int l0 = std::min(an.lane, seg.lane), l1 = std::max(an.lane, seg.lane);
+        for (const auto& o : t.takes)  // every take in the range is selected
+          if (o.lane >= l0 && o.lane <= l1 && o.begin < to && from < o.end) addSegment({t.id, o.lane, o.begin, o.end, true, o.id});
+        for (auto& o : segments_) o.selected = o.track == t.id && o.lane >= l0 && o.lane <= l1 && o.from < to && from < o.to;
+      } else {
+        segments_.clear();
+        addSegment(seg);
+      }
+      if (!d.range) segAnchor_ = static_cast<int>(segments_.size()) - 1;
+      selTrack_ = t.id;
+      selTake_ = d.take;
+      selClip_ = 0;
+    } else {  // empty space: no segments
+      if (!d.add) segments_.clear(), segAnchor_ = -1;
+      selTrack_ = t.id;
+      selTake_ = selClip_ = 0;
     }
   }
   if (ImGui::IsItemDeactivated() && drag_ && drag_->track == t.id) {
     const Drag d = *drag_;
     drag_.reset();
     snapLine_.reset();
-    const double by = d.now - d.grabbedAt;
-    if (!d.over.empty()) {  // to another track: the take grabbed (the selected one), with its control data
-      bool moved = false;
-      editTape([&](midi::Tape& tape) { return moved = tape.moveTakesTo(d.track, d.take, d.over, std::abs(by) > 0.005 ? by : 0.0); });
-      if (moved) selected_ = selTrack_ = d.over;
-    } else if (std::abs(by) > 0.005) {
-      editTape([&](midi::Tape& tape) {
-        switch (d.kind) {
-          case Drag::Kind::Move: return tape.moveTake(d.track, d.take, by);
-          case Drag::Kind::TrimBegin: return tape.trimTake(d.track, d.take, std::min(d.begin + by, d.end - 0.05), d.end);
-          default: return tape.trimTake(d.track, d.take, d.begin, std::max(d.end + by, d.begin + 0.05));
-        }
-      });
+    const double by = std::abs(d.now - d.grabbedAt) > 0.005 ? d.now - d.grabbedAt : 0.0;
+    const std::string to = d.over.empty() ? d.track : d.over;
+    bool moved = false;
+    switch (d.kind) {
+      case Drag::Kind::MoveClip:
+        editTape([&](midi::Tape& tape) { return moved = tape.moveClip(d.track, d.clip, to, by); });
+        if (moved && to != d.track) selected_ = selTrack_ = to, selClip_ = 0;
+        break;
+      case Drag::Kind::Move:
+        editTape([&](midi::Tape& tape) { return moved = tape.moveTakeTo(d.track, d.take, to, d.lane, by); });
+        if (moved) selected_ = selTrack_ = to;
+        break;
+      case Drag::Kind::TrimBegin:
+        if (by != 0) editTape([&](midi::Tape& tape) { return tape.trimTake(d.track, d.take, std::min(d.begin + by, d.end - 0.05), d.end); });
+        break;
+      case Drag::Kind::TrimEnd:
+        if (by != 0) editTape([&](midi::Tape& tape) { return tape.trimTake(d.track, d.take, d.begin, std::max(d.end + by, d.begin + 0.05)); });
+        break;
     }
   }
-  // Right-click a take: what can be done with it.
-  if (hovered && box && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-    selTrack_ = t.id;
-    selTake_ = box->id;
-    ImGui::OpenPopup("##takemenu");
+  // Right-click: a clip on the top lane, or a take in its lane: what can be done with it.
+  if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+    menuTrack_ = t.id;  // Paste here: this track, where the mouse is
+    menuAt_ = snapSegment(tm);
+    if (segUnder >= 0) {  // a segment: it joins the selection (only it, when it wasn't in it)
+      auto& sg = segments_[static_cast<std::size_t>(segUnder)];
+      if (!sg.selected) {
+        for (auto& o : segments_) o.selected = false;
+        sg.selected = true;
+        segAnchor_ = segUnder;
+      }
+      selTake_ = selClip_ = 0;
+      ImGui::OpenPopup("##segmenu");
+    } else if (onTop && clip) {
+      selTrack_ = t.id;
+      selClip_ = clip->id;
+      selTake_ = 0;
+      ImGui::OpenPopup("##clipmenu");
+    } else if (box) {
+      selTrack_ = t.id;
+      selTake_ = box->id;
+      selClip_ = 0;
+      if (!onTop) {  // a take: selected as by a click (its box), for Copy
+        segments_.clear();
+        addSegment({t.id, box->lane, box->begin, box->end, true, box->id});
+        segAnchor_ = 0;
+      }
+      ImGui::OpenPopup("##takemenu");
+    } else {
+      ImGui::OpenPopup("##lanemenu");  // empty space: paste
+    }
+  }
+  if (ImGui::BeginPopup("##lanemenu")) {
+    pasteMenuItem();
+    ImGui::EndPopup();
+  }
+  if (ImGui::BeginPopup("##segmenu")) {
+    if (!anySegmentSelected()) ImGui::CloseCurrentPopup();
+    else {
+      const bool oneClip = segmentsClip().second != 0;
+      if (ImGui::MenuItem("Combine into the comp", nullptr, false, oneClip)) combineSegments();
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip(oneClip ? "The segments become the clip's one take; its takes are deleted,\nand what was outside the segments with them"
+                                  : "The segments must be in one clip");
+      // One take clicked: Set as comp, as on the take itself.
+      const auto one = std::ranges::count_if(segments_, &Segment::selected) == 1
+                           ? std::ranges::find_if(segments_, &Segment::selected) : segments_.end();
+      if (one != segments_.end() && one->take) {
+        const auto k = std::ranges::find(t.takes, one->take, &Track::Box::id);
+        const bool others = k != t.takes.end() &&
+                            std::ranges::any_of(t.takes, [&](const Track::Box& o) { return o.clip == k->clip && o.id != k->id; });
+        if (ImGui::MenuItem("Set as comp", nullptr, false, k != t.takes.end() && (others || k->lane != 1))) setAsComp(t.id, one->take);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("This take becomes the clip: its other takes are deleted");
+      }
+      ImGui::Separator();
+      if (ImGui::MenuItem("Copy", "Cmd+C")) copySelection(false);
+      if (ImGui::MenuItem("Cut", "Cmd+X")) copySelection(true);
+      pasteMenuItem();
+      const bool takes = std::ranges::all_of(segments_, [](const Segment& x) { return !x.selected || x.take; });
+      if (ImGui::MenuItem(takes ? "Delete" : "Delete the notes in them", "Backspace")) deleteSelected();
+    }
+    ImGui::EndPopup();
+  }
+  if (ImGui::BeginPopup("##clipmenu")) {
+    if (std::ranges::none_of(t.clips, [&](const Track::Clip& c) { return c.id == selClip_; })) ImGui::CloseCurrentPopup();
+    else {
+      if (ImGui::MenuItem("Copy", "Cmd+C", false, t.kind == Track::Kind::Midi)) copySelection(false);
+      if (ImGui::MenuItem("Cut", "Cmd+X", false, t.kind == Track::Kind::Midi)) copySelection(true);
+      pasteMenuItem();
+      if (ImGui::MenuItem("Delete the clip (all its takes)", "Backspace")) deleteSelected();
+    }
+    ImGui::EndPopup();
   }
   if (ImGui::BeginPopup("##takemenu")) {
     const auto it = std::ranges::find(t.takes, selTake_, &Track::Box::id);
@@ -363,6 +647,12 @@ void RecorderView::handleLane(Track& t, ImVec2 a, ImVec2 b, float x0) {
         editTape([&](midi::Tape& tape) { return tape.cutTake(t.id, it->id, playhead_); });
       if (ImGui::MenuItem("Delete the pre-recording", nullptr, false, it->pre > it->begin + 0.01))
         editTape([&](midi::Tape& tape) { return tape.deletePre(t.id, it->id); });
+      const bool others = std::ranges::any_of(t.takes, [&](const Track::Box& o) { return o.clip == it->clip && o.id != it->id; });
+      if (ImGui::MenuItem("Set as comp", nullptr, false, others || it->lane != 1)) setAsComp(t.id, it->id);
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("This take becomes the clip: its other takes are deleted");
+      if (ImGui::MenuItem("Copy", "Cmd+C", false, t.kind == Track::Kind::Midi)) copySelection(false);
+      pasteMenuItem();
       if (ImGui::MenuItem("Delete the take", "Backspace")) deleteSelected();
     }
     ImGui::EndPopup();
@@ -807,20 +1097,20 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
   // which would otherwise take their clicks.
   const float bs = 22.0f, y = a.y + kLaneHeight * 0.5f - bs * 0.5f;
   const std::string id = t.id;
-  // More than one take: a button that opens them, one row each (lit while open).
+  // Takes: a button that opens the take lanes (lit while open).
   bool takesClicked = false;
-  if (t.takes.size() > 1) {
+  if (hasTakeLanes(t)) {
     const bool open = expanded_.contains(id);
-    const std::string count = std::to_string(t.takes.size());
+    const std::string count = std::to_string(t.lanes);
     const float w = 26.0f + ImGui::CalcTextSize(count.c_str()).x;
     const ImVec2 p0(b.x - 2 * bs - 18.0f - w, y), p1(p0.x + w, y + bs);
     ImGui::SetCursorScreenPos(p0);
     takesClicked = ImGui::InvisibleButton("##takes", ImVec2(w, bs));
     const bool hover = ImGui::IsItemHovered();
     if (hover)
-      ImGui::SetTooltip(open ? "Takes: %zu, one row each.\nClick to stack them again"
-                             : "Takes: %zu, stacked (the newest plays on top).\nClick to open them, one row each",
-                        t.takes.size());
+      ImGui::SetTooltip(open ? "Take lanes: %d (lane 1 is take 1 of every clip).\nDrag in one to make a segment (Cmd: one more). Click to close them"
+                             : "Take lanes: %d, stacked (the newest take plays).\nClick to open them: lane 1 is take 1 of every clip;\nthere you choose segments to copy or combine",
+                        t.lanes);
     dl->AddRectFilled(p0, p1, open ? theme::kControlOn : hover ? theme::kControlButtonHover : theme::kControlButton, theme::kRadiusFrame);
     const ImU32 ink = open ? theme::kTextOnLit : theme::kText;
     // The icon: three takes, offset like a stack of tape strips.
@@ -834,7 +1124,7 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
   // picker under the notes.
   bool laneClicked = false;
   if (t.kind == Track::Kind::Midi) {
-    const float takesW = t.takes.size() > 1 ? 26.0f + ImGui::CalcTextSize(std::to_string(t.takes.size()).c_str()).x + 4.0f : 0.0f;
+    const float takesW = hasTakeLanes(t) ? 26.0f + ImGui::CalcTextSize(std::to_string(t.lanes).c_str()).x + 4.0f : 0.0f;
     const ImVec2 p0(b.x - 2 * bs - 18.0f - takesW - bs - 4.0f, y), p1(p0.x + bs, y + bs);
     ImGui::SetCursorScreenPos(p0);
     laneClicked = ImGui::InvisibleButton("##ctllane", ImVec2(bs, bs));
@@ -897,7 +1187,8 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
   if (sel) dl->AddRect(a, b, theme::kSelectPrimary, 0.0f, 0, 1.5f);
   // Last: these edit the tape, which the lanes are rebuilt from, so `t` is not used after.
   if (takesClicked) {
-    if (!expanded_.erase(id)) expanded_.insert(id);
+    if (expanded_.erase(id)) std::erase_if(segments_, [&](const Segment& s) { return s.track == id; });  // closed: its segments go
+    else expanded_.insert(id);
   }
   if (recClicked) toggleRecordMark(id);
   if (muteClicked) editTrack(id, [](midi::TapeTrack& x) { x.mute = !x.mute; });
@@ -1121,6 +1412,13 @@ void RecorderView::drawBody(float height) {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z)) redo();
     if (ImGui::IsKeyChordPressed(ImGuiKey_C)) cutAtPlayhead();
     if (ImGui::IsKeyChordPressed(ImGuiKey_Backspace) || ImGui::IsKeyChordPressed(ImGuiKey_Delete)) deleteSelected();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_C)) copySelection(false);
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_X)) copySelection(true);
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_V)) pasteAtPlayhead();
+    if (ImGui::IsKeyChordPressed(ImGuiKey_Escape) && !segments_.empty() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+      segments_.clear();
+      segAnchor_ = -1;
+    }
   }
   // Two docks, each in a frame: the tape's lanes on top, under them the selected track's
   // sound or the mixer (its title and tabs on its frame). The content sits inset in each.
@@ -1214,7 +1512,7 @@ void RecorderView::drawBody(float height) {
       auto& t = tracks_[i];
       ImGui::PushID(t.id.c_str());
       const float h = laneHeight(t), ch = controlHeight(t);
-      laneSpans_.push_back({t.id, t.kind == Track::Kind::Audio, y, y + h});
+      laneSpans_.push_back({t.id, t.kind == Track::Kind::Audio, y, y + h, takeLanesShown(t) ? t.lanes : 0});
       const ImVec2 la(x0, y), lb(x1, y + kLaneHeight - 1.0f), all(x1, y + h - 1.0f - ch);
       ldl->AddRectFilled(la, all, i % 2 ? theme::kSurfaceWell : theme::kSurfaceSlot);
       drawTakes(ldl, t, la, all);

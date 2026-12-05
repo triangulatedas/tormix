@@ -562,7 +562,7 @@ std::string RecorderView::renameReel(const std::string& wanted) {
 
 void RecorderView::drawEditTools() {
   const std::array<std::tuple<const char*, ui::Icon, Tool, const char*>, 2> tools{
-      {{"##ptr", ui::Icon::Pointer, Tool::Select, "Select: click a take to select it, drag it to move it,\ndrag its edge to trim it. Edges snap to other takes,\nthe markers and the playhead (hold Cmd: no snapping)"},
+      {{"##ptr", ui::Icon::Pointer, Tool::Select, "Select: click a clip on the top lane to select it, drag it to move it\n(in time or to another track). In the take lanes: drag a take by its tag\n(left end) to move it, also to another lane or track; drag its edge to trim it.\nDrag anywhere else in a take lane: a segment (Cmd+drag: one more; Cmd+click: in or out;\nShift+click: a range). Cmd+C, Cmd+X, Cmd+V: copy, cut, paste at the playhead.\nEdges snap to other takes, the markers and the playhead (hold Cmd: no snapping)"},
        {"##razor", ui::Icon::Razor, Tool::Razor, "Cut: click a take to cut it there\n(C cuts at the playhead)"}}};
   for (std::size_t i = 0; i < tools.size(); ++i) {
     if (i) ImGui::SameLine(0, 1);
@@ -571,10 +571,20 @@ void RecorderView::drawEditTools() {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
   }
   ImGui::SameLine(0, 6);
-  ImGui::BeginDisabled(!selTake_);
-  if (ui::iconSegment("##del", ui::Icon::Trash, false, theme::kControlOn, ui::Seg::First)) deleteSelected();
+  const bool oneClip = segmentsClip().second != 0;
+  ImGui::BeginDisabled(!oneClip);
+  if (ui::iconSegment("##combine", ui::Icon::Combine, false, theme::kControlOn, ui::Seg::First)) combineSegments();
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Delete the selected take  (Backspace)");
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ImGui::SetTooltip(oneClip ? "Combine: the selected segments become the clip's comp, its one take.\nIts takes are deleted, and what was outside the segments with them"
+                              : "Combine: select segments in one clip's take lanes first\n(drag in a take lane; Cmd+drag for one more)");
+  ImGui::SameLine(0, 1);
+  const bool segs = anySegmentSelected();
+  ImGui::BeginDisabled(!selTake_ && !selClip_ && !segs);
+  if (ui::iconSegment("##del", ui::Icon::Trash, false, theme::kControlOn, ui::Seg::Middle)) deleteSelected();
+  ImGui::EndDisabled();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ImGui::SetTooltip(segs ? "Delete the notes in the selected segments  (Backspace)" : "Delete the selected clip or take  (Backspace)");
   ImGui::SameLine(0, 1);
   ImGui::BeginDisabled(!canUndo_);
   if (ui::iconSegment("##undo", ui::Icon::Undo, false, theme::kControlOn, ui::Seg::Middle)) undo();
@@ -728,6 +738,17 @@ void RecorderView::drawToolbar(Toolbar& tb) {
                       "Record then starts %.0f seconds back; Record and Stop keeps what you just played.  (Shift+R)\n"
                       "Right-click: how many seconds",
                       armed_ ? "on" : "off", armedSeconds_, armedSeconds_);
+  // Recording over takes: replace (as tape) or overdub.
+  ImGui::SameLine(0, 6);
+  if (ui::iconSegment("##overdub", ui::Icon::Overdub, overdub_, theme::kControlOn, ui::Seg::Only)) {
+    overdub_ = !overdub_;
+    saveSettings();
+    note(overdub_ ? "Overdub: a recording over takes silences them only where you play"
+                  : "Replace: a recording over takes silences them from Record to Stop, as tape");
+  }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip(overdub_ ? "Overdub (on): recording over takes silences them only where you play.\nClick: replace"
+                               : "Replace (overdub off): recording over takes silences them from Record to Stop, as tape.\nClick: overdub");
   tb.endGroup();
 
   // The counter, like a tape machine's: minutes, seconds, tenths; in bars: bar.beat.16th.

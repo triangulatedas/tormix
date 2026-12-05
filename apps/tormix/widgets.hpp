@@ -89,6 +89,8 @@ enum class Icon {
   Bars,                                               // bars on the ruler: a ruler with bar lines
   Lane,                                               // a control lane: a stepped controller line
   Calibrate,                                          // calibration: three meter bars and a target line
+  Overdub,                                            // recording over takes: two strips layered, the new one on top
+  Combine,                                            // segments into the comp: pieces from two strips, one strip under them
 };
 // A dropdown button for a toolbar: an icon (the logo's colours), a status dot or a colour mark,
 // the current choice and a chevron. `width` fixed, so the toolbar doesn't jump. `markBar`

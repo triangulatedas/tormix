@@ -244,7 +244,8 @@ std::expected<void, std::string> saveReel(const fs::path& dir, const std::vector
       json takes = json::array();
       for (const auto& k : t.takes)
         if (!k.file.empty())
-          takes.push_back({{"id", k.id}, {"begin", onGrid(k.begin)}, {"end", onGrid(k.end)}, {"pre", onGrid(k.pre)}, {"audio", k.file}, {"fileStart", k.fileStart}});
+          takes.push_back({{"id", k.id}, {"begin", onGrid(k.begin)}, {"end", onGrid(k.end)}, {"pre", onGrid(k.pre)}, {"audio", k.file}, {"fileStart", k.fileStart},
+                           {"clip", k.clip}, {"lane", k.lane}, {"overdub", k.overdub}});
       if (!takes.empty()) j["takes"] = std::move(takes);
     } else if (!t.events.empty() || !t.takes.empty()) {
       const std::string name = nameOf ? nameOf(t.id) : t.id;
@@ -267,7 +268,8 @@ std::expected<void, std::string> saveReel(const fs::path& dir, const std::vector
       for (const auto& k : t.takes) {
         auto kf = write(std::format("{} take {}", base, k.id), k.events);
         if (!kf) return std::unexpected(kf.error());
-        takes.push_back({{"id", k.id}, {"begin", onGrid(k.begin)}, {"end", onGrid(k.end)}, {"pre", onGrid(k.pre)}, {"file", *kf}});
+        takes.push_back({{"id", k.id}, {"begin", onGrid(k.begin)}, {"end", onGrid(k.end)}, {"pre", onGrid(k.pre)}, {"file", *kf},
+                         {"clip", k.clip}, {"lane", k.lane}, {"overdub", k.overdub}});
       }
       if (!takes.empty()) j["takes"] = std::move(takes);
     }
@@ -366,6 +368,9 @@ std::expected<Reel, std::string> readReel(const fs::path& dir) {
       TapeTake take{k.value("id", 0), onGrid(k.value("begin", 0.0)), onGrid(k.value("end", 0.0)), onGrid(k.value("pre", 0.0)), {}};
       take.file = k.value("audio", std::string{});
       take.fileStart = k.value("fileStart", 0.0);
+      take.clip = k.value("clip", 0);  // 0: from before clips (Tape::setTracks groups them)
+      take.lane = std::max(1, k.value("lane", 1));
+      take.overdub = k.value("overdub", false);
       if (const auto file = k.value("file", ""); !file.empty()) {
         auto events = read(file);
         if (!events) {

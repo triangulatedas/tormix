@@ -74,7 +74,44 @@ struct TapeTake {
   // An audio take: its sound file (in the reel's folder) and the tape time of its first sample.
   std::string file{};
   double fileStart = 0;
+  // Its clip (one recording on its track: the takes recorded over each other, a loop's passes)
+  // and its take lane there (lane 1 is take 1 in every clip). Where takes overlap the newest
+  // plays; an overdub take only silences older ones where it has notes (a replace take: all
+  // of its span, as tape).
+  int clip = 0;
+  int lane = 1;
+  bool overdub = false;
   bool operator==(const TapeTake&) const = default;
+};
+
+// A segment (docs/RECORDER_PLAN.md): a time range in one take lane of a MIDI track, the notes
+// chosen there. It holds what the takes on that lane have from `from` to `to`: the notes that
+// start there (with their ends, also later) and the control data there.
+struct TapeSegment {
+  std::string track;
+  int lane = 1;
+  double from = 0, to = 0;
+  bool operator==(const TapeSegment&) const = default;
+};
+
+// What copying segments keeps, to paste somewhere else: a piece per take a segment covered,
+// its times from the earliest segment's start. `track` numbers the copied tracks in order (0:
+// the first), so pasting puts them on as many tracks, going down from where it is pasted.
+struct TapeCopied {
+  struct Piece {
+    int track = 0;
+    int lane = 1;
+    double from = 0, to = 0;
+    std::vector<TapeEvent> events;
+    bool operator==(const Piece&) const = default;
+  };
+  std::vector<Piece> pieces;
+  [[nodiscard]] bool empty() const { return pieces.empty(); }
+  [[nodiscard]] int tracks() const {
+    int n = 0;
+    for (const auto& p : pieces) n = std::max(n, p.track + 1);
+    return n;
+  }
 };
 
 // What plays of an audio track: a piece of a take's file, from tape time `from` to `to`.
@@ -300,15 +337,34 @@ class Tape {
 
   // ---- editing takes (each one undoable) ----
   bool moveTake(const std::string& track, int take, double by);
-  // Takes to another track of the same kind (MIDI to MIDI, audio to audio), moved `by` in time
-  // too: one take, or (nullopt) all the track holds, its control data with it. They go on top
-  // there. False when nothing moved.
-  bool moveTakesTo(const std::string& from, std::optional<int> take, const std::string& to, double by);
+  // A whole clip (all its takes, their control data with them), `by` in time and onto track
+  // `to` (the same track, or another of the same kind: a new clip there, lanes kept).
+  bool moveClip(const std::string& from, int clip, const std::string& to, double by);
+  // One take, `by` in time, onto take lane `lane` (0: its own) of track `to` (the same one, or
+  // another of the same kind: into the clip it lands on, else a clip of its own). On its own
+  // track, a lane where another take of the clip overlaps it: the two swap lanes.
+  bool moveTakeTo(const std::string& from, int take, const std::string& to, int lane, double by);
+  bool deleteClip(const std::string& track, int clip);
+  // How a recording treats what's under it: replace (false: silent from Record to Stop, as
+  // tape) or overdub (only where the new take has notes). Taken by each take when recorded.
+  void setOverdub(bool on) { overdub_ = on; }
+  [[nodiscard]] bool overdub() const { return overdub_; }
   bool trimTake(const std::string& track, int take, double begin, double end);
   bool deleteTake(const std::string& track, int take);
+  bool deleteTakes(const std::vector<std::pair<std::string, int>>& takes);  // several, one undo step
   bool deletePre(const std::string& track, int take);  // its pre-recording
   bool cutTake(const std::string& track, int take, double at);
   bool cutAll(double at);  // every take under `at`
+  // Segments: copy (not an edit), delete what's in them, paste a copy at `at` (piece track i
+  // onto targets[i]; each piece a new take, on its lane where free, nothing merged), Combine
+  // (a clip's segments become its one take, the comp, on lane 1; all its takes go, and what
+  // was outside the segments with them), and Set as comp (that take is the clip; the others go).
+  [[nodiscard]] TapeCopied copySegments(const std::vector<TapeSegment>& segments,
+                                        const std::vector<std::string>& trackOrder) const;
+  bool deleteSegments(const std::vector<TapeSegment>& segments);
+  bool paste(const TapeCopied& copied, const std::vector<std::string>& targets, double at);
+  bool combine(const std::string& track, int clip, const std::vector<TapeSegment>& segments);
+  bool setComp(const std::string& track, int take);
   // A control lane's range delete: that kind's events between from and to, in every take.
   bool deleteControls(const std::string& track, const ControlKind& kind, double from, double to);
 
@@ -373,6 +429,11 @@ class Tape {
   std::map<std::string, Span> spans_;
   double takePre_ = 0;
   int nextTake_ = 1;
+  int nextClip_ = 1;
+  bool overdub_ = false;
+  // Puts take `k` into a clip of `t`: the one it overlaps, on lane `lane` when free there (0:
+  // the next free one), else a new clip on lane 1 (or `lane`).
+  void placeInClip(TapeTrack& t, TapeTake& k, int lane);
   std::pair<std::string, int> lastTake_;
 
   void saveUndo(std::vector<TapeTrack> before);

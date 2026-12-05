@@ -223,8 +223,15 @@ class RecorderView {
       std::vector<Note> notes;
       std::string file{};       // audio: its sound file, and the tape time of its first sample
       double fileStart = 0;
+      int clip = 0, lane = 1;   // its clip, and its take lane there (lane 1 is take 1 in every clip)
     };
     std::vector<Box> takes;    // the oldest first
+    struct Clip {              // a clip: all its takes together
+      int id = 0;
+      double begin = 0, end = 0;
+    };
+    std::vector<Clip> clips;
+    int lanes = 1;             // take lanes: the most takes a clip has
     std::vector<float> peaks;  // audio: the level 0..1 per 1/kPeakRate s
     std::vector<midi::AudioPiece> pieces;  // audio: what plays, for drawing the wave zoomed in
     int lowPitch = 48, highPitch = 72;  // MIDI: the notes' range, for drawing
@@ -283,6 +290,7 @@ class RecorderView {
   double rulerMenuAt_ = 0;
   void drawMarkers(ImDrawList* dl, ImVec2 a, ImVec2 b);
   bool playing_ = false, recording_ = false, armed_ = false, canUndo_ = false;
+  bool overdub_ = false;  // recording over takes: overdub (only where played), else replace
   double armedSeconds_ = 15;
   double preRoll_ = 0, countdown_ = 0;
   void loadSettings();
@@ -296,23 +304,68 @@ class RecorderView {
   enum class Tool : std::uint8_t { Select, Razor } tool_ = Tool::Select;
   std::string selTrack_;
   int selTake_ = 0;
+  int selClip_ = 0;  // a clip selected on the top lane (all its takes); selTake_ 0 then
   std::pair<std::string, int> lastSeenTake_;
   bool canRedo_ = false;
   std::set<std::string> expanded_;  // tracks showing each take on a row
   struct Drag {
-    enum class Kind : std::uint8_t { Move, TrimBegin, TrimEnd } kind = Kind::Move;
+    enum class Kind : std::uint8_t { Move, TrimBegin, TrimEnd, MoveClip } kind = Kind::Move;
     std::string track;
     int take = 0;
     double grabbedAt = 0, begin = 0, end = 0;  // the take as it was when grabbed
     double now = 0;                            // where the mouse is (tape time)
-    std::string over;  // another track of the same kind the mouse is over: the take goes there
+    std::string over;  // another track of the same kind the mouse is over: it goes there
+    int clip = 0;      // MoveClip: the clip (all its takes)
+    int lane = 0;      // Move: the take lane the mouse is over (0: none, its own)
   };
   std::optional<Drag> drag_;
+  // Segments (docs/RECORDER_PLAN.md): white boxes in take lanes, the notes chosen there.
+  // Drag in a take lane: a new one (Cmd: one more); click: only it selected (Cmd+click: in or
+  // out, Shift+click: the range from the last one clicked); drag its edge: its range.
+  struct Segment {
+    std::string track;
+    int lane = 1;
+    double from = 0, to = 0;
+    bool selected = true;
+    int take = 0;  // made by clicking a take: its id (what it shows); 0: dragged out
+  };
+  std::vector<Segment> segments_;
+  int segAnchor_ = -1;  // the last segment clicked (Shift+click selects from it)
+  struct SegDrag {
+    enum class Kind : std::uint8_t { New, Begin, End } kind = Kind::New;
+    std::string track;
+    int index = -1;             // Begin/End: the segment; New: the one clicked (-1: none)
+    int lane0 = 1, lane1 = 1;   // New: the lanes from where it was pressed to the mouse
+    double anchor = 0, now = 0; // tape times: where it was pressed, the mouse
+    float pressX = 0, pressY = 0;
+    bool add = false, range = false, moved = false;  // Cmd, Shift held; dragged (not a click)
+    int take = 0;               // New: the take under the press (a click on it selects it)
+  };
+  std::optional<SegDrag> segDrag_;
+  midi::TapeCopied clipboard_;
+  [[nodiscard]] bool takeLanesShown(const Track& t) const;
+  [[nodiscard]] static bool hasTakeLanes(const Track& t);
+  [[nodiscard]] std::vector<midi::TapeSegment> selectedSegments() const;  // or the selected clip's lanes
+  [[nodiscard]] bool anySegmentSelected() const;
+  // The one clip (track, clip id) the selected segments are in; {"", 0}: none or several.
+  [[nodiscard]] std::pair<std::string, int> segmentsClip() const;
+  void addSegment(Segment s);  // joins the ones it overlaps on its lane
+  void copySelection(bool cut);
+  void pasteAtPlayhead();
+  // Pastes the copy on `track` (and the MIDI tracks under it, one for each copied track) at `at`.
+  void pasteAt(const std::string& track, double at);
+  std::string menuTrack_;  // where the lanes were right-clicked: the track, the time (snapped)
+  double menuAt_ = 0;
+  void pasteMenuItem();    // "Paste here" in a right-click menu
+  void combineSegments();
+  void setAsComp(const std::string& track, int take);
+  double snapSegment(double t) const;
   // Where each track's lanes are this frame (screen y), for dragging takes onto another track.
   struct LaneSpan {
     std::string id;
     bool audio = false;
     float y0 = 0, y1 = 0;
+    int lanes = 0;  // take lanes shown under its top lane (0: closed)
   };
   std::vector<LaneSpan> laneSpans_;
   std::optional<double> snapLine_;  // where a dragged edge snapped (drawn as a guide)
@@ -441,6 +494,7 @@ class RecorderView {
   void drawTakes(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b);
   void handleLane(Track& t, ImVec2 a, ImVec2 b, float x0);
   [[nodiscard]] const Track::Box* takeAt(const Track& t, double time, float y, ImVec2 a) const;
+  [[nodiscard]] const Track::Clip* clipAt(const Track& t, double time) const;  // the newest clip there
 
   // Drawing parts; x0/x1 the lanes' time area on screen.
   [[nodiscard]] float timeToX(double t, float x0) const { return x0 + static_cast<float>((t - scroll_) * zoom_); }

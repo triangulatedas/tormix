@@ -191,7 +191,16 @@ Recording no longer overwrites: **every recording is a take**, a box on its trac
 ## Clips, take lanes, copy/paste and combine (planned 2026-12-05)
 
 Replaces "a take is a box on the lane, newest on top" from step 3b, and takes back "not now:
-moving takes between tracks". The user's design, agreed 2026-12-05; not built yet.
+moving takes between tracks". The user's design, agreed 2026-12-05. Built on branch recorder-clips: step 1 (clips, take
+lanes, moves, the overdub toggle) and step 2 (segments, copy/cut/paste, Combine, Set as comp).
+
+**Words** (the user's, 2026-12-05; used in all menus and tooltips)
+- **Reel:** the whole recorder view with all its data (the app keeps this word).
+- **Track:** one track with all its data.
+- **Clip:** one recorded region on a track, with all its takes.
+- **Take:** one pass in a clip, with all the notes recorded in it.
+- **Comp:** the clip's top lane: what actually plays.
+- **Segment:** a white box in a take: the notes chosen in it.
 
 **Clips and takes**
 - A **clip** is one recorded region on a track: Record to Stop. A **take** is one pass in it.
@@ -203,7 +212,7 @@ moving takes between tracks". The user's design, agreed 2026-12-05; not built ye
 - **Take lanes are numbered by take:** lane 1 is take 1 in every clip, lane N take N. A track
   shows as many lanes as its clip with the most takes; a clip with fewer takes leaves its
   other lanes empty. Moving or pasting never renumbers other clips' takes.
-- The track's **top lane is the clip**: what plays. Until you choose, the newest take plays
+- The track's **top lane is the comp**: what plays. Until you choose, the newest take plays
   (assumed, as now).
 
 **Replace or overdub** (when recording over a clip)
@@ -212,10 +221,17 @@ moving takes between tracks". The user's design, agreed 2026-12-05; not built ye
 - Replace: the new pass silences what was under it, Record to Stop (as now). Overdub: old
   material only goes quiet where you played.
 
-**Selecting**
-- Drag inside a take lane: a white box (a range in that take). Shift+drag: another box, in any
-  lane of the clip. Click outside: no boxes.
-- Click a clip on the top lane: the clip is selected (all its takes).
+**Selecting segments** (agreed and built 2026-12-05; Cmd on macOS = Ctrl on Windows/Linux)
+- Drag in a take lane: a new segment; the others are cleared.
+- Cmd+drag: one more segment, in any take, clip or track.
+- Drag down across several take lanes: one segment per lane over the same time.
+- Click a segment: only it is selected. Cmd+click: add it or take it out.
+- Shift+click a segment: a range, from the last one clicked to this one: every segment in
+  between, in time and in the lanes between them.
+- Drag a segment's left or right edge: change its range.
+- Click empty space, or Esc: no segments.
+- Segments overlapping in the same take join into one.
+- Click a clip on the comp lane: the clip is selected (all its takes); segments are cleared.
 
 **What can be done with a selection**
 - **Move**
@@ -223,15 +239,15 @@ moving takes between tracks". The user's design, agreed 2026-12-05; not built ye
     in time and onto another track of the same kind.
   - A take dragged by its tag (the left end of its lane): only that take, in time, onto
     another take lane of the same clip, or onto another track.
-- **Cmd+C / Cmd+X, Cmd+V:** copy or cut what is in the boxes (or the selected clip). Cmd+V
-  pastes at the playhead on the selected MIDI track, any track; the boxes keep their lanes and
-  their places relative to each other, nothing is merged. Cut leaves the boxes' ranges empty.
-- **Combine** (right-click, or a key): what is in the boxes becomes the clip's one take, the
-  master on the top lane; all its takes are deleted. Data outside the boxes is lost: the boxes
-  are the choice. Boxes overlapping in time in different lanes: both kept, layered (assumed).
-- **Set as master** (right-click a take): that take becomes the clip; all the others are
+- **Cmd+C / Cmd+X, Cmd+V:** copy or cut the segments (or the selected clip). Cmd+V
+  pastes at the playhead on the selected MIDI track, any track (segments from several tracks:
+  as many tracks, from the selected one down); the segments keep their lanes and
+  their places relative to each other, nothing is merged. Cut leaves the segments' ranges empty.
+- **Combine** (right-click, or a key; segments in one clip): the segments becomes the clip's one take, the
+  master on the top lane; all its takes are deleted. Data outside the segments is lost. Segments overlapping in time in different lanes: both kept, layered (assumed).
+- **Set as comp** (right-click a take): that take becomes the comp; all the others are
   deleted.
-- Backspace: deletes what is in the boxes.
+- Backspace: deletes the notes in the segments.
 - Every one is an edit: one step of undo.
 
 **Storage:** the reel gets clips (each with its takes) instead of a flat take list per track.
@@ -239,7 +255,7 @@ Old reels open as before: each track's overlapping takes become one clip, the ot
 each.
 
 **Open, to confirm while building:** recording over part of a clip (above); which take plays
-before a choice (the newest, above); layered boxes (above).
+before a choice (the newest, above); layered segments (above); the segment selection rules (above).
 
 ## Pre-roll and punch (decided 2026-12-01)
 

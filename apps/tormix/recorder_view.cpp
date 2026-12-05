@@ -4,6 +4,7 @@
 #include "recorder_view.hpp"
 
 #include <algorithm>
+#include <utility>
 #include <cmath>
 #include <format>
 #include <fstream>
@@ -151,7 +152,18 @@ void RecorderView::rebuildLanes() {
         box.from = std::min(box.begin, k.fileStart);
         box.to = p ? std::max(box.end, k.fileStart + static_cast<double>(p->size()) / kPeakRate) : box.end;
       }
+      box.clip = k.clip;
+      box.lane = k.lane;
       t.takes.push_back(std::move(box));
+    }
+    // The clips (all their takes together) and how many take lanes the track shows.
+    t.clips.clear();
+    t.lanes = 1;
+    for (const auto& k : t.takes) {
+      t.lanes = std::max(t.lanes, k.lane);
+      auto c = std::ranges::find(t.clips, k.clip, &Track::Clip::id);
+      if (c == t.clips.end()) t.clips.push_back({k.clip, k.begin, k.end});
+      else c->begin = std::min(c->begin, k.begin), c->end = std::max(c->end, k.end);
     }
     if (tt.audio) {
       t.peaks = audioPeaks(tt);
@@ -333,6 +345,7 @@ void RecorderView::loadSettings() {
     preRoll_ = std::clamp(j.value("preRoll", j.value("countIn", 0.0)), 0.0, 16.0);
     preRollBars_ = std::clamp(j.value("preRollBars", 0), 0, 2);
     armedSeconds_ = std::clamp(j.value("armedSeconds", 15.0), 5.0, 600.0);
+    overdub_ = j.value("overdub", false);
     lower_ = j.value("lower", std::string()) == "mixer" ? Lower::Mixer : Lower::Sound;
     exportDir_ = j.value("exportDir", std::string());
     if (const auto e = j.find("export"); e != j.end() && e->is_object()) {
@@ -349,6 +362,7 @@ void RecorderView::loadSettings() {
   deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
     tape.setPreRoll(preRoll_);
     tape.setArmedSeconds(armedSeconds_);
+    tape.setOverdub(overdub_);
   });
 }
 
@@ -356,8 +370,10 @@ void RecorderView::saveSettings() {
   deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
     tape.setPreRoll(preRoll_);
     tape.setArmedSeconds(armedSeconds_);
+    tape.setOverdub(overdub_);
   });
   nlohmann::ordered_json j{{"preRoll", preRoll_},
+                           {"overdub", overdub_},
                            {"preRollBars", preRollBars_},
                            {"armedSeconds", armedSeconds_},
                            {"lower", lower_ == Lower::Mixer ? "mixer" : "sound"},
@@ -648,12 +664,197 @@ void RecorderView::deleteSelected() {
     deleteControlRange();
     return;
   }
+  if (anySegmentSelected()) {  // the notes in the segments; takes clicked: the takes
+    if (std::ranges::all_of(segments_, [](const Segment& s) { return !s.selected || s.take; })) {
+      std::vector<std::pair<std::string, int>> takes;
+      for (const auto& s : segments_)
+        if (s.selected) takes.emplace_back(s.track, s.take);
+      editTape([&](midi::Tape& t) { return t.deleteTakes(takes); });
+      segments_.clear();
+      selTake_ = 0;
+      status_ = takes.size() > 1 ? std::format("Deleted {} takes", takes.size()) : std::string("Deleted the take");
+      return;
+    }
+    const auto segs = selectedSegments();
+    bool done = false;
+    editTape([&](midi::Tape& t) { return done = t.deleteSegments(segs); });
+    status_ = done ? "Deleted what was in the segments" : "Nothing in the segments to delete";
+    return;
+  }
+  if (!selTrack_.empty() && selClip_) {  // a clip: all its takes
+    editTape([&](midi::Tape& t) { return t.deleteClip(selTrack_, selClip_); });
+    selClip_ = 0;
+    return;
+  }
   if (selTrack_.empty() || !selTake_) {
-    status_ = "Select a take first: click it";
+    status_ = "Select a clip or a take first: click it";
     return;
   }
   editTape([&](midi::Tape& t) { return t.deleteTake(selTrack_, selTake_); });
   selTake_ = 0;
+}
+
+// ---------- segments ----------
+
+bool RecorderView::hasTakeLanes(const Track& t) {
+  return t.lanes > 1 || (t.kind == Track::Kind::Midi && !t.takes.empty());
+}
+
+bool RecorderView::takeLanesShown(const Track& t) const { return expanded_.contains(t.id) && hasTakeLanes(t); }
+
+bool RecorderView::anySegmentSelected() const {
+  return std::ranges::any_of(segments_, &Segment::selected);
+}
+
+std::vector<midi::TapeSegment> RecorderView::selectedSegments() const {
+  std::vector<midi::TapeSegment> out;
+  for (const auto& s : segments_)
+    if (s.selected) out.push_back({s.track, s.lane, s.from, s.to});
+  if (out.empty() && !selTrack_.empty() && selClip_) {  // the selected clip: all its lanes
+    const auto t = std::ranges::find(tracks_, selTrack_, &Track::id);
+    if (t != tracks_.end() && t->kind == Track::Kind::Midi)
+      if (const auto c = std::ranges::find(t->clips, selClip_, &Track::Clip::id); c != t->clips.end())
+        for (int lane = 1; lane <= t->lanes; ++lane) out.push_back({t->id, lane, c->begin, c->end});
+  }
+  return out;
+}
+
+std::pair<std::string, int> RecorderView::segmentsClip() const {
+  std::pair<std::string, int> found{"", 0};
+  for (const auto& s : segments_) {
+    if (!s.selected) continue;
+    const auto t = std::ranges::find(tracks_, s.track, &Track::id);
+    if (t == tracks_.end() || t->kind != Track::Kind::Midi) return {"", 0};
+    for (const auto& k : t->takes) {
+      if (k.lane != s.lane || std::min(s.to, k.end) - std::max(s.from, k.begin) <= 1e-6) continue;
+      if (found.second && found != std::pair{s.track, k.clip}) return {"", 0};
+      found = {s.track, k.clip};
+    }
+  }
+  return found;
+}
+
+void RecorderView::addSegment(Segment s) {
+  if (s.to < s.from) std::swap(s.from, s.to);
+  if (s.to - s.from < 0.01) return;
+  for (auto it = segments_.begin(); it != segments_.end();) {
+    // The same take's box again: nothing new. Overlapping (not only touching): one segment.
+    if (s.take && it->track == s.track && it->take == s.take) {
+      it->selected = true;
+      return;
+    }
+    if (it->track == s.track && it->lane == s.lane && it->from < s.to - 1e-6 && s.from < it->to - 1e-6) {
+      s.from = std::min(s.from, it->from);
+      s.to = std::max(s.to, it->to);
+      if (it->take != s.take) s.take = 0;
+      it = segments_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  segments_.push_back(std::move(s));
+}
+
+double RecorderView::snapSegment(double t) const {
+  std::vector<double> targets{0.0, playhead_};
+  if (markers_.left > 0 || markers_.range()) targets.push_back(markers_.left);
+  if (markers_.right > 0) targets.push_back(markers_.right);
+  if (tempo_.bars) targets.push_back(tempo_.timeOfBeat(std::round(tempo_.beatAt(t))));
+  const double reach = 8.0 / zoom_;
+  double best = reach, out = t;
+  for (const double g : targets)
+    if (std::abs(g - t) < best) best = std::abs(g - t), out = g;
+  return std::max(0.0, out);
+}
+
+void RecorderView::copySelection(bool cut) {
+  const auto segs = selectedSegments();
+  if (segs.empty()) {
+    status_ = "Nothing to copy: drag in a take lane to make a segment, or click a clip";
+    return;
+  }
+  std::vector<std::string> order;
+  for (const auto& t : tracks_) order.push_back(t.id);
+  midi::TapeCopied copied;
+  if (deck_) deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) { copied = tape.copySegments(segs, order); });
+  if (copied.empty()) {
+    status_ = "Nothing in the segments to copy";
+    return;
+  }
+  clipboard_ = std::move(copied);
+  const int n = clipboard_.tracks();
+  const std::string what = n > 1 ? std::format("from {} tracks", n) : std::string("from one track");
+  if (!cut) {
+    status_ = std::format("Copied {}: Cmd+V pastes at the playhead on the selected MIDI track", what);
+    return;
+  }
+  const bool clip = !anySegmentSelected() && selClip_;
+  bool done = false;
+  if (clip) editTape([&](midi::Tape& t) { return done = t.deleteClip(selTrack_, selClip_); }), selClip_ = 0;
+  else editTape([&](midi::Tape& t) { return done = t.deleteSegments(segs); });
+  segments_.clear();
+  status_ = std::format("Cut {}: Cmd+V pastes at the playhead on the selected MIDI track", what);
+}
+
+void RecorderView::pasteAtPlayhead() { pasteAt(!selected_.empty() ? selected_ : selTrack_, playhead_); }
+
+void RecorderView::pasteMenuItem() {
+  const auto t = std::ranges::find(tracks_, menuTrack_, &Track::id);
+  const bool midi = t != tracks_.end() && t->kind == Track::Kind::Midi;
+  if (ImGui::MenuItem("Paste here", nullptr, false, midi && !clipboard_.empty())) pasteAt(menuTrack_, menuAt_);
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ImGui::SetTooltip("%s", clipboard_.empty() ? "Nothing copied yet (Cmd+C)"
+                            : !midi        ? "Paste goes on a MIDI track"
+                                           : std::format("Paste on this track at {}{}", clock(menuAt_),
+                                                         clipboard_.tracks() > 1 ? ", and the tracks under it" : "").c_str());
+}
+
+void RecorderView::pasteAt(const std::string& first, double at) {
+  if (clipboard_.empty()) {
+    status_ = "Nothing to paste: copy segments or a clip first (Cmd+C)";
+    return;
+  }
+  // From that MIDI track down, one track for each copied one.
+  auto it = std::ranges::find(tracks_, first, &Track::id);
+  if (it == tracks_.end() || it->kind != Track::Kind::Midi) {
+    status_ = "Select a MIDI track to paste on: click its name";
+    return;
+  }
+  std::vector<std::string> targets;
+  for (; it != tracks_.end() && std::cmp_less(targets.size(), clipboard_.tracks()); ++it)
+    if (it->kind == Track::Kind::Midi) targets.push_back(it->id);
+  bool done = false;
+  editTape([&](midi::Tape& t) { return done = t.paste(clipboard_, targets, at); });
+  if (!done) status_ = "Nothing pasted";
+  else if (std::cmp_less(targets.size(), clipboard_.tracks()))
+    status_ = std::format("Pasted on {} tracks; {} more copied didn't fit (no MIDI tracks below)", targets.size(),
+                          clipboard_.tracks() - static_cast<int>(targets.size()));
+  else status_ = std::format("Pasted at {}", clock(at));
+}
+
+void RecorderView::combineSegments() {
+  const auto [track, clip] = segmentsClip();
+  if (!clip) {
+    status_ = "Combine works on segments in one clip: select segments in one clip's take lanes";
+    return;
+  }
+  const auto segs = selectedSegments();
+  bool done = false;
+  editTape([&](midi::Tape& t) { return done = t.combine(track, clip, segs); });
+  if (done) {
+    segments_.clear();
+    selTrack_ = track, selClip_ = clip, selTake_ = 0;
+    status_ = "Combined: the segments are the comp now; the clip's takes are gone (Cmd+Z brings them back)";
+  }
+}
+
+void RecorderView::setAsComp(const std::string& track, int take) {
+  bool done = false;
+  editTape([&](midi::Tape& t) { return done = t.setComp(track, take); });
+  if (done) {
+    std::erase_if(segments_, [&](const Segment& s) { return s.track == track; });
+    status_ = "Set as comp: this take is the clip now; its other takes are gone (Cmd+Z brings them back)";
+  }
 }
 
 void RecorderView::sync() {

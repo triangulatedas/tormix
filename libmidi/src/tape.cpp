@@ -27,9 +27,36 @@ void shiftTake(TapeTake& k, double by) {
 }
 
 // Where take `k` of `t` shows: its span, minus what later takes cover.
+// Where a take silences the older ones under it: all of its span (replace), or only where it
+// has notes (overdub; gaps shorter than a quarter second bridged). Audio has no notes: all.
+std::vector<std::pair<double, double>> coverSpans(const TapeTake& k) {
+  if (!k.overdub || !k.file.empty()) return {{k.begin, k.end}};
+  std::vector<std::pair<double, double>> spans;
+  std::map<std::pair<int, int>, double> on;
+  for (const auto& e : k.events) {
+    if (e.msg.isNoteOn()) on.try_emplace({e.msg.channel(), e.msg.note()}, e.time);
+    else if (e.msg.isNoteOff())
+      if (auto it = on.find({e.msg.channel(), e.msg.note()}); it != on.end()) {
+        spans.emplace_back(it->second, e.time);
+        on.erase(it);
+      }
+  }
+  for (const auto& [key, at] : on) spans.emplace_back(at, k.end);  // held to the end
+  std::ranges::sort(spans);
+  std::vector<std::pair<double, double>> out;
+  for (auto [a, b] : spans) {
+    a = std::max(a, k.begin), b = std::min(b, k.end);
+    if (b <= a) continue;
+    if (!out.empty() && a - out.back().second < 0.25) out.back().second = std::max(out.back().second, b);
+    else out.emplace_back(a, b);
+  }
+  return out;
+}
+
 std::vector<std::pair<double, double>> visibleSpans(const TapeTrack& t, std::size_t k) {
   std::vector<std::pair<double, double>> visible{{t.takes[k].begin, t.takes[k].end}};
-  for (std::size_t j = k + 1; j < t.takes.size(); ++j) visible = subtractSpan(visible, t.takes[j].begin, t.takes[j].end);
+  for (std::size_t j = k + 1; j < t.takes.size(); ++j)
+    for (const auto& [a, b] : coverSpans(t.takes[j])) visible = subtractSpan(visible, a, b);
   return visible;
 }
 }  // namespace
@@ -185,17 +212,22 @@ void Tape::remove(const std::string& id) {
 void Tape::setTracks(std::vector<TapeTrack> tracks) {
   tracks_ = std::move(tracks);
   nextTake_ = 1;
+  nextClip_ = 1;
   for (auto& t : tracks_) {
     sortEvents(t.events);
     for (auto& k : t.takes) {
       sortEvents(k.events);
       nextTake_ = std::max(nextTake_, k.id + 1);
+      nextClip_ = std::max(nextClip_, k.clip + 1);
     }
   }
   for (auto& t : tracks_) {
     // A recording from before takes (events only): one take, so it can be edited.
     if (t.takes.empty() && !t.events.empty())
       t.takes.push_back({nextTake_++, t.events.front().time, t.events.back().time + 1e-3, t.events.front().time, t.events});
+    // Takes from before clips: overlapping ones make a clip, oldest on lane 1.
+    for (auto& k : t.takes)
+      if (k.clip == 0) placeInClip(t, k, 0);
     flatten(t);
   }
   undo_.clear();
@@ -584,8 +616,10 @@ void Tape::finishTake(double now, std::optional<double> endAt) {
     auto& t = ensure(id);
     t.hidden = false;  // a hidden track that got a recording shows again
     // A track with events but no takes yet (set directly): they become its first take.
-    if (t.takes.empty() && !t.events.empty())
+    if (t.takes.empty() && !t.events.empty()) {
       t.takes.push_back({nextTake_++, 0.0, t.events.back().time + 1e-3, 0.0, t.events});
+      placeInClip(t, t.takes.back(), 0);
+    }
     sortEvents(events);
     // The take starts where it was recorded; a pre-roll's part only from its first note.
     double begin = std::max(0.0, takeStart_);
@@ -596,6 +630,8 @@ void Tape::finishTake(double now, std::optional<double> endAt) {
       end = std::min(end, sp->second.end + shifted);
     }
     TapeTake take{nextTake_++, begin, std::max(end, begin + 1e-3), std::clamp(takePre_, begin, std::max(end, begin)), std::move(events)};
+    take.overdub = overdub_;
+    placeInClip(t, take, 0);  // over a clip: its next take; else a clip of its own
     lastTake_ = {id, take.id};
     t.takes.push_back(std::move(take));
     flatten(t);
@@ -616,6 +652,8 @@ void Tape::finishTake(double now, std::optional<double> endAt) {
       auto& t = ensure(w.track);
       t.audio = true;  // even when it was removed while recording (it comes back, with its take)
       TapeTake take{nextTake_++, begin, end, pre, {}, std::move(w.file), w.fileStart + shifted};
+      take.overdub = overdub_;
+      placeInClip(t, take, 0);
       lastTake_ = {t.id, take.id};
       t.takes.push_back(std::move(take));
       any = true;
@@ -718,39 +756,115 @@ bool Tape::moveTake(const std::string& track, int take, double by) {
   return true;
 }
 
-bool Tape::moveTakesTo(const std::string& from, std::optional<int> take, const std::string& to, double by) {
-  if (recording_ || from == to) return false;
+void Tape::placeInClip(TapeTrack& t, TapeTake& k, int lane) {
+  const auto overlaps = [&](const TapeTake& o) { return &o != &k && o.begin < k.end && k.begin < o.end; };
+  k.clip = 0;
+  for (const auto& o : t.takes)
+    if (o.clip != 0 && overlaps(o)) {
+      k.clip = o.clip;
+      break;
+    }
+  if (k.clip == 0) {
+    k.clip = nextClip_++;
+    k.lane = std::max(1, lane);
+    return;
+  }
+  const auto busy = [&](int l) {
+    return std::ranges::any_of(t.takes, [&](const TapeTake& o) { return o.clip == k.clip && o.lane == l && overlaps(o); });
+  };
+  if (lane > 0 && !busy(lane)) {
+    k.lane = lane;
+    return;
+  }
+  int top = 0;
+  for (const auto& o : t.takes)
+    if (&o != &k && o.clip == k.clip) top = std::max(top, o.lane);
+  k.lane = top + 1;
+}
+
+bool Tape::moveClip(const std::string& from, int clip, const std::string& to, double by) {
+  if (recording_) return false;
   auto* src = track(from);
   auto* dst = track(to);
   if (!src || !dst || src->audio != dst->audio) return false;
-  auto before = tracks_;
-  // A track with events but no takes (loaded as they are): they are its one take.
-  if (src->takes.empty() && !src->events.empty())
-    src->takes.push_back({nextTake_++, 0.0, src->events.back().time + 1e-3, 0.0, src->events});
-  if (dst->takes.empty() && !dst->events.empty())
-    dst->takes.push_back({nextTake_++, 0.0, dst->events.back().time + 1e-3, 0.0, dst->events});
-  std::vector<TapeTake> moving;
-  if (take) {
-    const auto it = std::ranges::find(src->takes, *take, &TapeTake::id);
-    if (it == src->takes.end()) return false;
-    moving.push_back(std::move(*it));
-    src->takes.erase(it);
-  } else {
-    moving = std::move(src->takes);
-    src->takes.clear();
-  }
-  if (moving.empty()) return false;
-  double earliest = moving.front().begin;
-  for (const auto& k : moving) earliest = std::min(earliest, k.begin);
+  double earliest = 1e300;
+  for (const auto& k : src->takes)
+    if (k.clip == clip) earliest = std::min(earliest, k.begin);
+  if (earliest == 1e300) return false;
   by = std::max(by, -earliest);  // not before 0:00
-  for (auto& k : moving) {
-    if (by != 0) shiftTake(k, by);
-    dst->takes.push_back(std::move(k));
+  if (src == dst && by == 0) return false;
+  auto before = tracks_;
+  if (src == dst) {
+    for (auto& k : src->takes)
+      if (k.clip == clip) shiftTake(k, by);
+    flatten(*src);
+  } else {
+    const int newClip = nextClip_++;  // a clip of its own there, its lanes as they were
+    for (auto it = src->takes.begin(); it != src->takes.end();) {
+      if (it->clip != clip) {
+        ++it;
+        continue;
+      }
+      auto k = std::move(*it);
+      it = src->takes.erase(it);
+      if (by != 0) shiftTake(k, by);
+      k.clip = newClip;
+      dst->takes.push_back(std::move(k));
+    }
+    if (src->takes.empty()) src->events.clear();  // nothing left: nothing plays
+    else flatten(*src);
+    dst->hidden = false;
+    flatten(*dst);
   }
-  if (src->takes.empty()) src->events.clear();  // nothing left: nothing plays
-  else flatten(*src);
-  dst->hidden = false;
-  flatten(*dst);
+  saveUndo(std::move(before));
+  ++version_;
+  return true;
+}
+
+bool Tape::moveTakeTo(const std::string& from, int take, const std::string& to, int lane, double by) {
+  if (recording_) return false;
+  auto* src = track(from);
+  auto* dst = track(to);
+  if (!src || !dst || src->audio != dst->audio) return false;
+  const auto it = std::ranges::find(src->takes, take, &TapeTake::id);
+  if (it == src->takes.end()) return false;
+  by = std::max(by, -it->begin);  // not before 0:00
+  if (src == dst && by == 0 && (lane <= 0 || lane == it->lane)) return false;
+  auto before = tracks_;
+  if (src == dst) {
+    auto& k = *it;
+    if (by != 0) shiftTake(k, by);
+    if (lane > 0 && lane != k.lane) {
+      // Another take of the clip on that lane, where this one is: they swap lanes.
+      for (auto& o : src->takes)
+        if (&o != &k && o.clip == k.clip && o.lane == lane && o.begin < k.end && k.begin < o.end) o.lane = k.lane;
+      k.lane = lane;
+    }
+    flatten(*src);
+  } else {
+    auto k = std::move(*it);
+    src->takes.erase(it);
+    if (by != 0) shiftTake(k, by);
+    const int want = lane > 0 ? lane : k.lane;
+    dst->takes.push_back(std::move(k));
+    placeInClip(*dst, dst->takes.back(), want);
+    if (src->takes.empty()) src->events.clear();
+    else flatten(*src);
+    dst->hidden = false;
+    flatten(*dst);
+  }
+  saveUndo(std::move(before));
+  ++version_;
+  return true;
+}
+
+bool Tape::deleteClip(const std::string& track, int clip) {
+  auto* t = this->track(track);
+  if (!t || recording_ || std::ranges::none_of(t->takes, [&](const TapeTake& k) { return k.clip == clip; })) return false;
+  auto before = tracks_;
+  std::erase_if(t->takes, [&](const TapeTake& k) { return k.clip == clip; });
+  if (t->takes.empty()) t->events.clear();
+  else flatten(*t);
   saveUndo(std::move(before));
   ++version_;
   return true;
@@ -779,6 +893,22 @@ bool Tape::deleteTake(const std::string& track, int take) {
   std::erase_if(t->takes, [&](const TapeTake& k) { return k.id == take; });
   flatten(*t);
   if (t->takes.empty()) t->events.clear();
+  saveUndo(std::move(before));
+  ++version_;
+  return true;
+}
+
+bool Tape::deleteTakes(const std::vector<std::pair<std::string, int>>& takes) {
+  if (recording_) return false;
+  auto before = tracks_;
+  std::set<TapeTrack*> changed;
+  for (const auto& [track, take] : takes)
+    if (auto* t = this->track(track); t && std::erase_if(t->takes, [&](const TapeTake& k) { return k.id == take; }) > 0) changed.insert(t);
+  if (changed.empty()) return false;
+  for (auto* t : changed) {
+    if (t->takes.empty()) t->events.clear();
+    else flatten(*t);
+  }
   saveUndo(std::move(before));
   ++version_;
   return true;
@@ -867,6 +997,229 @@ bool Tape::cutAll(double at) {
 }
 
 // ---------- data ----------
+
+// ---------- segments ----------
+
+namespace {
+// Which of a take's events are in from..to: notes that start there (and their Note Offs,
+// wherever), pedal presses there (and their releases), other control data there.
+std::vector<bool> inRange(const TapeTake& k, double from, double to) {
+  std::vector<bool> in(k.events.size(), false);
+  std::map<std::pair<int, int>, std::deque<bool>> notes;  // channel, note -> open Note Ons: inside?
+  std::map<int, std::deque<bool>> pedals;                // channel -> open presses: inside?
+  for (std::size_t i = 0; i < k.events.size(); ++i) {
+    const auto& e = k.events[i];
+    const auto& m = e.msg;
+    const bool here = e.time >= from && e.time < to;
+    if (m.isNoteOn()) {
+      notes[{m.channel(), m.note()}].push_back(here);
+      in[i] = here;
+    } else if (m.isNoteOff()) {
+      auto& q = notes[{m.channel(), m.note()}];
+      if (!q.empty()) {
+        in[i] = q.front();
+        q.pop_front();
+      } else {
+        in[i] = here;  // ends nothing: tidied away later
+      }
+    } else if (isPedal(m)) {
+      auto& q = pedals[m.channel()];
+      if (m.value() >= 64) {
+        q.push_back(here);
+        in[i] = here;
+      } else if (!q.empty()) {
+        in[i] = q.front();
+        q.clear();
+      } else {
+        in[i] = here;
+      }
+    } else {
+      in[i] = here;
+    }
+  }
+  return in;
+}
+
+// The takes a segment covers on its track, with the part of the segment over each (within
+// what the take shows).
+struct Covered {
+  const TapeTake* take;
+  double from, to;
+};
+std::vector<Covered> covered(const TapeTrack& t, const TapeSegment& s) {
+  std::vector<Covered> out;
+  if (t.audio) return out;
+  for (const auto& k : t.takes) {
+    if (k.lane != s.lane) continue;
+    const double a = std::max(s.from, k.begin), b = std::min(s.to, k.end);
+    if (b - a > 1e-6) out.push_back({&k, a, b});
+  }
+  return out;
+}
+
+// The events of a take in from..to (see inRange), a pedal still down at the end let go there.
+// Note Offs past `to` stay; a pedal let go after the last note is let go with it.
+std::vector<TapeEvent> eventsIn(const TapeTake& k, double from, double to) {
+  const auto in = inRange(k, from, to);
+  std::vector<TapeEvent> out;
+  for (std::size_t i = 0; i < k.events.size(); ++i)
+    if (in[i]) out.push_back(k.events[i]);
+  tidyEvents(out);
+  double last = to;
+  for (const auto& e : out)
+    if (!isPedal(e.msg)) last = std::max(last, e.time);
+  for (auto& e : out) e.time = std::min(e.time, last);
+  std::set<int> down;
+  for (const auto& e : out) {
+    if (isPedal(e.msg)) {
+      if (e.msg.value() >= 64) down.insert(e.msg.channel());
+      else down.erase(e.msg.channel());
+    }
+  }
+  for (int ch : down) out.push_back({last, Message::cc(ch, 64, 0)});
+  return out;
+}
+}  // namespace
+
+TapeCopied Tape::copySegments(const std::vector<TapeSegment>& segments, const std::vector<std::string>& trackOrder) const {
+  TapeCopied c;
+  // The copied tracks in the order given (tracks not in it after, in the order met).
+  std::vector<std::string> order;
+  for (const auto& id : trackOrder)
+    if (std::ranges::any_of(segments, [&](const TapeSegment& s) { return s.track == id; })) order.push_back(id);
+  for (const auto& s : segments)
+    if (std::ranges::find(order, s.track) == order.end()) order.push_back(s.track);
+  double origin = 1e300;
+  for (const auto& s : segments) {
+    const auto* t = track(s.track);
+    if (!t) continue;
+    for (const auto& cv : covered(*t, s)) {
+      TapeCopied::Piece p;
+      p.track = static_cast<int>(std::ranges::find(order, s.track) - order.begin());
+      p.lane = s.lane;
+      p.from = cv.from;
+      p.to = cv.to;
+      p.events = eventsIn(*cv.take, cv.from, cv.to);
+      origin = std::min(origin, p.from);
+      c.pieces.push_back(std::move(p));
+    }
+  }
+  for (auto& p : c.pieces) {
+    p.from -= origin;
+    p.to -= origin;
+    for (auto& e : p.events) e.time -= origin;
+  }
+  return c;
+}
+
+bool Tape::deleteSegments(const std::vector<TapeSegment>& segments) {
+  if (recording_) return false;
+  auto before = tracks_;
+  std::set<TapeTrack*> changed;
+  for (const auto& s : segments) {
+    auto* t = track(s.track);
+    if (!t) continue;
+    for (const auto& cv : covered(*t, s)) {
+      auto& k = *std::ranges::find(t->takes, cv.take->id, &TapeTake::id);
+      const auto in = inRange(k, cv.from, cv.to);
+      std::vector<TapeEvent> keep;
+      for (std::size_t i = 0; i < k.events.size(); ++i)
+        if (!in[i]) keep.push_back(k.events[i]);
+      if (keep.size() == k.events.size()) continue;
+      tidyEvents(keep);
+      k.events = std::move(keep);
+      changed.insert(t);
+    }
+  }
+  if (changed.empty()) return false;
+  for (auto* t : changed) flatten(*t);
+  saveUndo(std::move(before));
+  ++version_;
+  return true;
+}
+
+bool Tape::paste(const TapeCopied& copied, const std::vector<std::string>& targets, double at) {
+  if (recording_ || copied.empty()) return false;
+  at = std::max(0.0, at);
+  auto before = tracks_;
+  std::set<TapeTrack*> changed;
+  for (const auto& p : copied.pieces) {
+    if (p.track < 0 || p.track >= static_cast<int>(targets.size())) continue;
+    auto* t = track(targets[static_cast<std::size_t>(p.track)]);
+    if (!t || t->audio) continue;
+    TapeTake k;
+    k.id = nextTake_++;
+    k.begin = k.pre = at + p.from;
+    k.end = at + p.to;
+    for (auto e : p.events) {
+      e.time += at;
+      k.end = std::max(k.end, e.time);
+      k.events.push_back(e);
+    }
+    sortEvents(k.events);
+    t->takes.push_back(std::move(k));
+    placeInClip(*t, t->takes.back(), p.lane);
+    t->hidden = false;
+    changed.insert(t);
+  }
+  if (changed.empty()) return false;
+  for (auto* t : changed) flatten(*t);
+  saveUndo(std::move(before));
+  ++version_;
+  return true;
+}
+
+bool Tape::combine(const std::string& track, int clip, const std::vector<TapeSegment>& segments) {
+  auto* t = this->track(track);
+  if (!t || t->audio || recording_) return false;
+  TapeTake comp;
+  comp.begin = 1e300;
+  comp.end = -1e300;
+  for (const auto& k : t->takes)
+    if (k.clip == clip) comp.begin = std::min(comp.begin, k.begin), comp.end = std::max(comp.end, k.end);
+  if (comp.begin > comp.end) return false;
+  bool any = false;
+  for (const auto& s : segments) {
+    if (s.track != track) continue;
+    for (const auto& cv : covered(*t, s)) {
+      if (cv.take->clip != clip) continue;
+      any = true;
+      for (auto& e : eventsIn(*cv.take, cv.from, cv.to)) {
+        comp.end = std::max(comp.end, e.time);
+        comp.events.push_back(std::move(e));
+      }
+    }
+  }
+  if (!any) return false;
+  auto before = tracks_;
+  tidyEvents(comp.events);
+  comp.id = nextTake_++;
+  comp.pre = comp.begin;
+  comp.clip = clip;
+  comp.lane = 1;
+  std::erase_if(t->takes, [&](const TapeTake& k) { return k.clip == clip; });
+  t->takes.push_back(std::move(comp));
+  flatten(*t);
+  saveUndo(std::move(before));
+  ++version_;
+  return true;
+}
+
+bool Tape::setComp(const std::string& track, int take) {
+  TapeTrack* t = nullptr;
+  auto* k = findTake(track, take, &t);
+  if (!k || recording_) return false;
+  const int clip = k->clip;
+  const bool others = std::ranges::any_of(t->takes, [&](const TapeTake& o) { return o.clip == clip && o.id != take; });
+  if (!others && k->lane == 1) return false;
+  auto before = tracks_;
+  std::erase_if(t->takes, [&](const TapeTake& o) { return o.clip == clip && o.id != take; });
+  findTake(track, take)->lane = 1;
+  flatten(*t);
+  saveUndo(std::move(before));
+  ++version_;
+  return true;
+}
 
 void Tape::input(const std::string& id, const Message& m, double now) {
   if (!recordable(m)) return;

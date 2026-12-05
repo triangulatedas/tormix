@@ -682,6 +682,21 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col, ImU32 acc
       dl->AddLine(ImVec2(c.x - s * 0.44f, t), ImVec2(c.x + s * 0.44f, t), accent, th * 1.1f);
       break;
     }
+    case Icon::Overdub: {
+      // Two takes as strips, the newer (accent) laid over the older and offset: layered, not replaced.
+      const float w = s * 0.30f, h = s * 0.10f;
+      dl->AddRectFilled(ImVec2(c.x - w - s * 0.06f, c.y + s * 0.02f), ImVec2(c.x + w - s * 0.06f, c.y + s * 0.02f + 2 * h), col, 1.5f);
+      dl->AddRectFilled(ImVec2(c.x - w + s * 0.08f, c.y - s * 0.22f), ImVec2(c.x + w + s * 0.08f, c.y - s * 0.22f + 2 * h), accent, 1.5f);
+      break;
+    }
+    case Icon::Combine: {
+      // Pieces of two takes (at different heights) dropped into one strip: the comp (accent).
+      const float h = s * 0.10f;
+      dl->AddRectFilled(ImVec2(c.x - s * 0.36f, c.y - s * 0.34f), ImVec2(c.x - s * 0.04f, c.y - s * 0.34f + 2 * h), col, 1.5f);
+      dl->AddRectFilled(ImVec2(c.x + s * 0.04f, c.y - s * 0.14f), ImVec2(c.x + s * 0.36f, c.y - s * 0.14f + 2 * h), col, 1.5f);
+      dl->AddRectFilled(ImVec2(c.x - s * 0.36f, c.y + s * 0.16f), ImVec2(c.x + s * 0.36f, c.y + s * 0.16f + 2 * h), accent, 1.5f);
+      break;
+    }
     case Icon::Bars: {
       // A ruler: a long base, tall bar lines (accent) and short beat ticks between.
       const float l = c.x - s * 0.38f, r = c.x + s * 0.38f, base = c.y + s * 0.22f;
