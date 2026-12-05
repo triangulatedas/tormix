@@ -1,6 +1,6 @@
 #pragma once
-// Tormix's software mixer for an interface without one of its own (docs/AUDIO_DEVICES_PLAN.md,
-// step 3): the device's inputs and what Tormix plays (its "playback" channels, one per
+// Tormix's software mixer for an interface without one of its own (docs/INTERFACES.md,
+// "The software mixer"): the device's inputs and what Tormix plays (its "playback" channels, one per
 // output) mixed into the device's output pairs, like a hardware mixer would.
 //
 // Strips (channels) are numbered 0..inputs-1 for the device's inputs, then inputs..inputs+

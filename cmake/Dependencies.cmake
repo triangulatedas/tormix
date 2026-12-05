@@ -88,7 +88,7 @@ if(NOT ZLIB_FOUND)
   target_include_directories(zlibstatic INTERFACE ${zlib_SOURCE_DIR} ${zlib_BINARY_DIR})
 endif()
 
-# --- Audio export formats (docs/EXPORT_PLAN.md): FLAC, OGG Vorbis (BSD) and MP3 (LAME, LGPL),
+# --- Audio export formats (docs/EXPORT.md, "Formats"): FLAC, OGG Vorbis (BSD) and MP3 (LAME, LGPL),
 # all built statically from source; their warnings are not ours. ---
 FetchContent_Declare(ogg
   URL https://github.com/xiph/ogg/releases/download/v1.3.5/libogg-1.3.5.tar.gz

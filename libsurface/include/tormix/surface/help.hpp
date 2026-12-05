@@ -1,5 +1,5 @@
 #pragma once
-// The controller help (docs/CONTROLLER_HELP_PLAN.md): what a control on a Mackie surface does
+// The controller help (docs/CONTROLLERS.md, "What does a button do?"): what a control on a Mackie surface does
 // now, worked out by letting a copy of the surface handle the press, so the help says what
 // the surface would do, and nothing happens. Pure, tested.
 

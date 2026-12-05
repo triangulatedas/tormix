@@ -198,7 +198,7 @@ std::vector<std::string> DeviceSet::problems(const surface::LayoutStore& layouts
     };
     if (low("device.clock.locked"))
       out.push_back(std::format("{}: clock not locked", m->info.name));
-    // A software mixer whose inputs are too slow to hear (docs/AUDIO_DEVICES_PLAN.md).
+    // A software mixer whose inputs are too slow to hear (docs/INTERFACES.md, "Latency").
     if (low("device.inputsHeard") && d.session->getFloat("device.mixInTormix").value_or(0.0f) >= 0.5f) {
       const auto* lat = m->find("device.latency");
       const auto* latText = lat ? std::get_if<std::string>(&lat->value) : nullptr;

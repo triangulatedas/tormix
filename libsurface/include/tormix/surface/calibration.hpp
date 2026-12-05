@@ -4,7 +4,7 @@
 // mutes, sends) and never 48V. Each input also has a target: what its loudest real playing
 // should peak at. The calibration rests on that measured result; the knobs only hands can
 // turn (a Scarlett's gain, a synth's output) are kept as notes the user enters.
-// Applied only when the user asks (docs/SCENES_PLAN.md).
+// Applied only when the user asks (docs/SCENES.md, "Setup").
 
 #include <map>
 #include <optional>

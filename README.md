@@ -23,7 +23,7 @@ No DAW, no project files, no hunting through tiny displays.
 ## What it does
 
 ### A mixer for your audio interface
-Control the mixer inside your interface from the screen instead of the vendor's app: input gain, 48V, pad, pan, stereo links, sends, mutes and solos, with live meters. Save views ("Tracking", "Mixing", "Minimal") so you see only the channels you need right now, and recall the interface's own scenes.
+Control the mixer inside your interface from the screen instead of the vendor's app: input gain, 48V, pad, pan, stereo links, sends, mutes and solos, with live meters. **Scenes** keep the interface's mix together with the channels you want to see, so "Tracking" shows the inputs and "Mixing" the returns; recall one from the screen or the controller. No mixer in your interface? Tormix brings its own **software mixer** for any audio interface the computer sees. More in [docs/INTERFACES.md](docs/INTERFACES.md) and [docs/SCENES.md](docs/SCENES.md).
 
 ### Play your hardware without a DAW
 Tormix is a MIDI router built for live playing. Every **track** takes a keyboard (or all of them) and sends it to a synth or module:
@@ -53,15 +53,20 @@ Tormix knows the sounds of many instruments out of the box, and for most of them
 **Gear Tormix doesn't know?** Add it from a sound list file: a simple CSV (`program,name,bank msb,bank lsb,group`), a Cubase patch name script, a Cakewalk/REAPER `.ins` file or a MIDNAM file (Pro Tools, Digital Performer, Ardour). If Cubase is installed, Tormix also offers the lists that come with it (about 150 synths and modules).
 
 ### Software instruments too (VST3)
-Your plug-in synths and pianos play from the keyboard just like the hardware, still without a DAW. Add one under **Tools > Instruments** (Tormix finds the VST3 instruments on your computer: HALion Sonic, The Grand, Retrologue, Arturia, …), then pick it as a track's output. Splits, layers, transpose, velocity and performances all work the same.
+Your plug-in synths and pianos play from the keyboard just like the hardware, still without a DAW. Add one under **Tools > Instruments** (Tormix finds the VST3 instruments on your computer: HALion Sonic, The Grand, Retrologue, Arturia, …), then pick it as a track's output. Splits, layers, transpose, velocity and performances all work the same. More in [docs/PLUGINS.md](docs/PLUGINS.md).
 
 - **Its sound plays through your interface's mixer**: each instrument goes to a pair of the interface's USB channels, so it gets a fader, sends and meters in the mixer view, like any other strip.
 - **Choose its sound**: from its presets, or by name when the plug-in tells Tormix its sound list; or open the plug-in's own window and dial in anything. Tormix remembers each instrument's sound with your setup.
 - **Quick to play**: choose the buffer (64 to 512 samples); Tormix shows the delay in milliseconds and how busy the computer is, and warns when it can't keep up.
 - **Cubase comes first**: when a DAW starts, Tormix lets go of the audio interface; when it quits, your instruments play again.
 
-### Hands on: Behringer X-Touch
-Use a Behringer X-Touch as a real control surface: motorized faders, mute/solo/select, scribble strips with names and colors, encoders for pan and sends, and the transport section to step through performances. When a DAW starts, Tormix politely steps aside and hands the controller over.
+### Record like a tape machine
+Press Record and play: Tormix records your MIDI tracks and audio tracks to a **reel**, like a multitrack tape, with no project to set up first. Turn on **ARMED** and it keeps the last seconds of what you play, so the idea you had before pressing Record is not lost. Loop recording gives take lanes to choose the best parts from; a tempo map, a click and MIDI clock out are there when you want them. More in [docs/RECORDER.md](docs/RECORDER.md).
+
+**Export** a reel as a MIDI file, a mix or stems (WAV, FLAC, MP3 or OGG, with an optional loudness target), a **master** that plays your hardware synths back and records them in real time, or a **DAWproject** that opens in Cubase. More in [docs/EXPORT.md](docs/EXPORT.md).
+
+### Hands on: control surfaces
+Use a Behringer X-Touch (or any Mackie Control unit) as a real control surface: motorized faders, mute/solo/select, scribble strips with names and colors, encoders for pan and sends, and the transport for the recorder. An Arturia KeyLab mkII works in its Cubase mode, with its display and sound slots on the select buttons. Not sure what a button does? Press it in the controller help and Tormix tells you. When a DAW starts, Tormix politely steps aside and hands the controller over. More in [docs/CONTROLLERS.md](docs/CONTROLLERS.md).
 
 ### Everything else
 - **Focusrite Scarlett 18i20 (2nd gen)**: routing matrix and its internal mixer, straight over USB.
@@ -73,7 +78,8 @@ Use a Behringer X-Touch as a real control surface: motorized faders, mute/solo/s
 | | Tested with |
 |---|---|
 | Audio interface mixer | Fender/PreSonus **Quantum HD 8** (through Universal Control's background service, so Universal Control must be installed), Focusrite **Scarlett 18i20 2nd gen** |
-| Control surface | Behringer **X-Touch** (built-in driver: Mackie Control with its scribble-strip colours) |
+| Audio interface (any) | any interface macOS sees, with Tormix's software mixer |
+| Control surface | Behringer **X-Touch** (built-in driver: Mackie Control with its scribble-strip colours), any Mackie Control unit, Arturia **KeyLab mkII** (DAW port, Cubase mode) |
 | Controllers | Akai **MPC Studio Mk2** (built-in profile: named controls, button and pad lights, suggested commands); any other controller's buttons, pads and pedals by MIDI learn, named with Tormix's assistant |
 | MIDI | anything that shows up as a MIDI port: USB instruments, MIDI interfaces (M-Audio MIDISPORT, iRig MIDI 2, …) |
 
@@ -103,9 +109,9 @@ Try it without any hardware: `tormix --backend mock` shows a pretend mixer.
 
 ## Credits
 
-Built with [Dear ImGui](https://github.com/ocornut/imgui), [SDL3](https://github.com/libsdl-org/SDL), [libremidi](https://github.com/celtera/libremidi), [nlohmann/json](https://github.com/nlohmann/json) and [zlib](https://zlib.net); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Some sound names come from the open-source [GR FloorBoard](https://sourceforge.net/projects/grfloorboard/) editor and from the manufacturers' own sound lists.
+Built with [Dear ImGui](https://github.com/ocornut/imgui), [SDL3](https://github.com/libsdl-org/SDL), [libremidi](https://github.com/celtera/libremidi), [RtAudio](https://github.com/thestk/rtaudio), Steinberg's [VST3 SDK](https://github.com/steinbergmedia/vst3sdk), [nlohmann/json](https://github.com/nlohmann/json), [zlib](https://zlib.net), [FLAC](https://xiph.org/flac/), [Ogg Vorbis](https://xiph.org/vorbis/) and [LAME](https://lame.sourceforge.io); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Some sound names come from the open-source [GR FloorBoard](https://sourceforge.net/projects/grfloorboard/) editor and from the manufacturers' own sound lists.
 
-Tormix is not affiliated with Fender, PreSonus, Focusrite, Behringer, Roland, Boss or Alesis. Their product names are trademarks of their owners.
+Tormix is not affiliated with Fender, PreSonus, Focusrite, Behringer, Mackie, Arturia, Akai, Steinberg, Roland, Boss or Alesis. Their product names are trademarks of their owners; VST is a trademark of Steinberg Media Technologies GmbH.
 
 ## License
 

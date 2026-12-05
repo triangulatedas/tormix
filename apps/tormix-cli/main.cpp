@@ -1477,7 +1477,7 @@ int cmdAudio(const Options& o) {
   namespace audio = tormix::audio;
   const std::string sub = o.args.empty() ? "" : o.args[0];
   if (sub == "devices") {
-    // Every device with its channels, latency and the driver's controls (docs/AUDIO_DEVICES_PLAN.md).
+    // Every device with its channels, latency and the driver's controls (docs/INTERFACES.md).
     for (const auto& d : audio::systemDevices()) {
       const auto lat = audio::latencyOf(d.name, o.buffer);
       std::println("{}{}{}  {} in, {} out, {} Hz", d.name, d.isDefaultOutput ? " (system output)" : "",

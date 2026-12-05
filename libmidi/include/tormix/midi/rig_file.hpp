@@ -21,7 +21,7 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text);
 std::expected<void, std::string> saveRig(const Rig& rig, const std::filesystem::path& file);
 std::expected<Rig, std::string> loadRig(const std::filesystem::path& file);
 
-// What a reel was recorded with (docs/SCENES_PLAN.md: links), in the reel's folder as
+// What a reel was recorded with (docs/SCENES.md, "Reels"), in the reel's folder as
 // recorded.json, written when recording starts: the performance loaded (by name) and the
 // mixer scene, and a copy of what was used: the rig's tracks (sounds, levels, routing), the
 // mixer's values, and each software instrument's sound (a .vstpreset in the reel's folder).

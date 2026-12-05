@@ -1,12 +1,12 @@
 #pragma once
-// A loaded VST3 instrument (docs/VST3_PLAN.md, step 3).
+// A loaded VST3 instrument (docs/PLUGINS.md, "MIDI to the plug-in").
 //
 // Load, unload and everything but process() and send() on the main thread (plug-ins expect
 // it). send() on one MIDI thread; process() on the audio thread. MIDI reaches the plug-in at
 // the start of the next audio block: notes and pressure as VST3 events, controllers, pitch
 // bend and channel pressure as the parameters the plug-in maps them to (IMidiMapping).
 // Program change (with bank select: program = bank MSB * 128 + program) switches the
-// plug-in's own program list for that channel (docs/VST3_PLAN.md, step 6).
+// plug-in's own program list for that channel (docs/PLUGINS.md, "Sounds").
 // Volume (CC 7) and pan (CC 10) are Tormix's, like a DAW's channel fader: applied to the
 // instrument's output and not passed on. 100 = as the plug-in plays, 127 = +4 dB, 0 = silent.
 

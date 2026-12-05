@@ -1,5 +1,5 @@
 #pragma once
-// The recorder's audio (docs/RECORDER_PLAN.md, "Audio"): records the audio tracks' inputs to
+// The recorder's audio (docs/RECORDER.md, "Audio"): records the audio tracks' inputs to
 // WAV files and plays the tape's audio takes, inside the interface's stream (Rack calls
 // process() on the audio thread).
 //
@@ -109,9 +109,9 @@ class AudioTape {
   // and of the whole tape.
   float takePlayLevel(const std::string& meter);
   float takeMasterLevel() { return masterPeak_.exchange(0, std::memory_order_relaxed); }
-  // The click (docs/TEMPO_PLAN.md): a short tick on every beat while the tape runs, the first
-  // beat of a bar higher, into output pair `pair`, mixed after the inputs are recorded (so it
-  // is never on a take). `beatSeconds` and `offset` (the tape time of bar 1) place the beats.
+  // The click (docs/RECORDER.md, "Tempo and the click"): a short tick on every beat while the
+  // tape runs, the first beat of a bar higher, into output pair `pair`, mixed after the inputs
+  // are recorded (so it is never on a take). The sections place the beats.
   // The tempo map as the click needs it: from `start` (tape time), a beat every `beatSeconds`,
   // `beats` a bar, the first numbered `firstBeat` (counted from 0:00; bars start there).
   struct ClickSection {
@@ -147,7 +147,7 @@ class AudioTape {
   // Main thread, every frame: frees what the audio thread no longer uses.
   void idle();
 
-  // ARMED (docs/RECORDER_PLAN.md): while on, these tracks' inputs are kept for the last
+  // ARMED (docs/RECORDER.md, "ARMED"): while on, these tracks' inputs are kept for the last
   // `seconds` (steady-clock time), so a recording can start back in time. Empty: off.
   void setArmed(std::vector<std::string> tracks, double seconds);
   // Where the ARMED tracks among `tracks` sounded since `since` (steady-clock seconds): spans

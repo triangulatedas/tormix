@@ -1,5 +1,5 @@
 #pragma once
-// Software instruments in the app (docs/VST3_PLAN.md, step 5): keeps the loaded VST3
+// Software instruments in the app (docs/PLUGINS.md, "The rack"): keeps the loaded VST3
 // instruments in line with the rig, plays them into the audio interface, lets go of the
 // interface while a DAW has the devices, saves each one's sound next to the rig, and draws
 // the "Add a software instrument" window, the list in the Instruments window and the
@@ -72,7 +72,7 @@ class SoftSynths {
   [[nodiscard]] int streamInputs() const { return rack_.output().inputChannels(); }
   void detach(midi::Engine& engine);  // before the engine goes
 
-  // A copy of an instrument for an export (docs/EXPORT_PLAN.md, step 3): loaded offline at
+  // A copy of an instrument for an export (docs/EXPORT.md, "Master"): loaded offline at
   // `rate`, with the sound the playing one has now. Main thread; free it on the main thread.
   std::expected<std::unique_ptr<audio::Instrument>, std::string> loadOffline(const midi::SoftInstrument& si, unsigned rate);
   [[nodiscard]] unsigned streamRate() const { return rack_.output().isOpen() ? rack_.output().rate() : 0; }

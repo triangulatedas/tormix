@@ -7,7 +7,7 @@ Decided (2026-12-05):
 - Targets: **Ubuntu 26.04.1 LTS and newer**, and **Windows 11** (not 10). APIs that only
   exist on these systems are fine, such as Windows MIDI Services and per-process loopback.
 - **Linux first**, then Windows.
-- Linux work happens **on the user's Linux dev machine**, with Claude Code running there.
+- Linux work happens on a Linux dev machine.
 - The goal is **the user's own rig on Linux**: Quantum HD 8, Scarlett 18i20 2nd gen,
   X-Touch, KeyLab mkII, MPC, the MIDI modules, VST3 instruments. Running well for other
   people is welcome, but the rig comes first.

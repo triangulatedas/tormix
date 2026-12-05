@@ -1,5 +1,5 @@
 #pragma once
-// The audio interface's output stream: software instruments play into it (docs/VST3_PLAN.md).
+// The audio interface's output stream: software instruments play into it (docs/PLUGINS.md).
 //
 // Tormix opens the interface at the rate it already runs at (never changes it: the Quantum's
 // rate is the user's, set in Universal Control or by Cubase) and with all its outputs; what

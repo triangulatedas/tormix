@@ -1,5 +1,5 @@
 #pragma once
-// The recorder's audio tracks in the app (docs/RECORDER_PLAN.md, "Audio"): the tape's audio
+// The recorder's audio tracks in the app (docs/RECORDER.md, "Audio"): the tape's audio
 // side (libmidi's TapeAudio) on top of libaudio's AudioTape. Each frame it works out where
 // each audio track records from (an input of the interface by the mixer's label, or Tormix's
 // own instruments), what plays back (the takes' files, loaded in the background) and tells
@@ -47,7 +47,7 @@ class RecorderAudio : public midi::TapeAudio {
   };
   // Every frame: follows the tape's audio tracks and the reel's folder.
   void update(midi::Deck& deck, const std::filesystem::path& reelFolder, const Stream& stream);
-  // ---- the master export's real-time pass (docs/EXPORT_PLAN.md, step 3; main thread) ----
+  // ---- the master export's real-time pass (docs/EXPORT.md, "Master"; main thread) ----
   // Inputs recorded besides the audio tracks, by ids that aren't on the tape ("export:1"),
   // resolved like an audio track's (problem(id) says why one can't record). They keep the
   // stream open with its inputs; level(id) meters them.

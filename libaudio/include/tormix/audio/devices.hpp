@@ -1,5 +1,5 @@
 #pragma once
-// Any audio interface (docs/AUDIO_DEVICES_PLAN.md): the system's audio devices, their
+// Any audio interface (docs/INTERFACES.md): the system's audio devices, their
 // channels, latency and the controls their drivers offer (volume, mute).
 //
 // Names are the ones Output::open() takes ("Roland: INTEGRA-7 48kHz": maker and name, as

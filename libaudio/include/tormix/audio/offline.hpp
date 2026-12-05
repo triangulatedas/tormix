@@ -1,7 +1,7 @@
 #pragma once
-// Rendering an instrument offline, faster than real time (docs/EXPORT_PLAN.md, step 3: the
-// master). The instrument is played as on the tape: each message at its own sample (the block
-// is split there), then on past the end until it has fallen silent (a release, a reverb).
+// Rendering an instrument offline, faster than real time (docs/EXPORT.md, "Master"). The
+// instrument is played as on the tape: each message at its own sample (the block is split
+// there), then on past the end until it has fallen silent (a release, a reverb).
 
 #include <functional>
 #include <span>

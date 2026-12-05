@@ -1,6 +1,6 @@
 #pragma once
 // The software instruments that play: the audio output and the instruments loaded into it,
-// each into its stereo pair (docs/VST3_PLAN.md, step 4).
+// each into its stereo pair (docs/PLUGINS.md, "Audio output").
 //
 // Threads: everything on the main thread, except send() (the MIDI thread) and the audio
 // thread inside. Instruments can be added and removed while audio runs: the audio thread
@@ -84,7 +84,7 @@ class Rack {
   void setInstrumentsOn(bool on) { instrumentsOn_.store(on, std::memory_order_relaxed); }
   [[nodiscard]] bool instrumentsOn() const { return instrumentsOn_.load(std::memory_order_relaxed); }
 
-  // Tormix's software mixer for the device it plays on (docs/AUDIO_DEVICES_PLAN.md): when
+  // Tormix's software mixer for the device it plays on (docs/INTERFACES.md): when
   // there is one, everything Tormix plays goes in as its playback channels and the mixer
   // makes the outputs. Main thread, each frame: picks up a mixer that came or went.
   void syncMixer();

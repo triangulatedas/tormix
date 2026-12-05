@@ -1,5 +1,5 @@
 #pragma once
-// Links (docs/SCENES_PLAN.md): a reel notes what it is recorded with (the performance, its
+// Links (docs/SCENES.md, "Reels"): a reel notes what it is recorded with (the performance, its
 // tracks, the software instruments' sounds, the mixer's scene and mix); opening it loads the
 // performance and, when something changed since, asks: as recorded, or as now.
 

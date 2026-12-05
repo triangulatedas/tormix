@@ -18,7 +18,7 @@
 namespace tormix::desktop::tape_export {
 namespace {
 
-// The export's loudness (docs/EXPORT_PLAN.md, step 3): brings a mix to the target, or only
+// The export's loudness (docs/EXPORT.md, "Loudness"): brings a mix to the target, or only
 // measures it ("as mixed"); what the status line says about it.
 std::string applyLoudness(audio::Sound& s, std::optional<double> target, bool integer) {
   if (target) {

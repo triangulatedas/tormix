@@ -208,7 +208,7 @@ bool RecorderView::signatureDrops(const char* id, int& beats, int& unit) {
   return changed;
 }
 
-// Project settings (docs/PROJECT_PLAN.md): the reel's own settings, in a window with pages.
+// Project settings (docs/RECORDER.md, "Tempo and the click"): the reel's own settings, in a window with pages.
 void RecorderView::drawProjectWindow() {
   if (!showProject_) {
     if (listen_) setListen(false);

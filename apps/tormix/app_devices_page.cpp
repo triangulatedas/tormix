@@ -188,7 +188,7 @@ void App::drawDevicesPopup() {
     }
     ImGui::EndDisabled();
   }
-  // Any other audio interface (docs/AUDIO_DEVICES_PLAN.md): every device of the system,
+  // Any other audio interface (docs/INTERFACES.md): every device of the system,
   // speakers and HDMI included, except the ones a native backend drives. Each one ticked
   // gets Tormix's software mixer.
   {

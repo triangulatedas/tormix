@@ -1,5 +1,5 @@
 #pragma once
-// The X-Touch as a control surface for the app (docs/XTOUCH_PLAN.md). Pure logic: the app
+// The X-Touch as a control surface for the app (docs/CONTROLLERS.md). Pure logic: the app
 // hands it a snapshot of what the strips show, and the unit's messages; it returns what the
 // app should do, and the messages that make the unit show the snapshot (only what changed).
 //
@@ -114,7 +114,7 @@ std::string_view xtouchButtonUse(int note);
 enum class SurfacePage : std::uint8_t { Inputs, MidiTracks };
 
 // What the 8 encoders do (Encoder Assign buttons). Each page decides what a mode means
-// (docs/XTOUCH_PLAN.md); a strip without that control shows "-" and an empty ring.
+// (docs/CONTROLLERS.md, "Encoders"); a strip without that control shows "-" and an empty ring.
 enum class EncoderMode : std::uint8_t { Pan, Track, Send, Inst, Plugin, Eq };
 
 // One strip as the app shows it.

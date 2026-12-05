@@ -1,5 +1,5 @@
 # Audio out for software instruments: the interface's output stream (RtAudio), VST3 hosting
-# (Steinberg's SDK) and what plays into the stream (docs/VST3_PLAN.md).
+# (Steinberg's SDK) and what plays into the stream (docs/PLUGINS.md).
 
 # The VST3 SDK's hosting parts, built as they are (their warnings are not ours).
 set(V "${TORMIX_VST3_DIR}")

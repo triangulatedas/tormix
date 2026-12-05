@@ -1,5 +1,5 @@
 #pragma once
-// Finding VST3 plug-ins (docs/VST3_PLAN.md, step 2).
+// Finding VST3 plug-ins (docs/PLUGINS.md, "Finding plug-ins").
 //
 // A .vst3 file holds one or more plug-ins (classes). To know what's in it Tormix has to load
 // it (few files ship a moduleinfo.json), and loading runs the plug-in's own code, which can

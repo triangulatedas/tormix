@@ -1,6 +1,6 @@
 #pragma once
 // Mackie Control (MCU) protocol as the Behringer X-Touch speaks it in "MC" mode. Numbers
-// confirmed on the user's unit (docs/XTOUCH_PLAN.md). Pure: messages in, events out, and
+// confirmed on a real unit (docs/CONTROLLERS.md). Pure: messages in, events out, and
 // the messages that make the unit show something.
 
 #include <array>

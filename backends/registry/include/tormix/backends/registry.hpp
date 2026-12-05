@@ -22,7 +22,7 @@ struct BackendDescriptor {
 };
 
 [[nodiscard]] const std::vector<BackendDescriptor>& builtinBackends();
-// By id; "system:<device>" (any audio interface, docs/AUDIO_DEVICES_PLAN.md) finds "system".
+// By id; "system:<device>" (any audio interface, docs/INTERFACES.md) finds "system".
 [[nodiscard]] const BackendDescriptor* findBackend(std::string_view id);
 // The backend kind of an id ("system" for "system:<device>") and its options.
 [[nodiscard]] std::string_view kindOf(std::string_view id);

@@ -1,5 +1,5 @@
 #pragma once
-// Writing sounds in the export formats (docs/EXPORT_PLAN.md): WAV (16 and 24 bit, 32-bit float),
+// Writing sounds in the export formats (docs/EXPORT.md, "Formats"): WAV (16 and 24 bit, 32-bit float),
 // FLAC (16 and 24 bit), MP3 (LAME, constant bit rate) and OGG Vorbis (quality). 16-bit gets a
 // light dither (TPDF); every integer format clips at full scale. Tested.
 

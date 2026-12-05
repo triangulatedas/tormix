@@ -1,5 +1,5 @@
 #pragma once
-// Any audio interface as a Tormix device (docs/AUDIO_DEVICES_PLAN.md): the "system" backend.
+// Any audio interface as a Tormix device (docs/INTERFACES.md): the "system" backend.
 //
 // One backend per device, named in BackendOptions::device (as audio::SystemDevice::name).
 // Its channels are the device's inputs, by the names the driver gives them, then one

@@ -1,6 +1,6 @@
 #pragma once
 // The MIDI rig: input groups and DAW-style MIDI tracks. Plain data, edited by the UI
-// and read by the router. Saved as rig.json (step 3).
+// and read by the router. Saved as rig.json.
 
 #include <array>
 #include <compare>
@@ -64,7 +64,7 @@ struct SoftInstrument {
   std::string file;        // the .vst3 file it was found in
   int outputPair = 2;      // its pair's first output, 0-based: 2 = outputs 3/4
   // Its sound and settings, saved by Tormix: a .vstpreset relative to the rig's folder
-  // ("Instruments/the-grand-3.vstpreset"); "" = none yet. `preset` is what loads when there
+  // ("Plugins/the-grand-3.vstpreset"); "" = none yet. `preset` is what loads when there
   // is none (a preset file the plug-in came with).
   std::string state;
   std::string preset;
@@ -78,16 +78,16 @@ int playPair(const SoftInstrument& si, int outputs);
 // Its saved state's file (in the rig's folder); "" when it has none yet.
 std::filesystem::path statePath(const SoftInstrument& si, const std::filesystem::path& rigFolder);
 
-// The audio output software instruments play through (docs/VST3_PLAN.md, step 7).
+// The audio output software instruments play through (docs/PLUGINS.md, "Audio output").
 struct AudioSettings {
   std::string device;      // the audio device's name; "" = the interface Tormix shows (the Quantum)
-  int bufferFrames = 128;  // frames a block (16..4096; the app offers 64-512): smaller plays sooner, larger is safer
+  int bufferFrames = 128;  // frames a block (16..4096; the app offers 32-512): smaller plays sooner, larger is safer
   // The software instruments' level into the interface (dB, -24..0): plug-ins are made to
   // peak near 0 dBFS, hardware calibrated to the rig peaks lower; this brings them together.
   // Recordings and the master export hear it too.
   double levelDb = 0.0;
   // Above this latency (key to sound, ms) software instruments are switched off, and a
-  // software mixer's inputs aren't heard (docs/AUDIO_DEVICES_PLAN.md); 0 = no limit.
+  // software mixer's inputs aren't heard (docs/INTERFACES.md, "Latency"); 0 = no limit.
   double latencyLimitMs = 20.0;
   std::vector<std::string> playAnyway;  // devices that play whatever their latency
   bool operator==(const AudioSettings&) const = default;
@@ -151,7 +151,7 @@ struct Track {
   bool mute = false;
   bool solo = false;
   bool pinned = false;  // plays even when not selected (play mode "Selected")
-  std::array<SoundSlot, 8> slots{};  // F1-F8 in the recorder
+  std::array<SoundSlot, 8> slots{};  // the KeyLab's select buttons (docs/SCENES.md, "Sound slots")
 
   // The track's hardware sound now, as a slot would store it (stored: it has one: a program
   // or scene). A software instrument's sound is not here (see SoundSlot::state).
@@ -182,8 +182,8 @@ struct PortChannel {
   int channel = 0;  // 1..16
 };
 
-// Where a hardware device's sound comes back into the audio interface (docs/EXPORT_PLAN.md,
-// step 3: the master records it there in real time). By the MIDI output's port name.
+// Where a hardware device's sound comes back into the audio interface (docs/EXPORT.md,
+// "Master": the master records it there in real time). By the MIDI output's port name.
 struct DeviceReturn {
   std::string port;     // the MIDI output's name ("INTEGRA-7")
   std::string channel;  // the mixer channel's id ("in:<device>:<n>", as the recorder's audio tracks)
@@ -199,7 +199,7 @@ struct Performance {
   int playMode = 0;                   // Rig::PlayMode
   std::vector<std::string> selected;  // track ids
   // The mixer scene loading it recalls too ("" = the mixer stays as it is). A scene on the
-  // audio interface, by its name (docs/SCENES_PLAN.md: links).
+  // audio interface, by its name (docs/SCENES.md, "Performances").
   std::string scene;
   bool operator==(const Performance&) const = default;
 };

@@ -1,5 +1,5 @@
 #pragma once
-// The recorder view (docs/RECORDER_PLAN.md): a tape machine for MIDI and audio tracks. Tracks
+// The recorder view (docs/RECORDER.md): a tape machine for MIDI and audio tracks. Tracks
 // are swim lanes with time running right; below them, the selected track larger (a piano
 // roll, or the waveform). The tape itself is the MIDI side's Deck (libmidi deck.hpp); the
 // view draws a copy of it and sends every change there. Reels are saved a second after a
@@ -76,7 +76,7 @@ class RecorderView {
     projectPage_ = page == "reel" ? ProjectPage::Reel : page == "click" ? ProjectPage::Click : ProjectPage::Tempo;
     showProject_ = true;
   }
-  // Tempo and time signature (docs/TEMPO_PLAN.md): a guide; the click on and off; tap tempo.
+  // Tempo and time signature (docs/RECORDER.md, "Tempo and the click"): a guide; the click on and off; tap tempo.
   [[nodiscard]] const midi::TapeTempo& tempo() const { return tempo_; }
   void setTempo(midi::TapeTempo t);  // by value: callers pass *pendingTempo_, which it resets
   void toggleClick();
@@ -110,7 +110,7 @@ class RecorderView {
   void punch();     // punch in, or out when recording
   void punchIn();
   void punchOut();
-  // Two things per track (docs/RECORDER_PLAN.md):
+  // Two things per track (docs/RECORDER.md, "Tracks"):
   // - on tape: it is a track in the recorder; its recordings live there. MIDI tracks always
   //   are (the MIDI view decides which exist); audio tracks are added and removed on purpose.
   // - Record (the red dot): it records when you press Record. Taking it off removes nothing.
@@ -196,7 +196,7 @@ class RecorderView {
   } midiSide;
   void setMasterDb(double db);
   [[nodiscard]] double masterDb() const { return masterDb_; }
-  // Links (docs/SCENES_PLAN.md), set by the app: recording started on the reel in `dir` (note
+  // Links (docs/SCENES.md, "Reels"), set by the app: recording started on the reel in `dir` (note
   // what it is recorded with); the user opened the reel in `dir` (load what it was recorded with).
   struct Links {
     std::function<void(const std::filesystem::path& dir)> recordingStarted;
@@ -319,7 +319,7 @@ class RecorderView {
     int lane = 0;      // Move: the take lane the mouse is over (0: none, its own)
   };
   std::optional<Drag> drag_;
-  // Segments (docs/RECORDER_PLAN.md): white boxes in take lanes, the notes chosen there.
+  // Segments (docs/RECORDER.md, "Takes and editing"): white boxes in take lanes, the notes chosen there.
   // Drag in a take lane: a new one (Cmd: one more); click: only it selected (Cmd+click: in or
   // out, Shift+click: the range from the last one clicked); drag its edge: its range.
   struct Segment {
@@ -399,7 +399,7 @@ class RecorderView {
   void exportMidi(const std::filesystem::path& file);
   void exportProject(const std::filesystem::path& file);  // DAWproject, for Cubase 14
   void exportAudio(bool stems, const audio::Encoding& encoding, const std::filesystem::path& target);
-  // The master (docs/EXPORT_PLAN.md, step 3): the audio tracks and the MIDI tracks through their
+  // The master (docs/EXPORT.md, "Master"): the audio tracks and the MIDI tracks through their
   // software instruments, rendered offline; with tracks on hardware, after a real-time pass
   // that records them where they come back.
   void exportMaster(const audio::Encoding& encoding, const std::filesystem::path& target);

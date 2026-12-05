@@ -1,5 +1,5 @@
 #pragma once
-// The controller help (docs/CONTROLLER_HELP_PLAN.md) for MIDI inputs: what a message from a
+// The controller help (docs/CONTROLLERS.md, "What does a button do?") for MIDI inputs: what a message from a
 // controller, a pedal or a keyboard would do now, by the rig and the controller profiles:
 // a learned command, the pads' bank, a sound knob, the performance switch, or the tracks
 // its notes reach. Nothing is played or run. Pure, tested.

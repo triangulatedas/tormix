@@ -98,7 +98,7 @@ std::string nameOf(const SurfaceSnapshot& s, const std::string& id) {
   return st && !st->name.empty() ? st->name : id;
 }
 
-// What the encoders do in a mode, on a page (docs/XTOUCH_PLAN.md, "Encoders").
+// What the encoders do in a mode, on a page (docs/CONTROLLERS.md, "Encoders").
 Said encoderSaid(SurfacePage page, EncoderMode mode, const std::string& name) {
   const std::string who = name.empty() ? std::string("each strip") : name;
   const auto modeName = std::string(XTouch::modeName(mode));

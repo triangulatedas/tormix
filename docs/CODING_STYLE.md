@@ -1,6 +1,6 @@
 # Coding style
 
-What the code review (docs/CODE_REVIEW.md) settled on. Layout follows the code around it:
+How the code is written. Layout follows the code around it:
 2-space indent, 120 columns, `camelCase` functions, `trailing_` members, `kConstants`.
 
 ## Errors

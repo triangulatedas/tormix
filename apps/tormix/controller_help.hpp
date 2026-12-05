@@ -1,5 +1,5 @@
 #pragma once
-// The controller help (docs/CONTROLLER_HELP_PLAN.md): press a control, see what it does. While
+// The controller help (docs/CONTROLLERS.md, "What does a button do?"): press a control, see what it does. While
 // it is open, controllers and keys only explain: the MIDI inputs are inspected, not played, and
 // the computer keys are its own.
 

@@ -119,7 +119,7 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
   }
   const auto now = std::chrono::steady_clock::now();
   // The user's device, else the interface whose mixer Tormix shows, else the system output.
-  // Its inputs: for the recorder, and for a software mixer on that device (docs/AUDIO_DEVICES_PLAN.md).
+  // Its inputs: for the recorder, and for a software mixer on that device (docs/INTERFACES.md).
   const std::string deviceSetting = rig.audio.device.empty() ? target.device : rig.audio.device;
   const audio::Output::Settings wanted{deviceSetting, static_cast<unsigned>(std::max(16, rig.audio.bufferFrames)),
                                        recorderNeeded_ || audio::mixers::wantsInputs(deviceSetting)};
@@ -555,7 +555,7 @@ bool SoftSynths::drawAudioSettings(midi::Rig& rig, const AudioTarget& target) {
                       "(about -10 dBFS): -10 dB here puts them together. Recordings and the master export\n"
                       "hear it too. A track's volume (CC 7 = 100) still plays the plug-in as it is.  (double-click = 0 dB)");
 
-  // The latency limit (docs/AUDIO_DEVICES_PLAN.md): above it, playing gets uncomfortable.
+  // The latency limit (docs/INTERFACES.md, "Latency"): above it, playing gets uncomfortable.
   label("Latency limit");
   {
     float limit = static_cast<float>(rig.audio.latencyLimitMs);

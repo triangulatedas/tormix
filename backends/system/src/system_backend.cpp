@@ -366,7 +366,7 @@ class SystemBackend final : public IMixerBackend {
     (void)platform::writeFileAtomic(file, root.dump(2) + "\n");
   }
 
-  // ---- the driver's controls (step 4) ----
+  // ---- the driver's own controls (docs/INTERFACES.md) ----
   void addHardwareLocked() {
     const auto controls = audio::volumeControls(options_.device);
     const int ins = shape_.inputs();

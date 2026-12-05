@@ -439,7 +439,7 @@ bool Tape::recordable(const Message& m) {
     case Type::ChannelAftertouch:
     case Type::PitchBend:
     case Type::ControlChange:
-    case Type::ProgramChange: return true;  // part of the performance (docs/PROJECT_PLAN.md)
+    case Type::ProgramChange: return true;  // part of the performance (docs/RECORDER.md, "Tracks")
     default: return false;                  // sysex, clock: the timing is the rig's
   }
 }

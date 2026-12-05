@@ -1,5 +1,5 @@
 #pragma once
-// MIDI clock out (docs/TEMPO_PLAN.md, step 4): the tape's tempo as MIDI clock, so a drum
+// MIDI clock out (docs/RECORDER.md, "Tempo and the click"): the tape's tempo as MIDI clock, so a drum
 // machine or sequencer follows the tape. Pure logic: the caller passes the tape's state every
 // millisecond or so and sends what comes out. Tested.
 //

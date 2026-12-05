@@ -1,14 +1,14 @@
 #pragma once
-// The recorder's tape (docs/RECORDER_PLAN.md): MIDI tracks as timed messages, recorded and
+// The recorder's tape (docs/RECORDER.md): MIDI tracks as timed messages, recorded and
 // played like a tape machine. Pure logic: the caller passes the time (seconds on a steady
 // clock) and sends what comes out; no threads, no I/O. Tested.
 //
-// - A track records what its rig track sent (after splits, transpose, velocity), without
-//   its program and bank changes (Tormix's sound choices too). Playback goes to wherever the
-//   track points now; starting it mid-song first sends each track's program, controllers,
+// - A track records what its rig track sent (after splits, transpose, velocity), program and
+//   bank changes included (a sound chosen in Tormix while recording too). Playback goes to
+//   wherever the track points now; starting it mid-song first sends each track's program, controllers,
 //   pedals and bend as they stand there (chasing).
-// - Every recording is a take, a box on its track; the newest is on top and plays where
-//   takes overlap; older ones stay underneath. A track's events are what plays, worked out
+// - Every recording is a take. Takes that overlap form a clip with numbered take lanes;
+//   segments choose what plays from which lane. A track's events are what plays, worked out
 //   from its takes (flatten).
 // - ARMED keeps the last seconds of every track. Record while ARMED starts the take at the
 //   first note after the last silence in those seconds, back in time before the playhead
@@ -84,7 +84,7 @@ struct TapeTake {
   bool operator==(const TapeTake&) const = default;
 };
 
-// A segment (docs/RECORDER_PLAN.md): a time range in one take lane of a MIDI track, the notes
+// A segment (docs/RECORDER.md, "Takes and editing"): a time range in one take lane of a MIDI track, the notes
 // chosen there. It holds what the takes on that lane have from `from` to `to`: the notes that
 // start there (with their ends, also later) and the control data there.
 struct TapeSegment {
@@ -183,7 +183,7 @@ struct TempoMark {
   bool operator==(const TempoMark&) const = default;
 };
 
-// The reel's tempo map (docs/PROJECT_PLAN.md): places the grid (bars on the ruler, the click,
+// The reel's tempo map (docs/RECORDER.md, "Tempo and the click"): places the grid (bars on the ruler, the click,
 // MIDI clock, exports). Bar 1 is at 0:00; markers sit at the start of a bar and stay at their
 // bar when an earlier tempo changes. MIDI takes follow a tempo change (Tape::changeTempo:
 // they keep their place in quarter notes, as in a DAW); audio takes stay in seconds.

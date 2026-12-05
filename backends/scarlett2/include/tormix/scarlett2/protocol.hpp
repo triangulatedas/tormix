@@ -4,7 +4,7 @@
 // Our own implementation, written from the protocol as documented by the Linux driver
 // (sound/usb/mixer_scarlett2.c, by Geoffrey D. Bennett and others, who worked it out by
 // watching Focusrite Control talk to an 18i20). Only facts are taken from it: command
-// numbers, packet layout, port ids, offsets. See docs/SCARLETT_PLAN.md.
+// numbers, packet layout, port ids, offsets. See SCARLETT_PROTOCOL.md.
 //
 // Transport: the device's vendor-specific interface ("Focusrite Control", class 255).
 //   request : class control OUT, bRequest 2, wIndex = interface, data = header + payload

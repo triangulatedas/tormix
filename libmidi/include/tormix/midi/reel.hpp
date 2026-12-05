@@ -1,10 +1,13 @@
 #pragma once
-// Reels: the recorder's tape on disk (docs/RECORDER_PLAN.md). A reel is a folder:
+// Reels: the recorder's tape on disk (docs/RECORDER.md, "Reels on disk"). A reel is a folder:
 //   reel.json            its tracks (id, kind, Record/mute/hidden, an audio track's name and
 //                        input) and which file holds each MIDI track
-//   <track name>.mid     one Standard MIDI File per MIDI track, for Cubase as well: 120 BPM
-//                        at 500 ticks per beat, so a tick is a millisecond and nothing
-//                        implies bars
+//   <track name>.mid     what a MIDI track plays, a Standard MIDI File for Cubase as well:
+//                        120 BPM at 500 ticks per beat, so a tick is a millisecond and
+//                        nothing implies bars
+//   <track> take <n>.mid each MIDI take on its own (same timing)
+//   <name>-<n>.wav       each audio take (written by the audio side)
+//   recorded.json        what the reel was recorded with (rig_file.hpp)
 // Tested.
 
 #include <expected>
@@ -29,8 +32,8 @@ struct SmfTrack {
   std::string name;
   std::vector<TapeEvent> events;
 };
-// `tempo`: the file's tempo and time signature (ticks follow it); bar 1 at the tempo's offset
-// is the file's start only when offset is 0 (otherwise the music keeps its seconds).
+// `tempo`: the reel's tempo map; the file carries its tempo and time-signature changes and
+// ticks are quarter notes on it, so bar 1 is the file's start (0:00).
 std::vector<std::uint8_t> writeSmf(const std::vector<SmfTrack>& tracks, const TapeTempo& tempo = {});
 // Any format 0 or 1 file: every track's channel messages, in seconds (tempo changes followed).
 std::expected<std::vector<TapeEvent>, std::string> readSmf(std::span<const std::uint8_t> bytes);

@@ -61,7 +61,7 @@ audio::AudioTape::Source RecorderAudio::resolve(const Track& t, const Stream& st
   audio::AudioTape::Source s{.track = t.id, .name = t.name.empty() ? t.source : t.name};
   std::string label = t.source;
   if (lower(label).starts_with("play ")) {
-    // Any interface's playback channel (docs/AUDIO_DEVICES_PLAN.md): what Tormix plays there.
+    // Any interface's playback channel (docs/INTERFACES.md): what Tormix plays there.
     if (firstNumber(t.source) - 1 == stream.instrumentsPair) s.instrumentsPair = stream.instrumentsPair;
     else why = std::format("{} carries only what Tormix plays: its instruments play on {}/{}", t.source,
                            stream.instrumentsPair + 1, stream.instrumentsPair + 2);

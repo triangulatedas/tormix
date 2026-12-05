@@ -46,7 +46,7 @@ constexpr auto kKeyLab = std::to_array<Row>({
     {"Save, then a slot", "store the track's sound in that slot (the same again empties it)"},
     {"Encoders 1-8", "the strips"},
     {"< > below the display", "what the encoders do: Pan, Track, Send, Plug-in, EQ"},
-    {"Part 1 / Part 2", "move the faders along"},
+    {"Prev / Next", "select the previous / next track (with Live lit: move the faders by 8)"},
     {"Jog wheel", "the selected track's sound (push: load it); in the recorder the playhead, its push: zoom, then the sound (it changes as you turn)"},
     {"Rewind / Forward", "wind back / forward"},
     {"Stop, Play, Record", "the recorder: stop, play / pause, record"},
@@ -56,7 +56,8 @@ constexpr auto kKeyLab = std::to_array<Row>({
     {"Fader 9", "the level of the mix the faders control"},
     {"Encoder 9", "the aux mix's level"},
     {"Display", "what you move; else the performance and track"},
-    {"Metro, Undo", "free"},
+    {"Metro", "the click (metronome) on/off"},
+    {"Undo", "free"},
 });
 constexpr auto kMap = std::to_array<Row>({
     {"Faders, Mute, Solo, Select, REC, encoders", "the strips (REC: record on its track)"},

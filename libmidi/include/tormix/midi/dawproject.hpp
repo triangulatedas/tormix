@@ -1,9 +1,9 @@
 #pragma once
-// Export to DAWproject (docs/EXPORT_PLAN.md, step 2): the open project format that Cubase 14,
+// Export to DAWproject (docs/EXPORT.md, "DAWproject"): the open project format that Cubase 14,
 // Studio One, Bitwig and others import (github.com/bitwig/dawproject). A zip with
 // project.xml, metadata.xml and the audio files (audio/...).
 //
-// - Time is in beats at the reel's tempo (docs/TEMPO_PLAN.md), so the DAW's bars are the
+// - Time is in beats at the reel's tempo (docs/RECORDER.md, "Tempo and the click"), so the DAW's bars are the
 //   reel's; everything stays at the second it was played.
 // - A MIDI track: one clip with what plays (notes; controllers, pedal, pitch bend and channel
 //   pressure as points, 0..1 normalized, held between points).

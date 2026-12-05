@@ -1,5 +1,5 @@
 #pragma once
-// The recorder's export (docs/EXPORT_PLAN.md) without its window: what is on the tape turned
+// The recorder's export (docs/EXPORT.md) without its window: what is on the tape turned
 // into files. The MIDI tracks as one MIDI file; the audio tracks as a stereo mix or as stems;
 // the master (the audio tracks, and the MIDI tracks through their software instruments, with
 // hardware recorded back through the interface in a real-time pass); the whole reel as a

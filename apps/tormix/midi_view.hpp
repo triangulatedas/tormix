@@ -110,7 +110,7 @@ class MidiView {
   [[nodiscard]] int currentPerformance() const { return rig_.currentPerformance; }
   [[nodiscard]] bool performanceModified() const { return rig_.performanceModified(); }
   void stepPerformance(int by);              // asks first when there are unsaved changes
-  // For a reel's links (docs/SCENES_PLAN.md): the rig as it is, loading a performance by name
+  // For a reel's links (docs/SCENES.md, "Reels"): the rig as it is, loading a performance by name
   // (false: there is none; asks first about unsaved changes; the current one is not loaded
   // again: the reel's own check shows what differs), and putting a reel's copy of
   // the tracks back (the performance shows as changed), with its instruments' sounds.
@@ -203,7 +203,7 @@ class MidiView {
   std::string recallSoundSlot(int slot);
   // A program's name on a track's instrument (its sound list), else "Prog 13".
   [[nodiscard]] std::string programName(const std::string& track, int bankMsb, int bankLsb, int program) const;
-  // Where a recorder track plays, for the master export (docs/EXPORT_PLAN.md, step 3): a
+  // Where a recorder track plays, for the master export (docs/EXPORT.md, "Master"): a
   // software instrument (its id) or a MIDI output (a hardware device), on which channel, and
   // what sets its sound up first (bank, program, volume, pan).
   struct TrackSound {

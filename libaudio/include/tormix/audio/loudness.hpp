@@ -1,5 +1,5 @@
 #pragma once
-// Loudness for the export's target (docs/EXPORT_PLAN.md, step 3): integrated loudness as
+// Loudness for the export's target (docs/EXPORT.md, "Loudness"): integrated loudness as
 // ITU-R BS.1770-4 measures it (K-weighting, 400 ms blocks, the -70 LUFS and -10 LU gates),
 // true peak (4x oversampled), and bringing a sound to a target with a true-peak limiter that
 // works only where the peaks would go over its ceiling. Tested.
