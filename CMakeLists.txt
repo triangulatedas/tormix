@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(tormix VERSION 0.6.2 LANGUAGES C CXX)  # version: the git tag vX.Y.Z wins (libversion)
+project(tormix VERSION 0.6.3 LANGUAGES C CXX)  # version: the git tag vX.Y.Z wins (libversion)
 if(APPLE)
   enable_language(OBJCXX)  # the Scarlett's USB transport uses Apple's IOUSBHost framework
 endif()
