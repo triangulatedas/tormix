@@ -27,12 +27,7 @@ std::filesystem::path RecorderView::exportFolder() const {
 }
 
 std::filesystem::path RecorderView::chooseExport(const std::string& title, const std::string& name, const std::string& extension) {
-#ifdef __APPLE__
   const std::filesystem::path chosen = chooseSaveLocation(title, exportFolder().string(), name, extension);
-#else
-  (void)title, (void)extension;
-  const auto chosen = exportFolder() / name;
-#endif
   if (chosen.empty()) return {};
   exportDir_ = chosen.parent_path();
   saveSettings();

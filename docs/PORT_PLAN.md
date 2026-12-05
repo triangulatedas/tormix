@@ -1,7 +1,18 @@
 # Windows / Linux port: plan (draft 1)
 
-Status: **agreed 2026-12-05; Windows step 1 and 2 done** (libraries, `tormix-cli` and all 335
-tests build and pass with MSVC 14.52 / Visual Studio 2026; the desktop app is next). The macOS version was declared feature complete on
+Status: **agreed 2026-12-05; Windows step 1 and 2 done** (everything, the desktop app too, builds
+with MSVC 14.52 / Visual Studio 2026; all 335 tests pass; `tormix --backend mock` runs and draws
+the mixer). Step 3 (the shell) done for Windows: `platform_shell.hpp` (Mac: `mac_app.mm`,
+Windows: `shell_win.cpp`) with start at login (Run key + `--at-login`), the system's save and
+folder dialogs (IFileDialog, modal like the Mac's panels), Explorer for "Show in", Ctrl/Alt
+shortcuts, the system's words in texts, and Tormix's own window bar: a borderless window
+(SDL keeps the caption styles, so snapping and Win+arrows work), its own minimise / maximise /
+close buttons at the right end of the toolbar (`App::drawWindowButtons`), and the hit test
+for dragging the toolbar's empty parts and resizing from the edges (`main.cpp`). Not yet:
+the Windows 11 snap layouts flyout on the maximise button (needs `HTMAXBUTTON`, which SDL's
+hit test can't answer).
+Plug-in windows are in `plugin_window.hpp`, Mac only until step 6. Linux has no shell file
+yet (`shell_linux.cpp`), so its desktop build doesn't link until then. The macOS version was declared feature complete on
 2026-12-04; this is the last big item in docs/TODO.md.
 
 Decided (2026-12-05):
@@ -10,6 +21,10 @@ Decided (2026-12-05):
 - **Windows first** (changed 2026-12-05, was Linux first), then Linux. Windows work happens on
   the user's Windows 11 PC; Linux work on a Linux dev machine. The steps below are written for
   Linux; Windows follows the same order (see "Then Windows 11").
+- **Shortcuts on Windows/Linux:** Cmd is Ctrl, Opt is Alt. Key bindings keep their stored names
+  ("Cmd+S"), so the files are the same on every system. A binding with the Mac's own Ctrl key
+  is not mapped to anything: it doesn't fire off the Mac. Full screen is F11 there (Cmd+Ctrl+F
+  on the Mac).
 - The goal is **the user's own rig on Linux**: Quantum HD 8, Scarlett 18i20 2nd gen,
   X-Touch, KeyLab mkII, MPC, the MIDI modules, VST3 instruments. Running well for other
   people is welcome, but the rig comes first.
@@ -33,7 +48,7 @@ Decided (2026-12-05):
 | Start at login | ServiceManagement | `~/.config/autostart/*.desktop` | registry `Run` key |
 | Save / folder dialogs | `mac_app.mm` | SDL3 dialogs (portal) | SDL3 dialogs |
 | Show in Finder | `showInFinder` | `xdg-open` (or the FileManager1 D-Bus call to select a file) | `explorer /select,` |
-| Window bar | native buttons in the toolbar | borderless + SDL hit test, own buttons (TODO.md) | same |
+| Window bar | native buttons in the toolbar | borderless + SDL hit test, own buttons | done |
 | Shortcuts | Cmd | Ctrl (`key_bindings.cpp`) | Ctrl |
 | Plug-in windows | NSWindow/NSView | X11 window + VST3 `IRunLoop` (Wayland only via XWayland) | HWND |
 | Rack pictures | ScreenCaptureKit | XGetImage / skip at first | PrintWindow |

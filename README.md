@@ -105,12 +105,13 @@ To keep a copy in your Applications folder that updates with every build, add `-
 
 Try it without any hardware: `tormix --backend mock` shows a pretend mixer.
 
-**Windows 11 (in progress):** only the libraries, `tormix-cli` and the tests build so far; the desktop app is being ported ([docs/PORT_PLAN.md](docs/PORT_PLAN.md)). You need Visual Studio 2026 (Community is fine) with *Desktop development with C++*, which includes the Windows 11 SDK, CMake and Ninja. In a *Developer PowerShell for VS*:
+**Windows 11 (in progress):** everything builds and the tests pass; the app runs with its own window bar, tray, start at login and the system's file dialogs; MIDI, audio devices and plug-in windows are next ([docs/PORT_PLAN.md](docs/PORT_PLAN.md)). You need Visual Studio 2026 (Community is fine) with *Desktop development with C++*, which includes the Windows 11 SDK, CMake and Ninja. In a *Developer PowerShell for VS*:
 
 ```powershell
-cmake -B build-win -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DTORMIX_BUILD_DESKTOP=OFF
+cmake -B build-win -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build-win
 ctest --test-dir build-win -j 8
+build-win\apps\tormix\tormix.exe --backend mock
 ```
 
 ## The name

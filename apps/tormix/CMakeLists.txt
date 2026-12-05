@@ -126,9 +126,10 @@ if(APPLE)
   endif()
 endif()
 
-# Windows: the icon in the .exe (Explorer, taskbar).
+# Windows: the icon in the .exe (Explorer, taskbar), and the shell (platform_shell.hpp).
 if(WIN32)
   set(TORMIX_ICO "${PROJECT_SOURCE_DIR}/design/logo/Tormix.ico")
   configure_file(tormix.rc.in "${CMAKE_CURRENT_BINARY_DIR}/tormix.rc" @ONLY)
-  target_sources(tormix PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/tormix.rc")
+  target_sources(tormix PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/tormix.rc" shell_win.cpp)
+  target_link_libraries(tormix PRIVATE ole32 shell32 uuid advapi32 dwmapi)
 endif()

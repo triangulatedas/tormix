@@ -21,7 +21,7 @@
 #include "ui_common.hpp"
 #include "widgets.hpp"
 #ifdef __APPLE__
-#include "mac_app.hpp"
+#include "plugin_window.hpp"
 #endif
 
 namespace tormix::desktop {

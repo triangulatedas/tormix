@@ -239,7 +239,7 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
       if (std::exchange(toolsMenu_, false)) ImGui::OpenPopup("##toolsmenu");
       Toolbar::popupBelowItem();
       if (ImGui::BeginPopup("##toolsmenu")) {
-        if (ImGui::MenuItem("Settings...", "Cmd+,")) openPrefs(Prefs::General);
+        if (ImGui::MenuItem("Settings...", menuKey("Cmd+,").c_str())) openPrefs(Prefs::General);
         ImGui::Separator();
         if (ImGui::MenuItem("Instruments: sound lists per device...")) midi_->showInstruments();
         if (ImGui::MenuItem("SysEx: back up, restore, update firmware...")) midi_->showSysex();
@@ -260,6 +260,63 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", it.tip.c_str());
   }
   tb.endGroup();
+}
+
+float App::windowButtonWidth() const { return std::round(ImGui::GetFrameHeight() * 1.75f); }
+
+void App::drawWindowButtons() {
+  // Minimise, maximise (restore), close: flush with the window's top right corner, as tall as
+  // the toolbar's first row, drawn the way Windows draws its own (thin glyphs, a red close).
+  if (!windowButtons_) return;
+  const ImVec2 wp = ImGui::GetWindowPos();
+  const float h = toolbarBand_.rowBottom - wp.y;
+  if (h <= 0.0f) return;  // the first frame: the band's size isn't known yet
+  const float w = windowButtonWidth();
+  const float right = wp.x + ImGui::GetWindowWidth();
+  const float g = std::round(h * 0.16f);  // half a glyph
+  const ImVec2 keep = ImGui::GetCursorScreenPos();
+  auto* dl = ImGui::GetWindowDrawList();
+  struct Button {
+    const char* id;
+    const char* tip;
+    WindowRequest request;
+  };
+  const std::array<Button, 3> buttons{{{"##window-minimize", "Minimize", WindowRequest::Minimize},
+                                       {"##window-maximize", windowMaximized_ ? "Restore Down" : "Maximize", WindowRequest::Maximize},
+                                       {"##window-close", "Close", WindowRequest::Close}}};
+  for (std::size_t i = 0; i < buttons.size(); ++i) {
+    const auto& b = buttons[i];
+    const ImVec2 a(right - static_cast<float>(buttons.size() - i) * w, wp.y);
+    const ImVec2 z(a.x + w, a.y + h);
+    ImGui::SetCursorScreenPos(a);
+    if (ImGui::InvisibleButton(b.id, ImVec2(w, h))) windowRequest_ = b.request;
+    ImGui::SetItemTooltip("%s", b.tip);
+    const bool close = b.request == WindowRequest::Close;
+    if (ImGui::IsItemActive()) dl->AddRectFilled(a, z, close ? theme::kWindowCloseActive : theme::kWindowButtonActive);
+    else if (ImGui::IsItemHovered()) dl->AddRectFilled(a, z, close ? theme::kWindowCloseHover : theme::kWindowButtonHover);
+    toolbarBand_.groups.emplace_back(a.x, a.y, z.x, z.y);  // a control: no window drag here
+    const ImVec2 c(std::floor((a.x + z.x) * 0.5f) + 0.5f, std::floor((a.y + z.y) * 0.5f) + 0.5f);
+    const ImU32 ink = theme::kText;
+    switch (b.request) {
+      case WindowRequest::Minimize: dl->AddLine(ImVec2(c.x - g, c.y), ImVec2(c.x + g, c.y), ink); break;
+      case WindowRequest::Maximize:
+        if (!windowMaximized_) {
+          dl->AddRect(ImVec2(c.x - g, c.y - g), ImVec2(c.x + g, c.y + g), ink);
+        } else {  // two windows, one behind the other
+          const float o = std::max(2.0f, std::round(g * 0.4f));
+          dl->AddRect(ImVec2(c.x - g, c.y - g + o), ImVec2(c.x + g - o, c.y + g), ink);
+          const ImVec2 back[] = {ImVec2(c.x - g + o, c.y - g + o), ImVec2(c.x - g + o, c.y - g), ImVec2(c.x + g, c.y - g),
+                                 ImVec2(c.x + g, c.y + g - o), ImVec2(c.x + g - o, c.y + g - o)};
+          dl->AddPolyline(back, 5, ink, ImDrawFlags_None, 1.0f);
+        }
+        break;
+      default:
+        dl->AddLine(ImVec2(c.x - g, c.y - g), ImVec2(c.x + g, c.y + g), ink);
+        dl->AddLine(ImVec2(c.x - g, c.y + g), ImVec2(c.x + g, c.y - g), ink);
+        break;
+    }
+  }
+  ImGui::SetCursorScreenPos(keep);
 }
 
 }  // namespace tormix::desktop

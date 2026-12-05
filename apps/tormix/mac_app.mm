@@ -1,4 +1,5 @@
-#include "mac_app.hpp"
+#include "platform_shell.hpp"
+#include "plugin_window.hpp"
 
 #import <AppKit/AppKit.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>

@@ -76,7 +76,14 @@ class App {
   // Closing the window leaves Tormix running in the menu bar.
   [[nodiscard]] bool keepRunning() const { return layouts_.keepRunning; }
   // Commands for the window itself, done by the main loop (it owns the window).
-  enum class WindowRequest { None, FullScreen, Close };
+  enum class WindowRequest { None, FullScreen, Close, Minimize, Maximize };  // Maximize: or restore
+  // Tormix's own window buttons at the right end of the toolbar (platform_shell.hpp,
+  // kOwnWindowButtons): shown or not (not in full screen), and whether the window is
+  // maximised (the middle one then restores). main.cpp sets it every frame.
+  void setWindowButtons(bool shown, bool maximized) {
+    windowButtons_ = shown;
+    windowMaximized_ = maximized;
+  }
   WindowRequest takeWindowRequest() { return std::exchange(windowRequest_, WindowRequest::None); }
   void openSysex();
   void openInstruments();
@@ -145,8 +152,13 @@ class App {
   [[nodiscard]] float controllerButtonsWidth() const;
   [[nodiscard]] bool dawHolds() const;  // a DAW runs and the user hasn't taken over
   void drawStatusBar();
+  [[nodiscard]] float windowButtonWidth() const;  // one of the three, in points
+  void drawWindowButtons();  // after the toolbar, in the main window
+  bool windowButtons_ = false;
+  bool windowMaximized_ = false;
   ToolbarBand toolbarBand_;
-  bool toolbarEmptyHovered_ = false;  // last frame: mouse over the toolbar band, on no control
+  bool popupOpen_ = false;            // last frame: a popup was open (no window drag then)
+  std::vector<ImVec4> inFront_;       // last frame: the floating windows' rects (min, max)
   bool helpMenu_ = false;             // the ? button was clicked: open its menu
   bool toolsMenu_ = false;            // the Tools button was clicked
   bool deviceSettings_ = false;       // the gear: the shown device's own settings

@@ -14,6 +14,7 @@
 #include <nlohmann/json.hpp>
 
 #include "tormix/platform/files.hpp"
+#include "key_bindings.hpp"
 #include "recorder_view_parts.hpp"
 #include "theme.hpp"
 #include "widgets.hpp"
@@ -791,7 +792,7 @@ void RecorderView::copySelection(bool cut) {
   const int n = clipboard_.tracks();
   const std::string what = n > 1 ? std::format("from {} tracks", n) : std::string("from one track");
   if (!cut) {
-    status_ = std::format("Copied {}: Cmd+V pastes at the playhead on the selected MIDI track", what);
+    status_ = forKeyboard(std::format("Copied {}: Cmd+V pastes at the playhead on the selected MIDI track", what));
     return;
   }
   const bool clip = !anySegmentSelected() && selClip_;
@@ -799,7 +800,7 @@ void RecorderView::copySelection(bool cut) {
   if (clip) editTape([&](midi::Tape& t) { return done = t.deleteClip(selTrack_, selClip_); }), selClip_ = 0;
   else editTape([&](midi::Tape& t) { return done = t.deleteSegments(segs); });
   segments_.clear();
-  status_ = std::format("Cut {}: Cmd+V pastes at the playhead on the selected MIDI track", what);
+  status_ = forKeyboard(std::format("Cut {}: Cmd+V pastes at the playhead on the selected MIDI track", what));
 }
 
 void RecorderView::pasteAtPlayhead() { pasteAt(!selected_.empty() ? selected_ : selTrack_, playhead_); }
@@ -809,7 +810,7 @@ void RecorderView::pasteMenuItem() {
   const bool midi = t != tracks_.end() && t->kind == Track::Kind::Midi;
   if (ImGui::MenuItem("Paste here", nullptr, false, midi && !clipboard_.empty())) pasteAt(menuTrack_, menuAt_);
   if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-    ImGui::SetTooltip("%s", clipboard_.empty() ? "Nothing copied yet (Cmd+C)"
+    ImGui::SetTooltip("%s", clipboard_.empty() ? forKeyboard("Nothing copied yet (Cmd+C)").c_str()
                             : !midi        ? "Paste goes on a MIDI track"
                                            : std::format("Paste on this track at {}{}", clock(menuAt_),
                                                          clipboard_.tracks() > 1 ? ", and the tracks under it" : "").c_str());
@@ -817,7 +818,7 @@ void RecorderView::pasteMenuItem() {
 
 void RecorderView::pasteAt(const std::string& first, double at) {
   if (clipboard_.empty()) {
-    status_ = "Nothing to paste: copy segments or a clip first (Cmd+C)";
+    status_ = forKeyboard("Nothing to paste: copy segments or a clip first (Cmd+C)");
     return;
   }
   // From that MIDI track down, one track for each copied one.
@@ -850,7 +851,7 @@ void RecorderView::combineSegments() {
   if (done) {
     segments_.clear();
     selTrack_ = track, selClip_ = clip, selTake_ = 0;
-    status_ = "Combined: the segments are the comp now; the clip's takes are gone (Cmd+Z brings them back)";
+    status_ = forKeyboard("Combined: the segments are the comp now; the clip's takes are gone (Cmd+Z brings them back)");
   }
 }
 
@@ -859,7 +860,7 @@ void RecorderView::setAsComp(const std::string& track, int take) {
   editTape([&](midi::Tape& t) { return done = t.setComp(track, take); });
   if (done) {
     std::erase_if(segments_, [&](const Segment& s) { return s.track == track; });
-    status_ = "Set as comp: this take is the clip now; its other takes are gone (Cmd+Z brings them back)";
+    status_ = forKeyboard("Set as comp: this take is the clip now; its other takes are gone (Cmd+Z brings them back)");
   }
 }
 

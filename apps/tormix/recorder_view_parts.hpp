@@ -14,9 +14,7 @@
 #include "tormix/platform/levels.hpp"
 #include "ui_common.hpp"
 
-#ifdef __APPLE__
-#include "mac_app.hpp"
-#endif
+#include "platform_shell.hpp"
 
 namespace tormix::desktop::recorder_ui {
 
@@ -66,11 +64,7 @@ inline bool blackKey(int pitch) {
 
 // Opens Finder with the file selected.
 inline void reveal(const std::filesystem::path& p) {
-#ifdef __APPLE__
   showInFinder(p.string(), true);
-#else
-  (void)p;
-#endif
 }
 
 }  // namespace tormix::desktop::recorder_ui

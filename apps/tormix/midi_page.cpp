@@ -10,6 +10,7 @@
 
 #include <imgui.h>
 
+#include "key_bindings.hpp"
 #include "midi_view_ui.hpp"
 
 namespace tormix::desktop {
@@ -49,7 +50,7 @@ void MidiView::drawToolbar(Toolbar& tb) {
       changed();
     }
     if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("Play: selected track\nOnly the selected track plays (click a strip to switch).\nCmd-click strips to layer several; the lock keeps one playing.");
+      ImGui::SetTooltip("%s", forKeyboard("Play: selected track\nOnly the selected track plays (click a strip to switch).\nCmd-click strips to layer several; the lock keeps one playing.").c_str());
   }
   tb.endGroup();
 
@@ -432,7 +433,7 @@ void MidiView::drawStripOverlays(const midi::Track& t, std::size_t index) {
     const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
     ImGui::GetWindowDrawList()->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), theme::kDimOverlay);
     if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && !ImGui::IsAnyItemHovered())
-      ImGui::SetTooltip("Not playing: click to play this track, Cmd-click to add it to a layer");
+      ImGui::SetTooltip("%s", forKeyboard("Not playing: click to play this track, Cmd-click to add it to a layer").c_str());
   }
   // On the X-Touch: a bar across the top of the strip.
   if (std::ranges::any_of(surfaceRanges_, [&](const auto& r) {
