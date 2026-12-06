@@ -168,7 +168,7 @@ class FakeDaemon {
   }
 
  private:
-  Winsock winsock_;  // first member: up before the sockets, down after them
+  [[maybe_unused]] Winsock winsock_;  // first member (empty off Windows): up before the sockets, down after them
   Socket listen_ = kNoSocket, client_ = kNoSocket, udp_ = kNoSocket;
   std::uint16_t port_ = 0, udpPort_ = 0;
   ucnet::StreamDecoder decoder_;

@@ -49,10 +49,13 @@ TEST_CASE("audio: a device's own volume controls read within their range (only r
   for (const auto& d : systemDevices()) {
     for (const auto& c : volumeControls(d.name)) {
       INFO(d.name << " channel " << c.channel << (c.input ? " in" : " out"));
-      CHECK(c.maxDb > c.minDb);
-      if (const auto db = volumeDb(d.name, c.input, c.channel)) {
-        CHECK(*db >= c.minDb - 0.01);
-        CHECK(*db <= c.maxDb + 0.01);
+      CHECK((c.hasVolume || c.hasMute));
+      if (c.hasVolume) {  // a mute-only control (the INTEGRA-7's master on macOS) has no range
+        CHECK(c.maxDb > c.minDb);
+        if (const auto db = volumeDb(d.name, c.input, c.channel)) {
+          CHECK(*db >= c.minDb - 0.01);
+          CHECK(*db <= c.maxDb + 0.01);
+        }
       }
       if (c.hasMute) CHECK(muted(d.name, c.input, c.channel).has_value());
     }

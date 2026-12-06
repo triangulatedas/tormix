@@ -361,7 +361,7 @@ std::optional<WindowFrame> loadWindowFrame(const std::filesystem::path& file) {
 
 // A window without a system frame (kOwnWindowButtons): its edges and corners resize it, except
 // maximised or in full screen. `p` in window coordinates.
-SDL_HitTestResult resizeEdgeAt(SDL_Window* w, const SDL_Point& p) {
+[[maybe_unused]] SDL_HitTestResult resizeEdgeAt(SDL_Window* w, const SDL_Point& p) {  // unused on macOS
   if (SDL_GetWindowFlags(w) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN)) return SDL_HITTEST_NORMAL;
   int ww = 0, wh = 0;
   SDL_GetWindowSize(w, &ww, &wh);

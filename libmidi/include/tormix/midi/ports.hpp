@@ -48,7 +48,7 @@ struct PortInfo {
   std::int64_t uniqueId = 0;  // CoreMIDI endpoint unique id (stable on this Mac); 0 = unknown
   // Windows: WinMM's own name when ref.name is the device's ("MIDIIN2 (X-Touch)" for
   // "X-Touch EXT"); Cubase knows the port by it. "" = ref.name.
-  std::string systemName;
+  std::string systemName{};
 };
 
 // A USB MIDI port's name as macOS shows it, from its device's name and the port's own
