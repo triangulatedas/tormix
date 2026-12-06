@@ -7,7 +7,12 @@ Observed setup: Universal Control on macOS, Quantum HD 8 firmware v3.03 (build v
 ## Transport
 - `ucdaemon` runs as root and listens on **TCP 49154**, on `127.0.0.1` *and* the LAN interface.
 - The client also opens a **UDP** port and announces it in a `UM` packet. The daemon sends meter data there.
-- Universal Control also has UDP *:47809 open. That is the UCNET discovery port, and we haven't needed it yet.
+- Universal Control also has UDP *:47809 open. That is the UCNET discovery port: the daemon
+  announces `DA` packets there ("UC 00 01", its TCP port where the length would be, "DA", the
+  endpoint, then a u32 kind and a name). Kind 2 is a device ("Quantum HD 8/771", "AUD", serial).
+  On Windows the daemon is the "PreSonus Hardware Access Service" (no fixed port, 49670 when
+  captured), and it also announces software endpoints, kind 0 ("OBSRemoteAdapter", "DAW"),
+  which are not the mixer.
 
 ## Framing (TCP and UDP)
 ```

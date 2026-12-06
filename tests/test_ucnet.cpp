@@ -166,3 +166,18 @@ TEST_CASE("announcement: ucdaemon's TCP port and the mixer endpoint, as captured
   CHECK_FALSE(tormix::ucnet::parseAnnouncement(std::as_bytes(std::span(other))));
   CHECK_FALSE(tormix::ucnet::parseAnnouncement(std::as_bytes(std::span(da).first(5))));
 }
+
+TEST_CASE("announcement on Windows: the Quantum, not the other endpoints the service announces") {
+  // PreSonus Hardware Access Service (Universal Control for Windows) on port 49670, as captured.
+  const auto quantum = bytesFromHex(
+      "5543000106c244416700000002000080dfe4d39cd59bb54fb92a80cda39909b3"
+      "5175616e74756d20484420382f37373100415544005154394532343231303038300000");
+  const auto obs = bytesFromHex(
+      "5543000106c244419300000000000080aa46c054d447874a86efd8225458ea73"
+      "4f425352656d6f74654164617074657200444157000000");
+  const auto a = tormix::ucnet::parseAnnouncement(quantum);
+  REQUIRE(a);
+  CHECK(a->port == 49670);
+  CHECK(a->mixer == 0x67);
+  CHECK_FALSE(tormix::ucnet::parseAnnouncement(obs));
+}

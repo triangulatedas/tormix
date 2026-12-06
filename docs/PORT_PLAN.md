@@ -23,6 +23,10 @@ between twins (two ports with one name). Still to do: try the rig (X-Touch displ
 the MIDISPORTs, unplug/replug); rename a port in Cubase 14 on Windows once and check that it
 writes `UserName` the way Tormix does (assumed the same as on the Mac: no Windows file with a
 name to copy from yet).
+The Quantum connects on Windows (2026-12-06; read-only `list` checked): Universal Control for
+Windows (now under Fender) has no ucdaemon; its "PreSonus Hardware Access Service" plays that
+part, found through the discovery announcements. The Scarlett doesn't: Focusrite's Windows
+driver owns the device, and the direct USB transport is Mac only (`usb_none.cpp`).
 Plug-in windows are in `plugin_window.hpp`, Mac only until step 6. Linux has no shell file
 yet (`shell_linux.cpp`), so its desktop build doesn't link until then. The macOS version was declared feature complete on
 2026-12-04; this is the last big item in docs/TODO.md.

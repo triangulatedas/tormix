@@ -39,7 +39,8 @@ const std::vector<BackendDescriptor>& builtinBackends() {
           .processRules =
               {
                   ProcessRule{.displayName = "ucdaemon (Universal Control service)",
-                              .patterns = {"ucdaemon"},
+                              // Windows: the "PreSonus Hardware Access Service" plays ucdaemon's part.
+                              .patterns = {"ucdaemon", "PreSonusHardwareAccessService"},
                               .kind = RuleKind::Required,
                               .reason = "owns the USB connection to the Quantum; install/start Universal Control"},
                   ProcessRule{.displayName = "Universal Control app",
