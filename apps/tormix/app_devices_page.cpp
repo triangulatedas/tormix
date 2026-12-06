@@ -104,6 +104,24 @@ void App::drawHardwarePrefs(std::size_t device) {
       const auto* p = session().param(id);
       if (!p) continue;
       ImGui::PushID(id.c_str());
+      if (id == "device.mixerMode" && !p->info.readOnly && p->info.kind == ParamKind::Enum)
+        if (const auto sw = mixerSwitch(*p, mixerModeOn_)) {
+          const auto n = p->info.enumLabels.size();
+          const auto current = enumIndex(session().getFloat(id).value_or(0.0f), n);
+          bool enabled = current && *current != sw->bypass;
+          if (enabled) mixerModeOn_ = *current;
+          ImGui::TableNextRow();
+          ImGui::TableNextColumn();
+          ImGui::AlignTextToFramePadding();
+          ImGui::TextUnformatted("Enable mixer");
+          ImGui::TableNextColumn();
+          if (ImGui::Checkbox("##mixer", &enabled)) setParam(id, enumValue(enabled ? sw->on : sw->bypass, n));
+          if (!enabled) {
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("Bypassed: faders, mutes and sends don't change the %s", model->info.name.c_str());
+          }
+        }
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
       ImGui::AlignTextToFramePadding();

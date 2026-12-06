@@ -127,6 +127,8 @@ class App {
   void placeWindow(const bool* flag);   // before the window's Begin
   void liftFloatingWindows();
   std::string status_;
+  // The Quantum's mixer mode while its mixer was on: what "Enable mixer" goes back to.
+  std::optional<std::size_t> mixerModeOn_;
   // When status_ last changed (ImGui time): a new message shows in every view for a while,
   // since many come from actions that don't belong to the view shown (reel links, slots).
   std::string statusSeen_;

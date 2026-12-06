@@ -12,7 +12,10 @@
 // The Transport interface is packet level (it is the USB side on the Mac), so this one turns
 // each command packet into one IOCTL and hands the answer back as a response packet, with the
 // ACK queued. Init 1 isn't sent: the driver has done the init and owns the sequence numbers.
-// Device notifications (front panel changes) aren't read yet; waitNotification only gives ACKs.
+// Writes go the same way (checked: SET_DATA/DATA_CMD, SET_MIX, SET_MUX). Device notifications
+// aren't read: waitNotification only gives ACKs, and the backend reads the state every 2 s. The
+// driver has them on IOCTL 0x22200C if ever needed: a pending read that gives 16 bytes,
+// {u32 kind, u32 bits, u64 device handle}, kind 0x20 being a device's notification word.
 
 #include "tormix/scarlett2/client.hpp"
 

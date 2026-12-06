@@ -273,6 +273,12 @@ void App::markLayoutDirty() {
 }
 
 bool App::setParam(MixerSession& s, std::string_view id, ParamValue value) {
+  // The device's mixer switched off takes no mix change (it would show here, not on the device),
+  // from a strip or a controller alike.
+  if (id.starts_with("mix.") && mixerBypassed(s)) {
+    status_ = kMixerOffWhy;
+    return false;
+  }
   if (auto r = s.set(id, value); !r) {
     status_ = std::format("{} not set: {}", id, r.error().message);
     return false;

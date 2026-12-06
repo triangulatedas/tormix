@@ -2,7 +2,9 @@
 // What the App's source files (app*.cpp) share: how a mixer strip is named and coloured, a
 // toggle parameter's state, a device's page and its settings rows.
 
+#include <cctype>
 #include <format>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -78,6 +80,39 @@ inline surface::DevicePage pageOf(const DeviceModel& m, const surface::DeviceLay
   if (l.page != P::Default) return l.page;
   return m.caps.preamps ? P::Mixer : P::Routing;
 }
+
+// The Quantum's "Enable mixer" switch (Universal Control's): off is its mixer mode's "Mixer
+// Bypass" choice, on any other. Bypassed, the device takes no change to faders, mutes or sends
+// from any app, while still reporting them. {bypass choice, the choice to switch on with}, or
+// nullopt for a mode without a bypass.
+struct MixerSwitch {
+  std::size_t bypass = 0;
+  std::size_t on = 0;
+};
+inline std::optional<MixerSwitch> mixerSwitch(const Param& p, std::optional<std::size_t> lastOn) {
+  const auto& labels = p.info.enumLabels;
+  std::optional<std::size_t> bypass, firstOn;
+  for (std::size_t i = 0; i < labels.size(); ++i) {
+    std::string l = labels[i];
+    for (auto& c : l) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (!bypass && l.find("bypass") != std::string::npos) bypass = i;
+    else if (!firstOn) firstOn = i;
+  }
+  if (!bypass || !firstOn) return std::nullopt;
+  const bool lastOk = lastOn && *lastOn < labels.size() && *lastOn != *bypass;
+  return MixerSwitch{*bypass, lastOk ? *lastOn : *firstOn};
+}
+
+// The device's mixer is switched off (bypassed): its faders, mutes and sends are shown but can't
+// be changed.
+inline bool mixerBypassed(const MixerSession& s) {
+  const auto* p = s.param("device.mixerMode");
+  if (!p || p->info.kind != ParamKind::Enum) return false;
+  const auto sw = mixerSwitch(*p, std::nullopt);
+  const auto current = sw ? enumIndex(*p) : std::nullopt;
+  return current && *current == sw->bypass;
+}
+inline constexpr const char* kMixerOffWhy = "Mixer off: turn on Enable mixer in the device settings";
 
 // Settings shown in the device settings window: known ones first, then any parameter the
 // backend files under "Device" with a label. {param id, label}

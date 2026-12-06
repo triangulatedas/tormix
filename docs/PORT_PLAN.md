@@ -144,11 +144,33 @@ USB pass-through: no.
   so `Client` and the backend work unchanged. `tormix-cli scarlett probe --meters` reads the
   18i20 on this PC through it: firmware 1653 (Init 2), clock locked, monitor and line-out
   settings (GET_DATA), the routing (GET_MUX), all ten mixes (GET_MIX) and moving levels.
-- Not done yet: device notifications (front-panel changes) through 0x22200C, and any
-  write (needs the user's go-ahead first). Whether the driver passes on every command
-  (writes, GET_DATA ranges) is untested beyond what the probe reads. Focusrite Control 2
-  running alongside doesn't block this route (the driver serves several clients); the
-  backend's process rule still warns about it.
+- Writes pass through the driver (checked live 2026-12-06, with the user's go-ahead):
+  `tormix-cli set device.dim on|off --backend scarlett2` (SET_DATA + DATA_CMD, then the save
+  on quitting) was confirmed by the device and read back both ways; so were a mix gain
+  (SET_MIX: input 1 in mix J to -40 dB and back) and a route (SET_MUX: USB capture 18 from
+  ADAT 8 to ADAT 7 and back). The whole state afterwards matched a list taken before.
+- Notifications: 0x22200C (from FocusritePal64.dll) is a read with no input that stays
+  pending until the driver has news, then gives 16 bytes `{u32 kind, u32 bits, u64 device
+  handle}`. Kind 0x20 is a device's notification word (Pal hands `bits` to the device with
+  that handle); kinds 1, 2 and 8 are device-list changes. Not read: the backend doesn't use
+  notifications on any system (it reads the whole state every 2 s, which catches front-panel
+  changes), so the transport only makes up the ACKs.
+- Focusrite Control 2 running alongside doesn't block this route (the driver serves several
+  clients); the backend's process rule still warns about it.
+
+## Quantum meters on Windows (measured 2026-12-06)
+
+- PreSonusHardwareAccessService sends the meter datagrams at the Mac's rate (~350/s, all 66
+  slots each), but in batches: nothing for ~85 ms (sometimes ~170 ms), then ~30 at once.
+  The backend's loop wakes every 10 ms and never stalled. So a meter moves 90–250 ms after a
+  note, while the sound itself is prompt; the Quantum's buffer size (512 or 128) makes no
+  difference. Universal Control's meters look just as late (seen by eye), so it's PreSonus's
+  Windows service, not Tormix.
+- The backend published every 33 ms, so every other event fell between batches and showed
+  all meters silent. Now it publishes only when datagrams came, or silence after 300 ms
+  without any.
+- MIDI isn't part of the lag: an identity request to the INTEGRA-7 and its reply take
+  ~1.5 ms through WinMM (midisrv).
 
 ## Steps (Linux)
 
@@ -166,7 +188,7 @@ USB pass-through: no.
 6. **VST3:** load `.so` plug-ins from `~/.vst3`, `/usr/lib/vst3`, `/usr/local/lib/vst3`;
    X11 plug-in windows and the run loop; rack pictures later.
 7. **Scarlett** (see above). On Windows: through Focusrite's driver (`usb_win.cpp`, see
-   "The Scarlett on Windows"); reads work, notifications and writes still to do.
+   "The Scarlett on Windows"); reads and writes work (settings, mixes, routing).
 8. **Quantum** (see above; investigation first, with the user).
 9. **Package:** AppImage or .deb + a `.desktop` file and icon; "installed = latest build"
    like on the Mac.
