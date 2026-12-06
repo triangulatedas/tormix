@@ -166,20 +166,27 @@ Decided (2026-12-05):
 4. **X-Touch / KeyLab / MPC SysEx:** must pass through ALSA seq unchanged; test the
    displays.
 
-## The Notepad-8FX on Windows (looked at 2026-12-06)
+## The Notepad-8FX on Windows (looked at 2026-12-06; to test again)
 
-Windows 11 gives it its own drivers: `usbccgp` for the device, `usbaudio2` for the audio
-function (interface 0), and nothing for interface 3 ("Soundcraft DFU", the firmware
-updater's, failed install). Two findings:
+**These findings may be wrong**: they were made while the INTEGRA-7's Roland driver was
+probably hanging Windows' device handling (next section). A hung device-tree lock alone makes
+a driver install fail, and can keep audio endpoints from being made. At 14:02:23, as the
+Notepad was plugged in, Windows deleted a capture endpoint
+(`SWD\MMDEVAPI\{0.0.1.00000000}.{F5B57834-…}`): possibly the Notepad's own, made and lost.
+Test again with the INTEGRA-7 unplugged (or its driver gone) before deciding anything.
 
-- **It plays but doesn't record.** `usbaudio2` makes a "Speakers (Notepad-8FX)" endpoint
-  and no capture endpoint, so In 1/2 don't exist on Windows with this driver. Soundcraft's
-  own package replaces the driver with Thesycon's TUSBAUDIO: tried on Windows 11
-  (2026-12-06), it installed only its control panel (`SoundcraftUSBCpl.exe`, which talks to
-  TUSBAUDIO through its own device interface `{22079E26-F787-44f9-AC63-04C59633EDA9}`), not
-  the driver, and left the Notepad with no driver at all (failed install; Device Manager's
-  "Uninstall device" and a rescan give it back to Windows' own driver). **Decision: the Notepad isn't supported on Windows for now**;
-  Tormix shows it as a playback device if Windows' own driver has it.
+What was seen: Windows 11 gives it its own drivers: `usbccgp` for the device, `usbaudio2`
+for the audio function (interface 0), and nothing for interface 3 ("Soundcraft DFU", the
+firmware updater's, failed install).
+
+- **It played but didn't record.** `usbaudio2` made a "Speakers (Notepad-8FX)" endpoint and
+  no capture endpoint. Soundcraft's own package (`Notepad_Firmware-Driver-ControlPanel_
+  Installer_V2.0.4_Windows.zip`) replaces the driver with Thesycon's TUSBAUDIO: it installed
+  only its control panel (`SoundcraftUSBCpl.exe`, which talks to TUSBAUDIO through its own
+  device interface `{22079E26-F787-44f9-AC63-04C59633EDA9}`), not the driver, and left the
+  Notepad with no driver at all (failed install; Device Manager's "Uninstall device" and a
+  rescan give it back to Windows' own driver). Both may have been the hung Roland driver,
+  not the Notepad or Soundcraft's package.
 - **The USB source** (vendor request 0x10 to the device, as on the Mac) needs a driver
   Tormix can talk through. `usbVendorOut` on Windows uses WinUSB on any of the device's
   interfaces that has it; today none has, so it says so. Binding WinUSB to the driverless
@@ -201,7 +208,7 @@ hung while Windows handled a device removal on `UsbHub3.sys`. A hung driver ther
 stalls the MIDI service, which checks every MIDI device at start. Likely trigger: this week's
 Windows 11 26H2 replaced the USB stack (`usbhub3`, `usbxhci`, `usbmidi2`, 10.0.26100.9974),
 and Roland's 2021 driver doesn't cope; Soundcraft's installer restarting a device probably
-set it off. Not yet confirmed by booting with the INTEGRA-7 unplugged. Roland still sells the
+set it off. It also makes the Notepad findings above doubtful. Not yet confirmed by booting with the INTEGRA-7 unplugged. Roland still sells the
 INTEGRA-7 but hasn't updated its driver.
 
 Ways forward, if Roland's driver stays broken:
@@ -228,7 +235,7 @@ Windows development pauses with this branch (`port/windows`). Before merging int
 branch is built and run on macOS (the Mac code touched here: `mac_app.mm` notifications and
 the plug-in window scale stub, `instrument.cpp`, `devices.cpp`, `plugin_window.hpp`,
 `platform_shell.hpp`, the RtAudio patch) and checked there. Open on Windows: the rig checks
-listed above, the INTEGRA-7, the Notepad, the rig not saving while Tormix runs (seen
+listed above, the INTEGRA-7, the Notepad (test again without the INTEGRA-7's driver), the rig not saving while Tormix runs (seen
 2026-12-06, not investigated: `rig.json` unchanged since 01:46 though an instrument was
 added), signing (postponed).
 
