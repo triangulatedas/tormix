@@ -1,5 +1,6 @@
 #pragma once
-// MIDI port discovery, hotplug and opening, on top of libremidi (CoreMIDI on macOS).
+// MIDI port discovery, hotplug and opening, on top of libremidi (CoreMIDI on macOS; WinMM on
+// Windows, which Windows 11's MIDI service makes multi-client).
 // libremidi stays inside libmidi: nothing here exposes its types.
 
 #include <compare>

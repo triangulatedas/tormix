@@ -1,7 +1,7 @@
 # Windows / Linux port: plan (draft 1)
 
 Status: **agreed 2026-12-05; Windows step 1 and 2 done** (everything, the desktop app too, builds
-with MSVC 14.52 / Visual Studio 2026; all 335 tests pass; `tormix --backend mock` runs and draws
+with MSVC 14.52 / Visual Studio 2026; all 336 tests pass; `tormix --backend mock` runs and draws
 the mixer). Step 3 (the shell) done for Windows: `platform_shell.hpp` (Mac: `mac_app.mm`,
 Windows: `shell_win.cpp`) with start at login (Run key + `--at-login`), the system's save and
 folder dialogs (IFileDialog, modal like the Mac's panels), Explorer for "Show in", Ctrl/Alt
@@ -11,6 +11,18 @@ close buttons at the right end of the toolbar (`App::drawWindowButtons`), and th
 for dragging the toolbar's empty parts and resizing from the edges (`main.cpp`). Not yet:
 the Windows 11 snap layouts flyout on the maximise button (needs `HTMAXBUTTON`, which SDL's
 hit test can't answer).
+Step 4 (MIDI) started for Windows: WinMM through libremidi. Windows 11's own MIDI service
+(midisrv, in the box since 25H2) sits behind WinMM, so ports are multi-client (checked: two
+processes open every input at once). Every rig device plugged into the PC lists; ports use
+the system's names (libremidi's " 1" counter dropped), WinMM ports count as hardware except
+the GS synth, SysEx input has 16 buffers of 8 KB, and the DAW watch finds Cubase (and the
+others) with Toolhelp32 ("Cubase14.exe" shows as "Cubase 14"). Cubase port names work on
+Windows too: Cubase keys its ports there by the system name (`I|Windows MIDI|INTEGRA-7`, often
+with nothing else in the item), so import and "write into Cubase" match by name, and never
+between twins (two ports with one name). Still to do: try the rig (X-Touch displays, KeyLab,
+the MIDISPORTs, unplug/replug); rename a port in Cubase 14 on Windows once and check that it
+writes `UserName` the way Tormix does (assumed the same as on the Mac: no Windows file with a
+name to copy from yet).
 Plug-in windows are in `plugin_window.hpp`, Mac only until step 6. Linux has no shell file
 yet (`shell_linux.cpp`), so its desktop build doesn't link until then. The macOS version was declared feature complete on
 2026-12-04; this is the last big item in docs/TODO.md.
@@ -21,6 +33,11 @@ Decided (2026-12-05):
 - **Windows first** (changed 2026-12-05, was Linux first), then Linux. Windows work happens on
   the user's Windows 11 PC; Linux work on a Linux dev machine. The steps below are written for
   Linux; Windows follows the same order (see "Then Windows 11").
+- **MIDI on Windows: WinMM** (changed 2026-12-06, was Windows MIDI Services). Windows 11's
+  MIDI service makes WinMM multi-client, and Cubase's "Windows MIDI" ports have the same
+  names. libremidi's Windows MIDI Services back end would need the App SDK runtime installed
+  on every PC; worth it later only for better names or USB locations (twin devices) or
+  virtual ports, which Tormix doesn't make today.
 - **Shortcuts on Windows/Linux:** Cmd is Ctrl, Opt is Alt. Key bindings keep their stored names
   ("Cmd+S"), so the files are the same on every system. A binding with the Mac's own Ctrl key
   is not mapped to anything: it doesn't fire off the Mac. Full screen is F11 there (Cmd+Ctrl+F
@@ -53,11 +70,11 @@ Decided (2026-12-05):
 | Plug-in windows | NSWindow/NSView | X11 window + VST3 `IRunLoop` (Wayland only via XWayland) | HWND |
 | Rack pictures | ScreenCaptureKit | XGetImage / skip at first | PrintWindow |
 | `runLoop` (`instrument.cpp`) | CFRunLoop | drive the `IRunLoop` fds/timers | message pump |
-| DAW watch (`daw_watch.cpp`) | libproc | `/proc` | Toolhelp32 |
+| DAW watch (`daw_watch.cpp`) | libproc | `/proc` | Toolhelp32 (done) |
 | Device list, "device lost", driver volume/mute (`libaudio/src/devices.cpp`, `output.cpp`) | Core Audio | ALSA (+ PipeWire) | WASAPI, `IAudioEndpointVolume` |
 | USB vendor requests (Notepad source chooser) | IOKit | libusb | WinUSB/libusb (if the driver allows) |
 | Audio streams | RtAudio Core Audio | RtAudio ALSA; turn on PipeWire/JACK (switched off in `Dependencies.cmake` today) | RtAudio ASIO + WASAPI |
-| MIDI | libremidi Core MIDI | libremidi ALSA seq (virtual ports OK) | libremidi Windows MIDI Services (multi-client, virtual ports); WinMM is single-client |
+| MIDI | libremidi Core MIDI | libremidi ALSA seq (virtual ports OK) | libremidi WinMM, multi-client through Windows 11's MIDI service |
 | GL context | 3.2 core, `#version 150` | default branch already exists | same |
 | Signing / install | Apple Development cert, `~/Applications` | AppImage or .deb, `~/.local` | installer, signing optional |
 
