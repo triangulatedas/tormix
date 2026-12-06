@@ -100,6 +100,8 @@ target_include_directories(tormix_audio PUBLIC include)
 target_link_libraries(tormix_audio PUBLIC tormix_platform)
 if(APPLE)
   target_link_libraries(tormix_audio PRIVATE "-framework IOKit" "-framework CoreFoundation")
+elseif(WIN32)
+  target_link_libraries(tormix_audio PRIVATE ole32)  # the audio endpoints (systemDevicePresent)
 endif()
 target_link_libraries(tormix_audio PRIVATE rtaudio tormix_vst3sdk nlohmann_json::nlohmann_json tormix_warnings
                                            FLAC tormix_vorbis tormix_lame)

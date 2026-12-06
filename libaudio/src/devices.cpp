@@ -11,6 +11,13 @@
 #else
 #include <RtAudio.h>
 #endif
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <mmdeviceapi.h>
+#include <propidl.h>
+#endif
 
 #include <algorithm>
 #include <cstddef>
@@ -252,7 +259,54 @@ std::vector<SystemDevice> systemDevices() {
   return out;
 }
 Latency latencyOf(std::string_view, unsigned) { return {}; }
+#ifdef _WIN32
+namespace {
+std::string utf8(const wchar_t* w) {
+  const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+  if (n <= 1) return {};
+  std::string s(static_cast<std::size_t>(n - 1), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
+  return s;
+}
+}  // namespace
+
+// The system's active audio endpoints, by name ("Main L/R (2- Quantum HD 8)"): a device that
+// is switched off or unplugged has none. Where Windows can't be asked: true, as before.
+bool systemDevicePresent(std::string_view setting) {
+  constexpr PROPERTYKEY kFriendlyName{{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
+  const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);  // already set up another way: usable all the same
+  bool asked = false, found = false;
+  IMMDeviceEnumerator* devices = nullptr;
+  if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+                                 reinterpret_cast<void**>(&devices)))) {
+    IMMDeviceCollection* list = nullptr;
+    if (SUCCEEDED(devices->EnumAudioEndpoints(eAll, DEVICE_STATE_ACTIVE, &list))) {
+      asked = true;
+      UINT count = 0;
+      list->GetCount(&count);
+      for (UINT i = 0; i < count && !found; ++i) {
+        IMMDevice* d = nullptr;
+        if (FAILED(list->Item(i, &d))) continue;
+        IPropertyStore* props = nullptr;
+        if (SUCCEEDED(d->OpenPropertyStore(STGM_READ, &props))) {
+          PROPVARIANT v;
+          PropVariantInit(&v);
+          if (SUCCEEDED(props->GetValue(kFriendlyName, &v)) && v.vt == VT_LPWSTR) found = matchDevice(utf8(v.pwszVal), setting);
+          PropVariantClear(&v);
+          props->Release();
+        }
+        d->Release();
+      }
+      list->Release();
+    }
+    devices->Release();
+  }
+  if (SUCCEEDED(init)) CoUninitialize();
+  return found || !asked;
+}
+#else
 bool systemDevicePresent(std::string_view) { return true; }
+#endif
 std::uint32_t coreAudioId(std::string_view) { return 0; }
 std::vector<VolumeControl> volumeControls(std::string_view) { return {}; }
 std::optional<double> volumeDb(std::string_view, bool, int) { return std::nullopt; }

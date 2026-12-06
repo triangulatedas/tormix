@@ -36,7 +36,8 @@ bool matchDevice(std::string_view name, std::string_view setting);
 // The device a setting means: the one of that very name, else the first matchDevice() finds.
 std::optional<SystemDevice> findSystemDevice(std::string_view setting);
 // Whether the system has an audio device a setting means (matchDevice), cheaply: names only,
-// fine once a second. Where the system can't tell (no Core Audio here): true.
+// fine once a second (Core Audio devices; on Windows its active audio endpoints). Where
+// the system can't tell (Linux for now): true.
 bool systemDevicePresent(std::string_view setting);
 
 // The time sound takes through a device, at `frames` per block: from a key press (or the

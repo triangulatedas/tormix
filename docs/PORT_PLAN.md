@@ -31,7 +31,10 @@ writes `UserName` the way Tormix does (assumed the same as on the Mac: no Window
 name to copy from yet).
 The Quantum connects on Windows (2026-12-06; read-only `list` checked): Universal Control for
 Windows (now under Fender) has no ucdaemon; its "PreSonus Hardware Access Service" plays that
-part, found through the discovery announcements. The Scarlett connects on Windows too
+part, found through the discovery announcements. A Quantum that is switched off is told by
+its audio endpoints: `systemDevicePresent` asks Windows for the active ones (IMMDeviceEnumerator,
+"Main L/R (2- Quantum HD 8)"; 6–9 ms a call). Checked by switching it off and on: absent
+within a second, present again when it came back. The Scarlett connects on Windows too
 (2026-12-06, read-only): not over USB, but through Focusrite's own driver, which passes
 Scarlett 2 commands on (`usb_win.cpp`; see "The Scarlett on Windows" below).
 Plug-in windows are in `plugin_window.hpp`, Mac only until step 6. Linux has no shell file
