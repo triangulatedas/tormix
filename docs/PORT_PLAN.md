@@ -18,7 +18,8 @@ C++ runtime beside it and the licences (`cmake --install --component tormix`), a
 Setup 6 makes `Tormix-<version>-Setup.exe` (`installer/tormix.iss`). It installs for the
 user without an administrator prompt (`%LOCALAPPDATA%\Programs\Tormix`), with a Start menu
 entry carrying the notifications' app id. The uninstaller removes the login entry and the
-app id; settings stay. Not signed.
+app id; settings stay. Not signed. Checked: a silent install, tormix --version from it, a silent
+uninstall that leaves nothing.
 Step 4 (MIDI) started for Windows: WinMM through libremidi. Windows 11's own MIDI service
 (midisrv, in the box since 25H2) sits behind WinMM, so ports are multi-client (checked: two
 processes open every input at once). Every rig device plugged into the PC lists. WinMM
@@ -169,8 +170,12 @@ updater's, failed install). Two findings:
 
 - **It plays but doesn't record.** `usbaudio2` makes a "Speakers (Notepad-8FX)" endpoint
   and no capture endpoint, so In 1/2 don't exist on Windows with this driver. Soundcraft's
-  own package ("Notepad Firmware and Control Panel Setup", signed, Windows 10) replaces the
-  driver; forum reports say it fails on Windows 11. Not tried.
+  own package replaces the driver with Thesycon's TUSBAUDIO: tried on Windows 11
+  (2026-12-06), it installed only its control panel (`SoundcraftUSBCpl.exe`, which talks to
+  TUSBAUDIO through its own device interface `{22079E26-F787-44f9-AC63-04C59633EDA9}`), not
+  the driver, and left the Notepad with no driver at all (failed install; Device Manager's
+  "Uninstall device" and a rescan give it back to Windows' own driver). **Decision: the Notepad isn't supported on Windows for now**;
+  Tormix shows it as a playback device if Windows' own driver has it.
 - **The USB source** (vendor request 0x10 to the device, as on the Mac) needs a driver
   Tormix can talk through. `usbVendorOut` on Windows uses WinUSB on any of the device's
   interfaces that has it; today none has, so it says so. Binding WinUSB to the driverless
