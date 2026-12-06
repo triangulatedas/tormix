@@ -75,7 +75,9 @@ A running DAW (found as before) now shows as a filled "Paused for Cubase 14" bad
 toolbar on every system, and on Windows as a toast when Tormix lets go and when the DAW
 quits (`notify()` in `platform_shell.hpp`: Tormix registers an app id for the user,
 `HKCU\Software\Classes\AppUserModelId\Tormix`, with its name and icon; C++/WinRT from the
-headers libremidi generates). Not yet on the Mac (UNUserNotificationCenter) or Linux.
+headers libremidi generates). On the Mac through UNUserNotificationCenter (2026-12-06; macOS
+asks once; silent; shown while Tormix is in front too; a click opens the window). Not built
+or tried on a Mac yet. Linux: not yet.
 Step 6 (VST3) done for Windows (2026-12-06): the scan runs each plug-in file in its own
 process (CreateProcess with only a pipe and NUL handed over, killed after the time limit,
 a crash told by its exit code), and finds `C:\Program Files\Common Files\VST3` (ML Drums,

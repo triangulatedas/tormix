@@ -75,7 +75,8 @@ void showInFinder(const std::string& path, bool select);
 
 // A notification from the system (Windows: a toast in the corner and the notification
 // centre), seen with the window closed too. `tag`: one of a kind; a newer one with the same
-// tag replaces the last ("" for none). macOS: not yet (does nothing).
+// tag replaces the last ("" for none). macOS: the Notification Center, once the user allows it
+// (run from Tormix.app only).
 void notify(const std::string& title, const std::string& text, const std::string& tag);
 
 // macOS, running in the menu bar: without a window Tormix has no Dock icon and no app menu.

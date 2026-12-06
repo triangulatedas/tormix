@@ -102,7 +102,7 @@ if(APPLE)
   set(TORMIX_ICNS "${PROJECT_SOURCE_DIR}/design/logo/Tormix.icns")
   target_sources(tormix PRIVATE "${TORMIX_ICNS}" mac_app.mm)
   set_source_files_properties(mac_app.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-  target_link_libraries(tormix PRIVATE "-framework AppKit" "-framework ServiceManagement" "-framework ScreenCaptureKit" "-framework UniformTypeIdentifiers")
+  target_link_libraries(tormix PRIVATE "-framework AppKit" "-framework ServiceManagement" "-framework ScreenCaptureKit" "-framework UniformTypeIdentifiers" "-framework UserNotifications")
   set_source_files_properties("${TORMIX_ICNS}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   configure_file(Info.plist.in "${CMAKE_CURRENT_BINARY_DIR}/Info.plist" @ONLY)
   # The signature. "-" (ad hoc) is new with every build, so macOS asks again for what the

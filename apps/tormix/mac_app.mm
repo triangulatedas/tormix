@@ -5,6 +5,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <ServiceManagement/ServiceManagement.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <UserNotifications/UserNotifications.h>
 #include <objc/runtime.h>
 #include <utmpx.h>
 #include <SDL3/SDL.h>
@@ -156,7 +157,60 @@ void showInFinder(const std::string& path, bool select) {
   }
 }
 
-void notify(const std::string&, const std::string&, const std::string&) {}  // not yet: UNUserNotificationCenter
+}  // namespace tormix::desktop
+
+// Shows Tormix's notifications while it is the active app too (macOS hides them then), and
+// opens the window when one is clicked (as reopening the app does).
+@interface TormixNotifications : NSObject <UNUserNotificationCenterDelegate>
+@end
+
+@implementation TormixNotifications
+- (void)userNotificationCenter:(UNUserNotificationCenter*)center
+       willPresentNotification:(UNNotification*)notification
+         withCompletionHandler:(void (^)(UNNotificationPresentationOptions))done {
+  (void)center;
+  (void)notification;
+  done(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList);
+}
+- (void)userNotificationCenter:(UNUserNotificationCenter*)center
+    didReceiveNotificationResponse:(UNNotificationResponse*)response
+             withCompletionHandler:(void (^)(void))done {
+  (void)center;
+  (void)response;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (const auto& f = tormix::desktop::reopenHandler()) f();
+    [NSApp activateIgnoringOtherApps:YES];
+  });
+  done();
+}
+@end
+
+namespace tormix::desktop {
+
+// Through UNUserNotificationCenter: macOS asks the user once whether Tormix may show them
+// (System Settings > Notifications > Tormix after that). Silent: a sound could land in a
+// recording. A tag is the request's identifier, so a newer one replaces the last.
+void notify(const std::string& title, const std::string& text, const std::string& tag) {
+  @autoreleasepool {
+    if (!NSBundle.mainBundle.bundleIdentifier) return;  // not run from Tormix.app: macOS has no app to show them for
+    UNUserNotificationCenter* center = UNUserNotificationCenter.currentNotificationCenter;
+    static TormixNotifications* delegate = [] {
+      auto* d = [[TormixNotifications alloc] init];
+      UNUserNotificationCenter.currentNotificationCenter.delegate = d;
+      return d;
+    }();
+    (void)delegate;
+    UNMutableNotificationContent* content = [[UNMutableNotificationContent alloc] init];
+    content.title = [NSString stringWithUTF8String:title.c_str()];
+    content.body = [NSString stringWithUTF8String:text.c_str()];
+    NSString* identifier = tag.empty() ? NSUUID.UUID.UUIDString : [NSString stringWithFormat:@"tormix.%s", tag.c_str()];
+    UNNotificationRequest* request = [UNNotificationRequest requestWithIdentifier:identifier content:content trigger:nil];
+    [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert
+                          completionHandler:^(BOOL granted, NSError*) {
+                            if (granted) [center addNotificationRequest:request withCompletionHandler:nil];
+                          }];
+  }
+}
 
 bool startsAtLogin() { return SMAppService.mainAppService.status == SMAppServiceStatusEnabled; }
 
