@@ -29,8 +29,9 @@ writes `UserName` the way Tormix does (assumed the same as on the Mac: no Window
 name to copy from yet).
 The Quantum connects on Windows (2026-12-06; read-only `list` checked): Universal Control for
 Windows (now under Fender) has no ucdaemon; its "PreSonus Hardware Access Service" plays that
-part, found through the discovery announcements. The Scarlett doesn't: Focusrite's Windows
-driver owns the device, and the direct USB transport is Mac only (`usb_none.cpp`).
+part, found through the discovery announcements. The Scarlett connects on Windows too
+(2026-12-06, read-only): not over USB, but through Focusrite's own driver, which passes
+Scarlett 2 commands on (`usb_win.cpp`; see "The Scarlett on Windows" below).
 Plug-in windows are in `plugin_window.hpp`, Mac only until step 6. Linux has no shell file
 yet (`shell_linux.cpp`), so its desktop build doesn't link until then. The macOS version was declared feature complete on
 2026-12-04; this is the last big item in docs/TODO.md.
@@ -106,6 +107,47 @@ Decided (2026-12-05):
 4. **X-Touch / KeyLab / MPC SysEx:** must pass through ALSA seq unchanged; test the
    displays.
 
+## The Scarlett on Windows (investigated 2026-12-06)
+
+Route: **Focusrite's driver, through its own user-mode channel.** WinUSB/libusb: no. A raw
+USB pass-through: no.
+
+- `FocusriteUsb.sys` (driver 4.150.0.432) binds the whole device `USB\VID_1235&PID_8201`
+  (service `FocusriteUsb`, class "Focusrite Audio"). Windows' composite driver isn't loaded,
+  so no interface gets its own device node and WinUSB/libusb can't claim the vendor
+  interface. The only way to free it would be replacing Focusrite's driver, which also
+  takes away the audio.
+- The driver runs the Scarlett 2 session itself: it sends the init step (class IN,
+  bRequest 0, 24 bytes) and keeps a continuous reader on the vendor interface's interrupt
+  endpoint, so it gets the ACK notifications. So a second host sending raw requests
+  would clash with it even if it could.
+- The driver does have a raw control-transfer IOCTL (0x2204B8 IN / 0x2204BC OUT, 8-byte setup
+  packet), but only on `\\.\FocusriteDfu`, a device it creates for a DFU interface (class 0xFE),
+  with wIndex forced to that interface. It's the firmware updater's path (`ScarlettDfu.exe`),
+  and it doesn't exist while the 18i20 runs normally.
+- The way in: the software root device `ROOT\FOCUSRITEUSBNEW\0000` (driver
+  `FocusriteUsbSwRoot.sys`) has the interface `{ac4d0455-50d7-4498-b3cd-9a41d130b759}\PAL`,
+  which any user can open. Focusrite's library `FocusritePal64.dll` (used by Focusrite Notifier
+  and MixControl) talks to it: IOCTL 0x222000 gives the API version (0x7000), and 0x222008
+  sends `{u64 device handle, u16 category, u16 op, u32 0}` + payload and gets back
+  `{u32 status, u32 length}` + data. Category/op are the two halves of a Scarlett 2 command:
+  Pal's "fetch peaks" sends category 1, op 1 with `{u16 0, u16 count, u32 1}`, which is
+  GET_METER (0x1001) with its payload. The driver adds the packet header and the sequence
+  number, waits for the ACK and reads the answer. Category 0x400 with handle 0 is the driver
+  itself: op 4 is its state (0x58 bytes: the device handle, 48000 Hz, channel counts, …).
+  0x22200C is the notification read (not used yet).
+- Checked live, read-only: version 0x7000, the state with the device handle, and GET_METER
+  for all 56 meters (status 0, 224 bytes, levels moving). `usb_win.cpp` implements the
+  existing `Transport` on this channel (Init 1 stays local, as the driver owns the session),
+  so `Client` and the backend work unchanged. `tormix-cli scarlett probe --meters` reads the
+  18i20 on this PC through it: firmware 1653 (Init 2), clock locked, monitor and line-out
+  settings (GET_DATA), the routing (GET_MUX), all ten mixes (GET_MIX) and moving levels.
+- Not done yet: device notifications (front-panel changes) through 0x22200C, and any
+  write (needs the user's go-ahead first). Whether the driver passes on every command
+  (writes, GET_DATA ranges) is untested beyond what the probe reads. Focusrite Control 2
+  running alongside doesn't block this route (the driver serves several clients); the
+  backend's process rule still warns about it.
+
 ## Steps (Linux)
 
 1. **Build on the box:** install the toolchain (GCC 15 or Clang, CMake, Ninja, ALSA,
@@ -121,14 +163,15 @@ Decided (2026-12-05):
    lost/driver volume, latency limit, recording and export.
 6. **VST3:** load `.so` plug-ins from `~/.vst3`, `/usr/lib/vst3`, `/usr/local/lib/vst3`;
    X11 plug-in windows and the run loop; rack pictures later.
-7. **Scarlett** (see above).
+7. **Scarlett** (see above). On Windows: through Focusrite's driver (`usb_win.cpp`, see
+   "The Scarlett on Windows"); reads work, notifications and writes still to do.
 8. **Quantum** (see above; investigation first, with the user).
 9. **Package:** AppImage or .deb + a `.desktop` file and icon; "installed = latest build"
    like on the Mac.
 
 Then Windows 11, same order (build, shell, MIDI via Windows MIDI Services, ASIO/WASAPI,
 HWND plug-in windows, Quantum via Universal Control for Windows, Scarlett via the
-Focusrite driver: direct USB is doubtful there).
+Focusrite driver's own channel: direct USB is not possible there).
 
 ## Open questions
 
