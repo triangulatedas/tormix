@@ -247,6 +247,24 @@ void App::update() {
     midi_->setPaused(pause);
     status_ = pause ? std::format("{} is running: MIDI routing paused", dawWatch_.running()) : "MIDI routing resumed";
   }
+  // The system's notification when Tormix lets go for a DAW and when the DAW quits: the
+  // toolbar badge alone is easy to miss, and the window may be closed (tray). Not when the
+  // user took over: they did that themselves.
+  if (const bool paused = pausedForDaw(); paused != dawNotified_) {
+    if (paused) {
+      const bool anyOn = std::ranges::any_of(cs.surfaces, &surface::SurfaceSettings::enabled);
+      std::string what = anyOn && cs.releaseForDaw ? "the controller" : "";
+      if (cs.pauseMidiForDaw) what += std::string(what.empty() ? "" : " and ") + "the MIDI routing (with the instruments' audio)";
+      dawNotifiedName_ = dawWatch_.running();
+      notify(std::format("Paused for {}", dawNotifiedName_),
+             std::format("{} is running, so Tormix let go of {}. It takes over again when {} quits.", dawNotifiedName_, what,
+                         dawNotifiedName_),
+             "daw");
+    } else if (dawWatch_.running().empty()) {
+      notify("Tormix took over again", std::format("{} quit: Tormix has the devices again.", dawNotifiedName_), "daw");
+    }
+    dawNotified_ = paused;
+  }
   updateSurface();
   // Commands from learned MIDI triggers (a pedal, a pad, a free controller button): here, not
   // in draw(), so they work with the window closed too.

@@ -26,8 +26,11 @@ set(TORMIX_EMBEDS
   "${vorbis_SOURCE_DIR}/COPYING|tormix_license_vorbis"
   "${flac_SOURCE_DIR}/COPYING.Xiph|tormix_license_flac"
   "${lame_SOURCE_DIR}/COPYING|tormix_license_lame")
-if(WIN32)  # the ASIO SDK inside RtAudio, used under its GPLv3 license (Tormix's own)
-  list(APPEND TORMIX_EMBEDS "${PROJECT_SOURCE_DIR}/LICENSE|tormix_license_asio")
+# Windows: the ASIO SDK's license (inside RtAudio, used under GPLv3, Tormix's own), and the icon
+# notifications show (written next to the settings when Tormix registers for them).
+if(WIN32)
+  list(APPEND TORMIX_EMBEDS "${PROJECT_SOURCE_DIR}/LICENSE|tormix_license_asio"
+                            "${PROJECT_SOURCE_DIR}/design/logo/tormix-icon-1024.png|tormix_app_icon_png")
 endif()
 set(TORMIX_EMBED_SOURCES "")
 foreach(entry IN LISTS TORMIX_EMBEDS)
@@ -134,7 +137,12 @@ if(WIN32)
   set(TORMIX_ICO "${PROJECT_SOURCE_DIR}/design/logo/Tormix.ico")
   configure_file(tormix.rc.in "${CMAKE_CURRENT_BINARY_DIR}/tormix.rc" @ONLY)
   target_sources(tormix PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/tormix.rc" shell_win.cpp)
-  target_link_libraries(tormix PRIVATE ole32 shell32 uuid advapi32 dwmapi)
+  target_link_libraries(tormix PRIVATE ole32 shell32 uuid advapi32 dwmapi runtimeobject)  # runtimeobject: toasts (C++/WinRT)
+  # The toasts' C++/WinRT headers: the ones libremidi generates (a newer C++/WinRT than the
+  # SDK's), as one program can't mix the two versions.
+  if(EXISTS "${CMAKE_BINARY_DIR}/cppwinrt/winrt/base.h")
+    target_include_directories(tormix BEFORE PRIVATE "${CMAKE_BINARY_DIR}/cppwinrt")
+  endif()
   # A windowed program: no console window opens with it. main() stays the entry point (no
   # WinMain); attachParentConsole() still prints to the terminal it was started from.
   set_target_properties(tormix PROPERTIES WIN32_EXECUTABLE TRUE)

@@ -110,6 +110,8 @@ class App {
   MeterSmoothing meters_;    // the meters' fall and peak hold
   LoopbackSends loopbacks_;  // the recorder's USB tracks of other apps, sent to loopbacks
   DawWatch dawWatch_;        // a running DAW takes the controllers and the MIDI routing
+  bool dawNotified_ = false;  // the system was told Tormix paused for the DAW (and is told when it quits)
+  std::string dawNotifiedName_;
 
   // ---- app.cpp: the frame, the layout, the devices, floating windows ----
   [[nodiscard]] bool midiView() const { return layouts_.view == surface::AppView::Midi; }
@@ -153,6 +155,7 @@ class App {
   void drawControllerButtons();  // "Paused for ..." and the controller icon
   [[nodiscard]] float controllerButtonsWidth() const;
   [[nodiscard]] bool dawHolds() const;  // a DAW runs and the user hasn't taken over
+  [[nodiscard]] bool pausedForDaw() const;  // ...and Tormix let go of something for it (the toolbar badge)
   void drawStatusBar();
   [[nodiscard]] float windowButtonWidth() const;  // one of the three, in points
   void drawWindowButtons();  // after the toolbar, in the main window

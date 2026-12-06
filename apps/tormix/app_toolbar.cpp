@@ -37,24 +37,44 @@ namespace tormix::desktop {
 
 bool App::dawHolds() const { return !dawWatch_.running().empty() && dawOverride_ != dawWatch_.running(); }
 
+// A running DAW holds the devices and Tormix let go of something (the controller, the MIDI
+// routing with the instruments' audio): the toolbar's badge and the notifications show it.
+bool App::pausedForDaw() const {
+  const auto& cs = layouts_.controller;
+  const bool anyOn = std::ranges::any_of(cs.surfaces, &surface::SurfaceSettings::enabled);
+  return dawHolds() && ((anyOn && cs.releaseForDaw) || cs.pauseMidiForDaw);
+}
+
+namespace {
+// "Paused for Cubase 14": a filled pill, as tall as a button, to be seen at a glance.
+float dawBadgeWidth(const std::string& text) { return ImGui::CalcTextSize(text.c_str()).x + ImGui::GetFrameHeight(); }
+void drawDawBadge(const std::string& text) {
+  const float h = ImGui::GetFrameHeight();
+  const ImVec2 at = ImGui::GetCursorScreenPos();
+  const ImVec2 size(dawBadgeWidth(text), h);
+  ImGui::Dummy(size);
+  auto* dl = ImGui::GetWindowDrawList();
+  dl->AddRectFilled(at, ImVec2(at.x + size.x, at.y + size.y), theme::kStateWarning, h * 0.5f);
+  const ImVec2 t = ImGui::CalcTextSize(text.c_str());
+  dl->AddText(ImVec2(at.x + h * 0.5f, at.y + (h - t.y) * 0.5f), theme::kTextOnLit, text.c_str());
+}
+}  // namespace
+
 float App::controllerButtonsWidth() const {
   float w = ui::iconSegmentWidth();  // the controller
   if (const auto p = devices_.problems(layouts_); !p.empty())
     w += ImGui::CalcTextSize(p.front().c_str()).x + ImGui::GetStyle().ItemSpacing.x;
-  const auto& cs = layouts_.controller;
-  const bool anyOn = std::ranges::any_of(cs.surfaces, &surface::SurfaceSettings::enabled);
-  if (dawHolds() && ((anyOn && cs.releaseForDaw) || cs.pauseMidiForDaw))
-    w += ImGui::CalcTextSize(std::format("Paused for {}", dawWatch_.running()).c_str()).x +
-         ImGui::CalcTextSize("Take over").x + ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetStyle().ItemSpacing.x * 2;
+  if (pausedForDaw())
+    w += dawBadgeWidth(std::format("Paused for {}", dawWatch_.running())) + ImGui::CalcTextSize("Take over").x +
+         ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetStyle().ItemSpacing.x * 2;
   return w;
 }
 
 void App::drawControllerButtons() {
   const auto& cs = layouts_.controller;
   const bool anyOn = std::ranges::any_of(cs.surfaces, &surface::SurfaceSettings::enabled);
-  if (dawHolds() && ((anyOn && cs.releaseForDaw) || cs.pauseMidiForDaw)) {
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "Paused for %s", dawWatch_.running().c_str());
+  if (pausedForDaw()) {
+    drawDawBadge(std::format("Paused for {}", dawWatch_.running()));
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("%s is running and uses the same devices, so this app has let go of%s%s.\nIt takes over again when %s quits.",
                         dawWatch_.running().c_str(), anyOn && cs.releaseForDaw ? " the controller" : "",

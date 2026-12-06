@@ -1,4 +1,4 @@
-// platform_shell.hpp on Windows: Explorer, the Run key, the system's file dialogs.
+// platform_shell.hpp on Windows: Explorer, the Run key, the system's file dialogs, toasts.
 //
 // Paths come and go as the rest of the app passes them (std::filesystem::path::string(), the
 // process's code page), so they are converted the way std::filesystem converts them.
@@ -14,12 +14,21 @@
 #include <shobjidl.h>
 
 #include <SDL3/SDL.h>
+#include <winrt/Windows.Data.Xml.Dom.h>
+#include <winrt/Windows.UI.Notifications.h>
 
 #include <cwctype>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "tormix/platform/paths.hpp"
+
+// The icon notifications show (apps/tormix/CMakeLists.txt, cmake/EmbedFile.cmake).
+extern const unsigned char tormix_app_icon_png[];
+extern const std::size_t tormix_app_icon_png_size;
 
 namespace tormix::desktop {
 
@@ -134,6 +143,72 @@ void showInFinder(const std::string& path, bool select) {
     ILFree(item);
   } else {  // gone already: its folder, if that is still there
     ShellExecuteW(nullptr, L"open", std::filesystem::path(p).parent_path().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+  }
+}
+
+// Notifications: Windows toasts. A program not installed from the Store shows them under an
+// app id it registers for the user (HKCU\Software\Classes\AppUserModelId\Tormix: its name
+// and icon); no shortcut or package needed. The icon is written next to the settings.
+namespace {
+constexpr const wchar_t* kAppId = L"Tormix";
+
+bool registerAppId() {
+  static const bool done = [] {
+    std::error_code ec;
+    const auto icon = platform::prefDir() / "Tormix.png";
+    std::filesystem::create_directories(icon.parent_path(), ec);
+    if (!std::filesystem::exists(icon, ec)) {
+      std::ofstream out(icon, std::ios::binary);
+      out.write(reinterpret_cast<const char*>(tormix_app_icon_png), static_cast<std::streamsize>(tormix_app_icon_png_size));
+    }
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\AppUserModelId\\Tormix", 0, nullptr, 0, KEY_SET_VALUE,
+                        nullptr, &key, nullptr) != ERROR_SUCCESS)
+      return false;
+    const std::wstring name = L"Tormix";
+    const std::wstring iconPath = icon.wstring();
+    RegSetValueExW(key, L"DisplayName", 0, REG_SZ, reinterpret_cast<const BYTE*>(name.c_str()),
+                   static_cast<DWORD>((name.size() + 1) * sizeof(wchar_t)));
+    RegSetValueExW(key, L"IconUri", 0, REG_SZ, reinterpret_cast<const BYTE*>(iconPath.c_str()),
+                   static_cast<DWORD>((iconPath.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(key);
+    return true;
+  }();
+  return done;
+}
+
+std::wstring xmlText(const std::string& s) {
+  std::wstring out;
+  for (const wchar_t c : wide(s)) {
+    switch (c) {
+      case L'&': out += L"&amp;"; break;
+      case L'<': out += L"&lt;"; break;
+      case L'>': out += L"&gt;"; break;
+      case L'"': out += L"&quot;"; break;
+      default: out += c;
+    }
+  }
+  return out;
+}
+}  // namespace
+
+void notify(const std::string& title, const std::string& text, const std::string& tag) {
+  if (!registerAppId()) return;
+  ComScope com;
+  try {
+    namespace dom = winrt::Windows::Data::Xml::Dom;
+    namespace toasts = winrt::Windows::UI::Notifications;
+    dom::XmlDocument xml;
+    xml.LoadXml(L"<toast><visual><binding template=\"ToastGeneric\"><text>" + xmlText(title) + L"</text><text>" +
+                xmlText(text) + L"</text></binding></visual></toast>");
+    toasts::ToastNotification toast(xml);
+    if (!tag.empty()) {
+      toast.Tag(winrt::hstring(wide(tag)));
+      toast.Group(L"Tormix");
+    }
+    toasts::ToastNotificationManager::CreateToastNotifier(kAppId).Show(toast);
+  } catch (const winrt::hresult_error&) {
+    // notifications off, or no notification platform: the toolbar still says it
   }
 }
 

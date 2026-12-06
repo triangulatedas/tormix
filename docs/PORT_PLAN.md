@@ -55,6 +55,11 @@ device lost. Checked: test tones through both, 128 frames, 2.9 ms (Quantum) and 
 (Scarlett), no late blocks. Not yet checked: switching the Quantum off while it plays
 through ASIO; Cubase taking the driver while Tormix holds it. Still to do: device lost and
 driver volume/mute through WASAPI, the latency figures in Tormix's own pages (0 on Windows).
+A running DAW (found as before) now shows as a filled "Paused for Cubase 14" badge in the
+toolbar on every system, and on Windows as a toast when Tormix lets go and when the DAW
+quits (`notify()` in `platform_shell.hpp`: Tormix registers an app id for the user,
+`HKCU\Software\Classes\AppUserModelId\Tormix`, with its name and icon; C++/WinRT from the
+headers libremidi generates). Not yet on the Mac (UNUserNotificationCenter) or Linux.
 Plug-in windows are in `plugin_window.hpp`, Mac only until step 6. Linux has no shell file
 yet (`shell_linux.cpp`), so its desktop build doesn't link until then. The macOS version was declared feature complete on
 2026-12-04; this is the last big item in docs/TODO.md.

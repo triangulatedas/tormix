@@ -154,6 +154,8 @@ void showInFinder(const std::string& path, bool select) {
   }
 }
 
+void notify(const std::string&, const std::string&, const std::string&) {}  // not yet: UNUserNotificationCenter
+
 bool startsAtLogin() { return SMAppService.mainAppService.status == SMAppServiceStatusEnabled; }
 
 std::string setStartAtLogin(bool on) {
