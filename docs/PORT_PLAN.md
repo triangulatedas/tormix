@@ -189,6 +189,49 @@ updater's, failed install). Two findings:
 
 Both device names now match on both systems ("Speakers (Notepad-8FX)", "OUT (INTEGRA-7)").
 
+## The INTEGRA-7 on Windows: its driver hangs the PC (2026-12-06)
+
+After the Notepad's driver attempt and a reboot, Windows' MIDI service created none of its
+ports (no program saw MIDI inputs), Device Manager froze, and re-plugging USB devices crashed
+the PC: bug check 0x9F type 4 (`DRIVER_POWER_STATE_FAILURE`, a device operation waited 300 s
+for the device-tree lock; minidump `120626-18937-01.dmp`). `!analyze -v` (WinDbg's `cdb`):
+`FAILURE_BUCKET_ID 0x9F_4_RDWM1136_IMAGE_UsbHub3.sys`, so **Roland's `RDWM1136.SYS`**, the
+INTEGRA-7's driver (`VID_0582&PID_015B`, services `RDID1136`/`RDWM1136`, dated 2021-02-19),
+hung while Windows handled a device removal on `UsbHub3.sys`. A hung driver there also
+stalls the MIDI service, which checks every MIDI device at start. Likely trigger: this week's
+Windows 11 26H2 replaced the USB stack (`usbhub3`, `usbxhci`, `usbmidi2`, 10.0.26100.9974),
+and Roland's 2021 driver doesn't cope; Soundcraft's installer restarting a device probably
+set it off. Not yet confirmed by booting with the INTEGRA-7 unplugged. Roland still sells the
+INTEGRA-7 but hasn't updated its driver.
+
+Ways forward, if Roland's driver stays broken:
+
+- **5-pin MIDI and analog audio (no code).** The INTEGRA-7's MIDI through a MIDISPORT, its
+  outputs into the Quantum. Roland's driver isn't needed; every program sees a plain port.
+- **An unofficial replacement kernel driver: no.** Windows 11 loads only kernel drivers
+  signed through Microsoft's attestation (an EV certificate); otherwise test-signing mode,
+  which weakens the PC and can't be handed to others. And a kernel driver is what can crash
+  the PC.
+- **MIDI through WinUSB, driven by Tormix (possible, a few days).** WinUSB is Microsoft's
+  signed generic driver: bound to the INTEGRA-7 once (Zadig, administrator), Tormix reads and
+  writes its MIDI endpoints itself, in user mode; a failure ends Tormix, not Windows.
+  Roland's vendor mode carries MIDI in packets close to class USB MIDI (Linux drives Roland
+  devices this way without Roland's driver). Tormix's INTEGRA features (parts, Studio Sets,
+  SysEx) keep working; other programs (Cubase) would reach it through a virtual MIDI port
+  Tormix publishes (Windows MIDI Services' virtual transport, on in 26H2). No USB audio: that
+  needs a real audio driver. First steps: read its USB descriptors, then MIDI only, with any
+  write to the device asked first.
+
+## Windows port: stopped here (2026-12-06)
+
+Windows development pauses with this branch (`port/windows`). Before merging into main: the
+branch is built and run on macOS (the Mac code touched here: `mac_app.mm` notifications and
+the plug-in window scale stub, `instrument.cpp`, `devices.cpp`, `plugin_window.hpp`,
+`platform_shell.hpp`, the RtAudio patch) and checked there. Open on Windows: the rig checks
+listed above, the INTEGRA-7, the Notepad, the rig not saving while Tormix runs (seen
+2026-12-06, not investigated: `rig.json` unchanged since 01:46 though an instrument was
+added), signing (postponed).
+
 ## The Scarlett on Windows (investigated 2026-12-06)
 
 Route: **Focusrite's driver, through its own user-mode channel.** WinUSB/libusb: no. A raw
