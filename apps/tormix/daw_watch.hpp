@@ -19,7 +19,7 @@ class DawWatch {
   std::chrono::steady_clock::time_point next_{};
 };
 
-// The DAW among the running programs, or "" (macOS; elsewhere always "").
+// The DAW among the running programs, or "" (macOS, Windows; elsewhere always "").
 std::string findRunningDaw();
 // Whether a program name is a DAW we know ("Cubase 15", "Logic Pro X", "Live" ...).
 bool isDawName(const std::string& programName);

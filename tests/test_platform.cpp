@@ -119,6 +119,7 @@ TEST_CASE("settings move across the rename once, and never overwrite") {
   CHECK(tormix::platform::migratePrefs(oldDir, newDir) == 0);
   std::ifstream in(newDir / "rig.json");
   std::string text((std::istreambuf_iterator<char>(in)), {});
+  in.close();  // Windows can't remove a folder with an open file in it
   CHECK(text.find("changed") != std::string::npos);
   // No old folder: nothing to do.
   CHECK(tormix::platform::migratePrefs(root / "missing", root / "other") == 0);
@@ -164,7 +165,8 @@ TEST_CASE("platform: text helpers") {
 TEST_CASE("platform: tildePath shortens the home folder only at a path boundary") {
   const auto home = tormix::platform::homeDir();
   if (home.empty()) return;
-  CHECK(tormix::platform::tildePath(home / "Music" / "x.wav") == std::format("~/Music/x.wav"));
+  // The rest of the path keeps the system's separators (~\Music\x.wav on Windows).
+  CHECK(tormix::platform::tildePath(home / "Music" / "x.wav") == (std::filesystem::path("~") / "Music" / "x.wav").string());
   CHECK(tormix::platform::tildePath(home.string() + "other") == home.string() + "other");
   CHECK(tormix::platform::tildePath("/tmp/x") == "/tmp/x");
 }

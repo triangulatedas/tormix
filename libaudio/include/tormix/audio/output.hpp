@@ -88,6 +88,8 @@ class Output {
 
  private:
   struct Impl;
+  // Opens the device of that very name through one of RtAudio's APIs (an RtAudio::Api).
+  std::expected<void, std::string> openOne(int api, const std::string& name, const Settings& settings, const Render& render);
   std::unique_ptr<Impl> impl_;
 };
 

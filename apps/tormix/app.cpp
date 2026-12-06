@@ -35,9 +35,7 @@
 #include "ui_common.hpp"
 #include "widgets.hpp"
 #include "app_parts.hpp"
-#ifdef __APPLE__
-#include "mac_app.hpp"
-#endif
+#include "platform_shell.hpp"
 
 namespace tormix::desktop {
 
@@ -249,6 +247,24 @@ void App::update() {
     midi_->setPaused(pause);
     status_ = pause ? std::format("{} is running: MIDI routing paused", dawWatch_.running()) : "MIDI routing resumed";
   }
+  // The system's notification when Tormix lets go for a DAW and when the DAW quits: the
+  // toolbar badge alone is easy to miss, and the window may be closed (tray). Not when the
+  // user took over: they did that themselves.
+  if (const bool paused = pausedForDaw(); paused != dawNotified_) {
+    if (paused) {
+      const bool anyOn = std::ranges::any_of(cs.surfaces, &surface::SurfaceSettings::enabled);
+      std::string what = anyOn && cs.releaseForDaw ? "the controller" : "";
+      if (cs.pauseMidiForDaw) what += std::string(what.empty() ? "" : " and ") + "the MIDI routing (with the instruments' audio)";
+      dawNotifiedName_ = dawWatch_.running();
+      notify(std::format("Paused for {}", dawNotifiedName_),
+             std::format("{} is running, so Tormix let go of {}. It takes over again when {} quits.", dawNotifiedName_, what,
+                         dawNotifiedName_),
+             "daw");
+    } else if (dawWatch_.running().empty()) {
+      notify("Tormix took over again", std::format("{} quit: Tormix has the devices again.", dawNotifiedName_), "daw");
+    }
+    dawNotified_ = paused;
+  }
   updateSurface();
   // Commands from learned MIDI triggers (a pedal, a pad, a free controller button): here, not
   // in draw(), so they work with the window closed too.
@@ -275,6 +291,12 @@ void App::markLayoutDirty() {
 }
 
 bool App::setParam(MixerSession& s, std::string_view id, ParamValue value) {
+  // The device's mixer switched off takes no mix change (it would show here, not on the device),
+  // from a strip or a controller alike.
+  if (id.starts_with("mix.") && mixerBypassed(s)) {
+    status_ = kMixerOffWhy;
+    return false;
+  }
   if (auto r = s.set(id, value); !r) {
     status_ = std::format("{} not set: {}", id, r.error().message);
     return false;
@@ -301,6 +323,7 @@ void App::draw() {
   auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
   const float statusH = ImGui::GetFrameHeightWithSpacing();
   {
+    toolbarBand_.trailingInset = windowButtons_ ? 3.0f * windowButtonWidth() : 0.0f;
     Toolbar tb(toolbarBand_, false);  // an icon toolbar: no caption row; icons and hover texts say what each group is
     drawViewSwitch(tb);
     if (recorderView()) {
@@ -322,6 +345,7 @@ void App::draw() {
       drawRightGroup(tb, model ? &*model : nullptr);
     }
     tb.finish();
+    drawWindowButtons();
   }
   if (recorderView()) {
     recorder_.drawBody(ImGui::GetContentRegionAvail().y - statusH);
@@ -363,10 +387,14 @@ void App::draw() {
     }
   }
   liftFloatingWindows();
-  // An empty part of the toolbar, under nothing else: dragging there moves the window.
-  // Nothing in front of the toolbar (a popup, a floating window): where it's empty, dragging
-  // may move the window (titleBarAt decides by the point clicked).
-  toolbarEmptyHovered_ = mainWindow_ && GImGui->HoveredWindow == mainWindow_ && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
+  // What lies in front of the toolbar, for titleBarAt: the floating windows drawn this frame,
+  // and whether a popup is open. (Not the mouse's hover: on Windows the pointer leaves the
+  // client area while it is over the title bar, so hover would flicker on and off.)
+  popupOpen_ = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
+  inFront_.clear();
+  for (const ImGuiWindow* w : GImGui->Windows)
+    if (w->Active && !w->Hidden && w != mainWindow_ && w->RootWindow != mainWindow_)
+      inFront_.emplace_back(w->Pos.x, w->Pos.y, w->Pos.x + w->Size.x, w->Pos.y + w->Size.y);
 }
 
 void App::openSysex() { midi_->showSysex(); }
@@ -389,9 +417,10 @@ void App::placeWindow(const bool* flag) {
 
 bool App::titleBarAt(float x, float y) const {
   // Judged at the point clicked: in the band, off every control, nothing in front of it.
-  // (Judging by the last frame's hover alone let a quick click on a control start a window
+  // (Judging by the last frame's hover let a quick click on a control start a window
   // drag, and the app then missed the button's release.)
-  return toolbarEmptyHovered_ && y < toolbarBand_.bottom && !toolbarBand_.onControl(x, y);
+  if (!mainWindow_ || popupOpen_ || y >= toolbarBand_.bottom || toolbarBand_.onControl(x, y)) return false;
+  return std::ranges::none_of(inFront_, [&](const ImVec4& r) { return x >= r.x && x < r.z && y >= r.y && y < r.w; });
 }
 
 // Floating windows and menus get a soft shadow and an edge on the main window under them,

@@ -23,6 +23,49 @@ std::string keyFor(const KeyMap& keys, const surface::CommandInfo& info) {
   return std::string(info.defaultKey);
 }
 
+namespace {
+
+// A stored modifier ("Cmd") as this system's keyboard names it.
+std::string_view modifierText(std::string_view stored) {
+#ifdef __APPLE__
+  return stored;
+#else
+  if (stored == "Cmd") return "Ctrl";
+  if (stored == "Opt") return "Alt";
+  if (stored == "Ctrl") return "Mac Ctrl";  // not mapped here: such a key doesn't fire
+  return stored;
+#endif
+}
+
+}  // namespace
+
+std::string menuKey(std::string_view stored) {
+  std::string out;
+  for (bool again = true; again;) {
+    again = false;
+    for (std::string_view p : {"Cmd+", "Ctrl+", "Opt+", "Shift+"})
+      if (stored.starts_with(p)) {
+        out += std::string(modifierText(p.substr(0, p.size() - 1))) + "+";
+        stored.remove_prefix(p.size());
+        again = true;
+      }
+  }
+  return out + std::string(stored);
+}
+
+std::string forKeyboard(std::string_view text) {
+  std::string out(text);
+#ifndef __APPLE__
+  for (auto at = out.find("Cmd"); at != std::string::npos; at = out.find("Cmd", at + 4)) {
+    // A word of its own: not part of a longer one.
+    const bool wordStart = at == 0 || !std::isalpha(static_cast<unsigned char>(out[at - 1]));
+    const bool wordEnd = at + 3 == out.size() || !std::isalpha(static_cast<unsigned char>(out[at + 3]));
+    if (wordStart && wordEnd) out.replace(at, 3, "Ctrl");
+  }
+#endif
+  return out;
+}
+
 std::string keyText(std::string name) {
   std::string out;
   for (bool again = true; again;) {
@@ -30,7 +73,7 @@ std::string keyText(std::string name) {
     for (const char* prefix : {"Cmd+", "Ctrl+", "Opt+", "Shift+"})
       if (name.starts_with(prefix)) {
         const std::string_view p(prefix);
-        out += std::string(p.substr(0, p.size() - 1)) + " + ";
+        out += std::string(modifierText(p.substr(0, p.size() - 1))) + " + ";
         name.erase(0, p.size());
         again = true;
       }
@@ -71,14 +114,16 @@ bool bindable(ImGuiKey k) {
   return k != ImGuiKey_Escape;
 }
 
-bool cmdHeld() {
-  const auto& io = ImGui::GetIO();
-  return io.ConfigMacOSXBehaviors ? io.KeyCtrl : io.KeySuper;
-}
+// On the Mac ImGui swaps them: io.KeyCtrl is the Cmd key there. Elsewhere Cmd is the Ctrl key,
+// and the Mac's Ctrl has none (the Windows key is the system's own).
+bool cmdHeld() { return ImGui::GetIO().KeyCtrl; }
 
 bool ctrlHeld() {
-  const auto& io = ImGui::GetIO();
-  return io.ConfigMacOSXBehaviors ? io.KeySuper : io.KeyCtrl;
+#ifdef __APPLE__
+  return ImGui::GetIO().KeySuper;
+#else
+  return false;
+#endif
 }
 
 std::string chordName(ImGuiKey key) {

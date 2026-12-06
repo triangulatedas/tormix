@@ -148,6 +148,8 @@ TEST_CASE("system: the Notepad-8FX: its USB source, and In 1/2 blocked while it 
   // Other devices have neither.
   CHECK_FALSE(system::makeSystemModel(shape()).find("device.usbSource"));
   CHECK_FALSE(system::makeSystemModel(shape()).find("input.1.blocked"));
+  // Windows names it after its endpoint.
+  CHECK(system::makeSystemModel({"Speakers (Notepad-8FX)", "Notepad-8FX", "uid", {"", ""}, {"", ""}}).find("device.usbSource"));
 }
 
 TEST_CASE("system: the INTEGRA-7's inputs carry its own output: always blocked") {
@@ -161,6 +163,8 @@ TEST_CASE("system: the INTEGRA-7's inputs carry its own output: always blocked")
   set(m, "mix.main.input.1.level", static_cast<float>(dbToFader(0.0)));
   CHECK(system::gainsOf(m, 2).channel[0][0].first == 0.0f);
   CHECK(system::gainsOf(m, 2).channel[0][2].first > 0.5f);  // Play 1 still plays
+  // Windows names it after its endpoint.
+  CHECK(system::makeSystemModel({"OUT (INTEGRA-7)", "INTEGRA-7", "uid", {"", ""}, {"", ""}}).find("input.1.blocked"));
 }
 
 TEST_CASE("system backend: without its device, set and scenes say so - no device named is refused") {

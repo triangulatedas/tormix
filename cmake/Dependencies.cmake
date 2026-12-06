@@ -19,6 +19,7 @@ FetchContent_Declare(libremidi
   URL https://github.com/celtera/libremidi/archive/refs/tags/v5.4.3.tar.gz
   URL_HASH SHA256=a1c369c6aab01c80f1506345d1c099a167b330d1d59159aa7583f7b0b9f966b9
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_LIST_DIR}/patch_libremidi.cmake
   SYSTEM)  # its headers are not held to our warning flags
 set(LIBREMIDI_EXAMPLES OFF CACHE INTERNAL "")
 set(LIBREMIDI_TESTS OFF CACHE INTERNAL "")
@@ -50,6 +51,13 @@ set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(RTAUDIO_BUILD_TESTING OFF CACHE INTERNAL "")
 set(RTAUDIO_API_JACK OFF CACHE INTERNAL "")
 set(RTAUDIO_API_PULSE OFF CACHE INTERNAL "")
+if(WIN32)
+  # ASIO for interfaces (all their channels as one device, low latency; the SDK's files come
+  # with RtAudio, and Steinberg licenses the ASIO SDK under GPLv3 too), WASAPI for the rest.
+  set(RTAUDIO_API_ASIO ON CACHE INTERNAL "")
+  set(RTAUDIO_API_WASAPI ON CACHE INTERNAL "")
+  set(RTAUDIO_API_DS OFF CACHE INTERNAL "")
+endif()
 FetchContent_MakeAvailable(rtaudio)
 target_compile_options(rtaudio PRIVATE -w)  # its own warnings are not ours to fix
 

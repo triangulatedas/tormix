@@ -501,9 +501,11 @@ void App::drawReturnStrip(surface::DeviceLayout& layout, const Mix& mix, float h
   headerMenu("##retmenu", hp, w, mix.hardwareLabel, {"mix." + mix.id + ".name"}, {"mix." + mix.id + ".color"});
 
   const std::string base = "mix." + mix.id;
+  ImGui::BeginDisabled(mixerBypassed(session()));
   toggleControl(base + ".mute", "Mute this mix", w, kMuteColor, ui::Icon::Mute);
   toggleControl(base + ".mono", "MONO", w, kLinkColor);
   busFader("retlevel", base, w, colors.header);
+  ImGui::EndDisabled();
   ImGui::EndChild();
   ImGui::PopID();
 }
@@ -722,10 +724,14 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
     headerMenu("##hdrmenu", hp, w, hw, names, cols, [&] { recordMenuItem(m, layout, n); });
   }
   if (recorder_.onTape(recordId(m, n))) recorder_.renameAudio(recordId(m, n), label);
-  const auto blocked = blockedWhy(session(), {n, partner ? partner->number : 0});
+  // The mixer switched off: the preamp and the recorder still work, the mix controls don't.
+  const bool mixerOff = mixerBypassed(session());
+  auto blocked = blockedWhy(session(), {n, partner ? partner->number : 0});
+  if (blocked.empty() && mixerOff) blocked = kMixerOffWhy;
   if (!blocked.empty()) blockedMark(hp, w, blocked);
 
   drawPreamp(ch, w, partner);
+  ImGui::BeginDisabled(mixerOff);
   // Link icon + pan; a hardware-linked pair has a stereo width instead (its two pans move symmetrically).
   const float icon = ImGui::GetFrameHeight();
   const float panW = w - icon - ImGui::GetStyle().ItemSpacing.x;
@@ -736,6 +742,7 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
   else drawPan(ch, panW, true);
 
   if (layout.showSends) drawSends(m, layout, n, w);
+  ImGui::EndDisabled();
 
   // Fader section: mute / solo (channel-wide on the Quantum, stored under the main mix), fader, value
   ImGui::Dummy(ImVec2(0, 4));
@@ -745,6 +752,7 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
   const float sp = ImGui::GetStyle().ItemSpacing.x;
   const float third = (w - 2.0f * sp) / 3.0f;
   const std::string inMixer = std::format("input.{}.mixer", n);
+  ImGui::BeginDisabled(mixerOff);
   if (!session().param(mainSend + ".mute") && session().param(inMixer)) {
     // A mixer without mute/solo whose inputs are routed into it (Scarlett): in it or not.
     linkedToggle(m, layout, inMixer, "In mix", w - third - sp, kNeutralOn);
@@ -756,6 +764,7 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
     ImGui::SameLine();
     linkedToggle(m, layout, mainSend + ".solo", kSoloTip, third, kSoloColor, ui::Icon::Solo);
   }
+  ImGui::EndDisabled();
   ImGui::SameLine();
   recordButton(m, layout, n, third);
 
@@ -807,7 +816,9 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
                                 kSoftLinkColor);
   headerMenu("##hdrmenu", hp, w, pairHardwareLabel(a.hardwareLabel, b.hardwareLabel), {a.id + ".name", b.id + ".name"},
              {a.id + ".color", b.id + ".color"}, [&] { recordMenuItem(m, layout, a.number); });
-  const auto blocked = blockedWhy(session(), {a.number, b.number});
+  const bool mixerOff = mixerBypassed(session());
+  auto blocked = blockedWhy(session(), {a.number, b.number});
+  if (blocked.empty() && mixerOff) blocked = kMixerOffWhy;
   if (!blocked.empty()) blockedMark(hp, w, blocked);
 
   const float icon = ImGui::GetFrameHeight();
@@ -816,6 +827,7 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
     drawPreamp(a, col);
     ImGui::SameLine();
     drawPreamp(b, col);
+    ImGui::BeginDisabled(mixerOff);
 
     // Link icon + per-channel pans (main mix), so L/R can be placed or swapped freely
     const float panW = (w - icon - style.ItemSpacing.x * 2) * 0.5f;
@@ -829,6 +841,7 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
     drawPan(b, panW, true);
   } else {
     // As a single strip lays out its link icon and pan line, so the rows line up.
+    ImGui::BeginDisabled(mixerOff);
     drawLinkButton(m, layout, a, icon);
     ImGui::SameLine();
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + icon * 0.2f);
@@ -836,6 +849,7 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   }
 
   if (layout.showSends) drawSends(m, layout, a.number, w);
+  ImGui::EndDisabled();
 
   // Fader section: shared mute / solo, shared fader for the selected mix (sets both channels)
   ImGui::Dummy(ImVec2(0, 4));
@@ -843,6 +857,7 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   const std::string mainSend = std::format("mix.main.input.{}", a.number);
   const float sp = style.ItemSpacing.x, third = (w - 2.0f * sp) / 3.0f;  // Mute, Solo, Record
   const std::string inMixA = std::format("input.{}.mixer", a.number), inMixB = std::format("input.{}.mixer", b.number);
+  ImGui::BeginDisabled(mixerOff);
   if (!session().param(mainSend + ".mute") && session().param(inMixA)) {
     // In the mixer or not, for both (Scarlett).
     const bool in = on(session(), inMixA) && on(session(), inMixB);
@@ -857,6 +872,7 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
     ImGui::SameLine();
     linkedToggle(m, layout, mainSend + ".solo", kSoloTip, third, kSoloColor, ui::Icon::Solo);
   }
+  ImGui::EndDisabled();
   ImGui::SameLine();
   recordButton(m, layout, a.number, third);
 
@@ -899,11 +915,13 @@ void App::drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, floa
              {"mix." + layout.mix + ".color"});
 
   const std::string base = "mix." + layout.mix;
+  ImGui::BeginDisabled(mixerBypassed(session()));
   toggleControl(base + ".mute", "Mute this mix", w, kMuteColor, ui::Icon::Mute);
   if (layout.mix != "main") {  // aux mixes only
     toggleControl(base + ".mono", "MONO", w, kLinkColor);
   }
   busFader("mixlevel", base, w, theme::kMasterText);
+  ImGui::EndDisabled();
   ImGui::EndChild();
 }
 

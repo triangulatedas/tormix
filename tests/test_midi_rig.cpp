@@ -529,6 +529,102 @@ TEST_CASE("Cubase names: fallback by system name when the port got a new id") {
   CHECK(rig2.portName(Direction::In, ins[0].ref) == "Quantum");
 }
 
+TEST_CASE("Cubase Port Setup.xml on Windows: ports keyed by name") {
+  // Shaped like Cubase 14's file on Windows: MIDI ports have only an ID, the system name.
+  const std::string xml = R"(<?xml version="1.0" encoding="utf-8"?>
+<PortSetup>
+   <list name="Settings" type="list">
+      <item>
+         <string name="ID" value="O|INTEGRA-7|OUT"/>
+         <string name="Role" value="left"/>
+      </item>
+      <item>
+         <string name="ID" value="O|Windows MIDI|INTEGRA-7"/>
+      </item>
+      <item>
+         <string name="ID" value="I|Windows MIDI|INTEGRA-7 CTRL"/>
+         <string name="UserName" value="Integra ctrl" wide="true"/>
+      </item>
+      <item>
+         <string name="ID" value="I|Windows MIDI|iRig MIDI 2"/>
+      </item>
+      <item>
+         <string name="ID" value="I|Windows MIDI|MIDISPORT A"/>
+         <string name="UserName" value="U110" wide="true"/>
+      </item>
+   </list>
+</PortSetup>)";
+  const auto names = parseCubasePortSetup(xml);
+  REQUIRE(names.size() == 4);  // the audio port is skipped
+  CHECK(names[0].direction == Direction::Out);
+  CHECK(names[0].byName);
+  CHECK(names[0].uniqueId == 0);
+  CHECK(names[0].systemName == "INTEGRA-7");
+  CHECK(names[1].systemName == "INTEGRA-7 CTRL");
+  CHECK(names[1].userName == "Integra ctrl");
+
+  // WinMM ports have no unique id; twins ("MIDISPORT A" twice) never match.
+  std::vector<PortInfo> ins{{{"INTEGRA-7 CTRL", 0, 0}, Direction::In, {}, {}, true, 0},
+                            {{"iRig MIDI 2", 0, 0}, Direction::In, {}, {}, true, 0},
+                            {{"MIDISPORT A", 0, 0}, Direction::In, {}, {}, true, 0},
+                            {{"MIDISPORT A", 1, 0}, Direction::In, {}, {}, true, 0},
+                            {{"KeyLab mkII 61", 0, 0}, Direction::In, {}, {}, true, 0}};
+  std::vector<PortInfo> outs{{{"INTEGRA-7", 0, 0}, Direction::Out, {}, {}, true, 0}};
+  Rig rig;
+  CHECK(importCubaseNames(rig, names, ins, outs, false) == 1);
+  CHECK(rig.portName(Direction::In, ins[0].ref) == "Integra ctrl");
+  CHECK(rig.portName(Direction::In, ins[2].ref).empty());
+  CHECK(rig.portName(Direction::In, ins[3].ref).empty());
+
+  // Writing back: a UserName goes in after the ID, or replaces Cubase's.
+  rig.setPortName(Direction::Out, outs[0].ref, "INTEGRA-7 & co");
+  rig.setPortName(Direction::In, ins[0].ref, "Integra");
+  rig.setPortName(Direction::In, ins[2].ref, "MidiVerb");  // a twin: left alone
+  rig.setPortName(Direction::In, ins[4].ref, "KeyLab");    // Cubase hasn't seen it
+  const auto ex = exportCubaseNames(xml, rig, ins, outs);
+  CHECK(ex.changed == 2);
+  CHECK(ex.xml.find(R"(value="O|Windows MIDI|INTEGRA-7"/><string name="UserName" value="INTEGRA-7 &amp; co" wide="true"/>)") !=
+        std::string::npos);
+  CHECK(ex.xml.find(R"(<string name="UserName" value="Integra" wide="true"/>)") != std::string::npos);
+  CHECK(ex.xml.find(R"(value="U110")") != std::string::npos);
+  REQUIRE(ex.unknown.size() == 1);
+  CHECK(ex.unknown[0] == "KeyLab (KeyLab mkII 61, in)");
+  const auto back = parseCubasePortSetup(ex.xml);
+  REQUIRE(back.size() == 4);
+  CHECK(back[0].userName == "INTEGRA-7 & co");
+  CHECK(back[1].userName == "Integra");
+  CHECK(exportCubaseNames(ex.xml, rig, ins, outs).changed == 0);
+}
+
+TEST_CASE("device port names: as macOS shows them, from the names on Windows' USB MIDI pins") {
+  // As this PC's devices name their ports (KSPROPERTY_PIN_NAME), and the Mac's names for them.
+  CHECK(devicePortName("X-Touch", "X-TOUCH_INT") == "X-Touch INT");
+  CHECK(devicePortName("X-Touch", "X-TOUCH_EXT") == "X-Touch EXT");
+  CHECK(devicePortName("KeyLab mkII 88", "DAW") == "KeyLab mkII 88 DAW");
+  CHECK(devicePortName("MPC Studio", "MPC Public") == "MPC Studio MPC Public");
+  CHECK(devicePortName("MIDISPORT 2x2 Anniv", "A ") == "MIDISPORT 2x2 Anniv A ");  // trimmed when listed
+  CHECK(devicePortName("X-Touch", " ").empty());
+  CHECK(devicePortName("X-Touch", "X-Touch") == "X-Touch X-Touch");  // nothing after the device's name
+}
+
+TEST_CASE("Cubase on Windows: a port Tormix names after its device matches by WinMM's name") {
+  const std::string xml = R"x(<PortSetup><list name="Settings" type="list">
+      <item><string name="ID" value="I|Windows MIDI|MIDIIN2 (X-Touch)"/>
+         <string name="UserName" value="X-Touch ext" wide="true"/></item>
+      <item><string name="ID" value="O|Windows MIDI|MIDIOUT2 (X-Touch)"/></item>
+   </list></PortSetup>)x";
+  PortInfo in{{"X-Touch EXT", 0, 77}, Direction::In, {}, "X-Touch", true, 0, "MIDIIN2 (X-Touch)"};
+  PortInfo out{{"X-Touch EXT", 0, 77}, Direction::Out, {}, "X-Touch", true, 0, "MIDIOUT2 (X-Touch)"};
+  Rig rig;
+  CHECK(importCubaseNames(rig, parseCubasePortSetup(xml), {in}, {out}, false) == 1);
+  CHECK(rig.portName(Direction::In, in.ref) == "X-Touch ext");
+  rig.setPortName(Direction::Out, out.ref, "DIN out");
+  const auto ex = exportCubaseNames(xml, rig, {in}, {out});
+  CHECK(ex.changed == 1);
+  CHECK(ex.unknown.empty());
+  CHECK(ex.xml.find(R"x(value="O|Windows MIDI|MIDIOUT2 (X-Touch)"/><string name="UserName" value="DIN out")x") != std::string::npos);
+}
+
 TEST_CASE("INTEGRA-7 expansions: every patch maps to its expansion") {
   Rig rig;
   const auto* p = rig.profile(kProfileIntegra7);

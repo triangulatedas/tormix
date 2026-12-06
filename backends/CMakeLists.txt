@@ -14,6 +14,8 @@ target_link_libraries(tormix_backend_quantum
 # Focusrite Scarlett 2nd gen (and later Scarlett 2 protocol devices): direct USB control.
 if(APPLE)
   set(TORMIX_SCARLETT2_USB scarlett2/src/usb_mac.mm)
+elseif(WIN32)
+  set(TORMIX_SCARLETT2_USB scarlett2/src/usb_win.cpp)
 else()
   set(TORMIX_SCARLETT2_USB scarlett2/src/usb_none.cpp)
 endif()
@@ -29,6 +31,8 @@ if(APPLE)
   set_source_files_properties(scarlett2/src/usb_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
   target_link_libraries(tormix_backend_scarlett2 PRIVATE
     "-framework Foundation" "-framework IOKit" "-framework IOUSBHost")
+elseif(WIN32)
+  target_link_libraries(tormix_backend_scarlett2 PRIVATE cfgmgr32)
 endif()
 
 # Any audio interface through the system's audio (Core Audio), with Tormix's software mixer.

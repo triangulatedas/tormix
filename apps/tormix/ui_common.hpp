@@ -85,7 +85,8 @@ float segmentsWidth(const std::vector<std::string>& labels);
 // Where the main window's toolbar band was last drawn, kept between frames (by the app) for
 // the window buttons and the title-bar drag test.
 struct ToolbarBand {
-  float leadingInset = 0.0f;  // room kept free at the left of the first row (the macOS window buttons), in points
+  float leadingInset = 0.0f;   // room kept free at the left of the first row (the macOS window buttons), in points
+  float trailingInset = 0.0f;  // and at its right (Tormix's own window buttons, platform_shell.hpp)
   float rowBottom = 0.0f;     // where the first row ended (screen y)
   float bottom = 0.0f;        // where the band ended
   // Where the groups (its controls) were, screen rects as min/max pairs: the rest of the
@@ -118,10 +119,12 @@ class Toolbar {
   float right_;
   float groupH_;
   bool first_ = true;
+  bool firstRow_ = true;  // trailingInset is kept free on the first row only
   bool captions_ = true;
   std::vector<ImVec4> groups_;
   ToolbarBand& band_;
   void noteGroup();  // the group that just ended (the last item)
+  [[nodiscard]] float rowRight() const { return right_ - (firstRow_ ? band_.trailingInset : 0.0f); }
 };
 
 }  // namespace tormix::desktop

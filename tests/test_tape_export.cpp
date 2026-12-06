@@ -104,6 +104,7 @@ TEST_CASE("tape export: the MIDI file holds the MIDI tracks that play, by name")
   CHECK(r.status == "Exported 2 MIDI tracks (96 BPM 4/4) to Song.mid");
   std::ifstream f(dir / "Song.mid", std::ios::binary);
   const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(f), {}};
+  f.close();  // Windows can't remove a folder with an open file in it
   const auto back = tormix::midi::readSmf(bytes);
   REQUIRE(back);
   CHECK(back->size() == 4);  // both tracks' notes

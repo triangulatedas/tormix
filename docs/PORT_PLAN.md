@@ -1,13 +1,115 @@
 # Windows / Linux port: plan (draft 1)
 
-Status: **agreed 2026-12-05, not started.** The macOS version was declared feature complete on
+Status: **agreed 2026-12-05; Windows step 1 and 2 done** (everything, the desktop app too, builds
+with MSVC 14.52 / Visual Studio 2026; all 336 tests pass; `tormix --backend mock` runs and draws
+the mixer). Step 3 (the shell) done for Windows: `platform_shell.hpp` (Mac: `mac_app.mm`,
+Windows: `shell_win.cpp`) with start at login (Run key + `--at-login`), the system's save and
+folder dialogs (IFileDialog, modal like the Mac's panels), Explorer for "Show in", Ctrl/Alt
+shortcuts, the system's words in texts, and Tormix's own window bar: a borderless window
+(SDL keeps the caption styles, so snapping and Win+arrows work), its own minimise / maximise /
+close buttons at the right end of the toolbar (`App::drawWindowButtons`), and the hit test
+for dragging the toolbar's empty parts and resizing from the edges (`main.cpp`). The Windows 11
+snap layouts flyout on the maximise button: SDL's hit test can't answer `HTMAXBUTTON`, so a
+subclass of SDL's window answers it ahead of SDL (`systemMaximizeButton` in `shell_win.cpp`),
+clicks it itself and tells the app how to draw the button (the mouse is the system's there).
+Checked: the button answers HTMAXBUTTON, its neighbours don't, and the snap layouts come up.
+Installer (2026-12-06): `cmake --build build-win --target installer` stages tormix.exe, the
+C++ runtime beside it and the licences (`cmake --install --component tormix`), and Inno
+Setup 6 makes `Tormix-<version>-Setup.exe` (`installer/tormix.iss`). It installs for the
+user without an administrator prompt (`%LOCALAPPDATA%\Programs\Tormix`), with a Start menu
+entry carrying the notifications' app id. The uninstaller removes the login entry and the
+app id; settings stay. Not signed: postponed until people actually download it (then: Trusted
+Signing, a CA certificate on a token or in the cloud, or SignPath for open source, through a
+build setting that stays empty in the repository). Checked: a silent install, tormix --version from it, a silent
+uninstall that leaves nothing.
+Step 4 (MIDI) started for Windows: WinMM through libremidi. Windows 11's own MIDI service
+(midisrv, in the box since 25H2) sits behind WinMM, so ports are multi-client (checked: two
+processes open every input at once). Every rig device plugged into the PC lists. WinMM
+numbers a device's ports ("X-Touch", "MIDIIN2 (X-Touch)"), so USB MIDI ports take their
+device's own names from the pins of Windows' USB MIDI driver, as the Mac shows them ("X-Touch
+INT", "KeyLab mkII 88 DAW", "MPC Studio MPC Public"; `winmm_names.cpp`), and the controllers,
+surfaces and rig files match on both systems; Cubase still matches by WinMM's name
+(`PortInfo::systemName`). Vendors' drivers keep their names. SysEx input works (checked: the INTEGRA-7's and the KeyLab's
+identity replies, the INTEGRA-7's expansions); libremidi dropped it on WinMM until Tormix turned
+off its ignore_sysex/timing/sensing defaults. WinMM ports count as hardware except
+the GS synth, SysEx input has 16 buffers of 8 KB, and the DAW watch finds Cubase (and the
+others) with Toolhelp32 ("Cubase14.exe" shows as "Cubase 14"). Cubase port names work on
+Windows too: Cubase keys its ports there by the system name (`I|Windows MIDI|INTEGRA-7`, often
+with nothing else in the item), so import and "write into Cubase" match by name, and never
+between twins (two ports with one name). Still to do: try the rig (X-Touch displays, KeyLab,
+the MIDISPORTs, unplug/replug); rename a port in Cubase 14 on Windows once and check that it
+writes `UserName` the way Tormix does (assumed the same as on the Mac: no Windows file with a
+name to copy from yet).
+The Quantum connects on Windows (2026-12-06; read-only `list` checked): Universal Control for
+Windows (now under Fender) has no ucdaemon; its "PreSonus Hardware Access Service" plays that
+part, found through the discovery announcements. A Quantum that is switched off is told by
+its audio endpoints: `systemDevicePresent` asks Windows for the active ones (IMMDeviceEnumerator,
+"Main L/R (2- Quantum HD 8)"; 6–9 ms a call). Checked by switching it off and on: absent
+within a second, present again when it came back. The Scarlett connects on Windows too
+(2026-12-06, read-only): not over USB, but through Focusrite's own driver, which passes
+Scarlett 2 commands on (`usb_win.cpp`; see "The Scarlett on Windows" below).
+Step 5 (audio) started for Windows (2026-12-06): RtAudio's ASIO back end next to WASAPI
+(`rt_devices.cpp`). ASIO's devices list first, so an interface opens as one device with all
+its channels ("Quantum HD ASIO", 30 in / 30 out; "Focusrite USB ASIO", 18 / 20) rather than
+WASAPI's stereo endpoints. A driver is named for a family, so a setting holding its name
+without "ASIO" finds it ("Quantum HD 8"); Focusrite's driver serves the Scarlett. When an
+ASIO driver won't open (another program holds it), the next match opens (WASAPI). ASIO has
+no default device: the system output stays WASAPI's. A process holds one ASIO driver at a
+time and asking means loading every installed one (0.4 s with PreSonus' dozen), so ASIO
+devices are looked at no more than every 30 s and not at all while Tormix plays through one.
+Drivers that only wrap the system's own devices (Generic Low Latency, Steinberg built-in,
+ASIO4ALL, FlexASIO, Realtek) are never loaded: loading the Generic one brought up a Windows
+Installer window each time Tormix looked.
+RtAudio is patched (`patch_rtaudio.cmake`) to report the driver's current rate (so Tormix
+doesn't switch it) and to only count a driver's reset request, which Output treats as the
+device lost. Checked: test tones through both, 128 frames, 2.9 ms (Quantum) and 8.2 ms
+(Scarlett), no late blocks. Not yet checked: switching the Quantum off while it plays
+through ASIO; Cubase taking the driver while Tormix holds it.
+Also done (2026-12-06): a WASAPI device lost (RtAudio stops the stream when the device fails,
+which Output takes as lost); the latency figures from the open stream (RtAudio patched to give
+each side's latency); driver volume and mute through the WASAPI endpoint of that name
+(`IAudioEndpointVolume`: the whole side with mute, each channel volume only; ASIO devices have
+none). Checked: every endpoint here reads a level within its range. Not yet checked: pulling
+a WASAPI device while it plays; setting a level from Tormix.
+A running DAW (found as before) now shows as a filled "Paused for Cubase 14" badge in the
+toolbar on every system, and on Windows as a toast when Tormix lets go and when the DAW
+quits (`notify()` in `platform_shell.hpp`: Tormix registers an app id for the user,
+`HKCU\Software\Classes\AppUserModelId\Tormix`, with its name and icon; C++/WinRT from the
+headers libremidi generates). On the Mac through UNUserNotificationCenter (2026-12-06; macOS
+asks once; silent; shown while Tormix is in front too; a click opens the window). Not built
+or tried on a Mac yet. Linux: not yet.
+Step 6 (VST3) done for Windows (2026-12-06): the scan runs each plug-in file in its own
+process (CreateProcess with only a pipe and NUL handed over, killed after the time limit,
+a crash told by its exit code), and finds `C:\Program Files\Common Files\VST3` (ML Drums,
+Groove Agent 5, HALion 7). Editors open in a plain top-level window (`plugin_window_win.cpp`):
+SDL's event pump already dispatches every message of the UI thread, so they need no run loop
+of their own (`runLoop` pumps messages for the developer checks). Sizes are pixels; the editor
+gets the window's DPI as its content scale. Rack pictures: PrintWindow with
+PW_RENDERFULLCONTENT, which sees what the graphics card drew too. Presets: `Documents\VST3
+Presets` and `ProgramData\VST3 Presets`. Checked with `tormix --capture-plugin`: all three draw
+and come out whole. Moved to a monitor of another scale (WM_DPICHANGED), the window keeps its
+size in pixels and the plug-in gets its new content scale (it may ask for another size). Not
+yet: checking that with two monitors,
+playing them through the app with the rig.
+Plug-in windows are in `plugin_window.hpp` (Mac and Windows; Linux at step 6). Linux has no shell file
+yet (`shell_linux.cpp`), so its desktop build doesn't link until then. The macOS version was declared feature complete on
 2026-12-04; this is the last big item in docs/TODO.md.
 
 Decided (2026-12-05):
 - Targets: **Ubuntu 26.04.1 LTS and newer**, and **Windows 11** (not 10). APIs that only
   exist on these systems are fine, such as Windows MIDI Services and per-process loopback.
-- **Linux first**, then Windows.
-- Linux work happens on a Linux dev machine.
+- **Windows first** (changed 2026-12-05, was Linux first), then Linux. Windows work happens on
+  the user's Windows 11 PC; Linux work on a Linux dev machine. The steps below are written for
+  Linux; Windows follows the same order (see "Then Windows 11").
+- **MIDI on Windows: WinMM** (changed 2026-12-06, was Windows MIDI Services). Windows 11's
+  MIDI service makes WinMM multi-client, and Cubase's "Windows MIDI" ports have the same
+  names. libremidi's Windows MIDI Services back end would need the App SDK runtime installed
+  on every PC; worth it later only for better names or USB locations (twin devices) or
+  virtual ports, which Tormix doesn't make today.
+- **Shortcuts on Windows/Linux:** Cmd is Ctrl, Opt is Alt. Key bindings keep their stored names
+  ("Cmd+S"), so the files are the same on every system. A binding with the Mac's own Ctrl key
+  is not mapped to anything: it doesn't fire off the Mac. Full screen is F11 there (Cmd+Ctrl+F
+  on the Mac).
 - The goal is **the user's own rig on Linux**: Quantum HD 8, Scarlett 18i20 2nd gen,
   X-Touch, KeyLab mkII, MPC, the MIDI modules, VST3 instruments. Running well for other
   people is welcome, but the rig comes first.
@@ -31,18 +133,18 @@ Decided (2026-12-05):
 | Start at login | ServiceManagement | `~/.config/autostart/*.desktop` | registry `Run` key |
 | Save / folder dialogs | `mac_app.mm` | SDL3 dialogs (portal) | SDL3 dialogs |
 | Show in Finder | `showInFinder` | `xdg-open` (or the FileManager1 D-Bus call to select a file) | `explorer /select,` |
-| Window bar | native buttons in the toolbar | borderless + SDL hit test, own buttons (TODO.md) | same |
+| Window bar | native buttons in the toolbar | borderless + SDL hit test, own buttons | done |
 | Shortcuts | Cmd | Ctrl (`key_bindings.cpp`) | Ctrl |
-| Plug-in windows | NSWindow/NSView | X11 window + VST3 `IRunLoop` (Wayland only via XWayland) | HWND |
-| Rack pictures | ScreenCaptureKit | XGetImage / skip at first | PrintWindow |
-| `runLoop` (`instrument.cpp`) | CFRunLoop | drive the `IRunLoop` fds/timers | message pump |
-| DAW watch (`daw_watch.cpp`) | libproc | `/proc` | Toolhelp32 |
-| Device list, "device lost", driver volume/mute (`libaudio/src/devices.cpp`, `output.cpp`) | Core Audio | ALSA (+ PipeWire) | WASAPI, `IAudioEndpointVolume` |
-| USB vendor requests (Notepad source chooser) | IOKit | libusb | WinUSB/libusb (if the driver allows) |
-| Audio streams | RtAudio Core Audio | RtAudio ALSA; turn on PipeWire/JACK (switched off in `Dependencies.cmake` today) | RtAudio ASIO + WASAPI |
-| MIDI | libremidi Core MIDI | libremidi ALSA seq (virtual ports OK) | libremidi Windows MIDI Services (multi-client, virtual ports); WinMM is single-client |
+| Plug-in windows | NSWindow/NSView | X11 window + VST3 `IRunLoop` (Wayland only via XWayland) | HWND (done) |
+| Rack pictures | ScreenCaptureKit | XGetImage / skip at first | PrintWindow (done) |
+| `runLoop` (`instrument.cpp`) | CFRunLoop | drive the `IRunLoop` fds/timers | message pump (done) |
+| DAW watch (`daw_watch.cpp`) | libproc | `/proc` | Toolhelp32 (done) |
+| Device list, "device lost", driver volume/mute (`libaudio/src/devices.cpp`, `output.cpp`) | Core Audio | ALSA (+ PipeWire) | WASAPI, `IAudioEndpointVolume` (done) |
+| USB vendor requests (Notepad source chooser) | IOKit | libusb | WinUSB, on an interface that has it (below) |
+| Audio streams | RtAudio Core Audio | RtAudio ALSA; turn on PipeWire/JACK (switched off in `Dependencies.cmake` today) | RtAudio ASIO + WASAPI (done) |
+| MIDI | libremidi Core MIDI | libremidi ALSA seq (virtual ports OK) | libremidi WinMM, multi-client through Windows 11's MIDI service |
 | GL context | 3.2 core, `#version 150` | default branch already exists | same |
-| Signing / install | Apple Development cert, `~/Applications` | AppImage or .deb, `~/.local` | installer, signing optional |
+| Signing / install | Apple Development cert, `~/Applications` | AppImage or .deb, `~/.local` | Inno Setup, per user (done); not signed |
 
 ## The rig devices on Linux (the real risks)
 
@@ -64,6 +166,142 @@ Decided (2026-12-05):
 4. **X-Touch / KeyLab / MPC SysEx:** must pass through ALSA seq unchanged; test the
    displays.
 
+## The Notepad-8FX on Windows (looked at 2026-12-06; to test again)
+
+**These findings may be wrong**: they were made while the INTEGRA-7's Roland driver was
+probably hanging Windows' device handling (next section). A hung device-tree lock alone makes
+a driver install fail, and can keep audio endpoints from being made. At 14:02:23, as the
+Notepad was plugged in, Windows deleted a capture endpoint
+(`SWD\MMDEVAPI\{0.0.1.00000000}.{F5B57834-…}`): possibly the Notepad's own, made and lost.
+Test again with the INTEGRA-7 unplugged (or its driver gone) before deciding anything.
+
+What was seen: Windows 11 gives it its own drivers: `usbccgp` for the device, `usbaudio2`
+for the audio function (interface 0), and nothing for interface 3 ("Soundcraft DFU", the
+firmware updater's, failed install).
+
+- **It played but didn't record.** `usbaudio2` made a "Speakers (Notepad-8FX)" endpoint and
+  no capture endpoint. Soundcraft's own package (`Notepad_Firmware-Driver-ControlPanel_
+  Installer_V2.0.4_Windows.zip`) replaces the driver with Thesycon's TUSBAUDIO: it installed
+  only its control panel (`SoundcraftUSBCpl.exe`, which talks to TUSBAUDIO through its own
+  device interface `{22079E26-F787-44f9-AC63-04C59633EDA9}`), not the driver, and left the
+  Notepad with no driver at all (failed install; Device Manager's "Uninstall device" and a
+  rescan give it back to Windows' own driver). Both may have been the hung Roland driver,
+  not the Notepad or Soundcraft's package.
+- **The USB source** (vendor request 0x10 to the device, as on the Mac) needs a driver
+  Tormix can talk through. `usbVendorOut` on Windows uses WinUSB on any of the device's
+  interfaces that has it; today none has, so it says so. Binding WinUSB to the driverless
+  DFU interface (Zadig, administrator) would give Tormix the way in, without touching the
+  audio. Not done: it installs a driver, the user's call. The chooser is useless anyway
+  until the Notepad records.
+
+Both device names now match on both systems ("Speakers (Notepad-8FX)", "OUT (INTEGRA-7)").
+
+## The INTEGRA-7 on Windows: its driver hangs the PC (2026-12-06)
+
+After the Notepad's driver attempt and a reboot, Windows' MIDI service created none of its
+ports (no program saw MIDI inputs), Device Manager froze, and re-plugging USB devices crashed
+the PC: bug check 0x9F type 4 (`DRIVER_POWER_STATE_FAILURE`, a device operation waited 300 s
+for the device-tree lock; minidump `120626-18937-01.dmp`). `!analyze -v` (WinDbg's `cdb`):
+`FAILURE_BUCKET_ID 0x9F_4_RDWM1136_IMAGE_UsbHub3.sys`, so **Roland's `RDWM1136.SYS`**, the
+INTEGRA-7's driver (`VID_0582&PID_015B`, services `RDID1136`/`RDWM1136`, dated 2021-02-19),
+hung while Windows handled a device removal on `UsbHub3.sys`. A hung driver there also
+stalls the MIDI service, which checks every MIDI device at start. Likely trigger: this week's
+Windows 11 26H2 replaced the USB stack (`usbhub3`, `usbxhci`, `usbmidi2`, 10.0.26100.9974),
+and Roland's 2021 driver doesn't cope; Soundcraft's installer restarting a device probably
+set it off. It also makes the Notepad findings above doubtful. Not yet confirmed by booting with the INTEGRA-7 unplugged. Roland still sells the
+INTEGRA-7 but hasn't updated its driver.
+
+Ways forward, if Roland's driver stays broken:
+
+- **5-pin MIDI and analog audio (no code).** The INTEGRA-7's MIDI through a MIDISPORT, its
+  outputs into the Quantum. Roland's driver isn't needed; every program sees a plain port.
+- **An unofficial replacement kernel driver: no.** Windows 11 loads only kernel drivers
+  signed through Microsoft's attestation (an EV certificate); otherwise test-signing mode,
+  which weakens the PC and can't be handed to others. And a kernel driver is what can crash
+  the PC.
+- **MIDI through WinUSB, driven by Tormix (possible, a few days).** WinUSB is Microsoft's
+  signed generic driver: bound to the INTEGRA-7 once (Zadig, administrator), Tormix reads and
+  writes its MIDI endpoints itself, in user mode; a failure ends Tormix, not Windows.
+  Roland's vendor mode carries MIDI in packets close to class USB MIDI (Linux drives Roland
+  devices this way without Roland's driver). Tormix's INTEGRA features (parts, Studio Sets,
+  SysEx) keep working; other programs (Cubase) would reach it through a virtual MIDI port
+  Tormix publishes (Windows MIDI Services' virtual transport, on in 26H2). No USB audio: that
+  needs a real audio driver. First steps: read its USB descriptors, then MIDI only, with any
+  write to the device asked first.
+
+## Windows port: stopped here (2026-12-06)
+
+Windows development pauses with this branch (`port/windows`). Before merging into main: the
+branch is built and run on macOS (the Mac code touched here: `mac_app.mm` notifications and
+the plug-in window scale stub, `instrument.cpp`, `devices.cpp`, `plugin_window.hpp`,
+`platform_shell.hpp`, the RtAudio patch) and checked there. Open on Windows: the rig checks
+listed above, the INTEGRA-7, the Notepad (test again without the INTEGRA-7's driver), the rig not saving while Tormix runs (seen
+2026-12-06, not investigated: `rig.json` unchanged since 01:46 though an instrument was
+added), signing (postponed).
+
+## The Scarlett on Windows (investigated 2026-12-06)
+
+Route: **Focusrite's driver, through its own user-mode channel.** WinUSB/libusb: no. A raw
+USB pass-through: no.
+
+- `FocusriteUsb.sys` (driver 4.150.0.432) binds the whole device `USB\VID_1235&PID_8201`
+  (service `FocusriteUsb`, class "Focusrite Audio"). Windows' composite driver isn't loaded,
+  so no interface gets its own device node and WinUSB/libusb can't claim the vendor
+  interface. The only way to free it would be replacing Focusrite's driver, which also
+  takes away the audio.
+- The driver runs the Scarlett 2 session itself: it sends the init step (class IN,
+  bRequest 0, 24 bytes) and keeps a continuous reader on the vendor interface's interrupt
+  endpoint, so it gets the ACK notifications. So a second host sending raw requests
+  would clash with it even if it could.
+- The driver does have a raw control-transfer IOCTL (0x2204B8 IN / 0x2204BC OUT, 8-byte setup
+  packet), but only on `\\.\FocusriteDfu`, a device it creates for a DFU interface (class 0xFE),
+  with wIndex forced to that interface. It's the firmware updater's path (`ScarlettDfu.exe`),
+  and it doesn't exist while the 18i20 runs normally.
+- The way in: the software root device `ROOT\FOCUSRITEUSBNEW\0000` (driver
+  `FocusriteUsbSwRoot.sys`) has the interface `{ac4d0455-50d7-4498-b3cd-9a41d130b759}\PAL`,
+  which any user can open. Focusrite's library `FocusritePal64.dll` (used by Focusrite Notifier
+  and MixControl) talks to it: IOCTL 0x222000 gives the API version (0x7000), and 0x222008
+  sends `{u64 device handle, u16 category, u16 op, u32 0}` + payload and gets back
+  `{u32 status, u32 length}` + data. Category/op are the two halves of a Scarlett 2 command:
+  Pal's "fetch peaks" sends category 1, op 1 with `{u16 0, u16 count, u32 1}`, which is
+  GET_METER (0x1001) with its payload. The driver adds the packet header and the sequence
+  number, waits for the ACK and reads the answer. Category 0x400 with handle 0 is the driver
+  itself: op 4 is its state (0x58 bytes: the device handle, 48000 Hz, channel counts, …).
+  0x22200C is the notification read (not used yet).
+- Checked live, read-only: version 0x7000, the state with the device handle, and GET_METER
+  for all 56 meters (status 0, 224 bytes, levels moving). `usb_win.cpp` implements the
+  existing `Transport` on this channel (Init 1 stays local, as the driver owns the session),
+  so `Client` and the backend work unchanged. `tormix-cli scarlett probe --meters` reads the
+  18i20 on this PC through it: firmware 1653 (Init 2), clock locked, monitor and line-out
+  settings (GET_DATA), the routing (GET_MUX), all ten mixes (GET_MIX) and moving levels.
+- Writes pass through the driver (checked live 2026-12-06, with the user's go-ahead):
+  `tormix-cli set device.dim on|off --backend scarlett2` (SET_DATA + DATA_CMD, then the save
+  on quitting) was confirmed by the device and read back both ways; so were a mix gain
+  (SET_MIX: input 1 in mix J to -40 dB and back) and a route (SET_MUX: USB capture 18 from
+  ADAT 8 to ADAT 7 and back). The whole state afterwards matched a list taken before.
+- Notifications: 0x22200C (from FocusritePal64.dll) is a read with no input that stays
+  pending until the driver has news, then gives 16 bytes `{u32 kind, u32 bits, u64 device
+  handle}`. Kind 0x20 is a device's notification word (Pal hands `bits` to the device with
+  that handle); kinds 1, 2 and 8 are device-list changes. Not read: the backend doesn't use
+  notifications on any system (it reads the whole state every 2 s, which catches front-panel
+  changes), so the transport only makes up the ACKs.
+- Focusrite Control 2 running alongside doesn't block this route (the driver serves several
+  clients); the backend's process rule still warns about it.
+
+## Quantum meters on Windows (measured 2026-12-06)
+
+- PreSonusHardwareAccessService sends the meter datagrams at the Mac's rate (~350/s, all 66
+  slots each), but in batches: nothing for ~85 ms (sometimes ~170 ms), then ~30 at once.
+  The backend's loop wakes every 10 ms and never stalled. So a meter moves 90–250 ms after a
+  note, while the sound itself is prompt; the Quantum's buffer size (512 or 128) makes no
+  difference. Universal Control's meters look just as late (seen by eye), so it's PreSonus's
+  Windows service, not Tormix.
+- The backend published every 33 ms, so every other event fell between batches and showed
+  all meters silent. Now it publishes only when datagrams came, or silence after 300 ms
+  without any.
+- MIDI isn't part of the lag: an identity request to the INTEGRA-7 and its reply take
+  ~1.5 ms through WinMM (midisrv).
+
 ## Steps (Linux)
 
 1. **Build on the box:** install the toolchain (GCC 15 or Clang, CMake, Ninja, ALSA,
@@ -79,14 +317,15 @@ Decided (2026-12-05):
    lost/driver volume, latency limit, recording and export.
 6. **VST3:** load `.so` plug-ins from `~/.vst3`, `/usr/lib/vst3`, `/usr/local/lib/vst3`;
    X11 plug-in windows and the run loop; rack pictures later.
-7. **Scarlett** (see above).
+7. **Scarlett** (see above). On Windows: through Focusrite's driver (`usb_win.cpp`, see
+   "The Scarlett on Windows"); reads and writes work (settings, mixes, routing).
 8. **Quantum** (see above; investigation first, with the user).
 9. **Package:** AppImage or .deb + a `.desktop` file and icon; "installed = latest build"
    like on the Mac.
 
 Then Windows 11, same order (build, shell, MIDI via Windows MIDI Services, ASIO/WASAPI,
 HWND plug-in windows, Quantum via Universal Control for Windows, Scarlett via the
-Focusrite driver: direct USB is doubtful there).
+Focusrite driver's own channel: direct USB is not possible there).
 
 ## Open questions
 

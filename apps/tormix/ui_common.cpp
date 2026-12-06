@@ -170,12 +170,13 @@ bool ToolbarBand::onControl(float x, float y) const {
 void Toolbar::beginGroup(const char* title, float width) {
   if (!first_) noteGroup();
   if (!first_) {
-    if (ImGui::GetItemRectMax().x + kGroupGap + width <= right_) {
+    if (ImGui::GetItemRectMax().x + kGroupGap + width <= rowRight()) {
       ImGui::SameLine(0, kGroupGap);
       const ImVec2 c = ImGui::GetCursorScreenPos();
       dl_->AddLine(ImVec2(c.x - kGroupGap * 0.5f, c.y + 2), ImVec2(c.x - kGroupGap * 0.5f, c.y + groupH_ - 2), kDivider);
     } else {
       ImGui::Dummy(ImVec2(0, 2));
+      firstRow_ = false;
     }
   }
   if (first_ && band_.leadingInset > 0.0f) {
@@ -189,7 +190,8 @@ void Toolbar::beginGroup(const char* title, float width) {
 
 void Toolbar::beginRightGroup(float width) {
   if (!first_) noteGroup();
-  if (ImGui::GetItemRectMax().x + kGroupGap + width <= right_) ImGui::SameLine(right_ - winPos_.x - width);
+  if (ImGui::GetItemRectMax().x + kGroupGap + width <= rowRight()) ImGui::SameLine(rowRight() - winPos_.x - width);
+  else firstRow_ = false;
   first_ = false;
   ImGui::BeginGroup();
   if (captions_) caption("");

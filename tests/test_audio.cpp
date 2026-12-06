@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "tormix/audio/output.hpp"
+#include "tormix/audio/devices.hpp"
 #include "tormix/platform/levels.hpp"
 #include "tormix/audio/tone.hpp"
 #include "tormix/audio/encode.hpp"
@@ -24,6 +25,41 @@ TEST_CASE("audio: output pairs") {
   CHECK(pairName(4) == "5/6");
   CHECK(pairs(5) == std::vector<int>{0, 2});
   CHECK(pairs(1).empty());
+}
+
+TEST_CASE("audio: a setting finds its device, an ASIO driver by its stem") {
+  CHECK(matchDevice("Roland: INTEGRA-7 48kHz", "INTEGRA-7"));
+  CHECK(matchDevice("Main L/R (2- Quantum HD 8)", "quantum hd 8"));
+  // The driver is named for the family, the setting for the device (the mixer's name).
+  CHECK(matchDevice("Quantum HD ASIO", "Quantum HD 8"));
+  CHECK(matchDevice("AudioBox ASIO Driver", "AudioBox USB 96"));
+  CHECK(matchDevice("Focusrite USB ASIO", "Scarlett 18i20"));
+  CHECK_FALSE(matchDevice("Quantum ES ASIO", "Quantum HD 8"));
+  CHECK_FALSE(matchDevice("Focusrite USB ASIO", "Quantum HD 8"));
+  CHECK_FALSE(matchDevice("Steinberg built-in ASIO Driver", "Quantum HD 8"));
+  CHECK_FALSE(matchDevice("Speakers (Focusrite USB Audio)", "Scarlett 18i20"));  // not ASIO
+  CHECK_FALSE(matchDevice("ASIO", "anything"));  // no stem
+}
+
+TEST_CASE("audio: a device's own volume controls read within their range (only reads)") {
+  CHECK(volumeControls("No Such Device Anywhere").empty());
+  CHECK_FALSE(volumeDb("No Such Device Anywhere", false, 0).has_value());
+  // Whatever this computer has (none on a build machine without sound): each control reads
+  // a level within its range.
+  for (const auto& d : systemDevices()) {
+    for (const auto& c : volumeControls(d.name)) {
+      INFO(d.name << " channel " << c.channel << (c.input ? " in" : " out"));
+      CHECK((c.hasVolume || c.hasMute));
+      if (c.hasVolume) {  // a mute-only control (the INTEGRA-7's master on macOS) has no range
+        CHECK(c.maxDb > c.minDb);
+        if (const auto db = volumeDb(d.name, c.input, c.channel)) {
+          CHECK(*db >= c.minDb - 0.01);
+          CHECK(*db <= c.maxDb + 0.01);
+        }
+      }
+      if (c.hasMute) CHECK(muted(d.name, c.input, c.channel).has_value());
+    }
+  }
 }
 
 TEST_CASE("audio: test tone goes to its pair only, at its level, without clicks") {

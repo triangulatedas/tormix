@@ -68,9 +68,17 @@ struct CommandInfo {
   std::string_view label;       // shown in the shortcuts window
   // Key name (ImGui's: "PageUp", "Period"), after the modifiers it needs: "Cmd+", "Ctrl+",
   // "Opt+", "Shift+" (in that order). Empty = unbound. Cubase's own keys where it has one.
+  // Off the Mac, Cmd is Ctrl and Opt is Alt; the Mac's Ctrl has no key there.
   std::string_view defaultKey;
   std::string_view description = {};  // one or two sentences: what it does (the controller help)
 };
+
+// Full screen: each system's own key for it.
+#if defined(__APPLE__)
+inline constexpr std::string_view kFullScreenKey = "Cmd+Ctrl+F";
+#else
+inline constexpr std::string_view kFullScreenKey = "F11";
+#endif
 
 inline constexpr std::array kCommands{
     CommandInfo{Command::ToggleMainAux, "faders.toggle", "Faders: Main L/R or the last aux mix", "G", "The faders switch between the main mix (Main L/R) and the aux mix shown last."},
@@ -100,7 +108,7 @@ inline constexpr std::array kCommands{
     CommandInfo{Command::ToggleTrackPanel, "panel.track", "Track panel (left)", "Cmd+Opt+L", "Shows or hides the track settings panel on the left."},    // Cubase: left zone
     CommandInfo{Command::ToggleRack, "panel.rack", "Instruments rack (right)", "Cmd+Opt+R", "Shows or hides the software instruments on the right."},     // Cubase: right zone
     CommandInfo{Command::ToggleKeyboard, "panel.keyboard", "Keyboard with key ranges", "Cmd+Opt+E", "Shows or hides the keyboard with the tracks' key ranges at the bottom."},  // Cubase: lower zone
-    CommandInfo{Command::FullScreen, "window.fullscreen", "Full screen", "Cmd+Ctrl+F", "The window fills the screen; again: back."},
+    CommandInfo{Command::FullScreen, "window.fullscreen", "Full screen", kFullScreenKey, "The window fills the screen; again: back."},
     CommandInfo{Command::CloseWindow, "window.close", "Close the window", "Cmd+W", "Closes the window; Tormix stays in the menu bar."},
     CommandInfo{Command::TransportPlay, "transport.play", "Recorder: play / pause", "Space", "Plays the recorder from the playhead; while it plays: stops where it is."},
     CommandInfo{Command::TransportRecord, "transport.record", "Recorder: record", "R", "Records on the tracks marked Record, from the playhead."},

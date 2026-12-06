@@ -26,6 +26,12 @@ set(TORMIX_EMBEDS
   "${vorbis_SOURCE_DIR}/COPYING|tormix_license_vorbis"
   "${flac_SOURCE_DIR}/COPYING.Xiph|tormix_license_flac"
   "${lame_SOURCE_DIR}/COPYING|tormix_license_lame")
+# Windows: the ASIO SDK's license (inside RtAudio, used under GPLv3, Tormix's own), and the icon
+# notifications show (written next to the settings when Tormix registers for them).
+if(WIN32)
+  list(APPEND TORMIX_EMBEDS "${PROJECT_SOURCE_DIR}/LICENSE|tormix_license_asio"
+                            "${PROJECT_SOURCE_DIR}/design/logo/tormix-icon-1024.png|tormix_app_icon_png")
+endif()
 set(TORMIX_EMBED_SOURCES "")
 foreach(entry IN LISTS TORMIX_EMBEDS)
   string(REPLACE "|" ";" parts "${entry}")
@@ -96,7 +102,7 @@ if(APPLE)
   set(TORMIX_ICNS "${PROJECT_SOURCE_DIR}/design/logo/Tormix.icns")
   target_sources(tormix PRIVATE "${TORMIX_ICNS}" mac_app.mm)
   set_source_files_properties(mac_app.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-  target_link_libraries(tormix PRIVATE "-framework AppKit" "-framework ServiceManagement" "-framework ScreenCaptureKit" "-framework UniformTypeIdentifiers")
+  target_link_libraries(tormix PRIVATE "-framework AppKit" "-framework ServiceManagement" "-framework ScreenCaptureKit" "-framework UniformTypeIdentifiers" "-framework UserNotifications")
   set_source_files_properties("${TORMIX_ICNS}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   configure_file(Info.plist.in "${CMAKE_CURRENT_BINARY_DIR}/Info.plist" @ONLY)
   # The signature. "-" (ad hoc) is new with every build, so macOS asks again for what the
@@ -126,9 +132,40 @@ if(APPLE)
   endif()
 endif()
 
-# Windows: the icon in the .exe (Explorer, taskbar).
+# Windows: the icon in the .exe (Explorer, taskbar), and the shell (platform_shell.hpp).
 if(WIN32)
   set(TORMIX_ICO "${PROJECT_SOURCE_DIR}/design/logo/Tormix.ico")
   configure_file(tormix.rc.in "${CMAKE_CURRENT_BINARY_DIR}/tormix.rc" @ONLY)
-  target_sources(tormix PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/tormix.rc")
+  target_sources(tormix PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/tormix.rc" shell_win.cpp plugin_window_win.cpp)
+  target_link_libraries(tormix PRIVATE ole32 shell32 uuid advapi32 dwmapi comctl32 runtimeobject)  # runtimeobject: toasts (C++/WinRT)
+  # The toasts' C++/WinRT headers: the ones libremidi generates (a newer C++/WinRT than the
+  # SDK's), as one program can't mix the two versions.
+  if(EXISTS "${CMAKE_BINARY_DIR}/cppwinrt/winrt/base.h")
+    target_include_directories(tormix BEFORE PRIVATE "${CMAKE_BINARY_DIR}/cppwinrt")
+  endif()
+  # A windowed program: no console window opens with it. main() stays the entry point (no
+  # WinMain); attachParentConsole() still prints to the terminal it was started from.
+  set_target_properties(tormix PROPERTIES WIN32_EXECUTABLE TRUE)
+  if(MSVC)
+    target_link_options(tormix PRIVATE /ENTRY:mainCRTStartup)
+  endif()
+  # What the installer carries (installer/tormix.iss): tormix.exe, the C++ runtime beside it
+  # (app-local, so no separate redistributable), the licences.
+  install(TARGETS tormix RUNTIME DESTINATION . COMPONENT tormix)
+  set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION .)
+  set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT tormix)
+  set(CMAKE_INSTALL_UCRT_LIBRARIES FALSE)  # Windows 10 and 11 have the UCRT
+  include(InstallRequiredSystemLibraries)
+  install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" DESTINATION . RENAME LICENSE.txt COMPONENT tormix)
+  install(FILES "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" DESTINATION . COMPONENT tormix)
+  # cmake --build build-win --target installer: build/Tormix-<version>-Setup.exe (Inno Setup 6).
+  add_custom_target(installer
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "${CMAKE_BINARY_DIR}/installer-stage"
+    COMMAND ${CMAKE_COMMAND} --install "${CMAKE_BINARY_DIR}" --prefix "${CMAKE_BINARY_DIR}/installer-stage" --component tormix
+    COMMAND ${CMAKE_COMMAND} "-DEXE=$<TARGET_FILE:tormix>" "-DSRC=${PROJECT_SOURCE_DIR}"
+            "-DSTAGE=${CMAKE_BINARY_DIR}/installer-stage" "-DOUT=${CMAKE_BINARY_DIR}"
+            -P "${PROJECT_SOURCE_DIR}/cmake/WindowsInstaller.cmake"
+    DEPENDS tormix
+    COMMENT "Tormix installer"
+    VERBATIM)
 endif()

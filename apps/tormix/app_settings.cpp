@@ -31,9 +31,7 @@
 #include "midi_view.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
-#ifdef __APPLE__
-#include "mac_app.hpp"
-#endif
+#include "platform_shell.hpp"
 
 namespace tormix::desktop {
 
@@ -215,16 +213,14 @@ void App::drawDawPrefs() {
 
 void App::drawGeneralPrefs() {
   caption("TORMIX");
-  if (ImGui::Checkbox("Keep running in the menu bar when the window is closed", &layouts_.keepRunning)) markLayoutDirty();
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Routing, instruments and the controller go on; the icon in the menu bar opens it again");
-#ifdef __APPLE__
+  if (ImGui::Checkbox(std::format("Keep running in the {} when the window is closed", kTrayPlace).c_str(), &layouts_.keepRunning)) markLayoutDirty();
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Routing, instruments and the controller go on; the icon in the %s opens it again", kTrayPlace);
   bool login = startsAtLogin();
   if (ImGui::Checkbox("Start at login", &login)) {
     const auto error = setStartAtLogin(login);
     status_ = !error.empty() ? error : login ? "Tormix starts at login" : "Tormix no longer starts at login";
   }
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("With \"Keep running\" on, it starts in the menu bar");
-#endif
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("With \"Keep running\" on, it starts in the %s", kTrayPlace);
   ImGui::Dummy(ImVec2(0, 8));
   caption("PROJECTS");
   {
@@ -246,11 +242,9 @@ void App::drawGeneralPrefs() {
       status_ = std::format("Reels are kept in {} now", to.string());
     };
     ImGui::SameLine();
-#ifdef __APPLE__
     if (ui::iconSegment("##projects", ui::Icon::File, false, theme::kControlOn, ui::Seg::Only))
       if (const auto p = chooseFolder("Where Tormix keeps its reels (they move there)", folder.string()); !p.empty()) moveTo(p);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Choose another folder: the reels move there");
-#endif
     if (!layouts_.projectsFolder.empty()) {
       ImGui::SameLine(0, 2);
       if (ui::iconSegment("##projectsdefault", ui::Icon::Undo, false, theme::kControlOn, ui::Seg::Only)) moveTo(defaultProjectsFolder());

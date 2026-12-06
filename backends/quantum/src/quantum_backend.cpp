@@ -39,6 +39,7 @@ constexpr auto kPresenceInterval = 1s;  // how often the system is asked whether
 constexpr auto kReconnectDelay = 2s;
 constexpr auto kNoStateWait = 5s;  // the Quantum there but no state from ucdaemon this long: connect again
 constexpr auto kMeterInterval = 33ms;  // publish meter peaks ~30 times a second
+constexpr auto kMeterStale = 300ms;    // no meter datagrams this long: publish silence
 constexpr auto kDeviceListGrace = 1s;  // wait this long for UpdateDevices before using defaults
 
 std::string subscribeJson() {
@@ -180,6 +181,9 @@ class QuantumBackend final : public IMixerBackend {
   }
   // Takes what an announcement says; true when it differs from what is used now.
   bool follow(const ucnet::Announcement& a) {
+    // --port: that daemon only. Another one announcing (Universal Control running on the same
+    // machine as a test's fake daemon, say) says nothing about this one's mixer.
+    if (portGiven_ && a.port != options_.port) return false;
     bool moved = false;
     if (!portGiven_ && a.port != options_.port) {
       options_.port = a.port;
@@ -230,6 +234,7 @@ class QuantumBackend final : public IMixerBackend {
     std::optional<DeviceModel> model;
     std::vector<float> meterPeaks;  // max per meter slot since the last MetersEvent
     auto lastMeters = Clock::now();
+    bool meterFresh = false;  // datagrams since the last MetersEvent
     // ucdaemon keeps a Quantum that is switched off in its list, with the state it had: the
     // system's USB audio device is what tells. Gone (twice in a row, a second apart): this
     // connection ends, the app shows it lost. Not there when the model came: held back until
@@ -387,9 +392,15 @@ class QuantumBackend final : public IMixerBackend {
           float& peak = meterPeaks[meters->offset + i];
           peak = std::max(peak, static_cast<float>(meters->levels[i]) / 65535.0f);
         }
+        meterFresh = true;
       }
-      if (model && !meterPeaks.empty() && Clock::now() - lastMeters >= kMeterInterval) {
+      // Only levels that came since the last event: on Windows ucdaemon sends the datagrams in
+      // batches every ~85 ms, and an event between two batches would show every meter silent.
+      // Nothing for a while (the stream stopped): the meters fall to silence.
+      if (model && !meterPeaks.empty() && Clock::now() - lastMeters >= kMeterInterval &&
+          (meterFresh || Clock::now() - lastMeters >= kMeterStale)) {
         lastMeters = Clock::now();
+        meterFresh = false;
         MetersEvent ev{model->info.id, {}};
         const auto auxCount = static_cast<std::size_t>(std::ranges::count_if(model->mixes, [](const Mix& mx) { return mx.id != "main"; }));
         ev.levels.reserve(meterPeaks.size());

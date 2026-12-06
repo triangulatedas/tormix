@@ -7,8 +7,12 @@
 
 #include "tormix/platform/text.hpp"
 
-#ifdef __APPLE__
+#if defined(__APPLE__)
 #include <libproc.h>
+#elif defined(_WIN32)
+#include <cctype>
+
+#include "tormix/platform/processes.hpp"
 #endif
 
 namespace tormix::desktop {
@@ -16,11 +20,14 @@ namespace tormix::desktop {
 bool isDawName(const std::string& programName) {
   const std::string n = platform::lower(programName);
   // Names start with these (Cubase and Nuendo carry a version: "Cubase 15").
-  static constexpr std::array<std::string_view, 10> kPrefixes{"cubase",      "nuendo",  "logic pro", "bitwig studio",
-                                                              "studio one",  "reaper",  "pro tools", "fl studio",
-                                                              "reason",      "digital performer"};
+  // Windows program files: "Cubase15", "ProTools", "FL64", "Ableton Live 12 Suite".
+  static constexpr std::array<std::string_view, 11> kPrefixes{
+      "cubase",    "nuendo",   "logic pro", "bitwig studio",     "studio one",  "reaper",
+      "pro tools", "protools", "fl studio", "digital performer", "ableton live"};
   if (std::ranges::any_of(kPrefixes, [&](std::string_view p) { return n.starts_with(p); })) return true;
-  return n == "live";  // Ableton Live's program is just "Live"
+  // Whole words only: Ableton Live's program on the Mac is just "Live"; "Reason" but not
+  // ReasonLabs (an antivirus on Windows).
+  return n == "live" || n == "fl64" || n == "reason" || n.starts_with("reason ");
 }
 
 std::string findRunningDaw() {
@@ -34,6 +41,19 @@ std::string findRunningDaw() {
   for (const pid_t pid : pids) {
     if (pid <= 0 || proc_name(pid, name.data(), static_cast<std::uint32_t>(name.size())) <= 0) continue;
     if (std::string n = name.data(); isDawName(n)) return n;
+  }
+#elif defined(_WIN32)
+  for (const auto& p : platform::listProcesses()) {
+    std::string n = p.name;
+    if (n.size() > 4 && platform::equalsNoCase(std::string_view(n).substr(n.size() - 4), ".exe")) n.resize(n.size() - 4);
+    if (!isDawName(n)) continue;
+    // "Cubase15.exe" -> "Cubase 15", as the Mac names it (but FL Studio's "FL64" stays).
+    std::size_t digits = n.size();
+    while (digits > 0 && std::isdigit(static_cast<unsigned char>(n[digits - 1]))) --digits;
+    if (digits > 0 && digits < n.size() && std::isalpha(static_cast<unsigned char>(n[digits - 1])) &&
+        !platform::equalsNoCase(n, "fl64"))
+      n.insert(digits, " ");
+    return n;
   }
 #endif
   return {};

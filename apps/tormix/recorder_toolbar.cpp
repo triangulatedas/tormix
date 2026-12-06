@@ -2,6 +2,8 @@
 // project window (the reel, tempo and markers, the click).
 #include "recorder_view.hpp"
 
+#include "key_bindings.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cfloat>
@@ -315,7 +317,7 @@ void RecorderView::drawProjectReel() {
     saveNow();
     reveal(folder);
   }
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Show the reel's folder in Finder");
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Show the reel's folder in %s", kFileManager);
   ImGui::EndDisabled();
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
@@ -568,7 +570,7 @@ void RecorderView::drawEditTools() {
     if (i) ImGui::SameLine(0, 1);
     const auto& [id, icon, tool, tip] = tools[i];
     if (ui::iconSegment(id, icon, tool_ == tool, theme::kControlOn, segPos(i, tools.size()))) tool_ = tool;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", forKeyboard(tip).c_str());
   }
   ImGui::SameLine(0, 6);
   const bool oneClip = segmentsClip().second != 0;
@@ -576,8 +578,8 @@ void RecorderView::drawEditTools() {
   if (ui::iconSegment("##combine", ui::Icon::Combine, false, theme::kControlOn, ui::Seg::First)) combineSegments();
   ImGui::EndDisabled();
   if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-    ImGui::SetTooltip(oneClip ? "Combine: the selected segments become the clip's comp, its one take.\nIts takes are deleted, and what was outside the segments with them"
-                              : "Combine: select segments in one clip's take lanes first\n(drag in a take lane; Cmd+drag for one more)");
+    ImGui::SetTooltip("%s", forKeyboard(oneClip ? "Combine: the selected segments become the clip's comp, its one take.\nIts takes are deleted, and what was outside the segments with them"
+                              : "Combine: select segments in one clip's take lanes first\n(drag in a take lane; Cmd+drag for one more)").c_str());
   ImGui::SameLine(0, 1);
   const bool segs = anySegmentSelected();
   ImGui::BeginDisabled(!selTake_ && !selClip_ && !segs);
@@ -589,12 +591,12 @@ void RecorderView::drawEditTools() {
   ImGui::BeginDisabled(!canUndo_);
   if (ui::iconSegment("##undo", ui::Icon::Undo, false, theme::kControlOn, ui::Seg::Middle)) undo();
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Undo the last take or edit  (Cmd+Z)");
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", forKeyboard("Undo the last take or edit  (Cmd+Z)").c_str());
   ImGui::SameLine(0, 1);
   ImGui::BeginDisabled(!canRedo_);
   if (ui::iconSegment("##redo", ui::Icon::Redo, false, theme::kControlOn, ui::Seg::Last)) redo();
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Redo  (Cmd+Shift+Z)");
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", forKeyboard("Redo  (Cmd+Shift+Z)").c_str());
 }
 
 // ---------- the toolbar ----------
@@ -608,14 +610,12 @@ void RecorderView::drawReelMenu() {
   Toolbar::popupBelowItem();
   if (ImGui::BeginPopup("##reels")) {
     if (ImGui::MenuItem("New reel")) newReel();
-    if (ImGui::MenuItem("Undo the last take", "Cmd+Z", false, canUndo_)) undo();
-    if (ImGui::MenuItem("Show in Finder", nullptr, false, std::filesystem::exists(reelsDir_ / reelName_))) {
+    if (ImGui::MenuItem("Undo the last take", menuKey("Cmd+Z").c_str(), false, canUndo_)) undo();
+    if (ImGui::MenuItem(std::format("Show in {}", kFileManager).c_str(), nullptr, false, std::filesystem::exists(reelsDir_ / reelName_))) {
       saveNow();
-#ifdef __APPLE__
       showInFinder((reelsDir_ / reelName_).string(), false);
-#endif
     }
-    if (ImGui::MenuItem("Export...", "Cmd+E", false, !recording_)) showExport_ = true;
+    if (ImGui::MenuItem("Export...", menuKey("Cmd+E").c_str(), false, !recording_)) showExport_ = true;
     if (ImGui::MenuItem("Project settings...", "name, tempo, click")) openProject("reel");
     const auto reels = midi::listReels(reelsDir_);
     if (!reels.empty()) {
@@ -641,7 +641,7 @@ void RecorderView::drawToolbar(Toolbar& tb) {
   if (ui::iconSegment("##export", ui::Icon::Export, false, theme::kControlOn, ui::Seg::Only)) showExport_ = true;
   ImGui::EndDisabled();
   if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-    ImGui::SetTooltip("Export  (Cmd+E)\nThe MIDI tracks as a MIDI file, or the audio as a mix or stems:\nWAV, FLAC, MP3 or OGG");
+    ImGui::SetTooltip("%s", forKeyboard("Export  (Cmd+E)\nThe MIDI tracks as a MIDI file, or the audio as a mix or stems:\nWAV, FLAC, MP3 or OGG").c_str());
   tb.endGroup();
   const float seg = ui::iconSegmentWidth();
   tb.beginGroup("TRANSPORT", seg * 6 + 5);

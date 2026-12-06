@@ -41,9 +41,8 @@
 #include "tormix/audio/plugins.hpp"
 #include "logo.hpp"
 #include "ui_common.hpp"
-#ifdef __APPLE__
-#include "mac_app.hpp"
-#endif
+#include "platform_shell.hpp"
+#include "plugin_window.hpp"
 #include "tormix/version.hpp"
 #include "tormix/backends/registry.hpp"
 #include "screenshot.hpp"
@@ -189,6 +188,7 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
     else if (a == "--sysex") o.sysex = true;
     else if (a == "--instruments") o.instruments = true;
     else if (a == "--add-device") o.addDevice = true;
+    else if (a == "--at-login") {}  // Windows: the login started it (the shell's startedAtLogin reads it)
     else return std::nullopt;
   }
   return o;
@@ -248,7 +248,7 @@ void applyStyle(float scale) {
 
 }  // namespace
 
-#ifdef __APPLE__
+#ifdef TORMIX_HAS_PLUGIN_WINDOWS
 // Developer check of the rack's pictures: opens an instrument's own window (no audio, no
 // MIDI), lets it draw, takes the picture the rack would keep and writes it as a PNG.
 int capturePlugin(const std::string& name, const std::filesystem::path& out) {
@@ -359,6 +359,28 @@ std::optional<WindowFrame> loadWindowFrame(const std::filesystem::path& file) {
   return f;
 }
 
+// A window without a system frame (kOwnWindowButtons): its edges and corners resize it, except
+// maximised or in full screen. `p` in window coordinates.
+[[maybe_unused]] SDL_HitTestResult resizeEdgeAt(SDL_Window* w, const SDL_Point& p) {  // unused on macOS
+  if (SDL_GetWindowFlags(w) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN)) return SDL_HITTEST_NORMAL;
+  int ww = 0, wh = 0;
+  SDL_GetWindowSize(w, &ww, &wh);
+  const float scale = SDL_GetWindowDisplayScale(w) > 0 ? SDL_GetWindowDisplayScale(w) : 1.0f;
+  const int edge = static_cast<int>(6.0f * scale), corner = static_cast<int>(14.0f * scale);
+  const bool left = p.x < edge, right = p.x >= ww - edge, top = p.y < edge, bottom = p.y >= wh - edge;
+  const bool nearLeft = p.x < corner, nearRight = p.x >= ww - corner;
+  const bool nearTop = p.y < corner, nearBottom = p.y >= wh - corner;
+  if ((top && nearLeft) || (left && nearTop)) return SDL_HITTEST_RESIZE_TOPLEFT;
+  if ((top && nearRight) || (right && nearTop)) return SDL_HITTEST_RESIZE_TOPRIGHT;
+  if ((bottom && nearLeft) || (left && nearBottom)) return SDL_HITTEST_RESIZE_BOTTOMLEFT;
+  if ((bottom && nearRight) || (right && nearBottom)) return SDL_HITTEST_RESIZE_BOTTOMRIGHT;
+  if (top) return SDL_HITTEST_RESIZE_TOP;
+  if (bottom) return SDL_HITTEST_RESIZE_BOTTOM;
+  if (left) return SDL_HITTEST_RESIZE_LEFT;
+  if (right) return SDL_HITTEST_RESIZE_RIGHT;
+  return SDL_HITTEST_NORMAL;
+}
+
 void saveWindowFrame(const std::filesystem::path& file, const WindowFrame& f) {
   if (f.w < 400 || f.h < 300) return;
   (void)tormix::platform::writeFileAtomic(file, std::format("{} {} {} {} {} {}\n", f.x, f.y, f.w, f.h, f.maximized ? 1 : 0, f.fullscreen ? 1 : 0));
@@ -366,6 +388,9 @@ void saveWindowFrame(const std::filesystem::path& file, const WindowFrame& f) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#if defined(_WIN32)
+  tormix::desktop::attachParentConsole();
+#endif
   // A plug-in scan's child process: reads one VST3 file, prints what's in it, exits (see
   // tormix::audio::plugins::scan). Before anything else starts: no window, no MIDI.
   if (argc == 3 && std::string_view(argv[1]) == "--probe-plugin") {
@@ -400,6 +425,9 @@ int main(int argc, char** argv) {
 
   // Closing the window may leave Tormix running in the menu bar: SDL mustn't quit on it.
   SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
+  // A second start shows the running Tormix's window instead. Screenshots and plug-in
+  // pictures are tools that run beside it.
+  if (opts->screenshot.empty() && opts->capturePlugin.empty() && !tormix::desktop::claimSingleInstance()) return 0;
   if (!SDL_Init(SDL_INIT_VIDEO)) {
     std::println(stderr, "SDL_Init failed: {}", SDL_GetError());
     return 1;
@@ -417,7 +445,7 @@ int main(int argc, char** argv) {
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
 #endif
   SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-#ifdef __APPLE__
+#ifdef TORMIX_HAS_PLUGIN_WINDOWS
   if (!opts->capturePlugin.empty()) return capturePlugin(opts->capturePlugin, opts->captureOut);
 #endif
 
@@ -496,15 +524,18 @@ int main(int argc, char** argv) {
     if (opts->sysex) app.openSysex();
     if (opts->instruments) app.openInstruments();
     if (opts->addDevice) app.openAddDevice();
-#ifdef __APPLE__
     tormix::desktop::routeAboutMenu([&app] { app.openAbout(); });
     // No system title bar: the toolbar is the top of the window. Dragging an empty part of it
-    // moves the window; double-clicking does what a title bar does (System Settings).
+    // moves the window; double-clicking does what a title bar does (macOS: System Settings;
+    // Windows does it itself). Off the Mac the window has no frame: its edges resize it.
     tormix::desktop::useCustomTitleBar(window);
     SDL_SetWindowHitTest(
         window,
         [](SDL_Window* w, const SDL_Point* p, void* data) -> SDL_HitTestResult {
           const auto* a = static_cast<const tormix::desktop::App*>(data);
+          if constexpr (tormix::desktop::kOwnWindowButtons) {
+            if (const auto edge = resizeEdgeAt(w, *p); edge != SDL_HITTEST_NORMAL) return edge;
+          }
           if (!a->titleBarAt(static_cast<float>(p->x), static_cast<float>(p->y))) return SDL_HITTEST_NORMAL;
           if (tormix::desktop::isDoubleClick()) {
             tormix::desktop::titleBarDoubleClick(w);
@@ -513,7 +544,12 @@ int main(int argc, char** argv) {
           return SDL_HITTEST_DRAGGABLE;
         },
         &app);
-#endif
+    if constexpr (tormix::desktop::kOwnWindowButtons) {
+      tormix::desktop::systemMaximizeButton(
+          window, [&app](float x, float y) { return app.maximizeButtonAt(x, y); },
+          [&app](int state) { app.setMaximizeButtonState(state); },
+          [window] { tormix::desktop::titleBarDoubleClick(window); });
+    }
     // In the menu bar: with the window closed Tormix keeps routing MIDI and driving the
     // controller; its icon in the menu bar opens the window again or quits.
     static bool openWindow = false, quit = false;
@@ -521,16 +557,12 @@ int main(int argc, char** argv) {
     auto show = [&] {
       SDL_ShowWindow(window);
       SDL_RaiseWindow(window);
-#ifdef __APPLE__
       tormix::desktop::showInDock(true);
-#endif
       shown = true;
     };
     auto hide = [&] {
       SDL_HideWindow(window);
-#ifdef __APPLE__
       tormix::desktop::showInDock(false);
-#endif
       shown = false;
     };
     SDL_Tray* tray = nullptr;
@@ -556,13 +588,9 @@ int main(int argc, char** argv) {
       entry(1, nullptr, nullptr);
       entry(2, "Quit Tormix", [](void*, SDL_TrayEntry*) { quit = true; });
     };
-#ifdef __APPLE__
-    // Started by the login: straight to the menu bar.
+    // Started by the login: straight to the menu bar (the notification area on Windows).
     const bool startHidden = app.keepRunning() && opts->screenshot.empty() && tormix::desktop::startedAtLogin();
     tormix::desktop::onReopen([] { openWindow = true; });
-#else
-    const bool startHidden = false;
-#endif
     // Where the window was last time (not for screenshots: those keep the default size).
     const bool keepFrame = opts->screenshot.empty();
     const auto frameFile = dir / "window.txt";
@@ -621,7 +649,14 @@ int main(int argc, char** argv) {
         for (int b = 0; b < 3; ++b)
           if (imio.MouseDown[b] && !(real & kMask[static_cast<std::size_t>(b)])) imio.AddMouseButtonEvent(b, false);
       }
-      if (std::exchange(openWindow, false) && !shown) show();
+      if (std::exchange(openWindow, false)) {
+        // Opened again: shown, or brought back from the taskbar and to the front.
+        if (!shown) show();
+        else {
+          if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(window);
+          SDL_RaiseWindow(window);
+        }
+      }
       // Not drawn (closed, or in the Dock): the rest goes on, at about 100 updates a second.
       if (!shown || (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) {
         app.update();
@@ -637,6 +672,11 @@ int main(int argc, char** argv) {
           if (app.keepRunning() && tray) hide();
           else running = false;
           break;
+        case tormix::desktop::App::WindowRequest::Minimize: SDL_MinimizeWindow(window); break;
+        case tormix::desktop::App::WindowRequest::Maximize:
+          if (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) SDL_RestoreWindow(window);
+          else SDL_MaximizeWindow(window);
+          break;
         case tormix::desktop::App::WindowRequest::None: break;
       }
       if (auto t = app.windowTitle(); t != title) {
@@ -647,14 +687,16 @@ int main(int argc, char** argv) {
       ImGui_ImplOpenGL3_NewFrame();
       ImGui_ImplSDL3_NewFrame();
       ImGui::NewFrame();
-#ifdef __APPLE__
       // The window buttons sit in the toolbar's first row; the toolbar starts after them.
       app.toolbarBand().leadingInset = tormix::desktop::placeWindowButtons(window, app.toolbarBand().rowBottom);
-#endif
+      if constexpr (tormix::desktop::kOwnWindowButtons) {
+        const auto flags = SDL_GetWindowFlags(window);
+        app.setWindowButtons((flags & SDL_WINDOW_FULLSCREEN) == 0, (flags & SDL_WINDOW_MAXIMIZED) != 0);
+      }
       app.draw();
       ImGui::Render();
 
-#ifdef __APPLE__
+#ifdef TORMIX_HAS_PLUGIN_WINDOWS
       // A plug-in window that draws with OpenGL (CS-80 V4) makes its own context current on this
       // thread and leaves it so; SDL doesn't notice (it skips a MakeCurrent it thinks is done), and
       // the window would show its last frame for good. Make ours current again, for real.
@@ -679,11 +721,9 @@ int main(int argc, char** argv) {
     }
     keepWindowFrame();
     if (tray) SDL_DestroyTray(tray);
-#ifdef __APPLE__
     tormix::desktop::onReopen({});
     tormix::desktop::routeAboutMenu({});  // the app goes away with this scope
     SDL_SetWindowHitTest(window, nullptr, nullptr);
-#endif
   }
 
   ImGui_ImplOpenGL3_Shutdown();

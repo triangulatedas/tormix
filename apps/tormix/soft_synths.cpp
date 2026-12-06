@@ -20,9 +20,8 @@
 #include "screenshot.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
-#ifdef __APPLE__
-#include "mac_app.hpp"
-#endif
+#include "platform_shell.hpp"
+#include "plugin_window.hpp"
 
 namespace tormix::desktop {
 
@@ -50,7 +49,7 @@ SoftSynths::SoftSynths(std::filesystem::path rigFolder, bool enabled) : rigFolde
 SoftSynths::~SoftSynths() {
   for (auto& [id, w] : editors_) {
     if (auto* inst = rack_.instrument(id)) inst->closeEditor();
-#ifdef __APPLE__
+#ifdef TORMIX_HAS_PLUGIN_WINDOWS
     closePluginWindow(w);
 #endif
   }
@@ -75,7 +74,7 @@ void SoftSynths::setRecorder(audio::AudioTape* tape, bool needed) {
 
 void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioTarget& target, bool paused) {
   if (!enabled_) return;
-#ifdef __APPLE__
+#ifdef TORMIX_HAS_PLUGIN_WINDOWS
   for (auto* w : std::exchange(closed_, {})) freePluginWindow(w);
 #endif
   takePictures();
@@ -165,6 +164,8 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
     loadedRate_ = rack_.output().rate();
     loadedFrames_ = rack_.output().bufferFrames();
     latency_ = audio::latencyOf(rack_.output().device(), rack_.output().bufferFrames());
+    if (latency_.outputMs <= 0)  // the system can't tell (Windows): the open stream's figures
+      latency_ = {.outputMs = rack_.output().latencyMs(), .inputMs = rack_.output().throughMs() - rack_.output().latencyMs()};
     if (recorder_) recorder_->setStream(rack_.output().rate(), rack_.output().throughMs() / 1000.0);
   }
   rack_.syncMixer();
@@ -491,8 +492,9 @@ bool SoftSynths::drawAudioSettings(midi::Rig& rig, const AudioTarget& target) {
 
   // Device: the interface whose mixer Tormix shows, unless the user picked another.
   label("Plays on");
-  const std::string automatic =
-      target.device.empty() ? std::string("The Mac's sound output") : std::format("{} (the mixer's)", target.device);
+  std::string automatic =
+      target.device.empty() ? std::format("{} sound output", kComputers) : std::format("{} (the mixer's)", target.device);
+  automatic[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(automatic[0])));  // "The Mac's ..."
   ImGui::SetNextItemWidth(320);
   if (ImGui::BeginCombo("##device", rig.audio.device.empty() ? automatic.c_str() : rig.audio.device.c_str())) {
     if (ImGui::IsWindowAppearing()) devices_ = audio::outputDevices();
@@ -503,7 +505,7 @@ bool SoftSynths::drawAudioSettings(midi::Rig& rig, const AudioTarget& target) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Follows the audio interface shown in the mixer view");
     ImGui::Separator();
     for (const auto& d : devices_) {
-      const auto text = std::format("{}   {} outputs{}", d.name, d.outputs, d.isDefault ? ", the Mac's output" : "");
+      const auto text = std::format("{}   {} outputs{}", d.name, d.outputs, d.isDefault ? std::format(", {} output", kComputers) : std::string());
       if (ImGui::Selectable(text.c_str(), rig.audio.device == d.name) && rig.audio.device != d.name) {
         rig.audio.device = d.name;
         changed = true;
@@ -677,7 +679,7 @@ bool SoftSynths::presetItems(midi::SoftInstrument& si) {
 }
 
 void SoftSynths::openEditor(const midi::SoftInstrument& si) {
-#ifdef __APPLE__
+#ifdef TORMIX_HAS_PLUGIN_WINDOWS
   if (auto it = editors_.find(si.id); it != editors_.end()) {
     raisePluginWindow(it->second);
     return;
@@ -714,6 +716,9 @@ void SoftSynths::openEditor(const midi::SoftInstrument& si) {
         if (s.width != width || s.height != height) resizePluginWindow(e->second, s.width, s.height);
       });
   editors_[id] = w;
+  onPluginWindowScale(w, [this, id](double scale) {
+    if (auto* i = rack_.instrument(id)) i->setEditorScale(scale);
+  });
   auto size = inst->openEditor(pluginWindowView(w), [this, id](audio::Instrument::Size s) {
     if (auto e = editors_.find(id); e != editors_.end()) resizePluginWindow(e->second, s.width, s.height);
   });
@@ -741,7 +746,7 @@ void SoftSynths::closeEditor(const std::string& id) {
   auto it = editors_.find(id);
   if (it == editors_.end()) return;
   if (auto* inst = rack_.instrument(id)) inst->closeEditor();
-#ifdef __APPLE__
+#ifdef TORMIX_HAS_PLUGIN_WINDOWS
   closePluginWindow(it->second);
 #endif
   editors_.erase(it);
@@ -754,7 +759,7 @@ std::filesystem::path SoftSynths::capturedPicture(const std::string& pluginId) {
 }
 
 void SoftSynths::takePictures() {
-#ifdef __APPLE__
+#ifdef TORMIX_HAS_PLUGIN_WINDOWS
   const auto now = std::chrono::steady_clock::now();
   for (auto it = pendingPictures_.begin(); it != pendingPictures_.end();) {
     const auto& [id, pending] = *it;

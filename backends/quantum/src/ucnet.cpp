@@ -251,6 +251,10 @@ std::optional<Announcement> parseAnnouncement(std::span<const std::byte> d) {
   if (ch(0) != 'U' || ch(1) != 'C' || ch(2) != 0 || ch(3) != 1 || ch(6) != 'D' || ch(7) != 'A') return std::nullopt;
   const auto port = static_cast<std::uint16_t>(ch(4) | (ch(5) << 8));
   if (port == 0 || ch(8) == 0) return std::nullopt;
+  // Then a u32 kind: 2 is a device ("02 00 00 80 ... Quantum HD 8/771 AUD <serial>"). The
+  // service on Windows also announces software endpoints on the same port, kind 0
+  // ("OBSRemoteAdapter", "DAW"); taking those for the mixer would flip between them.
+  if (d.size() > 12 && ch(12) != 2) return std::nullopt;
   return Announcement{port, static_cast<std::uint8_t>(ch(8))};
 }
 

@@ -39,7 +39,8 @@ const std::vector<BackendDescriptor>& builtinBackends() {
           .processRules =
               {
                   ProcessRule{.displayName = "ucdaemon (Universal Control service)",
-                              .patterns = {"ucdaemon"},
+                              // Windows: the "PreSonus Hardware Access Service" plays ucdaemon's part.
+                              .patterns = {"ucdaemon", "PreSonusHardwareAccessService"},
                               .kind = RuleKind::Required,
                               .reason = "owns the USB connection to the Quantum; install/start Universal Control"},
                   ProcessRule{.displayName = "Universal Control app",
@@ -98,7 +99,14 @@ bool nativeAudioDevice(std::string_view name) {
   // The Quantum (Universal Control) and the Scarlett 18i20 2nd gen (its USB control): Tormix
   // drives their own mixers. Other Scarletts (the 6i6 and 18i8 2nd gen too, until they have a
   // model in scarlett2) are plain devices, so they get the software mixer meanwhile.
-  return name.contains("Quantum") || (name.contains("Scarlett") && name.contains("18i20 USB"));
+  if (name.contains("Quantum") || (name.contains("Scarlett") && name.contains("18i20 USB"))) return true;
+#ifdef _WIN32
+  // On Windows the Scarlett's devices carry its driver's name ("Focusrite USB ASIO",
+  // "Speakers (Focusrite USB Audio)"): native when the Focusrite device plugged in is a model
+  // scarlett2 drives. (A second, other Scarlett next to it would count as native too.)
+  if (name.contains("Focusrite USB")) return scarlett2::knownModelPlugged();
+#endif
+  return false;
 }
 
 }  // namespace tormix::backends

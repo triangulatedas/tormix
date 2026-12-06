@@ -97,6 +97,9 @@ class Instrument {
   // The window was resized by the user: tells the plug-in (which may adjust it); returns the size to use.
   Size resizeEditor(Size wanted);
   [[nodiscard]] bool editorResizable() const;
+  // The editor's window moved to a screen of another scale (Windows: DPI / 96; macOS scales by
+  // itself): tells the plug-in, which may ask for another size through `resize`.
+  void setEditorScale(double scale);
   void closeEditor();
 
   // The audio thread: renders `frames` frames and adds them to the pair at `first` of

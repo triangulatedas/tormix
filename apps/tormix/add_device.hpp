@@ -4,6 +4,7 @@
 // of patch name scripts (read from its folders; Tormix ships none of them). Shows what
 // it holds, asks which port the device is on, and hands the list back to be saved.
 
+#include <array>
 #include <mutex>
 #include <optional>
 #include <string>

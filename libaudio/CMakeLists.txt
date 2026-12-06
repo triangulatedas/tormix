@@ -40,6 +40,11 @@ if(APPLE)
 elseif(WIN32)
   target_sources(tormix_vst3sdk PRIVATE ${V}/public.sdk/source/vst/hosting/module_win32.cpp
                                         ${V}/public.sdk/source/common/threadchecker_win32.cpp)
+  # module_win32.cpp passes path::u8string() as a std::string, which C++20's char8_t breaks.
+  if(MSVC)
+    set_source_files_properties(${V}/public.sdk/source/vst/hosting/module_win32.cpp
+                                PROPERTIES COMPILE_OPTIONS "/Zc:char8_t-")
+  endif()
 else()
   target_sources(tormix_vst3sdk PRIVATE ${V}/public.sdk/source/vst/hosting/module_linux.cpp
                                         ${V}/public.sdk/source/common/threadchecker_linux.cpp)
@@ -81,6 +86,7 @@ target_compile_options(tormix_lame PRIVATE -w)
 add_library(tormix_audio STATIC
   src/output.cpp
   src/devices.cpp
+  src/rt_devices.cpp
   src/soft_mixer.cpp
   src/tone.cpp
   src/plugins.cpp
@@ -95,6 +101,8 @@ target_include_directories(tormix_audio PUBLIC include)
 target_link_libraries(tormix_audio PUBLIC tormix_platform)
 if(APPLE)
   target_link_libraries(tormix_audio PRIVATE "-framework IOKit" "-framework CoreFoundation")
+elseif(WIN32)
+  target_link_libraries(tormix_audio PRIVATE ole32 setupapi cfgmgr32 winusb)  # the audio endpoints; USB vendor requests (WinUSB)
 endif()
 target_link_libraries(tormix_audio PRIVATE rtaudio tormix_vst3sdk nlohmann_json::nlohmann_json tormix_warnings
                                            FLAC tormix_vorbis tormix_lame)

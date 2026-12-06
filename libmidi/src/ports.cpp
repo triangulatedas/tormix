@@ -1,4 +1,5 @@
 #include "tormix/midi/ports.hpp"
+#include "winmm_names.hpp"
 #include "tormix/platform/clock.hpp"
 #include "tormix/platform/text.hpp"
 
@@ -14,13 +15,35 @@ namespace tormix::midi {
 
 std::string PortRef::label() const { return index == 0 ? name : std::format("{} #{}", name, index + 1); }
 
+std::string devicePortName(std::string_view device, std::string_view port) {
+  if (platform::trim(port).empty()) return {};
+  // The port's name repeats the device's (Behringer: "X-TOUCH_INT"): the device's spelling,
+  // then the rest with '_' as spaces.
+  if (port.size() > device.size() && platform::equalsNoCase(port.substr(0, device.size()), device)) {
+    std::string rest(port.substr(device.size()));
+    std::ranges::replace(rest, '_', ' ');
+    return std::string(device) + (rest.starts_with(' ') ? "" : " ") + rest;
+  }
+  return std::format("{} {}", device, port);
+}
+
 namespace {
 
 constexpr std::string_view kClientName = "Tormix";
 
 // Display name, with stray spaces trimmed (the MIDISPORT 2x2 reports "MIDISPORT 2x2 Anniv A ").
+// WinMM: the system's own name; libremidi's display name adds a counter ("X-Touch 1"), and
+// ports with the same name are numbered here (number()).
 std::string portName(const libremidi::port_information& p) {
-  return std::string(platform::trim(p.display_name.empty() ? p.port_name : p.display_name));
+  const bool raw = p.api == libremidi::API::WINDOWS_MM || p.display_name.empty();
+  return std::string(platform::trim(raw ? p.port_name : p.display_name));
+}
+
+// A real device rather than a software port. WinMM doesn't say; its one software port in a
+// standard Windows is the GS synth (loopback ports made by other apps count as devices).
+bool isHardware(const libremidi::port_information& p, std::string_view name) {
+  if (p.api == libremidi::API::WINDOWS_MM) return name != "Microsoft GS Wavetable Synth";
+  return (p.type & libremidi::transport_type::hardware) != 0;
 }
 
 std::int64_t nowNs() { return platform::steadyNs(); }
@@ -36,6 +59,12 @@ template <class Port>
 std::vector<std::pair<PortInfo, Port>> number(std::vector<Port> ports, Direction dir) {
   std::vector<std::pair<PortInfo, Port>> out;
   std::map<std::string, std::vector<std::size_t>> byName;
+  // Windows: the devices' own port names for WinMM's numbered ones.
+  std::vector<std::string> winmmNames;
+  for (const auto& p : ports)
+    if (p.api == libremidi::API::WINDOWS_MM) winmmNames.push_back(p.port_name);
+  const auto deviceNames = winmmNames.empty() ? std::map<std::string, detail::WinmmPort>{}
+                                              : detail::winmmPortNames(dir == Direction::In, winmmNames);
   for (auto& p : ports) {
     PortInfo info;
     info.ref.name = portName(p);
@@ -43,7 +72,13 @@ std::vector<std::pair<PortInfo, Port>> number(std::vector<Port> ports, Direction
     info.direction = dir;
     info.manufacturer = p.manufacturer;
     info.device = p.device_name;
-    info.hardware = (p.type & libremidi::transport_type::hardware) != 0;
+    info.hardware = isHardware(p, info.ref.name);
+    if (p.api == libremidi::API::WINDOWS_MM)
+      if (auto it = deviceNames.find(p.port_name); it != deviceNames.end()) {
+        info.systemName = std::exchange(info.ref.name, std::string(platform::trim(it->second.name)));
+        info.ref.location = it->second.location;
+        info.device = it->second.device;
+      }
     // libremidi stores CoreMIDI's signed 32-bit kMIDIPropertyUniqueID bit-cast to unsigned.
     if (p.api == libremidi::API::COREMIDI) info.uniqueId = static_cast<std::int32_t>(static_cast<std::uint32_t>(p.port));
     byName[info.ref.name].push_back(out.size());
@@ -74,7 +109,20 @@ class InputImpl final : public Input {
                 [this, cb = std::move(cb)](std::span<const std::uint8_t> bytes, libremidi::timestamp) {
                   decoder_.feed(bytes, nowNs(), [&](Message&& m) { cb(m); });
                 },
-            .timestamps = libremidi::timestamp_mode::NoTimestamp}) {}
+            // Everything through: the decoder filters by InputOptions. libremidi drops SysEx,
+            // clock and active sensing by default, and its WinMM back end does (CoreMIDI's raw
+            // path doesn't look), so on Windows no SysEx reply ever arrived.
+            .ignore_sysex = false,
+            .ignore_timing = false,
+            .ignore_sensing = false,
+            .timestamps = libremidi::timestamp_mode::NoTimestamp}
+#if defined(_WIN32)
+            ,
+            // WinMM hands SysEx over in buffers it has to be given back; 4 of 1 KB (libremidi's
+            // default) run dry when a synth sends a bulk dump. The decoder joins the pieces.
+            libremidi::winmm_input_configuration{.sysex_buffer_size = 8192, .sysex_buffer_count = 16}
+#endif
+        ) {}
 
   std::string open(const libremidi::input_port& p) {
     if (auto err = in_.open_port(p, kClientName); err.is_set()) { const auto msg = err.message(); return std::string(msg.data(), msg.size()); }

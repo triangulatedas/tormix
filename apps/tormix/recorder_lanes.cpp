@@ -3,6 +3,8 @@
 // lower dock.
 #include "recorder_view.hpp"
 
+#include "key_bindings.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -621,8 +623,8 @@ void RecorderView::handleLane(Track& t, ImVec2 a, ImVec2 b, float x0) {
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("This take becomes the clip: its other takes are deleted");
       }
       ImGui::Separator();
-      if (ImGui::MenuItem("Copy", "Cmd+C")) copySelection(false);
-      if (ImGui::MenuItem("Cut", "Cmd+X")) copySelection(true);
+      if (ImGui::MenuItem("Copy", menuKey("Cmd+C").c_str())) copySelection(false);
+      if (ImGui::MenuItem("Cut", menuKey("Cmd+X").c_str())) copySelection(true);
       pasteMenuItem();
       const bool takes = std::ranges::all_of(segments_, [](const Segment& x) { return !x.selected || x.take; });
       if (ImGui::MenuItem(takes ? "Delete" : "Delete the notes in them", "Backspace")) deleteSelected();
@@ -632,8 +634,8 @@ void RecorderView::handleLane(Track& t, ImVec2 a, ImVec2 b, float x0) {
   if (ImGui::BeginPopup("##clipmenu")) {
     if (std::ranges::none_of(t.clips, [&](const Track::Clip& c) { return c.id == selClip_; })) ImGui::CloseCurrentPopup();
     else {
-      if (ImGui::MenuItem("Copy", "Cmd+C", false, t.kind == Track::Kind::Midi)) copySelection(false);
-      if (ImGui::MenuItem("Cut", "Cmd+X", false, t.kind == Track::Kind::Midi)) copySelection(true);
+      if (ImGui::MenuItem("Copy", menuKey("Cmd+C").c_str(), false, t.kind == Track::Kind::Midi)) copySelection(false);
+      if (ImGui::MenuItem("Cut", menuKey("Cmd+X").c_str(), false, t.kind == Track::Kind::Midi)) copySelection(true);
       pasteMenuItem();
       if (ImGui::MenuItem("Delete the clip (all its takes)", "Backspace")) deleteSelected();
     }
@@ -651,7 +653,7 @@ void RecorderView::handleLane(Track& t, ImVec2 a, ImVec2 b, float x0) {
       if (ImGui::MenuItem("Set as comp", nullptr, false, others || it->lane != 1)) setAsComp(t.id, it->id);
       if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("This take becomes the clip: its other takes are deleted");
-      if (ImGui::MenuItem("Copy", "Cmd+C", false, t.kind == Track::Kind::Midi)) copySelection(false);
+      if (ImGui::MenuItem("Copy", menuKey("Cmd+C").c_str(), false, t.kind == Track::Kind::Midi)) copySelection(false);
       pasteMenuItem();
       if (ImGui::MenuItem("Delete the take", "Backspace")) deleteSelected();
     }
@@ -1108,8 +1110,8 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
     takesClicked = ImGui::InvisibleButton("##takes", ImVec2(w, bs));
     const bool hover = ImGui::IsItemHovered();
     if (hover)
-      ImGui::SetTooltip(open ? "Take lanes: %d (lane 1 is take 1 of every clip).\nDrag in one to make a segment (Cmd: one more). Click to close them"
-                             : "Take lanes: %d, stacked (the newest take plays).\nClick to open them: lane 1 is take 1 of every clip;\nthere you choose segments to copy or combine",
+      ImGui::SetTooltip(forKeyboard(open ? "Take lanes: %d (lane 1 is take 1 of every clip).\nDrag in one to make a segment (Cmd: one more). Click to close them"
+                             : "Take lanes: %d, stacked (the newest take plays).\nClick to open them: lane 1 is take 1 of every clip;\nthere you choose segments to copy or combine").c_str(),
                         t.lanes);
     dl->AddRectFilled(p0, p1, open ? theme::kControlOn : hover ? theme::kControlButtonHover : theme::kControlButton, theme::kRadiusFrame);
     const ImU32 ink = open ? theme::kTextOnLit : theme::kText;

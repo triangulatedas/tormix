@@ -11,11 +11,16 @@
 #include <variant>
 #include <vector>
 
+#if defined(_WIN32)
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 #include <nlohmann/json.hpp>
 
@@ -32,12 +37,39 @@ namespace {
 
 constexpr std::uint8_t kDaemon = 0x01;  // the fake daemon's client byte (any)
 
+// The few socket calls that differ between Winsock and POSIX.
+#if defined(_WIN32)
+using Socket = SOCKET;
+constexpr Socket kNoSocket = INVALID_SOCKET;
+struct Winsock {
+  Winsock() {
+    WSADATA data;
+    WSAStartup(MAKEWORD(2, 2), &data);
+  }
+  ~Winsock() { WSACleanup(); }
+};
+void closeSocket(Socket s) { ::closesocket(s); }
+int pollOne(Socket s, int timeoutMs) {
+  WSAPOLLFD p{s, POLLRDNORM, 0};
+  return ::WSAPoll(&p, 1, timeoutMs);
+}
+#else
+using Socket = int;
+constexpr Socket kNoSocket = -1;
+struct Winsock {};
+void closeSocket(Socket s) { ::close(s); }
+int pollOne(Socket s, int timeoutMs) {
+  pollfd p{s, POLLIN, 0};
+  return ::poll(&p, 1, timeoutMs);
+}
+#endif
+
 class FakeDaemon {
  public:
   FakeDaemon() {
     listen_ = ::socket(AF_INET, SOCK_STREAM, 0);
     const int one = 1;
-    ::setsockopt(listen_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    ::setsockopt(listen_, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&one), sizeof one);
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -51,8 +83,8 @@ class FakeDaemon {
   }
   ~FakeDaemon() {
     closeClient();
-    ::close(listen_);
-    ::close(udp_);
+    closeSocket(listen_);
+    closeSocket(udp_);
   }
   FakeDaemon(const FakeDaemon&) = delete;
   FakeDaemon& operator=(const FakeDaemon&) = delete;
@@ -60,18 +92,17 @@ class FakeDaemon {
   [[nodiscard]] std::uint16_t port() const { return port_; }
 
   bool accept(std::chrono::milliseconds timeout) {
-    pollfd p{listen_, POLLIN, 0};
-    if (::poll(&p, 1, static_cast<int>(timeout.count())) != 1) return false;
+    if (pollOne(listen_, static_cast<int>(timeout.count())) != 1) return false;
     client_ = ::accept(listen_, nullptr, nullptr);
 #if defined(SO_NOSIGPIPE)
     const int one = 1;
     ::setsockopt(client_, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
 #endif
-    return client_ >= 0;
+    return client_ != kNoSocket;
   }
   void closeClient() {
-    if (client_ >= 0) ::close(client_);
-    client_ = -1;
+    if (client_ != kNoSocket) closeSocket(client_);
+    client_ = kNoSocket;
   }
 
   void send(const ucnet::Packet& p) {
@@ -79,7 +110,8 @@ class FakeDaemon {
     REQUIRE_FALSE(wire.empty());
     std::size_t sent = 0;
     while (sent < wire.size()) {
-      const auto n = ::send(client_, wire.data() + sent, wire.size() - sent, 0);
+      const auto n = ::send(client_, reinterpret_cast<const char*>(wire.data() + sent),
+                            static_cast<int>(wire.size() - sent), 0);
       REQUIRE(n > 0);
       sent += static_cast<std::size_t>(n);
     }
@@ -99,10 +131,9 @@ class FakeDaemon {
           return p;
         }
       if (Clock::now() >= until) return std::nullopt;
-      pollfd p{client_, POLLIN, 0};
-      if (::poll(&p, 1, 10) != 1) continue;
+      if (pollOne(client_, 10) != 1) continue;
       std::byte buf[4096];
-      const auto n = ::recv(client_, buf, sizeof buf, 0);
+      const auto n = ::recv(client_, reinterpret_cast<char*>(buf), static_cast<int>(sizeof buf), 0);
       if (n <= 0) return std::nullopt;
       decoder_.feed(std::span(buf, static_cast<std::size_t>(n)));
       while (auto packet = decoder_.next()) {
@@ -132,12 +163,13 @@ class FakeDaemon {
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     a.sin_port = htons(udpPort_);
-    REQUIRE(::sendto(udp_, d.data(), d.size(), 0, reinterpret_cast<sockaddr*>(&a), sizeof a) ==
-            static_cast<ssize_t>(d.size()));
+    REQUIRE(::sendto(udp_, reinterpret_cast<const char*>(d.data()), static_cast<int>(d.size()), 0,
+                     reinterpret_cast<sockaddr*>(&a), sizeof a) == static_cast<int>(d.size()));
   }
 
  private:
-  int listen_ = -1, client_ = -1, udp_ = -1;
+  [[maybe_unused]] Winsock winsock_;  // first member (empty off Windows): up before the sockets, down after them
+  Socket listen_ = kNoSocket, client_ = kNoSocket, udp_ = kNoSocket;
   std::uint16_t port_ = 0, udpPort_ = 0;
   ucnet::StreamDecoder decoder_;
   std::vector<ucnet::Packet> got_;
@@ -300,7 +332,10 @@ TEST_CASE("quantum backend: nobody listening is a warning, and it keeps trying")
   auto backend = quantum::createQuantumBackend({.host = "127.0.0.1", .port = port});
   REQUIRE(backend->start());
   std::vector<BackendEvent> seen;
-  const auto warn = waitEvent<LogEvent>(*backend, seen, [](const LogEvent& e) { return e.level == LogEvent::Level::Warn; });
+  // Before it warns, the backend tries to connect (up to 2 s; a refused connection to 127.0.0.1
+  // takes about that long on Windows) and listens for ucdaemon's announcement (up to 4 s).
+  const auto warn = waitEvent<LogEvent>(
+      *backend, seen, [](const LogEvent& e) { return e.level == LogEvent::Level::Warn; }, 10s);
   REQUIRE(warn);
   CHECK(warn->message.find("cannot reach ucdaemon") != std::string::npos);
   backend->stop();

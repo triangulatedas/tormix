@@ -1,5 +1,6 @@
 #pragma once
-// MIDI port discovery, hotplug and opening, on top of libremidi (CoreMIDI on macOS).
+// MIDI port discovery, hotplug and opening, on top of libremidi (CoreMIDI on macOS; WinMM on
+// Windows, which Windows 11's MIDI service makes multi-client).
 // libremidi stays inside libmidi: nothing here exposes its types.
 
 #include <compare>
@@ -45,7 +46,15 @@ struct PortInfo {
   std::string device;     // model / device name, when the system knows it
   bool hardware = false;  // a real device (USB, DIN interface) rather than a virtual port
   std::int64_t uniqueId = 0;  // CoreMIDI endpoint unique id (stable on this Mac); 0 = unknown
+  // Windows: WinMM's own name when ref.name is the device's ("MIDIIN2 (X-Touch)" for
+  // "X-Touch EXT"); Cubase knows the port by it. "" = ref.name.
+  std::string systemName{};
 };
+
+// A USB MIDI port's name as macOS shows it, from its device's name and the port's own
+// ("X-Touch" + "X-TOUCH_INT" -> "X-Touch INT", "KeyLab mkII 88" + "DAW" -> "KeyLab mkII 88 DAW").
+// Used on Windows, where WinMM numbers the ports instead. "" when the port has no name.
+[[nodiscard]] std::string devicePortName(std::string_view device, std::string_view port);
 
 struct PortEvent {
   enum class Kind : std::uint8_t { Added, Removed } kind;

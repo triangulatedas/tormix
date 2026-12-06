@@ -48,6 +48,7 @@ configure_file("${CMAKE_CURRENT_BINARY_DIR}/controller_table.cpp.tmp" "${CMAKE_C
 add_library(tormix_midi STATIC
   src/message.cpp
   src/ports.cpp
+  src/winmm_names.cpp
   src/rig.cpp
   src/input_help.cpp
   src/rig_file.cpp
@@ -75,3 +76,6 @@ add_library(tormix_midi STATIC
   ${TORMIX_PROFILE_SOURCES})
 target_include_directories(tormix_midi PUBLIC include)
 target_link_libraries(tormix_midi PUBLIC tormix_platform PRIVATE ZLIB::ZLIB libremidi::libremidi nlohmann_json::nlohmann_json tormix_warnings)
+if(WIN32)
+  target_link_libraries(tormix_midi PRIVATE cfgmgr32)  # the devices' own port names (winmm_names.cpp)
+endif()

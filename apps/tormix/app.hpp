@@ -76,7 +76,14 @@ class App {
   // Closing the window leaves Tormix running in the menu bar.
   [[nodiscard]] bool keepRunning() const { return layouts_.keepRunning; }
   // Commands for the window itself, done by the main loop (it owns the window).
-  enum class WindowRequest { None, FullScreen, Close };
+  enum class WindowRequest { None, FullScreen, Close, Minimize, Maximize };  // Maximize: or restore
+  // Tormix's own window buttons at the right end of the toolbar (platform_shell.hpp,
+  // kOwnWindowButtons): shown or not (not in full screen), and whether the window is
+  // maximised (the middle one then restores). main.cpp sets it every frame.
+  void setWindowButtons(bool shown, bool maximized) {
+    windowButtons_ = shown;
+    windowMaximized_ = maximized;
+  }
   WindowRequest takeWindowRequest() { return std::exchange(windowRequest_, WindowRequest::None); }
   void openSysex();
   void openInstruments();
@@ -84,6 +91,12 @@ class App {
   // For a window without a system title bar: is (x, y) (points, window coordinates) on an empty
   // part of the toolbar, where dragging moves the window? From the last frame drawn.
   [[nodiscard]] bool titleBarAt(float x, float y) const;
+  // Tormix's own maximise button (points, window coordinates), from the last frame; and how
+  // the system's mouse is on it (systemMaximizeButton in platform_shell.hpp).
+  [[nodiscard]] bool maximizeButtonAt(float x, float y) const {
+    return windowButtons_ && x >= maximizeButton_.x && x < maximizeButton_.z && y >= maximizeButton_.y && y < maximizeButton_.w;
+  }
+  void setMaximizeButtonState(int state) { maximizeState_ = state; }
   ToolbarBand& toolbarBand() { return toolbarBand_; }  // main.cpp places the window buttons in it
   bool unfoldRigSections = false;  // screenshots: every section of the devices picture open
 
@@ -103,6 +116,8 @@ class App {
   MeterSmoothing meters_;    // the meters' fall and peak hold
   LoopbackSends loopbacks_;  // the recorder's USB tracks of other apps, sent to loopbacks
   DawWatch dawWatch_;        // a running DAW takes the controllers and the MIDI routing
+  bool dawNotified_ = false;  // the system was told Tormix paused for the DAW (and is told when it quits)
+  std::string dawNotifiedName_;
 
   // ---- app.cpp: the frame, the layout, the devices, floating windows ----
   [[nodiscard]] bool midiView() const { return layouts_.view == surface::AppView::Midi; }
@@ -120,6 +135,8 @@ class App {
   void placeWindow(const bool* flag);   // before the window's Begin
   void liftFloatingWindows();
   std::string status_;
+  // The Quantum's mixer mode while its mixer was on: what "Enable mixer" goes back to.
+  std::optional<std::size_t> mixerModeOn_;
   // When status_ last changed (ImGui time): a new message shows in every view for a while,
   // since many come from actions that don't belong to the view shown (reel links, slots).
   std::string statusSeen_;
@@ -144,9 +161,17 @@ class App {
   void drawControllerButtons();  // "Paused for ..." and the controller icon
   [[nodiscard]] float controllerButtonsWidth() const;
   [[nodiscard]] bool dawHolds() const;  // a DAW runs and the user hasn't taken over
+  [[nodiscard]] bool pausedForDaw() const;  // ...and Tormix let go of something for it (the toolbar badge)
   void drawStatusBar();
+  [[nodiscard]] float windowButtonWidth() const;  // one of the three, in points
+  void drawWindowButtons();  // after the toolbar, in the main window
+  bool windowButtons_ = false;
+  bool windowMaximized_ = false;
+  ImVec4 maximizeButton_{};           // last frame: the maximise button (min, max), for the system
+  int maximizeState_ = 0;             // the system's mouse on it: 1 hover, 2 pressed
   ToolbarBand toolbarBand_;
-  bool toolbarEmptyHovered_ = false;  // last frame: mouse over the toolbar band, on no control
+  bool popupOpen_ = false;            // last frame: a popup was open (no window drag then)
+  std::vector<ImVec4> inFront_;       // last frame: the floating windows' rects (min, max)
   bool helpMenu_ = false;             // the ? button was clicked: open its menu
   bool toolsMenu_ = false;            // the Tools button was clicked
   bool deviceSettings_ = false;       // the gear: the shown device's own settings

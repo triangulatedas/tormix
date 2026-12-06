@@ -37,24 +37,44 @@ namespace tormix::desktop {
 
 bool App::dawHolds() const { return !dawWatch_.running().empty() && dawOverride_ != dawWatch_.running(); }
 
+// A running DAW holds the devices and Tormix let go of something (the controller, the MIDI
+// routing with the instruments' audio): the toolbar's badge and the notifications show it.
+bool App::pausedForDaw() const {
+  const auto& cs = layouts_.controller;
+  const bool anyOn = std::ranges::any_of(cs.surfaces, &surface::SurfaceSettings::enabled);
+  return dawHolds() && ((anyOn && cs.releaseForDaw) || cs.pauseMidiForDaw);
+}
+
+namespace {
+// "Paused for Cubase 14": a filled pill, as tall as a button, to be seen at a glance.
+float dawBadgeWidth(const std::string& text) { return ImGui::CalcTextSize(text.c_str()).x + ImGui::GetFrameHeight(); }
+void drawDawBadge(const std::string& text) {
+  const float h = ImGui::GetFrameHeight();
+  const ImVec2 at = ImGui::GetCursorScreenPos();
+  const ImVec2 size(dawBadgeWidth(text), h);
+  ImGui::Dummy(size);
+  auto* dl = ImGui::GetWindowDrawList();
+  dl->AddRectFilled(at, ImVec2(at.x + size.x, at.y + size.y), theme::kStateWarning, h * 0.5f);
+  const ImVec2 t = ImGui::CalcTextSize(text.c_str());
+  dl->AddText(ImVec2(at.x + h * 0.5f, at.y + (h - t.y) * 0.5f), theme::kTextOnLit, text.c_str());
+}
+}  // namespace
+
 float App::controllerButtonsWidth() const {
   float w = ui::iconSegmentWidth();  // the controller
   if (const auto p = devices_.problems(layouts_); !p.empty())
     w += ImGui::CalcTextSize(p.front().c_str()).x + ImGui::GetStyle().ItemSpacing.x;
-  const auto& cs = layouts_.controller;
-  const bool anyOn = std::ranges::any_of(cs.surfaces, &surface::SurfaceSettings::enabled);
-  if (dawHolds() && ((anyOn && cs.releaseForDaw) || cs.pauseMidiForDaw))
-    w += ImGui::CalcTextSize(std::format("Paused for {}", dawWatch_.running()).c_str()).x +
-         ImGui::CalcTextSize("Take over").x + ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetStyle().ItemSpacing.x * 2;
+  if (pausedForDaw())
+    w += dawBadgeWidth(std::format("Paused for {}", dawWatch_.running())) + ImGui::CalcTextSize("Take over").x +
+         ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetStyle().ItemSpacing.x * 2;
   return w;
 }
 
 void App::drawControllerButtons() {
   const auto& cs = layouts_.controller;
   const bool anyOn = std::ranges::any_of(cs.surfaces, &surface::SurfaceSettings::enabled);
-  if (dawHolds() && ((anyOn && cs.releaseForDaw) || cs.pauseMidiForDaw)) {
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "Paused for %s", dawWatch_.running().c_str());
+  if (pausedForDaw()) {
+    drawDawBadge(std::format("Paused for {}", dawWatch_.running()));
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("%s is running and uses the same devices, so this app has let go of%s%s.\nIt takes over again when %s quits.",
                         dawWatch_.running().c_str(), anyOn && cs.releaseForDaw ? " the controller" : "",
@@ -239,7 +259,7 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
       if (std::exchange(toolsMenu_, false)) ImGui::OpenPopup("##toolsmenu");
       Toolbar::popupBelowItem();
       if (ImGui::BeginPopup("##toolsmenu")) {
-        if (ImGui::MenuItem("Settings...", "Cmd+,")) openPrefs(Prefs::General);
+        if (ImGui::MenuItem("Settings...", menuKey("Cmd+,").c_str())) openPrefs(Prefs::General);
         ImGui::Separator();
         if (ImGui::MenuItem("Instruments: sound lists per device...")) midi_->showInstruments();
         if (ImGui::MenuItem("SysEx: back up, restore, update firmware...")) midi_->showSysex();
@@ -260,6 +280,69 @@ void App::drawRightGroup(Toolbar& tb, const DeviceModel* m) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", it.tip.c_str());
   }
   tb.endGroup();
+}
+
+float App::windowButtonWidth() const { return std::round(ImGui::GetFrameHeight() * 1.75f); }
+
+void App::drawWindowButtons() {
+  // Minimise, maximise (restore), close: flush with the window's top right corner, as tall as
+  // the toolbar's first row, drawn the way Windows draws its own (thin glyphs, a red close).
+  if (!windowButtons_) return;
+  const ImVec2 wp = ImGui::GetWindowPos();
+  const float h = toolbarBand_.rowBottom - wp.y;
+  if (h <= 0.0f) return;  // the first frame: the band's size isn't known yet
+  const float w = windowButtonWidth();
+  const float right = wp.x + ImGui::GetWindowWidth();
+  const float g = std::round(h * 0.16f);  // half a glyph
+  const ImVec2 keep = ImGui::GetCursorScreenPos();
+  auto* dl = ImGui::GetWindowDrawList();
+  struct Button {
+    const char* id;
+    const char* tip;
+    WindowRequest request;
+  };
+  const std::array<Button, 3> buttons{{{"##window-minimize", "Minimize", WindowRequest::Minimize},
+                                       {"##window-maximize", windowMaximized_ ? "Restore Down" : "Maximize", WindowRequest::Maximize},
+                                       {"##window-close", "Close", WindowRequest::Close}}};
+  for (std::size_t i = 0; i < buttons.size(); ++i) {
+    const auto& b = buttons[i];
+    const ImVec2 a(right - static_cast<float>(buttons.size() - i) * w, wp.y);
+    const ImVec2 z(a.x + w, a.y + h);
+    ImGui::SetCursorScreenPos(a);
+    if (ImGui::InvisibleButton(b.id, ImVec2(w, h))) windowRequest_ = b.request;
+    ImGui::SetItemTooltip("%s", b.tip);
+    const bool close = b.request == WindowRequest::Close;
+    // The maximise button: on Windows the system has the mouse there (the snap layouts), and
+    // says how it is on it.
+    const bool maximize = b.request == WindowRequest::Maximize;
+    if (maximize) maximizeButton_ = ImVec4(a.x, a.y, z.x, z.y);
+    const bool pressed = ImGui::IsItemActive() || (maximize && maximizeState_ == 2);
+    const bool hovered = ImGui::IsItemHovered() || (maximize && maximizeState_ == 1);
+    if (pressed) dl->AddRectFilled(a, z, close ? theme::kWindowCloseActive : theme::kWindowButtonActive);
+    else if (hovered) dl->AddRectFilled(a, z, close ? theme::kWindowCloseHover : theme::kWindowButtonHover);
+    toolbarBand_.groups.emplace_back(a.x, a.y, z.x, z.y);  // a control: no window drag here
+    const ImVec2 c(std::floor((a.x + z.x) * 0.5f) + 0.5f, std::floor((a.y + z.y) * 0.5f) + 0.5f);
+    const ImU32 ink = theme::kText;
+    switch (b.request) {
+      case WindowRequest::Minimize: dl->AddLine(ImVec2(c.x - g, c.y), ImVec2(c.x + g, c.y), ink); break;
+      case WindowRequest::Maximize:
+        if (!windowMaximized_) {
+          dl->AddRect(ImVec2(c.x - g, c.y - g), ImVec2(c.x + g, c.y + g), ink);
+        } else {  // two windows, one behind the other
+          const float o = std::max(2.0f, std::round(g * 0.4f));
+          dl->AddRect(ImVec2(c.x - g, c.y - g + o), ImVec2(c.x + g - o, c.y + g), ink);
+          const ImVec2 back[] = {ImVec2(c.x - g + o, c.y - g + o), ImVec2(c.x - g + o, c.y - g), ImVec2(c.x + g, c.y - g),
+                                 ImVec2(c.x + g, c.y + g - o), ImVec2(c.x + g - o, c.y + g - o)};
+          dl->AddPolyline(back, 5, ink, ImDrawFlags_None, 1.0f);
+        }
+        break;
+      default:
+        dl->AddLine(ImVec2(c.x - g, c.y - g), ImVec2(c.x + g, c.y + g), ink);
+        dl->AddLine(ImVec2(c.x - g, c.y + g), ImVec2(c.x + g, c.y - g), ink);
+        break;
+    }
+  }
+  ImGui::SetCursorScreenPos(keep);
 }
 
 }  // namespace tormix::desktop
