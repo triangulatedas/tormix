@@ -1,4 +1,5 @@
 #include "tormix/midi/ports.hpp"
+#include "winmm_names.hpp"
 #include "tormix/platform/clock.hpp"
 #include "tormix/platform/text.hpp"
 
@@ -13,6 +14,18 @@
 namespace tormix::midi {
 
 std::string PortRef::label() const { return index == 0 ? name : std::format("{} #{}", name, index + 1); }
+
+std::string devicePortName(std::string_view device, std::string_view port) {
+  if (platform::trim(port).empty()) return {};
+  // The port's name repeats the device's (Behringer: "X-TOUCH_INT"): the device's spelling,
+  // then the rest with '_' as spaces.
+  if (port.size() > device.size() && platform::equalsNoCase(port.substr(0, device.size()), device)) {
+    std::string rest(port.substr(device.size()));
+    std::ranges::replace(rest, '_', ' ');
+    return std::string(device) + (rest.starts_with(' ') ? "" : " ") + rest;
+  }
+  return std::format("{} {}", device, port);
+}
 
 namespace {
 
@@ -46,6 +59,12 @@ template <class Port>
 std::vector<std::pair<PortInfo, Port>> number(std::vector<Port> ports, Direction dir) {
   std::vector<std::pair<PortInfo, Port>> out;
   std::map<std::string, std::vector<std::size_t>> byName;
+  // Windows: the devices' own port names for WinMM's numbered ones.
+  std::vector<std::string> winmmNames;
+  for (const auto& p : ports)
+    if (p.api == libremidi::API::WINDOWS_MM) winmmNames.push_back(p.port_name);
+  const auto deviceNames = winmmNames.empty() ? std::map<std::string, detail::WinmmPort>{}
+                                              : detail::winmmPortNames(dir == Direction::In, winmmNames);
   for (auto& p : ports) {
     PortInfo info;
     info.ref.name = portName(p);
@@ -54,6 +73,12 @@ std::vector<std::pair<PortInfo, Port>> number(std::vector<Port> ports, Direction
     info.manufacturer = p.manufacturer;
     info.device = p.device_name;
     info.hardware = isHardware(p, info.ref.name);
+    if (p.api == libremidi::API::WINDOWS_MM)
+      if (auto it = deviceNames.find(p.port_name); it != deviceNames.end()) {
+        info.systemName = std::exchange(info.ref.name, std::string(platform::trim(it->second.name)));
+        info.ref.location = it->second.location;
+        info.device = it->second.device;
+      }
     // libremidi stores CoreMIDI's signed 32-bit kMIDIPropertyUniqueID bit-cast to unsigned.
     if (p.api == libremidi::API::COREMIDI) info.uniqueId = static_cast<std::int32_t>(static_cast<std::uint32_t>(p.port));
     byName[info.ref.name].push_back(out.size());

@@ -37,11 +37,14 @@ std::string trim(std::string_view s) { return std::string(platform::trim(s)); } 
 // Cubase on Windows: "I|Windows MIDI|<system name>".
 constexpr std::string_view kWindowsMidi = "|Windows MIDI|";
 
+// The name Cubase knows a port by: on Windows WinMM's, which Tormix may show differently.
+const std::string& systemName(const PortInfo& p) { return p.systemName.empty() ? p.ref.name : p.systemName; }
+
 // The one port in `list` called `name`; null when none or twins.
-const PortInfo* onlyNamed(const std::vector<PortInfo>& list, std::string_view name) {
+const PortInfo* onlyNamed(const std::vector<PortInfo>& list, std::string_view name, bool bySystemName = false) {
   const PortInfo* only = nullptr;
   for (const auto& p : list)
-    if (p.ref.name == name) {
+    if ((bySystemName ? systemName(p) : p.ref.name) == name) {
       if (only) return nullptr;
       only = &p;
     }
@@ -181,7 +184,7 @@ CubaseExport exportCubaseNames(std::string_view xml, const Rig& rig, const std::
         port = it == list.end() ? nullptr : &*it;
       } else {
         auto sys = trim(xml::decode(id[2].str()));
-        port = onlyNamed(list, sys);
+        port = onlyNamed(list, sys, true);
         listedWin.insert({dir, std::move(sys)});
       }
       const auto name = port ? rig.portName(dir, port->ref) : std::string{};
@@ -210,7 +213,7 @@ CubaseExport exportCubaseNames(std::string_view xml, const Rig& rig, const std::
       const auto name = rig.portName(dir, p.ref);
       // Without an id, only a Windows file (one with Windows ports) can say Cubase hasn't seen it.
       const bool unseen = p.uniqueId != 0 ? !listed.contains({dir, p.uniqueId})
-                                          : !listedWin.empty() && !listedWin.contains({dir, p.ref.name});
+                                          : !listedWin.empty() && !listedWin.contains({dir, systemName(p)});
       if (!name.empty() && unseen)
         ex.unknown.push_back(std::format("{} ({}, {})", name, p.ref.name, dir == Direction::In ? "in" : "out"));
     }
@@ -235,7 +238,7 @@ int importCubaseNames(Rig& rig, const std::vector<CubasePortName>& names, const 
   };
   auto find = [&](const CubasePortName& n) -> const PortInfo* {
     const auto& list = n.direction == Direction::In ? inputs : outputs;
-    if (n.byName) return onlyNamed(list, n.systemName);  // Windows: never guess between twins
+    if (n.byName) return onlyNamed(list, n.systemName, true);  // Windows: never guess between twins
     if (auto it = std::ranges::find(list, n.uniqueId, &PortInfo::uniqueId); it != list.end()) return &*it;
     // Fallback by system name: one port only (never guess between twins), unnamed in Cubase.
     const PortInfo* only = onlyNamed(list, n.systemName);

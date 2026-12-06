@@ -596,6 +596,35 @@ TEST_CASE("Cubase Port Setup.xml on Windows: ports keyed by name") {
   CHECK(exportCubaseNames(ex.xml, rig, ins, outs).changed == 0);
 }
 
+TEST_CASE("device port names: as macOS shows them, from the names on Windows' USB MIDI pins") {
+  // As this PC's devices name their ports (KSPROPERTY_PIN_NAME), and the Mac's names for them.
+  CHECK(devicePortName("X-Touch", "X-TOUCH_INT") == "X-Touch INT");
+  CHECK(devicePortName("X-Touch", "X-TOUCH_EXT") == "X-Touch EXT");
+  CHECK(devicePortName("KeyLab mkII 88", "DAW") == "KeyLab mkII 88 DAW");
+  CHECK(devicePortName("MPC Studio", "MPC Public") == "MPC Studio MPC Public");
+  CHECK(devicePortName("MIDISPORT 2x2 Anniv", "A ") == "MIDISPORT 2x2 Anniv A ");  // trimmed when listed
+  CHECK(devicePortName("X-Touch", " ").empty());
+  CHECK(devicePortName("X-Touch", "X-Touch") == "X-Touch X-Touch");  // nothing after the device's name
+}
+
+TEST_CASE("Cubase on Windows: a port Tormix names after its device matches by WinMM's name") {
+  const std::string xml = R"x(<PortSetup><list name="Settings" type="list">
+      <item><string name="ID" value="I|Windows MIDI|MIDIIN2 (X-Touch)"/>
+         <string name="UserName" value="X-Touch ext" wide="true"/></item>
+      <item><string name="ID" value="O|Windows MIDI|MIDIOUT2 (X-Touch)"/></item>
+   </list></PortSetup>)x";
+  PortInfo in{{"X-Touch EXT", 0, 77}, Direction::In, {}, "X-Touch", true, 0, "MIDIIN2 (X-Touch)"};
+  PortInfo out{{"X-Touch EXT", 0, 77}, Direction::Out, {}, "X-Touch", true, 0, "MIDIOUT2 (X-Touch)"};
+  Rig rig;
+  CHECK(importCubaseNames(rig, parseCubasePortSetup(xml), {in}, {out}, false) == 1);
+  CHECK(rig.portName(Direction::In, in.ref) == "X-Touch ext");
+  rig.setPortName(Direction::Out, out.ref, "DIN out");
+  const auto ex = exportCubaseNames(xml, rig, {in}, {out});
+  CHECK(ex.changed == 1);
+  CHECK(ex.unknown.empty());
+  CHECK(ex.xml.find(R"x(value="O|Windows MIDI|MIDIOUT2 (X-Touch)"/><string name="UserName" value="DIN out")x") != std::string::npos);
+}
+
 TEST_CASE("INTEGRA-7 expansions: every patch maps to its expansion") {
   Rig rig;
   const auto* p = rig.profile(kProfileIntegra7);

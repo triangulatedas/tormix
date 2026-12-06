@@ -13,8 +13,12 @@ the Windows 11 snap layouts flyout on the maximise button (needs `HTMAXBUTTON`, 
 hit test can't answer).
 Step 4 (MIDI) started for Windows: WinMM through libremidi. Windows 11's own MIDI service
 (midisrv, in the box since 25H2) sits behind WinMM, so ports are multi-client (checked: two
-processes open every input at once). Every rig device plugged into the PC lists; ports use
-the system's names (libremidi's " 1" counter dropped), WinMM ports count as hardware except
+processes open every input at once). Every rig device plugged into the PC lists. WinMM
+numbers a device's ports ("X-Touch", "MIDIIN2 (X-Touch)"), so USB MIDI ports take their
+device's own names from the pins of Windows' USB MIDI driver, as the Mac shows them ("X-Touch
+INT", "KeyLab mkII 88 DAW", "MPC Studio MPC Public"; `winmm_names.cpp`), and the controllers,
+surfaces and rig files match on both systems; Cubase still matches by WinMM's name
+(`PortInfo::systemName`). Vendors' drivers keep their names. WinMM ports count as hardware except
 the GS synth, SysEx input has 16 buffers of 8 KB, and the DAW watch finds Cubase (and the
 others) with Toolhelp32 ("Cubase14.exe" shows as "Cubase 14"). Cubase port names work on
 Windows too: Cubase keys its ports there by the system name (`I|Windows MIDI|INTEGRA-7`, often

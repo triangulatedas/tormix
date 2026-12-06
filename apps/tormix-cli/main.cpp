@@ -1104,7 +1104,9 @@ int cmdMidiCubase() {
       else if (const auto& list = n.direction == Direction::In ? ins : outs;
                n.byName  // Windows: no ids; the port is connected under the name Cubase gives it
                    ? n.userName == n.systemName &&
-                         std::ranges::any_of(list, [&](const PortInfo& p) { return p.ref.name == n.systemName; })
+                         std::ranges::any_of(list, [&](const PortInfo& p) {
+                           return (p.systemName.empty() ? p.ref.name : p.systemName) == n.systemName;
+                         })
                    : std::ranges::contains(list, n.uniqueId, &PortInfo::uniqueId))
         where = "(same as its own name)";
       std::println("  {:<3} {:<22} {:<26} {}", n.direction == Direction::In ? "in" : "out", n.userName, where,
