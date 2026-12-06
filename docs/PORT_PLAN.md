@@ -18,7 +18,9 @@ C++ runtime beside it and the licences (`cmake --install --component tormix`), a
 Setup 6 makes `Tormix-<version>-Setup.exe` (`installer/tormix.iss`). It installs for the
 user without an administrator prompt (`%LOCALAPPDATA%\Programs\Tormix`), with a Start menu
 entry carrying the notifications' app id. The uninstaller removes the login entry and the
-app id; settings stay. Not signed. Checked: a silent install, tormix --version from it, a silent
+app id; settings stay. Not signed: postponed until people actually download it (then: Trusted
+Signing, a CA certificate on a token or in the cloud, or SignPath for open source, through a
+build setting that stays empty in the repository). Checked: a silent install, tormix --version from it, a silent
 uninstall that leaves nothing.
 Step 4 (MIDI) started for Windows: WinMM through libremidi. Windows 11's own MIDI service
 (midisrv, in the box since 25H2) sits behind WinMM, so ports are multi-client (checked: two
