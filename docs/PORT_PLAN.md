@@ -18,7 +18,9 @@ numbers a device's ports ("X-Touch", "MIDIIN2 (X-Touch)"), so USB MIDI ports tak
 device's own names from the pins of Windows' USB MIDI driver, as the Mac shows them ("X-Touch
 INT", "KeyLab mkII 88 DAW", "MPC Studio MPC Public"; `winmm_names.cpp`), and the controllers,
 surfaces and rig files match on both systems; Cubase still matches by WinMM's name
-(`PortInfo::systemName`). Vendors' drivers keep their names. WinMM ports count as hardware except
+(`PortInfo::systemName`). Vendors' drivers keep their names. SysEx input works (checked: the INTEGRA-7's and the KeyLab's
+identity replies, the INTEGRA-7's expansions); libremidi dropped it on WinMM until Tormix turned
+off its ignore_sysex/timing/sensing defaults. WinMM ports count as hardware except
 the GS synth, SysEx input has 16 buffers of 8 KB, and the DAW watch finds Cubase (and the
 others) with Toolhelp32 ("Cubase14.exe" shows as "Cubase 14"). Cubase port names work on
 Windows too: Cubase keys its ports there by the system name (`I|Windows MIDI|INTEGRA-7`, often

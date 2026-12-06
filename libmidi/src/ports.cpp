@@ -109,6 +109,12 @@ class InputImpl final : public Input {
                 [this, cb = std::move(cb)](std::span<const std::uint8_t> bytes, libremidi::timestamp) {
                   decoder_.feed(bytes, nowNs(), [&](Message&& m) { cb(m); });
                 },
+            // Everything through: the decoder filters by InputOptions. libremidi drops SysEx,
+            // clock and active sensing by default, and its WinMM back end does (CoreMIDI's raw
+            // path doesn't look), so on Windows no SysEx reply ever arrived.
+            .ignore_sysex = false,
+            .ignore_timing = false,
+            .ignore_sensing = false,
             .timestamps = libremidi::timestamp_mode::NoTimestamp}
 #if defined(_WIN32)
             ,
