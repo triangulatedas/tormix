@@ -231,10 +231,10 @@ Ways forward, if Roland's driver stays broken:
 
 ## Windows port: stopped here (2026-12-06)
 
-Windows development pauses with this branch (`port/windows`). Before merging into main: the
-branch is built and run on macOS (the Mac code touched here: `mac_app.mm` notifications and
-the plug-in window scale stub, `instrument.cpp`, `devices.cpp`, `plugin_window.hpp`,
-`platform_shell.hpp`, the RtAudio patch) and checked there. Open on Windows: the rig checks
+Windows development pauses with this branch (`port/windows`), merged into main on 2026-12-06
+after it built and passed its tests on macOS (four clang-only errors fixed). The Mac
+notifications ("Paused for Cubase", "Tormix took over again") were checked by hand the same
+day. Open on Windows: the rig checks
 listed above, the INTEGRA-7, the Notepad (test again without the INTEGRA-7's driver), the rig not saving while Tormix runs (seen
 2026-12-06, not investigated: `rig.json` unchanged since 01:46 though an instrument was
 added), signing (postponed).
