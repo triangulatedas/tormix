@@ -136,7 +136,7 @@ endif()
 if(WIN32)
   set(TORMIX_ICO "${PROJECT_SOURCE_DIR}/design/logo/Tormix.ico")
   configure_file(tormix.rc.in "${CMAKE_CURRENT_BINARY_DIR}/tormix.rc" @ONLY)
-  target_sources(tormix PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/tormix.rc" shell_win.cpp)
+  target_sources(tormix PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/tormix.rc" shell_win.cpp plugin_window_win.cpp)
   target_link_libraries(tormix PRIVATE ole32 shell32 uuid advapi32 dwmapi runtimeobject)  # runtimeobject: toasts (C++/WinRT)
   # The toasts' C++/WinRT headers: the ones libremidi generates (a newer C++/WinRT than the
   # SDK's), as one program can't mix the two versions.

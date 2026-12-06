@@ -42,9 +42,7 @@
 #include "logo.hpp"
 #include "ui_common.hpp"
 #include "platform_shell.hpp"
-#ifdef __APPLE__
 #include "plugin_window.hpp"
-#endif
 #include "tormix/version.hpp"
 #include "tormix/backends/registry.hpp"
 #include "screenshot.hpp"
@@ -250,7 +248,7 @@ void applyStyle(float scale) {
 
 }  // namespace
 
-#ifdef __APPLE__
+#ifdef TORMIX_HAS_PLUGIN_WINDOWS
 // Developer check of the rack's pictures: opens an instrument's own window (no audio, no
 // MIDI), lets it draw, takes the picture the rack would keep and writes it as a PNG.
 int capturePlugin(const std::string& name, const std::filesystem::path& out) {
@@ -447,7 +445,7 @@ int main(int argc, char** argv) {
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
 #endif
   SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-#ifdef __APPLE__
+#ifdef TORMIX_HAS_PLUGIN_WINDOWS
   if (!opts->capturePlugin.empty()) return capturePlugin(opts->capturePlugin, opts->captureOut);
 #endif
 
@@ -692,7 +690,7 @@ int main(int argc, char** argv) {
       app.draw();
       ImGui::Render();
 
-#ifdef __APPLE__
+#ifdef TORMIX_HAS_PLUGIN_WINDOWS
       // A plug-in window that draws with OpenGL (CS-80 V4) makes its own context current on this
       // thread and leaves it so; SDL doesn't notice (it skips a MakeCurrent it thinks is done), and
       // the window would show its last frame for good. Make ours current again, for real.

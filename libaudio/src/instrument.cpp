@@ -19,6 +19,7 @@
 
 #include "pluginterfaces/base/smartpointer.h"
 #include "pluginterfaces/gui/iplugview.h"
+#include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstevents.h"
@@ -39,6 +40,11 @@
 
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
+#elif defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #else
 #include <chrono>
 #include <thread>
@@ -612,6 +618,10 @@ std::vector<std::filesystem::path> Instrument::presets() const {
 #if defined(__APPLE__)
   roots.emplace_back("/Library/Audio/Presets");
   if (const auto home = platform::homeDir(); !home.empty()) roots.push_back(home / "Library/Audio/Presets");
+#elif defined(_WIN32)
+  // The VST 3 places: the user's Documents\VST3 Presets, and the shared ProgramData one.
+  if (const auto home = platform::homeDir(); !home.empty()) roots.push_back(home / "Documents" / "VST3 Presets");
+  if (const char* data = std::getenv("PROGRAMDATA")) roots.push_back(std::filesystem::path(data) / "VST3 Presets");
 #endif
   std::vector<std::filesystem::path> out;
   for (const auto& root : roots) {
@@ -690,6 +700,11 @@ std::expected<Instrument::Size, std::string> Instrument::openEditor(void* parent
     d.view = nullptr;
     return std::unexpected(std::format("{}'s editor didn't open", d.name));
   }
+#if defined(_WIN32)
+  // Windows sizes are pixels: at 150 % the editor draws half as large again, if it can.
+  if (FUnknownPtr<IPlugViewContentScaleSupport> scale(d.view); scale)
+    scale->setContentScaleFactor(static_cast<IPlugViewContentScaleSupport::ScaleFactor>(GetDpiForWindow(static_cast<HWND>(parent))) / 96.0f);
+#endif
   ViewRect r;
   d.view->getSize(&r);
   return Size{r.getWidth(), r.getHeight()};
@@ -786,6 +801,19 @@ bool namesTellApart(const std::vector<Instrument::Program>& programs) {
 void runLoop(int ms) {
 #if defined(__APPLE__)
   CFRunLoopRunInMode(kCFRunLoopDefaultMode, ms / 1000.0, false);
+#elif defined(_WIN32)
+  // The thread's messages (plug-in windows, their timers) for `ms`.
+  const ULONGLONG until = GetTickCount64() + static_cast<ULONGLONG>(ms);
+  for (;;) {
+    MSG msg;
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
+    const ULONGLONG now = GetTickCount64();
+    if (now >= until) break;
+    MsgWaitForMultipleObjects(0, nullptr, FALSE, static_cast<DWORD>(until - now), QS_ALLINPUT);
+  }
 #else
   std::this_thread::sleep_for(std::chrono::milliseconds(ms));
 #endif

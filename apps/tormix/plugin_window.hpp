@@ -1,7 +1,12 @@
 #pragma once
 // A window for a plug-in's own editor, and pictures of it for the rack.
-// macOS only so far (mac_app.mm): call only under __APPLE__. Windows (HWND) is step 6 of
-// docs/PORT_PLAN.md.
+// macOS: mac_app.mm (NSWindow/NSView). Windows: plugin_window_win.cpp (HWND, sizes in
+// pixels). Linux: not yet (X11 is step 6 of docs/PORT_PLAN.md): call only where
+// TORMIX_HAS_PLUGIN_WINDOWS is set.
+
+#if defined(__APPLE__) || defined(_WIN32)
+#define TORMIX_HAS_PLUGIN_WINDOWS 1
+#endif
 
 #include <cstdint>
 #include <functional>

@@ -60,7 +60,18 @@ toolbar on every system, and on Windows as a toast when Tormix lets go and when 
 quits (`notify()` in `platform_shell.hpp`: Tormix registers an app id for the user,
 `HKCU\Software\Classes\AppUserModelId\Tormix`, with its name and icon; C++/WinRT from the
 headers libremidi generates). Not yet on the Mac (UNUserNotificationCenter) or Linux.
-Plug-in windows are in `plugin_window.hpp`, Mac only until step 6. Linux has no shell file
+Step 6 (VST3) done for Windows (2026-12-06): the scan runs each plug-in file in its own
+process (CreateProcess with only a pipe and NUL handed over, killed after the time limit,
+a crash told by its exit code), and finds `C:\Program Files\Common Files\VST3` (ML Drums,
+Groove Agent 5, HALion 7). Editors open in a plain top-level window (`plugin_window_win.cpp`):
+SDL's event pump already dispatches every message of the UI thread, so they need no run loop
+of their own (`runLoop` pumps messages for the developer checks). Sizes are pixels; the editor
+gets the window's DPI as its content scale. Rack pictures: PrintWindow with
+PW_RENDERFULLCONTENT, which sees what the graphics card drew too. Presets: `Documents\VST3
+Presets` and `ProgramData\VST3 Presets`. Checked with `tormix --capture-plugin`: all three draw
+and come out whole. Not yet: moving an editor to a monitor with another scale (WM_DPICHANGED),
+playing them through the app with the rig.
+Plug-in windows are in `plugin_window.hpp` (Mac and Windows; Linux at step 6). Linux has no shell file
 yet (`shell_linux.cpp`), so its desktop build doesn't link until then. The macOS version was declared feature complete on
 2026-12-04; this is the last big item in docs/TODO.md.
 
@@ -104,9 +115,9 @@ Decided (2026-12-05):
 | Show in Finder | `showInFinder` | `xdg-open` (or the FileManager1 D-Bus call to select a file) | `explorer /select,` |
 | Window bar | native buttons in the toolbar | borderless + SDL hit test, own buttons | done |
 | Shortcuts | Cmd | Ctrl (`key_bindings.cpp`) | Ctrl |
-| Plug-in windows | NSWindow/NSView | X11 window + VST3 `IRunLoop` (Wayland only via XWayland) | HWND |
-| Rack pictures | ScreenCaptureKit | XGetImage / skip at first | PrintWindow |
-| `runLoop` (`instrument.cpp`) | CFRunLoop | drive the `IRunLoop` fds/timers | message pump |
+| Plug-in windows | NSWindow/NSView | X11 window + VST3 `IRunLoop` (Wayland only via XWayland) | HWND (done) |
+| Rack pictures | ScreenCaptureKit | XGetImage / skip at first | PrintWindow (done) |
+| `runLoop` (`instrument.cpp`) | CFRunLoop | drive the `IRunLoop` fds/timers | message pump (done) |
 | DAW watch (`daw_watch.cpp`) | libproc | `/proc` | Toolhelp32 (done) |
 | Device list, "device lost", driver volume/mute (`libaudio/src/devices.cpp`, `output.cpp`) | Core Audio | ALSA (+ PipeWire) | WASAPI, `IAudioEndpointVolume` |
 | USB vendor requests (Notepad source chooser) | IOKit | libusb | WinUSB/libusb (if the driver allows) |

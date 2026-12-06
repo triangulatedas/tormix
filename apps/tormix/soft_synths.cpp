@@ -21,9 +21,7 @@
 #include "ui_common.hpp"
 #include "widgets.hpp"
 #include "platform_shell.hpp"
-#ifdef __APPLE__
 #include "plugin_window.hpp"
-#endif
 
 namespace tormix::desktop {
 
@@ -51,7 +49,7 @@ SoftSynths::SoftSynths(std::filesystem::path rigFolder, bool enabled) : rigFolde
 SoftSynths::~SoftSynths() {
   for (auto& [id, w] : editors_) {
     if (auto* inst = rack_.instrument(id)) inst->closeEditor();
-#ifdef __APPLE__
+#ifdef TORMIX_HAS_PLUGIN_WINDOWS
     closePluginWindow(w);
 #endif
   }
@@ -76,7 +74,7 @@ void SoftSynths::setRecorder(audio::AudioTape* tape, bool needed) {
 
 void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioTarget& target, bool paused) {
   if (!enabled_) return;
-#ifdef __APPLE__
+#ifdef TORMIX_HAS_PLUGIN_WINDOWS
   for (auto* w : std::exchange(closed_, {})) freePluginWindow(w);
 #endif
   takePictures();
@@ -679,7 +677,7 @@ bool SoftSynths::presetItems(midi::SoftInstrument& si) {
 }
 
 void SoftSynths::openEditor(const midi::SoftInstrument& si) {
-#ifdef __APPLE__
+#ifdef TORMIX_HAS_PLUGIN_WINDOWS
   if (auto it = editors_.find(si.id); it != editors_.end()) {
     raisePluginWindow(it->second);
     return;
@@ -743,7 +741,7 @@ void SoftSynths::closeEditor(const std::string& id) {
   auto it = editors_.find(id);
   if (it == editors_.end()) return;
   if (auto* inst = rack_.instrument(id)) inst->closeEditor();
-#ifdef __APPLE__
+#ifdef TORMIX_HAS_PLUGIN_WINDOWS
   closePluginWindow(it->second);
 #endif
   editors_.erase(it);
@@ -756,7 +754,7 @@ std::filesystem::path SoftSynths::capturedPicture(const std::string& pluginId) {
 }
 
 void SoftSynths::takePictures() {
-#ifdef __APPLE__
+#ifdef TORMIX_HAS_PLUGIN_WINDOWS
   const auto now = std::chrono::steady_clock::now();
   for (auto it = pendingPictures_.begin(); it != pendingPictures_.end();) {
     const auto& [id, pending] = *it;
