@@ -91,6 +91,12 @@ class App {
   // For a window without a system title bar: is (x, y) (points, window coordinates) on an empty
   // part of the toolbar, where dragging moves the window? From the last frame drawn.
   [[nodiscard]] bool titleBarAt(float x, float y) const;
+  // Tormix's own maximise button (points, window coordinates), from the last frame; and how
+  // the system's mouse is on it (systemMaximizeButton in platform_shell.hpp).
+  [[nodiscard]] bool maximizeButtonAt(float x, float y) const {
+    return windowButtons_ && x >= maximizeButton_.x && x < maximizeButton_.z && y >= maximizeButton_.y && y < maximizeButton_.w;
+  }
+  void setMaximizeButtonState(int state) { maximizeState_ = state; }
   ToolbarBand& toolbarBand() { return toolbarBand_; }  // main.cpp places the window buttons in it
   bool unfoldRigSections = false;  // screenshots: every section of the devices picture open
 
@@ -161,6 +167,8 @@ class App {
   void drawWindowButtons();  // after the toolbar, in the main window
   bool windowButtons_ = false;
   bool windowMaximized_ = false;
+  ImVec4 maximizeButton_{};           // last frame: the maximise button (min, max), for the system
+  int maximizeState_ = 0;             // the system's mouse on it: 1 hover, 2 pressed
   ToolbarBand toolbarBand_;
   bool popupOpen_ = false;            // last frame: a popup was open (no window drag then)
   std::vector<ImVec4> inFront_;       // last frame: the floating windows' rects (min, max)

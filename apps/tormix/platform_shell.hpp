@@ -62,6 +62,12 @@ bool isDoubleClick();
 // What double-clicking a title bar does (macOS: as System Settings says; Windows: maximise
 // or restore).
 void titleBarDoubleClick(SDL_Window* window);
+// Windows 11: Tormix's maximise button answers the system as its own (HTMAXBUTTON), so
+// resting the mouse on it shows the snap layouts. `at(x, y)`: is that point (points, window
+// coordinates) on the button? `state(0 none, 1 hover, 2 pressed)` for drawing it (the mouse
+// is then the system's, not the app's); `click()` when it's clicked. Elsewhere: nothing.
+void systemMaximizeButton(SDL_Window* window, std::function<bool(float, float)> at, std::function<void(int)> state,
+                          std::function<void()> click);
 
 // The file manager (Finder, Explorer): a folder opened, or (select) the folder holding a file
 // with the file selected. The path goes to it as it is: no shell in between.

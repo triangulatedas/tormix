@@ -8,9 +8,17 @@ folder dialogs (IFileDialog, modal like the Mac's panels), Explorer for "Show in
 shortcuts, the system's words in texts, and Tormix's own window bar: a borderless window
 (SDL keeps the caption styles, so snapping and Win+arrows work), its own minimise / maximise /
 close buttons at the right end of the toolbar (`App::drawWindowButtons`), and the hit test
-for dragging the toolbar's empty parts and resizing from the edges (`main.cpp`). Not yet:
-the Windows 11 snap layouts flyout on the maximise button (needs `HTMAXBUTTON`, which SDL's
-hit test can't answer).
+for dragging the toolbar's empty parts and resizing from the edges (`main.cpp`). The Windows 11
+snap layouts flyout on the maximise button: SDL's hit test can't answer `HTMAXBUTTON`, so a
+subclass of SDL's window answers it ahead of SDL (`systemMaximizeButton` in `shell_win.cpp`),
+clicks it itself and tells the app how to draw the button (the mouse is the system's there).
+Checked: the button answers HTMAXBUTTON, its neighbours don't.
+Installer (2026-12-06): `cmake --build build-win --target installer` stages tormix.exe, the
+C++ runtime beside it and the licences (`cmake --install --component tormix`), and Inno
+Setup 6 makes `Tormix-<version>-Setup.exe` (`installer/tormix.iss`). It installs for the
+user without an administrator prompt (`%LOCALAPPDATA%\Programs\Tormix`), with a Start menu
+entry carrying the notifications' app id. The uninstaller removes the login entry and the
+app id; settings stay. Not signed.
 Step 4 (MIDI) started for Windows: WinMM through libremidi. Windows 11's own MIDI service
 (midisrv, in the box since 25H2) sits behind WinMM, so ports are multi-client (checked: two
 processes open every input at once). Every rig device plugged into the PC lists. WinMM
@@ -127,11 +135,11 @@ Decided (2026-12-05):
 | `runLoop` (`instrument.cpp`) | CFRunLoop | drive the `IRunLoop` fds/timers | message pump (done) |
 | DAW watch (`daw_watch.cpp`) | libproc | `/proc` | Toolhelp32 (done) |
 | Device list, "device lost", driver volume/mute (`libaudio/src/devices.cpp`, `output.cpp`) | Core Audio | ALSA (+ PipeWire) | WASAPI, `IAudioEndpointVolume` (done) |
-| USB vendor requests (Notepad source chooser) | IOKit | libusb | WinUSB/libusb (if the driver allows) |
+| USB vendor requests (Notepad source chooser) | IOKit | libusb | WinUSB, on an interface that has it (below) |
 | Audio streams | RtAudio Core Audio | RtAudio ALSA; turn on PipeWire/JACK (switched off in `Dependencies.cmake` today) | RtAudio ASIO + WASAPI (done) |
 | MIDI | libremidi Core MIDI | libremidi ALSA seq (virtual ports OK) | libremidi WinMM, multi-client through Windows 11's MIDI service |
 | GL context | 3.2 core, `#version 150` | default branch already exists | same |
-| Signing / install | Apple Development cert, `~/Applications` | AppImage or .deb, `~/.local` | installer, signing optional |
+| Signing / install | Apple Development cert, `~/Applications` | AppImage or .deb, `~/.local` | Inno Setup, per user (done); not signed |
 
 ## The rig devices on Linux (the real risks)
 
@@ -152,6 +160,25 @@ Decided (2026-12-05):
    (memory) may behave differently.
 4. **X-Touch / KeyLab / MPC SysEx:** must pass through ALSA seq unchanged; test the
    displays.
+
+## The Notepad-8FX on Windows (looked at 2026-12-06)
+
+Windows 11 gives it its own drivers: `usbccgp` for the device, `usbaudio2` for the audio
+function (interface 0), and nothing for interface 3 ("Soundcraft DFU", the firmware
+updater's, failed install). Two findings:
+
+- **It plays but doesn't record.** `usbaudio2` makes a "Speakers (Notepad-8FX)" endpoint
+  and no capture endpoint, so In 1/2 don't exist on Windows with this driver. Soundcraft's
+  own package ("Notepad Firmware and Control Panel Setup", signed, Windows 10) replaces the
+  driver; forum reports say it fails on Windows 11. Not tried.
+- **The USB source** (vendor request 0x10 to the device, as on the Mac) needs a driver
+  Tormix can talk through. `usbVendorOut` on Windows uses WinUSB on any of the device's
+  interfaces that has it; today none has, so it says so. Binding WinUSB to the driverless
+  DFU interface (Zadig, administrator) would give Tormix the way in, without touching the
+  audio. Not done: it installs a driver, the user's call. The chooser is useless anyway
+  until the Notepad records.
+
+Both device names now match on both systems ("Speakers (Notepad-8FX)", "OUT (INTEGRA-7)").
 
 ## The Scarlett on Windows (investigated 2026-12-06)
 

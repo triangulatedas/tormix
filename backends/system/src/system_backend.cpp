@@ -47,7 +47,7 @@ std::string pairLabel(int k, int outputs) {
 // In 1/2 would feed back through Tormix's mixer: they're blocked while it's chosen. Tormix
 // can't read the setting back (neither does Soundcraft's app): it sends what the user chose.
 struct UsbSource {
-  std::string_view device;  // audio::SystemDevice::name
+  std::string_view device;  // in audio::SystemDevice::name ("Soundcraft: Notepad-8FX" on the Mac, "Speakers (Notepad-8FX)" on Windows)
   std::uint16_t vendor, product;
   std::vector<std::pair<std::uint8_t, std::string>> choices;  // what the device takes, its name
   std::size_t loops = 0;                                       // the choice that carries the computer's playback
@@ -63,17 +63,17 @@ std::string_view blockedWhy(const UsbSource& u, std::size_t index) {
 // (System > Sound > Ext Part Source Select = USB AUDIO; not in its SysEx map, so Tormix
 // can't tell). Their inputs record but are never heard through the mixer.
 std::string_view loopWhy(std::string_view device) {
-  if (device.starts_with("Roland: INTEGRA-7"))
+  if (device.contains("INTEGRA-7"))  // "Roland: INTEGRA-7 ..." on the Mac, "OUT (INTEGRA-7)" on Windows
     return "The INTEGRA-7 sends its whole output to In 1/2, with what Tormix plays in it: hearing them here would "
            "feed back. They still record";
   return {};
 }
 const UsbSource* usbSourceOf(std::string_view device) {
   static const std::vector<UsbSource> known{
-      {"Soundcraft: Notepad-8FX", 0x05fc, 0x0031, {{3, "Mix L+R"}, {0, "Mic input 1+2"}, {1, "Stereo input 3+4"}, {2, "Stereo input 5+6"}}, 0},
+      {"Notepad-8FX", 0x05fc, 0x0031, {{3, "Mix L+R"}, {0, "Mic input 1+2"}, {1, "Stereo input 3+4"}, {2, "Stereo input 5+6"}}, 0},
   };
   for (const auto& u : known)
-    if (u.device == device) return &u;
+    if (device.contains(u.device)) return &u;
   return nullptr;
 }
 float flt(const DeviceModel& m, const std::string& id, float fallback = 0.0f) {

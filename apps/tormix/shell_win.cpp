@@ -8,10 +8,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <commctrl.h>
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <windowsx.h>
 
 #include <SDL3/SDL.h>
 #include <winrt/Windows.Data.Xml.Dom.h>
@@ -19,9 +21,11 @@
 
 #include <cwctype>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "tormix/platform/paths.hpp"
@@ -123,6 +127,80 @@ void useCustomTitleBar(SDL_Window* window) {
     DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round, sizeof round);
   }
 }
+namespace {
+// The maximise button, answered to the system ahead of SDL (a subclass of SDL's window).
+struct MaximizeButton {
+  SDL_Window* window = nullptr;
+  std::function<bool(float, float)> at;
+  std::function<void(int)> state;
+  std::function<void()> click;
+  bool pressed = false;
+};
+
+LRESULT CALLBACK maximizeButtonProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR data) {
+  auto& b = *reinterpret_cast<MaximizeButton*>(data);
+  switch (msg) {
+    case WM_NCHITTEST: {
+      // SDL's answer first (the edges resize the window); only the rest may be the button.
+      const LRESULT hit = DefSubclassProc(hwnd, msg, wp, lp);
+      if (hit != HTCLIENT && hit != HTCAPTION) return hit;
+      POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+      ScreenToClient(hwnd, &p);
+      int w = 0, h = 0, pw = 0, ph = 0;  // window points per client pixel
+      SDL_GetWindowSize(b.window, &w, &h);
+      SDL_GetWindowSizeInPixels(b.window, &pw, &ph);
+      const float sx = pw > 0 ? static_cast<float>(w) / pw : 1.0f, sy = ph > 0 ? static_cast<float>(h) / ph : 1.0f;
+      return b.at && b.at(p.x * sx, p.y * sy) ? HTMAXBUTTON : hit;
+    }
+    case WM_NCMOUSEMOVE:
+      if (wp == HTMAXBUTTON) {
+        TRACKMOUSEEVENT t{sizeof t, TME_LEAVE | TME_NONCLIENT, hwnd, 0};
+        TrackMouseEvent(&t);
+        if (b.state) b.state(b.pressed ? 2 : 1);
+        return 0;
+      }
+      b.pressed = false;
+      if (b.state) b.state(0);
+      break;
+    case WM_NCMOUSELEAVE:
+      b.pressed = false;
+      if (b.state) b.state(0);
+      break;
+    case WM_NCLBUTTONDOWN:
+    case WM_NCLBUTTONDBLCLK:
+      if (wp == HTMAXBUTTON) {  // not the system's (it would draw a classic button)
+        b.pressed = true;
+        if (b.state) b.state(2);
+        return 0;
+      }
+      break;
+    case WM_NCLBUTTONUP:
+      if (wp == HTMAXBUTTON) {
+        const bool clicked = std::exchange(b.pressed, false);
+        if (b.state) b.state(1);
+        if (clicked && b.click) b.click();
+        return 0;
+      }
+      break;
+    case WM_NCDESTROY:
+      RemoveWindowSubclass(hwnd, maximizeButtonProc, 1);
+      delete &b;
+      break;
+    default:
+      break;
+  }
+  return DefSubclassProc(hwnd, msg, wp, lp);
+}
+}  // namespace
+
+void systemMaximizeButton(SDL_Window* window, std::function<bool(float, float)> at, std::function<void(int)> state,
+                          std::function<void()> click) {
+  auto hwnd = static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+  if (!hwnd) return;
+  auto* b = new MaximizeButton{window, std::move(at), std::move(state), std::move(click)};
+  if (!SetWindowSubclass(hwnd, maximizeButtonProc, 1, reinterpret_cast<DWORD_PTR>(b))) delete b;
+}
+
 float placeWindowButtons(SDL_Window*, float) { return 0.0f; }
 bool isDoubleClick() { return false; }  // Windows itself maximises on a caption double-click
 

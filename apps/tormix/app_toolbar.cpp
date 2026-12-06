@@ -312,8 +312,14 @@ void App::drawWindowButtons() {
     if (ImGui::InvisibleButton(b.id, ImVec2(w, h))) windowRequest_ = b.request;
     ImGui::SetItemTooltip("%s", b.tip);
     const bool close = b.request == WindowRequest::Close;
-    if (ImGui::IsItemActive()) dl->AddRectFilled(a, z, close ? theme::kWindowCloseActive : theme::kWindowButtonActive);
-    else if (ImGui::IsItemHovered()) dl->AddRectFilled(a, z, close ? theme::kWindowCloseHover : theme::kWindowButtonHover);
+    // The maximise button: on Windows the system has the mouse there (the snap layouts), and
+    // says how it is on it.
+    const bool maximize = b.request == WindowRequest::Maximize;
+    if (maximize) maximizeButton_ = ImVec4(a.x, a.y, z.x, z.y);
+    const bool pressed = ImGui::IsItemActive() || (maximize && maximizeState_ == 2);
+    const bool hovered = ImGui::IsItemHovered() || (maximize && maximizeState_ == 1);
+    if (pressed) dl->AddRectFilled(a, z, close ? theme::kWindowCloseActive : theme::kWindowButtonActive);
+    else if (hovered) dl->AddRectFilled(a, z, close ? theme::kWindowCloseHover : theme::kWindowButtonHover);
     toolbarBand_.groups.emplace_back(a.x, a.y, z.x, z.y);  // a control: no window drag here
     const ImVec2 c(std::floor((a.x + z.x) * 0.5f) + 0.5f, std::floor((a.y + z.y) * 0.5f) + 0.5f);
     const ImU32 ink = theme::kText;

@@ -544,6 +544,12 @@ int main(int argc, char** argv) {
           return SDL_HITTEST_DRAGGABLE;
         },
         &app);
+    if constexpr (tormix::desktop::kOwnWindowButtons) {
+      tormix::desktop::systemMaximizeButton(
+          window, [&app](float x, float y) { return app.maximizeButtonAt(x, y); },
+          [&app](int state) { app.setMaximizeButtonState(state); },
+          [window] { tormix::desktop::titleBarDoubleClick(window); });
+    }
     // In the menu bar: with the window closed Tormix keeps routing MIDI and driving the
     // controller; its icon in the menu bar opens the window again or quits.
     static bool openWindow = false, quit = false;

@@ -83,6 +83,8 @@ void useCustomTitleBar(SDL_Window* window) {
   win.styleMask |= NSWindowStyleMaskFullSizeContentView;
 }
 
+void systemMaximizeButton(SDL_Window*, std::function<bool(float, float)>, std::function<void(int)>, std::function<void()>) {}
+
 float placeWindowButtons(SDL_Window* window, float toolbarHeight) {
   NSWindow* win = nsWindow(window);
   if (!win || (win.styleMask & NSWindowStyleMaskFullScreen)) return 0.0f;

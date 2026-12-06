@@ -102,7 +102,7 @@ target_link_libraries(tormix_audio PUBLIC tormix_platform)
 if(APPLE)
   target_link_libraries(tormix_audio PRIVATE "-framework IOKit" "-framework CoreFoundation")
 elseif(WIN32)
-  target_link_libraries(tormix_audio PRIVATE ole32)  # the audio endpoints (systemDevicePresent)
+  target_link_libraries(tormix_audio PRIVATE ole32 setupapi cfgmgr32 winusb)  # the audio endpoints; USB vendor requests (WinUSB)
 endif()
 target_link_libraries(tormix_audio PRIVATE rtaudio tormix_vst3sdk nlohmann_json::nlohmann_json tormix_warnings
                                            FLAC tormix_vorbis tormix_lame)

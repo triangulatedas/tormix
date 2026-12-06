@@ -19,6 +19,9 @@
 #include <propidl.h>
 #include <endpointvolume.h>
 #include <wrl/client.h>
+#include <cfgmgr32.h>
+#include <setupapi.h>
+#include <winusb.h>
 #endif
 
 #include <algorithm>
@@ -485,6 +488,71 @@ std::expected<void, std::string> usbVendorOut(std::uint16_t vendor, std::uint16_
   const IOReturn e = (*dev)->DeviceRequest(dev, &r);
   (*dev)->Release(dev);
   if (e != kIOReturnSuccess) return std::unexpected(std::format("the device refused it (0x{:x})", static_cast<unsigned>(e)));
+  return {};
+}
+#elif defined(_WIN32)
+// Through WinUSB, on whichever of the device's interfaces Windows gave WinUSB to (the audio
+// ones belong to Windows' own audio driver). The request goes to the device as a whole.
+std::expected<void, std::string> usbVendorOut(std::uint16_t vendor, std::uint16_t product, std::uint8_t request,
+                                              std::uint16_t value, std::uint16_t index, std::span<const std::uint8_t> data) {
+  const std::wstring want = std::format(L"VID_{:04X}&PID_{:04X}", vendor, product);
+  HDEVINFO set = SetupDiGetClassDevsW(nullptr, L"USB", nullptr, DIGCF_PRESENT | DIGCF_ALLCLASSES);
+  if (set == INVALID_HANDLE_VALUE) return std::unexpected(std::string("Windows didn't list its USB devices"));
+  bool plugged = false;
+  std::wstring path;
+  SP_DEVINFO_DATA dev{sizeof dev};
+  for (DWORD i = 0; path.empty() && SetupDiEnumDeviceInfo(set, i, &dev); ++i) {
+    wchar_t id[512]{};
+    if (!SetupDiGetDeviceInstanceIdW(set, &dev, id, 512, nullptr) || !std::wstring_view(id).contains(want)) continue;
+    plugged = true;
+    wchar_t service[64]{};
+    if (!SetupDiGetDeviceRegistryPropertyW(set, &dev, SPDRP_SERVICE, nullptr, reinterpret_cast<BYTE*>(service), sizeof service, nullptr) ||
+        _wcsicmp(service, L"WinUSB") != 0)
+      continue;
+    // The interface class its WinUSB driver registered (DeviceInterfaceGUIDs, from its INF).
+    HKEY key = SetupDiOpenDevRegKey(set, &dev, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_READ);
+    if (key == INVALID_HANDLE_VALUE) continue;
+    wchar_t guids[256]{};
+    DWORD size = sizeof guids - sizeof(wchar_t);
+    if (RegQueryValueExW(key, L"DeviceInterfaceGUIDs", nullptr, nullptr, reinterpret_cast<BYTE*>(guids), &size) != ERROR_SUCCESS) {
+      size = sizeof guids - sizeof(wchar_t);
+      RegQueryValueExW(key, L"DeviceInterfaceGUID", nullptr, nullptr, reinterpret_cast<BYTE*>(guids), &size);
+    }
+    RegCloseKey(key);
+    GUID guid{};
+    if (CLSIDFromString(guids, &guid) != NOERROR) continue;
+    ULONG chars = 0;
+    if (CM_Get_Device_Interface_List_SizeW(&chars, &guid, id, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || chars < 2) continue;
+    std::wstring list(chars, L'\0');
+    if (CM_Get_Device_Interface_ListW(&guid, id, list.data(), chars, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) == CR_SUCCESS)
+      path = list.c_str();
+  }
+  SetupDiDestroyDeviceInfoList(set);
+  if (!plugged) return std::unexpected(std::string("it isn't plugged in"));
+  if (path.empty())
+    return std::unexpected(std::string("Windows gives Tormix no way to it: none of its USB interfaces has Windows' WinUSB "
+                                       "driver"));
+  HANDLE file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                            FILE_FLAG_OVERLAPPED, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return std::unexpected(std::format("couldn't open it (error {})", GetLastError()));
+  WINUSB_INTERFACE_HANDLE usb = nullptr;
+  if (!WinUsb_Initialize(file, &usb)) {
+    const DWORD e = GetLastError();
+    CloseHandle(file);
+    return std::unexpected(std::format("WinUSB didn't take it (error {})", e));
+  }
+  WINUSB_SETUP_PACKET setup{};
+  setup.RequestType = 0x40;  // host to device, vendor, device
+  setup.Request = request;
+  setup.Value = value;
+  setup.Index = index;
+  setup.Length = static_cast<USHORT>(data.size());
+  ULONG sent = 0;
+  const BOOL ok = WinUsb_ControlTransfer(usb, setup, const_cast<UCHAR*>(data.data()), setup.Length, &sent, nullptr);
+  const DWORD e = GetLastError();
+  WinUsb_Free(usb);
+  CloseHandle(file);
+  if (!ok) return std::unexpected(std::format("the device refused it (error {})", e));
   return {};
 }
 #else
