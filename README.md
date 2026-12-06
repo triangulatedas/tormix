@@ -87,7 +87,7 @@ Other gear may well work; device-specific features need someone to add them.
 
 ## Status
 
-Tormix is a personal project, built for one real studio and growing one device at a time. It's **early (0.6.x)**: it works every day on **macOS**, while Windows and Linux are planned but not tested. Things will change, and saved files may change with them until 1.0.
+Tormix is a personal project, built for one real studio and growing one device at a time. It's **early (0.7.x)**: it works every day on **macOS**; the Windows port compiles and seems to work but isn't finished, and Linux is planned. Things will change, and saved files may change with them until 1.0.
 
 ## Getting it
 
@@ -105,7 +105,7 @@ To keep a copy in your Applications folder that updates with every build, add `-
 
 Try it without any hardware: `tormix --backend mock` shows a pretend mixer.
 
-**Windows 11 (in progress):** everything builds and the tests pass; the app runs with its own window bar, tray, start at login and the system's file dialogs; MIDI, audio devices and plug-in windows are next ([docs/PORT_PLAN.md](docs/PORT_PLAN.md)). You need Visual Studio 2026 (Community is fine) with *Desktop development with C++*, which includes the Windows 11 SDK, CMake and Ninja. In a *Developer PowerShell for VS*:
+**Windows 11 (not finished):** the Windows version compiles and seems to work, but the port isn't considered finished. Roland's INTEGRA-7 driver isn't supported on the latest Windows 11 update (26H2) and crashed the computer ([docs/PORT_PLAN.md](docs/PORT_PLAN.md)). You need Visual Studio 2026 (Community is fine) with *Desktop development with C++*, which includes the Windows 11 SDK, CMake and Ninja. In a *Developer PowerShell for VS*:
 
 ```powershell
 cmake -B build-win -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
