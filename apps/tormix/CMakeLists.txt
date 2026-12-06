@@ -26,6 +26,9 @@ set(TORMIX_EMBEDS
   "${vorbis_SOURCE_DIR}/COPYING|tormix_license_vorbis"
   "${flac_SOURCE_DIR}/COPYING.Xiph|tormix_license_flac"
   "${lame_SOURCE_DIR}/COPYING|tormix_license_lame")
+if(WIN32)  # the ASIO SDK inside RtAudio, used under its GPLv3 license (Tormix's own)
+  list(APPEND TORMIX_EMBEDS "${PROJECT_SOURCE_DIR}/LICENSE|tormix_license_asio")
+endif()
 set(TORMIX_EMBED_SOURCES "")
 foreach(entry IN LISTS TORMIX_EMBEDS)
   string(REPLACE "|" ";" parts "${entry}")

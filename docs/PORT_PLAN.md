@@ -37,6 +37,24 @@ its audio endpoints: `systemDevicePresent` asks Windows for the active ones (IMM
 within a second, present again when it came back. The Scarlett connects on Windows too
 (2026-12-06, read-only): not over USB, but through Focusrite's own driver, which passes
 Scarlett 2 commands on (`usb_win.cpp`; see "The Scarlett on Windows" below).
+Step 5 (audio) started for Windows (2026-12-06): RtAudio's ASIO back end next to WASAPI
+(`rt_devices.cpp`). ASIO's devices list first, so an interface opens as one device with all
+its channels ("Quantum HD ASIO", 30 in / 30 out; "Focusrite USB ASIO", 18 / 20) rather than
+WASAPI's stereo endpoints. A driver is named for a family, so a setting holding its name
+without "ASIO" finds it ("Quantum HD 8"); Focusrite's driver serves the Scarlett. When an
+ASIO driver won't open (another program holds it), the next match opens (WASAPI). ASIO has
+no default device: the system output stays WASAPI's. A process holds one ASIO driver at a
+time and asking means loading every installed one (0.4 s with PreSonus' dozen), so ASIO
+devices are looked at no more than every 30 s and not at all while Tormix plays through one.
+Drivers that only wrap the system's own devices (Generic Low Latency, Steinberg built-in,
+ASIO4ALL, FlexASIO, Realtek) are never loaded: loading the Generic one brought up a Windows
+Installer window each time Tormix looked.
+RtAudio is patched (`patch_rtaudio.cmake`) to report the driver's current rate (so Tormix
+doesn't switch it) and to only count a driver's reset request, which Output treats as the
+device lost. Checked: test tones through both, 128 frames, 2.9 ms (Quantum) and 8.2 ms
+(Scarlett), no late blocks. Not yet checked: switching the Quantum off while it plays
+through ASIO; Cubase taking the driver while Tormix holds it. Still to do: device lost and
+driver volume/mute through WASAPI, the latency figures in Tormix's own pages (0 on Windows).
 Plug-in windows are in `plugin_window.hpp`, Mac only until step 6. Linux has no shell file
 yet (`shell_linux.cpp`), so its desktop build doesn't link until then. The macOS version was declared feature complete on
 2026-12-04; this is the last big item in docs/TODO.md.
@@ -87,7 +105,7 @@ Decided (2026-12-05):
 | DAW watch (`daw_watch.cpp`) | libproc | `/proc` | Toolhelp32 (done) |
 | Device list, "device lost", driver volume/mute (`libaudio/src/devices.cpp`, `output.cpp`) | Core Audio | ALSA (+ PipeWire) | WASAPI, `IAudioEndpointVolume` |
 | USB vendor requests (Notepad source chooser) | IOKit | libusb | WinUSB/libusb (if the driver allows) |
-| Audio streams | RtAudio Core Audio | RtAudio ALSA; turn on PipeWire/JACK (switched off in `Dependencies.cmake` today) | RtAudio ASIO + WASAPI |
+| Audio streams | RtAudio Core Audio | RtAudio ALSA; turn on PipeWire/JACK (switched off in `Dependencies.cmake` today) | RtAudio ASIO + WASAPI (done) |
 | MIDI | libremidi Core MIDI | libremidi ALSA seq (virtual ports OK) | libremidi WinMM, multi-client through Windows 11's MIDI service |
 | GL context | 3.2 core, `#version 150` | default branch already exists | same |
 | Signing / install | Apple Development cert, `~/Applications` | AppImage or .deb, `~/.local` | installer, signing optional |

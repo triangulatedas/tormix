@@ -9,7 +9,7 @@
 #include <IOKit/IOKitLib.h>
 #include <IOKit/usb/IOUSBLib.h>
 #else
-#include <RtAudio.h>
+#include "rt_devices.hpp"
 #endif
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -240,12 +240,11 @@ bool setMuted(std::string_view device, bool input, int channel, bool on) {
 
 #else  // Windows, Linux: RtAudio's list (channel names, latency and controls come with the port)
 
+// On Windows ASIO's devices first, so a setting ("Quantum HD 8") finds the interface's
+// ASIO driver, with all its channels, before its WASAPI endpoints.
 std::vector<SystemDevice> systemDevices() {
-  RtAudio rt;
   std::vector<SystemDevice> out;
-  for (const unsigned id : rt.getDeviceIds()) {
-    const auto info = rt.getDeviceInfo(id);
-    if (info.inputChannels == 0 && info.outputChannels == 0) continue;
+  for (const auto& [api, info] : rt::devices()) {
     SystemDevice d;
     d.name = info.name;
     d.shortName = info.name.contains(": ") ? info.name.substr(info.name.find(": ") + 2) : info.name;
@@ -316,8 +315,37 @@ bool setMuted(std::string_view, bool, int, bool) { return false; }
 
 #endif
 
+namespace {
+// An ASIO driver's name without "ASIO" and "Driver": "Quantum HD ASIO" -> "Quantum HD",
+// "AudioBox ASIO Driver" -> "AudioBox". Empty for a name without "ASIO".
+std::string asioStem(std::string_view name) {
+  if (!platform::containsNoCase(name, "ASIO")) return {};
+  std::string out;
+  std::size_t i = 0;
+  while (i < name.size()) {
+    while (i < name.size() && name[i] == ' ') ++i;
+    std::size_t j = i;
+    while (j < name.size() && name[j] != ' ') ++j;
+    const std::string_view word = name.substr(i, j - i);
+    if (!word.empty() && platform::lower(word) != "asio" && platform::lower(word) != "driver") {
+      if (!out.empty()) out += ' ';
+      out += word;
+    }
+    i = j;
+  }
+  return out;
+}
+}  // namespace
+
 bool matchDevice(std::string_view name, std::string_view setting) {
-  return name == setting || platform::containsNoCase(name, setting);
+  if (name == setting || platform::containsNoCase(name, setting)) return true;
+  // An ASIO driver is named for a family ("Quantum HD ASIO"), a setting often for the device
+  // ("Quantum HD 8", the mixer's name): the driver when the setting holds its stem. Focusrite's
+  // drivers ("Focusrite USB ASIO") serve the Scarletts and Claretts.
+  const std::string stem = asioStem(name);
+  if (stem.size() >= 6 && platform::containsNoCase(setting, stem)) return true;
+  return platform::containsNoCase(stem, "Focusrite") &&
+         (platform::containsNoCase(setting, "Scarlett") || platform::containsNoCase(setting, "Clarett"));
 }
 
 std::optional<SystemDevice> findSystemDevice(std::string_view setting) {

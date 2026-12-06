@@ -51,6 +51,13 @@ set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(RTAUDIO_BUILD_TESTING OFF CACHE INTERNAL "")
 set(RTAUDIO_API_JACK OFF CACHE INTERNAL "")
 set(RTAUDIO_API_PULSE OFF CACHE INTERNAL "")
+if(WIN32)
+  # ASIO for interfaces (all their channels as one device, low latency; the SDK's files come
+  # with RtAudio, and Steinberg licenses the ASIO SDK under GPLv3 too), WASAPI for the rest.
+  set(RTAUDIO_API_ASIO ON CACHE INTERNAL "")
+  set(RTAUDIO_API_WASAPI ON CACHE INTERNAL "")
+  set(RTAUDIO_API_DS OFF CACHE INTERNAL "")
+endif()
 FetchContent_MakeAvailable(rtaudio)
 target_compile_options(rtaudio PRIVATE -w)  # its own warnings are not ours to fix
 

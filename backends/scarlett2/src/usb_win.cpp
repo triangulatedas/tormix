@@ -212,6 +212,8 @@ class WinTransport final : public Transport {
 
 }  // namespace
 
+bool knownModelPlugged() { return findScarlett().has_value(); }
+
 std::expected<UsbDevice, std::string> openUsb() {
   const auto usb = findScarlett();
   if (!usb) return std::unexpected("no supported Focusrite Scarlett is connected (known: Scarlett 18i20 2nd Gen)");

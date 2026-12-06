@@ -31,6 +31,9 @@ TORMIX_EMBEDDED(tormix_license_ogg)
 TORMIX_EMBEDDED(tormix_license_vorbis)
 TORMIX_EMBEDDED(tormix_license_flac)
 TORMIX_EMBEDDED(tormix_license_lame)
+#ifdef _WIN32
+TORMIX_EMBEDDED(tormix_license_asio)
+#endif
 #undef TORMIX_EMBEDDED
 
 namespace tormix::desktop {
@@ -167,6 +170,10 @@ std::span<const License> licenses() {
       License{"libvorbis", "exporting OGG Vorbis", "BSD-3-Clause", text(tormix_license_vorbis, tormix_license_vorbis_size)},
       License{"libogg", "exporting OGG Vorbis", "BSD-3-Clause", text(tormix_license_ogg, tormix_license_ogg_size)},
       License{"LAME", "exporting MP3", "LGPL 2", text(tormix_license_lame, tormix_license_lame_size)},
+#ifdef _WIN32
+      License{"ASIO SDK", "audio through ASIO drivers (inside RtAudio). ASIO is a trademark of Steinberg Media Technologies GmbH",
+              "GPLv3", text(tormix_license_asio, tormix_license_asio_size)},
+#endif
   };
   return kList;
 }

@@ -15,16 +15,19 @@ struct SDL_Window;
 
 namespace tormix::desktop {
 
-// The system's own words, for texts: where the tray icon sits, and the file manager.
+// The system's own words, for texts: where the tray icon sits, the file manager, the computer.
 #if defined(__APPLE__)
 inline constexpr const char* kTrayPlace = "menu bar";
 inline constexpr const char* kFileManager = "Finder";
+inline constexpr const char* kComputers = "the Mac's";  // possessive: "the Mac's sound output"
 #elif defined(_WIN32)
 inline constexpr const char* kTrayPlace = "notification area";
 inline constexpr const char* kFileManager = "Explorer";
+inline constexpr const char* kComputers = "Windows'";
 #else
 inline constexpr const char* kTrayPlace = "system tray";
 inline constexpr const char* kFileManager = "the file manager";
+inline constexpr const char* kComputers = "the system's";
 #endif
 
 // Tormix draws the window's buttons itself (at the right end of the toolbar), and resizes the

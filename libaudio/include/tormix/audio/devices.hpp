@@ -31,6 +31,9 @@ struct SystemDevice {
 std::vector<SystemDevice> systemDevices();
 // Whether the device called `name` is the one a setting means: that name, or one containing
 // it (case ignored; a setting may hold part of it, "INTEGRA-7" for "Roland: INTEGRA-7 48kHz").
+// An ASIO driver (Windows) is named for a family: it matches a setting that holds its name
+// without "ASIO" and "Driver" ("Quantum HD ASIO" for "Quantum HD 8"); Focusrite's for a
+// Scarlett or Clarett. On Windows ASIO's devices come first in systemDevices().
 // Every place that looks a device up by its setting uses this, so they all find the same one.
 bool matchDevice(std::string_view name, std::string_view setting);
 // The device a setting means: the one of that very name, else the first matchDevice() finds.

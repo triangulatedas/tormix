@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "tormix/audio/output.hpp"
+#include "tormix/audio/devices.hpp"
 #include "tormix/platform/levels.hpp"
 #include "tormix/audio/tone.hpp"
 #include "tormix/audio/encode.hpp"
@@ -24,6 +25,20 @@ TEST_CASE("audio: output pairs") {
   CHECK(pairName(4) == "5/6");
   CHECK(pairs(5) == std::vector<int>{0, 2});
   CHECK(pairs(1).empty());
+}
+
+TEST_CASE("audio: a setting finds its device, an ASIO driver by its stem") {
+  CHECK(matchDevice("Roland: INTEGRA-7 48kHz", "INTEGRA-7"));
+  CHECK(matchDevice("Main L/R (2- Quantum HD 8)", "quantum hd 8"));
+  // The driver is named for the family, the setting for the device (the mixer's name).
+  CHECK(matchDevice("Quantum HD ASIO", "Quantum HD 8"));
+  CHECK(matchDevice("AudioBox ASIO Driver", "AudioBox USB 96"));
+  CHECK(matchDevice("Focusrite USB ASIO", "Scarlett 18i20"));
+  CHECK_FALSE(matchDevice("Quantum ES ASIO", "Quantum HD 8"));
+  CHECK_FALSE(matchDevice("Focusrite USB ASIO", "Quantum HD 8"));
+  CHECK_FALSE(matchDevice("Steinberg built-in ASIO Driver", "Quantum HD 8"));
+  CHECK_FALSE(matchDevice("Speakers (Focusrite USB Audio)", "Scarlett 18i20"));  // not ASIO
+  CHECK_FALSE(matchDevice("ASIO", "anything"));  // no stem
 }
 
 TEST_CASE("audio: test tone goes to its pair only, at its level, without clicks") {

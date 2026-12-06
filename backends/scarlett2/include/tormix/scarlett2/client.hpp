@@ -36,6 +36,12 @@ struct UsbDevice {
 // Opens the first connected Focusrite device of a known model on its control interface.
 // Fails with a readable reason (not connected, held by Focusrite Control, unsupported OS).
 [[nodiscard]] std::expected<UsbDevice, std::string> openUsb();
+#ifdef _WIN32
+// Whether a Focusrite device of a known model is plugged in (cheap: the system's device list,
+// nothing opened). On Windows its audio devices carry the driver's name ("Focusrite USB
+// ASIO", "Speakers (Focusrite USB Audio)"), not the model's, so this tells which they are.
+[[nodiscard]] bool knownModelPlugged();
+#endif
 
 class Client {
  public:

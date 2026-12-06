@@ -6,7 +6,7 @@
 #include <CoreAudio/CoreAudio.h>
 #endif
 
-#include <RtAudio.h>
+#include "rt_devices.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -68,10 +68,8 @@ std::vector<int> pairs(int outputs) {
 }
 
 std::vector<DeviceInfo> outputDevices() {
-  RtAudio rt;
   std::vector<DeviceInfo> out;
-  for (const unsigned id : rt.getDeviceIds()) {
-    const auto info = rt.getDeviceInfo(id);
+  for (const auto& [api, info] : rt::devices()) {
     if (info.outputChannels == 0) continue;
     out.push_back({info.name, static_cast<int>(info.outputChannels), static_cast<int>(info.inputChannels),
                    info.currentSampleRate, info.sampleRates, info.isDefaultOutput});
@@ -80,7 +78,9 @@ std::vector<DeviceInfo> outputDevices() {
 }
 
 struct Output::Impl {
-  RtAudio rt;
+  std::unique_ptr<RtAudio> rt;  // for the API of the device it opened
+  bool asio = false;            // through ASIO (Windows): counted in rt::asioOpened()
+  long resets = 0;              // ASIO's driver resets when it opened: a new one means gone
   Render render;
   std::string device;
   unsigned rate = 0;
@@ -150,27 +150,56 @@ Output::~Output() { close(); }
 
 std::expected<void, std::string> Output::open(const Settings& settings, Render render) {
   close();
-  auto& rt = impl_->rt;
-  // By its full name ("Fender: Quantum HD 8"), else by part of it ("Quantum").
-  unsigned id = 0;
-  RtAudio::DeviceInfo info;
+  // By its full name ("Fender: Quantum HD 8"), else by part of it ("Quantum"); on Windows
+  // ASIO's devices before WASAPI's (rt_devices.hpp), and the next match when one won't open
+  // (an ASIO driver another program holds).
+  struct Candidate {
+    RtAudio::Api api;
+    std::string name;
+  };
+  std::vector<Candidate> candidates;
+  const auto all = rt::devices();
   for (const bool exact : {true, false}) {
-    for (const unsigned d : rt.getDeviceIds()) {
-      auto i = rt.getDeviceInfo(d);
+    for (const auto& [api, i] : all) {
       // A device with inputs only (a USB microphone) opens only for its inputs.
       if (i.outputChannels == 0 && !(settings.inputs && !settings.device.empty() && i.inputChannels > 0)) continue;
+      if (api == RtAudio::WINDOWS_ASIO && !rt::asioHere()) continue;
       const bool match = settings.device.empty() ? i.isDefaultOutput
                          : exact                 ? i.name == settings.device
                                                  : matchDevice(i.name, settings.device);
-      if (match) {
-        id = d;
-        info = std::move(i);
-        break;
-      }
+      const bool listed = std::ranges::any_of(candidates, [&](const Candidate& c) { return c.api == api && c.name == i.name; });
+      if (match && !listed) candidates.push_back({api, i.name});
     }
-    if (id != 0) break;
   }
-  if (id == 0) return std::unexpected(settings.device.empty() ? std::string("no audio output") : std::format("no audio device \"{}\"", settings.device));
+  if (candidates.empty())
+    return std::unexpected(settings.device.empty() ? std::string("no audio output") : std::format("no audio device \"{}\"", settings.device));
+  std::string firstError;
+  for (const auto& c : candidates) {
+    auto opened = openOne(c.api, c.name, settings, render);
+    if (opened) return {};
+    if (firstError.empty()) firstError = std::move(opened.error());
+  }
+  return std::unexpected(firstError);
+}
+
+std::expected<void, std::string> Output::openOne(int apiNumber, const std::string& name, const Settings& settings, const Render& render) {
+  const auto api = static_cast<RtAudio::Api>(apiNumber);
+  const bool asio = api == RtAudio::WINDOWS_ASIO;
+  std::unique_lock<std::mutex> asioLock;
+  if (asio) asioLock = rt::asioLock();
+  impl_->rt = rt::make(api);
+  auto& rt = *impl_->rt;
+  // ID numbers are the RtAudio object's own: found again by name.
+  unsigned id = 0;
+  RtAudio::DeviceInfo info;
+  for (const unsigned d : rt.getDeviceIds()) {
+    if (auto i = rt.getDeviceInfo(d); i.name == name) {
+      id = d;
+      info = std::move(i);
+      break;
+    }
+  }
+  if (id == 0) return std::unexpected(std::format("no audio device \"{}\"", name));
   // Its rate now: opening at another rate would switch the interface (and whatever else plays on it).
   const unsigned rate = info.currentSampleRate ? info.currentSampleRate : info.preferredSampleRate;
   RtAudio::StreamParameters params;
@@ -185,8 +214,9 @@ std::expected<void, std::string> Output::open(const Settings& settings, Render r
   inParams.deviceId = id;
   inParams.nChannels = info.inputChannels;
   inParams.firstChannel = 0;
+  // Through ASIO the driver's own buffer wins when this one isn't among its sizes.
   unsigned frames = settings.bufferFrames;
-  impl_->render = std::move(render);
+  impl_->render = render;
   impl_->channels = static_cast<int>(info.outputChannels);
   const bool withInputs = settings.inputs && info.inputChannels > 0;
   impl_->inChannels = withInputs ? static_cast<int>(info.inputChannels) : 0;
@@ -195,6 +225,7 @@ std::expected<void, std::string> Output::open(const Settings& settings, Render r
   impl_->peakLoad = 0.0f;
   impl_->blockRate = rate;
   if (info.outputChannels == 0 && !withInputs) return std::unexpected(std::format("{} has no outputs", info.name));
+  impl_->resets = rt::asioResets();
   if (rt.openStream(info.outputChannels > 0 ? &params : nullptr, withInputs ? &inParams : nullptr, RTAUDIO_FLOAT32, rate, &frames, &Impl::callback, impl_.get(), &options) != RTAUDIO_NO_ERROR)
     return std::unexpected(std::format("can't open {}: {}", info.name, rt.getErrorText()));
   if (rt.startStream() != RTAUDIO_NO_ERROR) {
@@ -202,6 +233,8 @@ std::expected<void, std::string> Output::open(const Settings& settings, Render r
     rt.closeStream();
     return std::unexpected(std::format("can't start {}: {}", info.name, error));
   }
+  if (asio) rt::asioOpened(info);
+  impl_->asio = asio;
   impl_->device = info.name;
   impl_->rate = rt.getStreamSampleRate();
   impl_->frames = frames;
@@ -213,17 +246,27 @@ std::expected<void, std::string> Output::open(const Settings& settings, Render r
 
 void Output::close() {
   impl_->unwatch();
-  auto& rt = impl_->rt;
-  // Aborted, not stopped: stopStream waits (with no time limit) for the callback to play out
-  // what it holds, and a device that went away (switched off, unplugged) never calls back
-  // again, so it would hang the app. Closing has nothing left to play anyway.
-  if (rt.isStreamRunning()) rt.abortStream();
-  if (rt.isStreamOpen()) rt.closeStream();
+  if (impl_->rt) {
+    std::unique_lock<std::mutex> asioLock;
+    if (impl_->asio) asioLock = rt::asioLock();
+    auto& rt = *impl_->rt;
+    // Aborted, not stopped: stopStream waits (with no time limit) for the callback to play out
+    // what it holds, and a device that went away (switched off, unplugged) never calls back
+    // again, so it would hang the app. Closing has nothing left to play anyway.
+    if (rt.isStreamRunning()) rt.abortStream();
+    if (rt.isStreamOpen()) rt.closeStream();
+    if (impl_->asio) rt::asioClosed();
+    impl_->asio = false;
+  }
   impl_->render = nullptr;
 }
 
 // A stream whose device went away counts as closed: its owner closes it (and opens again).
-bool Output::isOpen() const { return impl_->rt.isStreamOpen() && !impl_->lost.load(std::memory_order_acquire); }
+// Through ASIO: when a driver asked to be reset since it opened (switched off, rate changed).
+bool Output::isOpen() const {
+  return impl_->rt && impl_->rt->isStreamOpen() && !impl_->lost.load(std::memory_order_acquire) &&
+         !(impl_->asio && rt::asioResets() != impl_->resets);
+}
 const std::string& Output::device() const { return impl_->device; }
 unsigned Output::rate() const { return impl_->rate; }
 unsigned Output::bufferFrames() const { return impl_->frames; }
@@ -327,13 +370,13 @@ static double roughMs(RtAudio& rt, unsigned frames, unsigned rate) {
 double Output::latencyMs() const {
   if (!isOpen() || impl_->rate == 0) return 0.0;
   if (impl_->latency.outputMs > 0) return impl_->latency.outputMs;
-  return roughMs(impl_->rt, impl_->frames, impl_->rate);
+  return roughMs(*impl_->rt, impl_->frames, impl_->rate);
 }
 
 double Output::throughMs() const {
   if (!isOpen() || impl_->rate == 0) return 0.0;
   if (impl_->latency.throughMs() > 0) return impl_->latency.throughMs();
-  return roughMs(impl_->rt, impl_->frames, impl_->rate);
+  return roughMs(*impl_->rt, impl_->frames, impl_->rate);
 }
 
 }  // namespace tormix::audio

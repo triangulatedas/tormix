@@ -20,6 +20,7 @@
 #include "screenshot.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
+#include "platform_shell.hpp"
 #ifdef __APPLE__
 #include "plugin_window.hpp"
 #endif
@@ -491,8 +492,9 @@ bool SoftSynths::drawAudioSettings(midi::Rig& rig, const AudioTarget& target) {
 
   // Device: the interface whose mixer Tormix shows, unless the user picked another.
   label("Plays on");
-  const std::string automatic =
-      target.device.empty() ? std::string("The Mac's sound output") : std::format("{} (the mixer's)", target.device);
+  std::string automatic =
+      target.device.empty() ? std::format("{} sound output", kComputers) : std::format("{} (the mixer's)", target.device);
+  automatic[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(automatic[0])));  // "The Mac's ..."
   ImGui::SetNextItemWidth(320);
   if (ImGui::BeginCombo("##device", rig.audio.device.empty() ? automatic.c_str() : rig.audio.device.c_str())) {
     if (ImGui::IsWindowAppearing()) devices_ = audio::outputDevices();
@@ -503,7 +505,7 @@ bool SoftSynths::drawAudioSettings(midi::Rig& rig, const AudioTarget& target) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Follows the audio interface shown in the mixer view");
     ImGui::Separator();
     for (const auto& d : devices_) {
-      const auto text = std::format("{}   {} outputs{}", d.name, d.outputs, d.isDefault ? ", the Mac's output" : "");
+      const auto text = std::format("{}   {} outputs{}", d.name, d.outputs, d.isDefault ? std::format(", {} output", kComputers) : std::string());
       if (ImGui::Selectable(text.c_str(), rig.audio.device == d.name) && rig.audio.device != d.name) {
         rig.audio.device = d.name;
         changed = true;
