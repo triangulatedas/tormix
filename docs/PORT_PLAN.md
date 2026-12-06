@@ -12,7 +12,7 @@ for dragging the toolbar's empty parts and resizing from the edges (`main.cpp`).
 snap layouts flyout on the maximise button: SDL's hit test can't answer `HTMAXBUTTON`, so a
 subclass of SDL's window answers it ahead of SDL (`systemMaximizeButton` in `shell_win.cpp`),
 clicks it itself and tells the app how to draw the button (the mouse is the system's there).
-Checked: the button answers HTMAXBUTTON, its neighbours don't.
+Checked: the button answers HTMAXBUTTON, its neighbours don't, and the snap layouts come up.
 Installer (2026-12-06): `cmake --build build-win --target installer` stages tormix.exe, the
 C++ runtime beside it and the licences (`cmake --install --component tormix`), and Inno
 Setup 6 makes `Tormix-<version>-Setup.exe` (`installer/tormix.iss`). It installs for the
