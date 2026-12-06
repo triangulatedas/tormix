@@ -35,6 +35,13 @@ inline constexpr bool kOwnWindowButtons = false;
 inline constexpr bool kOwnWindowButtons = true;
 #endif
 
+#if defined(_WIN32)
+// Tormix is a windowed program on Windows (no console of its own). Started from a terminal,
+// its output (--version, errors) goes to that terminal; with stdout already redirected (a pipe,
+// a file) nothing changes. Call first thing in main().
+void attachParentConsole();
+#endif
+
 // macOS: the app menu's "About Tormix" opens Tormix's own About window, not the standard
 // panel. Call after the window exists (SDL has built the menu by then). Elsewhere: nothing.
 void routeAboutMenu(std::function<void()> openAbout);

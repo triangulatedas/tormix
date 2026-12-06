@@ -132,4 +132,10 @@ if(WIN32)
   configure_file(tormix.rc.in "${CMAKE_CURRENT_BINARY_DIR}/tormix.rc" @ONLY)
   target_sources(tormix PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/tormix.rc" shell_win.cpp)
   target_link_libraries(tormix PRIVATE ole32 shell32 uuid advapi32 dwmapi)
+  # A windowed program: no console window opens with it. main() stays the entry point (no
+  # WinMain); attachParentConsole() still prints to the terminal it was started from.
+  set_target_properties(tormix PROPERTIES WIN32_EXECUTABLE TRUE)
+  if(MSVC)
+    target_link_options(tormix PRIVATE /ENTRY:mainCRTStartup)
+  endif()
 endif()

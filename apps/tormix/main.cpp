@@ -390,6 +390,9 @@ void saveWindowFrame(const std::filesystem::path& file, const WindowFrame& f) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#if defined(_WIN32)
+  tormix::desktop::attachParentConsole();
+#endif
   // A plug-in scan's child process: reads one VST3 file, prints what's in it, exits (see
   // tormix::audio::plugins::scan). Before anything else starts: no window, no MIDI.
   if (argc == 3 && std::string_view(argv[1]) == "--probe-plugin") {

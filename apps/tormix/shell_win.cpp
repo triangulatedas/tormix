@@ -211,4 +211,17 @@ std::string chooseFolder(const std::string& title, const std::string& folder) {
   return runDialog(dialog.get(), title, folder);
 }
 
+void attachParentConsole() {
+  // Redirected already: the CRT took those handles at start.
+  const auto redirected = [](DWORD which) {
+    const HANDLE h = GetStdHandle(which);
+    return h != nullptr && h != INVALID_HANDLE_VALUE && GetFileType(h) != FILE_TYPE_UNKNOWN;
+  };
+  const bool out = redirected(STD_OUTPUT_HANDLE), err = redirected(STD_ERROR_HANDLE);
+  if ((out && err) || !AttachConsole(ATTACH_PARENT_PROCESS)) return;
+  FILE* f = nullptr;
+  if (!out) freopen_s(&f, "CONOUT$", "w", stdout);
+  if (!err) freopen_s(&f, "CONOUT$", "w", stderr);
+}
+
 }  // namespace tormix::desktop
