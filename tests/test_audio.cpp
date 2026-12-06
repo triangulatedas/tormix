@@ -41,6 +41,24 @@ TEST_CASE("audio: a setting finds its device, an ASIO driver by its stem") {
   CHECK_FALSE(matchDevice("ASIO", "anything"));  // no stem
 }
 
+TEST_CASE("audio: a device's own volume controls read within their range (only reads)") {
+  CHECK(volumeControls("No Such Device Anywhere").empty());
+  CHECK_FALSE(volumeDb("No Such Device Anywhere", false, 0).has_value());
+  // Whatever this computer has (none on a build machine without sound): each control reads
+  // a level within its range.
+  for (const auto& d : systemDevices()) {
+    for (const auto& c : volumeControls(d.name)) {
+      INFO(d.name << " channel " << c.channel << (c.input ? " in" : " out"));
+      CHECK(c.maxDb > c.minDb);
+      if (const auto db = volumeDb(d.name, c.input, c.channel)) {
+        CHECK(*db >= c.minDb - 0.01);
+        CHECK(*db <= c.maxDb + 0.01);
+      }
+      if (c.hasMute) CHECK(muted(d.name, c.input, c.channel).has_value());
+    }
+  }
+}
+
 TEST_CASE("audio: test tone goes to its pair only, at its level, without clicks") {
   constexpr int ch = 6, frames = 4800;
   std::vector<float> buf(ch * frames, 0.0f);

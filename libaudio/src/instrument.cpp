@@ -721,6 +721,16 @@ Instrument::Size Instrument::resizeEditor(Size wanted) {
 
 bool Instrument::editorResizable() const { return impl_->view && impl_->view->canResize() == kResultTrue; }
 
+void Instrument::setEditorScale(double scale) {
+#if defined(_WIN32)
+  if (!impl_->view || scale <= 0) return;
+  if (FUnknownPtr<IPlugViewContentScaleSupport> s(impl_->view); s)
+    s->setContentScaleFactor(static_cast<IPlugViewContentScaleSupport::ScaleFactor>(scale));
+#else
+  (void)scale;
+#endif
+}
+
 void Instrument::closeEditor() {
   auto& d = *impl_;
   if (!d.view) return;

@@ -13,6 +13,7 @@
 # 4. ASIO drivers Tormix doesn't want are never loaded: `tormix_asio_skip` names them (the
 #    wrappers around the system's own devices, which Tormix reaches through WASAPI; loading
 #    Steinberg's Generic Low Latency driver brought up a Windows Installer window).
+# 5. RtAudio.h: each side's latency of an open stream (below).
 file(READ RtAudio.cpp src)
 
 # Replaces `from` with `to` (`count` times), or checks that it was done before.
@@ -64,3 +65,20 @@ tormix_patch("RtAudio's ASIO sample rates"
   1)
 
 file(WRITE RtAudio.cpp "${src}")
+
+# 5. Each side's latency of an open stream (RtAudio gives only their sum): on Windows, where
+#    the system can't be asked without a stream, Tormix's latency figures come from these.
+file(READ RtAudio.h src)
+tormix_patch("RtApi's latency"
+  "  const std::string getErrorText( void ) const { return errorText_; }\n  long getStreamLatency( void );\n"
+  "  const std::string getErrorText( void ) const { return errorText_; }\n  long getStreamLatency( void );\n  long getStreamLatency( int side ) const { return stream_.latency[side]; }  // Tormix: 0 output, 1 input\n"
+  1)
+tormix_patch("RtAudio's latency"
+  "  long getStreamLatency( void );\n\n  //! Returns actual sample rate in use by the (open) stream.\n"
+  "  long getStreamLatency( void );\n  long getStreamLatency( int side );  // Tormix: 0 output, 1 input\n\n  //! Returns actual sample rate in use by the (open) stream.\n"
+  1)
+tormix_patch("RtAudio's latency, defined"
+  "inline long RtAudio :: getStreamLatency( void ) { return rtapi_->getStreamLatency(); }\n"
+  "inline long RtAudio :: getStreamLatency( void ) { return rtapi_->getStreamLatency(); }\ninline long RtAudio :: getStreamLatency( int side ) { return rtapi_->getStreamLatency( side ); }  // Tormix\n"
+  1)
+file(WRITE RtAudio.h "${src}")

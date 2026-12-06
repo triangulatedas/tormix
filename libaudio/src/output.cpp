@@ -239,6 +239,13 @@ std::expected<void, std::string> Output::openOne(int apiNumber, const std::strin
   impl_->rate = rt.getStreamSampleRate();
   impl_->frames = frames;
   impl_->latency = latencyOf(info.name, frames);
+  if (impl_->latency.outputMs <= 0 && impl_->rate > 0) {
+    // The system can't be asked (Windows): the stream's own figures, which an ASIO driver
+    // gives (its buffer included); at least a block each way.
+    const double msPerFrame = 1000.0 / impl_->rate;
+    impl_->latency.outputMs = static_cast<double>(std::max<long>(rt.getStreamLatency(0), frames)) * msPerFrame;
+    if (withInputs) impl_->latency.inputMs = static_cast<double>(std::max<long>(rt.getStreamLatency(1), frames)) * msPerFrame;
+  }
   impl_->lost = false;
   impl_->watch(coreAudioId(info.name));
   return {};
@@ -263,9 +270,11 @@ void Output::close() {
 
 // A stream whose device went away counts as closed: its owner closes it (and opens again).
 // Through ASIO: when a driver asked to be reset since it opened (switched off, rate changed).
+// Through WASAPI: RtAudio's thread stops on the device's error (unplugged, switched off), so
+// a stream that is open but no longer running is gone too (Tormix never stops one it keeps).
 bool Output::isOpen() const {
-  return impl_->rt && impl_->rt->isStreamOpen() && !impl_->lost.load(std::memory_order_acquire) &&
-         !(impl_->asio && rt::asioResets() != impl_->resets);
+  return impl_->rt && impl_->rt->isStreamOpen() && impl_->rt->isStreamRunning() &&
+         !impl_->lost.load(std::memory_order_acquire) && !(impl_->asio && rt::asioResets() != impl_->resets);
 }
 const std::string& Output::device() const { return impl_->device; }
 unsigned Output::rate() const { return impl_->rate; }

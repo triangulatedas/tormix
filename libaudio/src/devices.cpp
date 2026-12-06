@@ -17,6 +17,8 @@
 #include <windows.h>
 #include <mmdeviceapi.h>
 #include <propidl.h>
+#include <endpointvolume.h>
+#include <wrl/client.h>
 #endif
 
 #include <algorithm>
@@ -307,11 +309,106 @@ bool systemDevicePresent(std::string_view setting) {
 bool systemDevicePresent(std::string_view) { return true; }
 #endif
 std::uint32_t coreAudioId(std::string_view) { return 0; }
+#ifdef _WIN32
+namespace {
+// COM for one call on this thread (any apartment the thread already has will do).
+struct ComOnce {
+  HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  ~ComOnce() {
+    if (SUCCEEDED(hr)) CoUninitialize();
+  }
+};
+
+// The active endpoint a setting means, on one side (render: outputs, capture: inputs): the one
+// of that very name, else the first matchDevice() finds. Its volume control, or null.
+Microsoft::WRL::ComPtr<IAudioEndpointVolume> endpointVolume(std::string_view setting, bool input) {
+  constexpr PROPERTYKEY kFriendlyName{{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
+  Microsoft::WRL::ComPtr<IMMDeviceEnumerator> devices;
+  if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&devices)))) return nullptr;
+  Microsoft::WRL::ComPtr<IMMDeviceCollection> list;
+  if (FAILED(devices->EnumAudioEndpoints(input ? eCapture : eRender, DEVICE_STATE_ACTIVE, &list))) return nullptr;
+  UINT count = 0;
+  list->GetCount(&count);
+  Microsoft::WRL::ComPtr<IMMDevice> found;
+  for (const bool exact : {true, false}) {
+    for (UINT i = 0; i < count && !found; ++i) {
+      Microsoft::WRL::ComPtr<IMMDevice> d;
+      Microsoft::WRL::ComPtr<IPropertyStore> props;
+      if (FAILED(list->Item(i, &d)) || FAILED(d->OpenPropertyStore(STGM_READ, &props))) continue;
+      PROPVARIANT v;
+      PropVariantInit(&v);
+      if (SUCCEEDED(props->GetValue(kFriendlyName, &v)) && v.vt == VT_LPWSTR) {
+        const std::string name = utf8(v.pwszVal);
+        if (exact ? name == setting : matchDevice(name, setting)) found = d;
+      }
+      PropVariantClear(&v);
+    }
+    if (found) break;
+  }
+  Microsoft::WRL::ComPtr<IAudioEndpointVolume> volume;
+  if (found) found->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, &volume);
+  return volume;
+}
+}  // namespace
+
+// Through the endpoint's IAudioEndpointVolume (WASAPI devices; ASIO devices have none): the
+// whole side (channel 0, with mute) and each channel (1-based, volume only).
+std::vector<VolumeControl> volumeControls(std::string_view device) {
+  ComOnce com;
+  std::vector<VolumeControl> out;
+  for (const bool input : {false, true}) {
+    const auto volume = endpointVolume(device, input);
+    if (!volume) continue;
+    float minDb = 0, maxDb = 0, step = 0;
+    if (FAILED(volume->GetVolumeRange(&minDb, &maxDb, &step)) || maxDb <= minDb) continue;
+    out.push_back({0, input, minDb, maxDb, true, true});
+    UINT channels = 0;
+    volume->GetChannelCount(&channels);
+    for (UINT c = 0; c < channels && channels > 1; ++c) out.push_back({static_cast<int>(c) + 1, input, minDb, maxDb, true, false});
+  }
+  return out;
+}
+
+std::optional<double> volumeDb(std::string_view device, bool input, int channel) {
+  ComOnce com;
+  const auto volume = endpointVolume(device, input);
+  float db = 0;
+  if (!volume || FAILED(channel == 0 ? volume->GetMasterVolumeLevel(&db)
+                                     : volume->GetChannelVolumeLevel(static_cast<UINT>(channel - 1), &db)))
+    return std::nullopt;
+  return db;
+}
+
+bool setVolumeDb(std::string_view device, bool input, int channel, double db) {
+  ComOnce com;
+  const auto volume = endpointVolume(device, input);
+  const auto v = static_cast<float>(db);
+  return volume && SUCCEEDED(channel == 0 ? volume->SetMasterVolumeLevel(v, nullptr)
+                                          : volume->SetChannelVolumeLevel(static_cast<UINT>(channel - 1), v, nullptr));
+}
+
+std::optional<bool> muted(std::string_view device, bool input, int channel) {
+  if (channel != 0) return std::nullopt;  // the endpoint mutes as a whole
+  ComOnce com;
+  const auto volume = endpointVolume(device, input);
+  BOOL on = FALSE;
+  if (!volume || FAILED(volume->GetMute(&on))) return std::nullopt;
+  return on != FALSE;
+}
+
+bool setMuted(std::string_view device, bool input, int channel, bool on) {
+  if (channel != 0) return false;
+  ComOnce com;
+  const auto volume = endpointVolume(device, input);
+  return volume && SUCCEEDED(volume->SetMute(on ? TRUE : FALSE, nullptr));
+}
+#else
 std::vector<VolumeControl> volumeControls(std::string_view) { return {}; }
 std::optional<double> volumeDb(std::string_view, bool, int) { return std::nullopt; }
 bool setVolumeDb(std::string_view, bool, int, double) { return false; }
 std::optional<bool> muted(std::string_view, bool, int) { return std::nullopt; }
 bool setMuted(std::string_view, bool, int, bool) { return false; }
+#endif
 
 #endif
 

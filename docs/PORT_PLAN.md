@@ -53,8 +53,13 @@ RtAudio is patched (`patch_rtaudio.cmake`) to report the driver's current rate (
 doesn't switch it) and to only count a driver's reset request, which Output treats as the
 device lost. Checked: test tones through both, 128 frames, 2.9 ms (Quantum) and 8.2 ms
 (Scarlett), no late blocks. Not yet checked: switching the Quantum off while it plays
-through ASIO; Cubase taking the driver while Tormix holds it. Still to do: device lost and
-driver volume/mute through WASAPI, the latency figures in Tormix's own pages (0 on Windows).
+through ASIO; Cubase taking the driver while Tormix holds it.
+Also done (2026-12-06): a WASAPI device lost (RtAudio stops the stream when the device fails,
+which Output takes as lost); the latency figures from the open stream (RtAudio patched to give
+each side's latency); driver volume and mute through the WASAPI endpoint of that name
+(`IAudioEndpointVolume`: the whole side with mute, each channel volume only; ASIO devices have
+none). Checked: every endpoint here reads a level within its range. Not yet checked: pulling
+a WASAPI device while it plays; setting a level from Tormix.
 A running DAW (found as before) now shows as a filled "Paused for Cubase 14" badge in the
 toolbar on every system, and on Windows as a toast when Tormix lets go and when the DAW
 quits (`notify()` in `platform_shell.hpp`: Tormix registers an app id for the user,
@@ -69,7 +74,9 @@ of their own (`runLoop` pumps messages for the developer checks). Sizes are pixe
 gets the window's DPI as its content scale. Rack pictures: PrintWindow with
 PW_RENDERFULLCONTENT, which sees what the graphics card drew too. Presets: `Documents\VST3
 Presets` and `ProgramData\VST3 Presets`. Checked with `tormix --capture-plugin`: all three draw
-and come out whole. Not yet: moving an editor to a monitor with another scale (WM_DPICHANGED),
+and come out whole. Moved to a monitor of another scale (WM_DPICHANGED), the window keeps its
+size in pixels and the plug-in gets its new content scale (it may ask for another size). Not
+yet: checking that with two monitors,
 playing them through the app with the rig.
 Plug-in windows are in `plugin_window.hpp` (Mac and Windows; Linux at step 6). Linux has no shell file
 yet (`shell_linux.cpp`), so its desktop build doesn't link until then. The macOS version was declared feature complete on
@@ -119,7 +126,7 @@ Decided (2026-12-05):
 | Rack pictures | ScreenCaptureKit | XGetImage / skip at first | PrintWindow (done) |
 | `runLoop` (`instrument.cpp`) | CFRunLoop | drive the `IRunLoop` fds/timers | message pump (done) |
 | DAW watch (`daw_watch.cpp`) | libproc | `/proc` | Toolhelp32 (done) |
-| Device list, "device lost", driver volume/mute (`libaudio/src/devices.cpp`, `output.cpp`) | Core Audio | ALSA (+ PipeWire) | WASAPI, `IAudioEndpointVolume` |
+| Device list, "device lost", driver volume/mute (`libaudio/src/devices.cpp`, `output.cpp`) | Core Audio | ALSA (+ PipeWire) | WASAPI, `IAudioEndpointVolume` (done) |
 | USB vendor requests (Notepad source chooser) | IOKit | libusb | WinUSB/libusb (if the driver allows) |
 | Audio streams | RtAudio Core Audio | RtAudio ALSA; turn on PipeWire/JACK (switched off in `Dependencies.cmake` today) | RtAudio ASIO + WASAPI (done) |
 | MIDI | libremidi Core MIDI | libremidi ALSA seq (virtual ports OK) | libremidi WinMM, multi-client through Windows 11's MIDI service |

@@ -164,6 +164,8 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
     loadedRate_ = rack_.output().rate();
     loadedFrames_ = rack_.output().bufferFrames();
     latency_ = audio::latencyOf(rack_.output().device(), rack_.output().bufferFrames());
+    if (latency_.outputMs <= 0)  // the system can't tell (Windows): the open stream's figures
+      latency_ = {.outputMs = rack_.output().latencyMs(), .inputMs = rack_.output().throughMs() - rack_.output().latencyMs()};
     if (recorder_) recorder_->setStream(rack_.output().rate(), rack_.output().throughMs() / 1000.0);
   }
   rack_.syncMixer();
@@ -714,6 +716,9 @@ void SoftSynths::openEditor(const midi::SoftInstrument& si) {
         if (s.width != width || s.height != height) resizePluginWindow(e->second, s.width, s.height);
       });
   editors_[id] = w;
+  onPluginWindowScale(w, [this, id](double scale) {
+    if (auto* i = rack_.instrument(id)) i->setEditorScale(scale);
+  });
   auto size = inst->openEditor(pluginWindowView(w), [this, id](audio::Instrument::Size s) {
     if (auto e = editors_.find(id); e != editors_.end()) resizePluginWindow(e->second, s.width, s.height);
   });

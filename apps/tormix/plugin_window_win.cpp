@@ -17,6 +17,7 @@ struct PluginWindow {
   std::function<void()> onClose;
   std::function<void(int, int)> onResize;
   bool resizable = false;
+  std::function<void(double)> onScale;
   bool sizing = false;  // set while Tormix sizes it: no onResize for that
 };
 
@@ -28,9 +29,25 @@ DWORD styleFor(bool resizable) {
   return resizable ? WS_OVERLAPPEDWINDOW : (WS_OVERLAPPEDWINDOW & ~(WS_THICKFRAME | WS_MAXIMIZEBOX));
 }
 
+SIZE outerSize(HWND hwnd, DWORD style, int width, int height);
+
 LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   auto* w = reinterpret_cast<PluginWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   switch (msg) {
+    case WM_DPICHANGED: {
+      // Moved to a screen of another scale. Windows suggests a window as large to the eye, but
+      // the plug-in's picture is in pixels: keep its size, move the window where suggested
+      // (the frame at the new scale), then tell the plug-in, which may ask for another size.
+      const auto* suggested = reinterpret_cast<const RECT*>(lp);
+      RECT client{};
+      GetClientRect(hwnd, &client);
+      const SIZE outer = outerSize(hwnd, w ? styleFor(w->resizable) : WS_OVERLAPPEDWINDOW, client.right, client.bottom);
+      if (w) w->sizing = true;
+      SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, outer.cx, outer.cy, SWP_NOZORDER | SWP_NOACTIVATE);
+      if (w) w->sizing = false;
+      if (w && w->onScale) w->onScale(HIWORD(wp) / 96.0);
+      return 0;
+    }
     case WM_CLOSE:
       // The user closed it: the owner detaches the plug-in while the window still exists, then
       // it goes. The PluginWindow itself stays until freePluginWindow().
@@ -95,6 +112,10 @@ PluginWindow* openPluginWindow(const std::string& title, int width, int height, 
 }
 
 void* pluginWindowView(PluginWindow* w) { return w ? w->hwnd : nullptr; }
+
+void onPluginWindowScale(PluginWindow* w, std::function<void(double)> onScale) {
+  if (w) w->onScale = std::move(onScale);
+}
 
 void resizePluginWindow(PluginWindow* w, int width, int height) {
   if (!w || !w->hwnd) return;

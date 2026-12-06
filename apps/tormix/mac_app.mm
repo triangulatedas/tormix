@@ -217,6 +217,8 @@ void raisePluginWindow(PluginWindow* w) {
   if (w) [w->window makeKeyAndOrderFront:nil];
 }
 
+void onPluginWindowScale(PluginWindow*, std::function<void(double)>) {}  // macOS scales views itself
+
 void freePluginWindow(PluginWindow* w) {
   if (!w) return;
   w->window.delegate = nil;

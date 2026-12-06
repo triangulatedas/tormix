@@ -25,6 +25,9 @@ void resizePluginWindow(PluginWindow* w, int width, int height);
 void raisePluginWindow(PluginWindow* w);
 void closePluginWindow(PluginWindow* w);  // closes it without calling onClose
 void freePluginWindow(PluginWindow* w);   // after the user closed it (onClose was called)
+// `onScale(scale)` when the window moves to a screen of another scale (Windows: the content
+// size in pixels stays, the plug-in is told its new scale; macOS: never, it scales by itself).
+void onPluginWindowScale(PluginWindow* w, std::function<void(double)> onScale);
 // A picture of what the plug-in drew in its window (RGBA, top row first, in pixels), for the
 // rack. Drawn from the view itself, so no screen-recording permission is needed; empty when
 // the view gave nothing (plug-ins that draw with Metal or OpenGL may come out blank).

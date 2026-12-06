@@ -567,7 +567,9 @@ class SystemBackend final : public IMixerBackend {
       return;
     }
     const int frames = mixer_->blockFrames() > 0 ? mixer_->blockFrames() : static_cast<int>(audio::mixers::bufferFrames());
-    const auto lat = audio::latencyOf(shape_.name, static_cast<unsigned>(frames));
+    auto lat = audio::latencyOf(shape_.name, static_cast<unsigned>(frames));
+    if (lat.outputMs <= 0 && ownStream_.isOpen())  // the system can't tell (Windows): its stream's figures
+      lat = {.outputMs = ownStream_.latencyMs(), .inputMs = ownStream_.throughMs() - ownStream_.latencyMs()};
     const double limit = audio::mixers::latencyLimit();
     const bool heard = limit <= 0 || lat.throughMs() <= limit || audio::mixers::playAnyway(shape_.name);
     mixer_->setMonitorInputs(heard);
