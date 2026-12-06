@@ -427,6 +427,9 @@ int main(int argc, char** argv) {
 
   // Closing the window may leave Tormix running in the menu bar: SDL mustn't quit on it.
   SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
+  // A second start shows the running Tormix's window instead. Screenshots and plug-in
+  // pictures are tools that run beside it.
+  if (opts->screenshot.empty() && opts->capturePlugin.empty() && !tormix::desktop::claimSingleInstance()) return 0;
   if (!SDL_Init(SDL_INIT_VIDEO)) {
     std::println(stderr, "SDL_Init failed: {}", SDL_GetError());
     return 1;
@@ -642,7 +645,14 @@ int main(int argc, char** argv) {
         for (int b = 0; b < 3; ++b)
           if (imio.MouseDown[b] && !(real & kMask[static_cast<std::size_t>(b)])) imio.AddMouseButtonEvent(b, false);
       }
-      if (std::exchange(openWindow, false) && !shown) show();
+      if (std::exchange(openWindow, false)) {
+        // Opened again: shown, or brought back from the taskbar and to the front.
+        if (!shown) show();
+        else {
+          if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(window);
+          SDL_RaiseWindow(window);
+        }
+      }
       // Not drawn (closed, or in the Dock): the rest goes on, at about 100 updates a second.
       if (!shown || (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) {
         app.update();

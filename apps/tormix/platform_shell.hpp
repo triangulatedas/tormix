@@ -67,9 +67,18 @@ void showInFinder(const std::string& path, bool select);
 // macOS, running in the menu bar: without a window Tormix has no Dock icon and no app menu.
 // Elsewhere: nothing (the taskbar follows the window).
 void showInDock(bool shown);
-// macOS: called when the user opens Tormix again while it runs (Finder, Spotlight, the Dock).
-// Elsewhere: never called yet.
+// Called when the user opens Tormix again while it runs (macOS: Finder, Spotlight, the Dock;
+// Windows: a second start, see claimSingleInstance()). On the main thread.
 void onReopen(std::function<void()> reopen);
+
+// One Tormix at a time: two would both drive the controllers and write the same settings.
+// True when this is the only one; false when one runs already, which has been asked to show its
+// window (this one should exit). macOS starts an app once by itself: always true there.
+#if defined(_WIN32)
+bool claimSingleInstance();
+#else
+inline bool claimSingleInstance() { return true; }
+#endif
 // "Start at login" (macOS: a login item; Windows: the user's Run key, with --at-login).
 bool startsAtLogin();
 // "" when done, else why not (e.g. it waits for approval in System Settings).

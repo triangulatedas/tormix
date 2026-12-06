@@ -138,7 +138,44 @@ void showInFinder(const std::string& path, bool select) {
 }
 
 void showInDock(bool) {}             // the taskbar follows the window
-void onReopen(std::function<void()>) {}  // a second start doesn't reach this one yet
+// One Tormix per login session: a named mutex says one runs; a second start sets the named
+// event, which the running one waits on and answers by showing its window.
+namespace {
+constexpr const wchar_t* kRunningMutex = L"Local\\Tormix.Running";
+constexpr const wchar_t* kReopenEvent = L"Local\\Tormix.Reopen";
+HANDLE reopenEvent = nullptr;
+HANDLE reopenWait = nullptr;
+std::function<void()> reopenCallback;  // the main thread's only
+}  // namespace
+
+bool claimSingleInstance() {
+  // Kept until the process ends: Windows lets go of both then, even after a crash.
+  static HANDLE running = nullptr;
+  running = CreateMutexW(nullptr, FALSE, kRunningMutex);
+  const bool first = running == nullptr || GetLastError() != ERROR_ALREADY_EXISTS;
+  reopenEvent = CreateEventW(nullptr, FALSE, FALSE, kReopenEvent);  // auto-reset; opens the first's
+  if (first) return true;
+  // The user just started this one, so it may hand the foreground on to the running one.
+  AllowSetForegroundWindow(ASFW_ANY);
+  if (reopenEvent) SetEvent(reopenEvent);
+  return false;
+}
+
+void onReopen(std::function<void()> reopen) {
+  if (reopenWait) {
+    UnregisterWaitEx(reopenWait, INVALID_HANDLE_VALUE);  // waits for a callback under way
+    reopenWait = nullptr;
+  }
+  reopenCallback = std::move(reopen);
+  if (!reopenCallback || !reopenEvent) return;
+  // On a pool thread: pass it to the main thread (SDL runs it while pumping events).
+  RegisterWaitForSingleObject(
+      &reopenWait, reopenEvent,
+      [](void*, BOOLEAN) {
+        SDL_RunOnMainThread([](void*) { if (reopenCallback) reopenCallback(); }, nullptr, false);
+      },
+      nullptr, INFINITE, WT_EXECUTEDEFAULT);
+}
 
 bool startsAtLogin() {
   DWORD size = 0;
