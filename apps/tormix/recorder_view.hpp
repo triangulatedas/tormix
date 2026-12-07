@@ -489,6 +489,7 @@ class RecorderView {
   int markDrag_ = 0;     // the bar of the marker being dragged
   int markEdit_ = 0;     // the bar of the marker being edited (its popup)
   bool markMoved_ = false;
+  bool markKeys_ = false;  // last frame: a tempo marker was under the mouse or its popup open (Backspace removes it, not the selection)
   bool listen_ = false;                          // listening to the click with the tape stopped
   std::chrono::steady_clock::time_point listenStart_;
   void setListen(bool on);

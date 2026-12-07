@@ -814,11 +814,13 @@ void RecorderView::forEachBar(double from, double to, const std::function<void(d
 }
 
 // Tempo markers on the bar row: a chip at each marker's bar ("96 3/4"; bar 1's is the start).
-// Drag a chip along the bars, click it to change or remove it; double-click the row to add one.
+// Drag a chip along the bars, click it to change it; right-click or Backspace over it removes
+// it; double-click the row to add one.
 void RecorderView::drawTempoMarks(ImDrawList* dl, ImVec2 a, ImVec2 b) {
   const auto& io = ImGui::GetIO();
   auto t = tempo_;
   bool anyHot = false;
+  int removeBar = 0;
   dl->PushClipRect(a, b, true);
   const auto sections = t.sections();
   for (std::size_t i = 0; i < sections.size(); ++i) {
@@ -859,15 +861,25 @@ void RecorderView::drawTempoMarks(ImDrawList* dl, ImVec2 a, ImVec2 b) {
       }
       markDrag_ = 0;
     }
+    // Removing a marker: right-click it, or Backspace/Delete with the mouse over it.
+    if (sec.mark.bar > 1 && ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+      markEdit_ = sec.mark.bar;
+      ImGui::OpenPopup("##markmenu");
+    }
+    if (sec.mark.bar > 1 && ImGui::IsItemHovered() && !ImGui::IsItemActive() &&
+        (ImGui::IsKeyPressed(ImGuiKey_Backspace, false) || ImGui::IsKeyPressed(ImGuiKey_Delete, false)))
+      removeBar = sec.mark.bar;
     if (ImGui::IsItemHovered() && !ImGui::IsItemActive())
       ImGui::SetTooltip(sec.mark.bar == 1 ? "The starting tempo and time signature.  Click to change"
-                                          : "Tempo marker at bar %d.  Drag along the bars to move it; click to change or remove", sec.mark.bar);
+                                          : "Tempo marker at bar %d.  Drag along the bars to move it; click to change it.\n"
+                                            "Remove it: right-click, or Backspace with the mouse over it", sec.mark.bar);
     if (hot && sec.mark.bar > 1) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
     const ImU32 bg = sec.mark.bar == 1 ? withAlpha(theme::kBrandElectric, hot ? 0.9f : 0.55f) : withAlpha(theme::kBrandSpark, hot ? 1.0f : 0.75f);
     dl->AddRectFilled(ImVec2(x, a.y + 1.0f), ImVec2(x + w, b.y - 1.0f), bg, 3.0f, ImDrawFlags_RoundCornersRight);
     dl->AddText(ImGui::GetFont(), fs, ImVec2(x + 5.0f, a.y + (b.y - a.y - fs) * 0.5f), theme::kTextOnLit, text.c_str());
   }
   dl->PopClipRect();
+  bool openEdit = false;
   // Double-click on the row, off the chips: a marker at the nearest bar.
   if (!anyHot && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(a, b) && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
     const double at = xToTime(io.MousePos.x, a.x);
@@ -881,6 +893,13 @@ void RecorderView::drawTempoMarks(ImDrawList* dl, ImVec2 a, ImVec2 b) {
       ImGui::OpenPopup("##markpop");
     }
   }
+  if (ImGui::BeginPopup("##markmenu")) {
+    ImGui::TextDisabled("Tempo marker at bar %d", markEdit_);
+    if (ImGui::MenuItem("Change it...")) openEdit = true;
+    if (ImGui::MenuItem("Remove it", "Backspace")) removeBar = markEdit_;
+    ImGui::EndPopup();
+  }
+  if (openEdit) ImGui::OpenPopup("##markpop");
   if (ImGui::BeginPopup("##markpop")) {
     auto m = t.atBar(markEdit_);
     m.bar = markEdit_;
@@ -897,9 +916,18 @@ void RecorderView::drawTempoMarks(ImDrawList* dl, ImVec2 a, ImVec2 b) {
         t.remove(markEdit_);
         ImGui::CloseCurrentPopup();
       }
-      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Remove this marker");
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Remove this marker  (Backspace)");
+      if (!ImGui::IsAnyItemActive() && (ImGui::IsKeyPressed(ImGuiKey_Backspace, false) || ImGui::IsKeyPressed(ImGuiKey_Delete, false))) {
+        removeBar = markEdit_;
+        ImGui::CloseCurrentPopup();
+      }
     }
     ImGui::EndPopup();
+  }
+  markKeys_ = anyHot || ImGui::IsPopupOpen("##markpop") || ImGui::IsPopupOpen("##markmenu");
+  if (removeBar > 1) {
+    t.remove(removeBar);
+    status_ = std::format("Removed the tempo marker at bar {}", removeBar);
   }
   if (t != tempo_) setTempo(t);
 }
@@ -1648,7 +1676,7 @@ void RecorderView::drawBody(float height) {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_E) && !recording_) showExport_ = true;
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z)) redo();
     if (ImGui::IsKeyChordPressed(ImGuiKey_C)) cutAtPlayhead();
-    if (ImGui::IsKeyChordPressed(ImGuiKey_Backspace) || ImGui::IsKeyChordPressed(ImGuiKey_Delete)) deleteSelected();
+    if (!markKeys_ && (ImGui::IsKeyChordPressed(ImGuiKey_Backspace) || ImGui::IsKeyChordPressed(ImGuiKey_Delete))) deleteSelected();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_C)) copySelection(false);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_X)) copySelection(true);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_V)) pasteAtPlayhead();
@@ -1712,6 +1740,7 @@ void RecorderView::drawBody(float height) {
   const float timeBottom = origin.y + rulerHeight() - (tempo_.bars ? kRulerBars : 0.0f);
   drawMarkers(dl, ImVec2(x0, origin.y), ImVec2(x1, timeBottom));
   if (tempo_.bars) drawTempoMarks(dl, ImVec2(x0, timeBottom), ImVec2(x1, origin.y + rulerHeight()));
+  else markKeys_ = false;
   handleTimeArea("##ruler", ImVec2(x0, origin.y), ImVec2(x1, origin.y + rulerHeight()), x0, nullptr);
   if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
     rulerMenuAt_ = std::max(0.0, xToTime(ImGui::GetIO().MousePos.x, x0));

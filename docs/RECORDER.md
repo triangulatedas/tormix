@@ -216,8 +216,9 @@ The tempo is a guide. It never changes what you recorded in seconds, but MIDI fo
   is always at 0:00.
 - **Tempo markers** change the tempo, the time signature or both from the start of a bar.
   Add one by double-clicking the bar row on the ruler, or with + in project settings. Drag a
-  chip along the bar row to move it; click it to change or remove it. A marker stays at its
-  bar when an earlier tempo changes.
+  chip along the bar row to move it; click it to change it. Remove one by right-clicking it,
+  with Backspace while the mouse is over it or its popup is open, or with the bin in its popup
+  or in project settings. A marker stays at its bar when an earlier tempo changes.
 - The toolbar shows the tempo at the playhead; its frame flashes on each beat (beat 1 in the
   accent colour). Click it for project settings; scroll over it to change that tempo (Shift:
   by 0.1).
