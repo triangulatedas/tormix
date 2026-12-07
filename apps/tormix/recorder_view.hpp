@@ -37,6 +37,7 @@ class RecorderView {
     std::uint32_t color = 0;       // 0xRRGGBB, 0 = none
     std::string kind;              // its symbol ("keys", "guitar"...; "" = none)
     bool instrument = false;       // a software instrument (else a MIDI port, or no output)
+    std::string sound;             // the sound it plays ("" = none chosen)
     bool operator==(const MidiTrackRef&) const = default;
   };
   void setMidiTracks(const std::vector<MidiTrackRef>& tracks);
@@ -178,6 +179,7 @@ class RecorderView {
     std::function<void(const std::string& track, int volume)> setVolume;
     std::function<void(const std::string& track, int pan)> setPan;
     std::function<void(const std::string& track, const std::string& kind)> setKind;  // its symbol (midi::Track::kind)
+    std::function<void(const std::string& track)> openSound;  // its instrument's sound browser (or window)
     std::function<std::uint32_t(const std::string& track)> activity;
     // A program's name on a track's instrument ("Prog 13" when it has no list).
     std::function<std::string(const std::string& track, int bankMsb, int bankLsb, int program)> programName;
@@ -221,6 +223,7 @@ class RecorderView {
     std::string symbol;       // MIDI: what it plays ("keys"...; "" = none chosen)
     bool instrument = false;  // MIDI: plays a software instrument
     bool noOutput = false;    // MIDI: plays nowhere yet
+    std::string sound;        // MIDI: the sound it plays ("" = none chosen)
     bool record = false, mute = false, hidden = false;
     double volumeDb = 0, pan = 0;  // audio: playback level and pan
     std::vector<Note> notes;   // MIDI: what plays

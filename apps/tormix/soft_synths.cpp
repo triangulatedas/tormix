@@ -2,10 +2,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cfloat>
 #include <cmath>
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <ranges>
+#include <set>
 
 #include <SDL3/SDL_opengl.h>
 #include <imgui.h>
@@ -237,12 +240,22 @@ bool SoftSynths::saveStates(midi::Rig& rig) {
       status_ = std::format("{}: {}", si.name, r.error());
       continue;
     }
+    stateSounds_[si.id] = audio::stateSounds(rigFolder_ / rel);
     if (si.state != rel) {
       si.state = rel;
       changed = true;
     }
   }
   return changed;
+}
+
+std::string SoftSynths::stateName(const std::string& id, int channel) const {
+  auto it = stateSounds_.find(id);
+  if (it == stateSounds_.end()) {
+    if (rigFolder_.empty()) return {};
+    it = stateSounds_.emplace(id, audio::stateSounds(rigFolder_ / ("Plugins/" + id + ".vstpreset"))).first;
+  }
+  return it->second.forChannel(channel);
 }
 
 std::string SoftSynths::problem(const std::string& id) const {
@@ -646,35 +659,209 @@ bool SoftSynths::drawAudioSettings(midi::Rig& rig, const AudioTarget& target) {
 std::expected<void, std::string> SoftSynths::loadSound(const std::string& id, const std::filesystem::path& file) {
   auto* inst = rack_.instrument(id);
   if (!inst) return std::unexpected(std::format("{} is not loaded", id));
-  return inst->loadPreset(file);
+  auto r = inst->loadPreset(file);
+  if (r) stateSounds_[id] = audio::stateSounds(file);  // the sound it holds now
+  return r;
 }
 
-bool SoftSynths::presetItems(midi::SoftInstrument& si) {
-  auto* inst = rack_.instrument(si.id);
-  const auto presets = inst ? inst->presets() : std::vector<std::filesystem::path>{};
-  bool changed = false;
-  std::string folder = "\x01";
-  for (const auto& p : presets) {
-    // Grouped by their folders: "01 Yamaha C7 / Player".
-    const auto rel = p.parent_path().filename().string();
-    if (rel != folder) {
-      folder = rel;
-      const auto up = p.parent_path().parent_path().filename().string();
-      ImGui::TextDisabled("%s", (up == si.pluginName || up.empty() ? rel : up + " / " + rel).c_str());
+const std::vector<std::filesystem::path>& SoftSynths::presetFiles(const midi::SoftInstrument& si, bool rescan) {
+  auto it = presetFiles_.find(si.id);
+  if (it == presetFiles_.end() || rescan) {
+    const auto* inst = rack_.instrument(si.id);
+    it = presetFiles_.insert_or_assign(si.id, inst ? inst->presets() : audio::Instrument::presetsOf(si.vendor, si.pluginName)).first;
+    for (const auto& f : it->second)
+      if (!presetInfo_.contains(f)) presetInfo_[f] = audio::presetInfo(f);
+  }
+  return it->second;
+}
+
+bool SoftSynths::hasPresets(const midi::SoftInstrument& si) { return !presetFiles(si).empty(); }
+
+void SoftSynths::openBrowser(const midi::SoftInstrument& si) {
+  if (browserFor_ != si.id) {
+    browserSearch_.fill('\0');
+    browserFilter_ = {};
+  }
+  browserFor_ = si.id;
+  browserOpen_ = true;
+  browserScroll_ = true;
+  presetFiles(si, true);  // new ones saved since
+}
+
+namespace {
+
+// A tag list ("Acoustic, Bright") as its tags.
+std::vector<std::string> tagsOf(const std::string& list) {
+  std::vector<std::string> out;
+  for (const auto part : std::views::split(std::string_view(list), std::string_view(", ")))
+    if (!part.empty()) out.emplace_back(part.begin(), part.end());
+  return out;
+}
+
+}  // namespace
+
+bool SoftSynths::drawBrowser(midi::Rig& rig) {
+  if (!browserOpen_) return false;
+  auto si = std::ranges::find(rig.instruments, browserFor_, &midi::SoftInstrument::id);
+  auto* inst = rack_.instrument(browserFor_);
+  if (si == rig.instruments.end()) {
+    browserOpen_ = false;
+    return false;
+  }
+  const auto& files = presetFiles(*si);
+  // Each preset's tags; a filter column for each kind of tag some have.
+  auto value = [&](const audio::PresetInfo& info, int column) -> const std::string& {
+    switch (column) {
+      case 0: return info.category;
+      case 1: return info.instrument;
+      case 2: return info.character;
+      default: return info.style;
     }
-    ImGui::PushID(p.string().c_str());
-    if (ImGui::Selectable(("   " + p.stem().string()).c_str(), si.preset == p.string())) {
-      if (auto r = inst->loadPreset(p); r) {
-        si.preset = p.string();
-        statesChanged_ = true;  // its sound changed: saved with the rig
-        changed = true;
+  };
+  auto matches = [&](const std::filesystem::path& f, int skip) {
+    const auto& info = presetInfo_[f];
+    for (int c = 0; c < 4; ++c) {
+      const auto& want = browserFilter_[static_cast<std::size_t>(c)];
+      if (c == skip || want.empty()) continue;
+      if (c < 2 ? value(info, c) != want : !std::ranges::contains(tagsOf(value(info, c)), want)) return false;
+    }
+    return true;
+  };
+  const std::string search = platform::lower(browserSearch_.data());
+  auto found = [&](const std::filesystem::path& f) {
+    if (search.empty()) return true;
+    const auto& info = presetInfo_[f];
+    const auto hay = platform::lower(f.stem().string() + " " + f.parent_path().filename().string() + " " + info.category + " " +
+                                     info.instrument + " " + info.character + " " + info.style);
+    return hay.find(search) != std::string::npos;
+  };
+
+  bool changed = false;
+  auto load = [&](const std::filesystem::path& f) {
+    if (si->preset == f.string()) return;
+    if (!inst) {
+      status_ = std::format("{} is not loaded", si->name);
+      return;
+    }
+    if (auto r = inst->loadPreset(f); !r) {
+      status_ = std::format("{}: {}", si->name, r.error());
+      return;
+    }
+    si->preset = f.string();
+    stateSounds_[si->id] = audio::stateSounds(f);
+    statesChanged_ = true;  // its sound changed: saved with the rig
+    changed = true;
+  };
+
+  ImGui::SetNextWindowSize(ImVec2(820, 520), ImGuiCond_FirstUseEver);
+  ImGui::SetNextWindowSizeConstraints(ImVec2(520, 320), ImVec2(FLT_MAX, FLT_MAX));
+  if (browserScroll_) ImGui::SetNextWindowFocus();
+  const std::string title = std::format("{}: sounds###soundbrowser", si->name);
+  if (!ImGui::Begin(title.c_str(), &browserOpen_, ImGuiWindowFlags_NoCollapse)) {
+    ImGui::End();
+    return false;
+  }
+  // Search, then the open-its-window button at the right.
+  const float iw = ui::iconSegmentWidth();
+  ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - iw - 6);
+  if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+  ImGui::InputTextWithHint("##search", "Search name, folder or tag", browserSearch_.data(), browserSearch_.size());
+  ImGui::SameLine(0, 6);
+  if (ui::iconSegment("##window", ui::Icon::OpenWindow, false, kNeutralOn, ui::Seg::Only)) openEditor(*si);
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open %s's window", si->name.c_str());
+
+  // The filter columns: the values among the presets the other filters leave, with counts.
+  static constexpr std::array<const char*, 4> kColumns{"Category", "Instrument", "Character", "Style"};
+  std::array<std::map<std::string, int>, 4> values;
+  for (const auto& f : files)
+    for (int c = 0; c < 4; ++c) {
+      if (!matches(f, c) || !found(f)) continue;
+      const auto& v = value(presetInfo_[f], c);
+      if (c < 2) {
+        if (!v.empty()) ++values[static_cast<std::size_t>(c)][v];
       } else {
-        status_ = r.error();
+        for (const auto& tag : tagsOf(v)) ++values[static_cast<std::size_t>(c)][tag];
       }
     }
-    ImGui::PopID();
+  std::vector<int> shownColumns;
+  for (int c = 0; c < 4; ++c)
+    if (!values[static_cast<std::size_t>(c)].empty() || !browserFilter_[static_cast<std::size_t>(c)].empty()) shownColumns.push_back(c);
+  if (!shownColumns.empty() &&
+      ImGui::BeginTable("##filters", static_cast<int>(shownColumns.size()), ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchSame,
+                        ImVec2(0, 170))) {
+    for (int c : shownColumns) ImGui::TableSetupColumn(kColumns[static_cast<std::size_t>(c)]);
+    ImGui::TableHeadersRow();
+    ImGui::TableNextRow();
+    for (int c : shownColumns) {
+      ImGui::TableNextColumn();
+      auto& want = browserFilter_[static_cast<std::size_t>(c)];
+      ImGui::PushID(c);
+      ImGui::BeginChild("##values", ImVec2(0, 140));
+      if (ImGui::Selectable("All", want.empty())) want.clear();
+      for (const auto& [v, n] : values[static_cast<std::size_t>(c)]) {
+        if (ImGui::Selectable(std::format("{}  ({})", v, n).c_str(), want == v)) want = want == v ? std::string{} : v;
+      }
+      if (!want.empty() && !values[static_cast<std::size_t>(c)].contains(want)) ImGui::Selectable(want.c_str(), true);
+      ImGui::EndChild();
+      ImGui::PopID();
+    }
+    ImGui::EndTable();
   }
-  if (presets.empty()) ImGui::TextDisabled(inst ? "No presets found: use its own window" : "Not loaded");
+
+  // The presets left: click (or arrow to) one to hear it; double-click or Return closes.
+  std::vector<const std::filesystem::path*> shown;
+  for (const auto& f : files)
+    if (matches(f, -1) && found(f)) shown.push_back(&f);
+  int current = -1;
+  for (std::size_t i = 0; i < shown.size(); ++i)
+    if (si->preset == shown[i]->string()) current = static_cast<int>(i);
+  bool moved = false;
+  if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !shown.empty()) {
+    int to = current;
+    if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) to = std::min(current + 1, static_cast<int>(shown.size()) - 1);
+    if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) to = std::max(current - 1, 0);
+    if (to != current && to >= 0) {
+      load(*shown[static_cast<std::size_t>(to)]);
+      current = to;
+      moved = true;
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) browserOpen_ = false;
+  }
+  const ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
+                                ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp;
+  if (ImGui::BeginTable("##presets", 4, flags, ImVec2(0, ImGui::GetContentRegionAvail().y - ImGui::GetTextLineHeightWithSpacing() - 4))) {
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_None, 3.0f);
+    ImGui::TableSetupColumn("Category", ImGuiTableColumnFlags_None, 2.0f);
+    ImGui::TableSetupColumn("Character", ImGuiTableColumnFlags_None, 3.0f);
+    ImGui::TableSetupColumn("Folder", ImGuiTableColumnFlags_None, 2.0f);
+    ImGui::TableHeadersRow();
+    for (std::size_t i = 0; i < shown.size(); ++i) {
+      const auto& f = *shown[i];
+      const auto& info = presetInfo_[f];
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::PushID(static_cast<int>(i));
+      const bool on = static_cast<int>(i) == current;
+      if (ImGui::Selectable(f.stem().string().c_str(), on, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)) {
+        load(f);
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) browserOpen_ = false;
+      }
+      if (on && (moved || browserScroll_)) ImGui::SetScrollHereY(0.4f);
+      ImGui::PopID();
+      ImGui::TableNextColumn();
+      ImGui::TextDisabled("%s", info.instrument.empty() ? info.category.c_str()
+                                                         : std::format("{} / {}", info.category, info.instrument).c_str());
+      ImGui::TableNextColumn();
+      ImGui::TextDisabled("%s", info.character.c_str());
+      ImGui::TableNextColumn();
+      ImGui::TextDisabled("%s", f.parent_path().filename().string().c_str());
+    }
+    ImGui::EndTable();
+  }
+  browserScroll_ = false;
+  ImGui::TextDisabled("%zu of %zu presets  ·  arrow keys play each one  ·  Return or double-click closes", shown.size(), files.size());
+  ImGui::End();
   return changed;
 }
 

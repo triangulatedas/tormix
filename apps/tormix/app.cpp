@@ -100,6 +100,7 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
   recorder_.midiSide.setVolume = [this](const std::string& track, int v) { midi_->setTrackVolume(track, v); };
   recorder_.midiSide.setPan = [this](const std::string& track, int v) { midi_->setTrackPan(track, v); };
   recorder_.midiSide.setKind = [this](const std::string& track, const std::string& kind) { midi_->setTrackKind(track, kind); };
+  recorder_.midiSide.openSound = [this](const std::string& track) { midi_->openSoundBrowser(track); };
   recorder_.midiSide.activity = [this](const std::string& track) { return midi_->trackActivity(track); };
   recorder_.midiSide.programName = [this](const std::string& track, int msb, int lsb, int program) {
     return midi_->programName(track, msb, lsb, program);
@@ -232,7 +233,7 @@ void App::update() {
   }
   {
     std::vector<RecorderView::MidiTrackRef> refs;
-    for (const auto& t : midi_->trackSummaries()) refs.push_back({t.id, t.name, t.output, t.color, t.kind, t.instrument});
+    for (const auto& t : midi_->trackSummaries()) refs.push_back({t.id, t.name, t.output, t.color, t.kind, t.instrument, t.sound});
     recorder_.setMidiTracks(refs);
   }
   midi_->setScreen(recorderView() ? std::optional(recorderScreen()) : midiView() ? std::nullopt : std::optional(mixerScreen()));
@@ -453,5 +454,6 @@ void App::liftFloatingWindows() {
 }
 
 void App::showSymbols() { midi_->showSymbols(); }
+void App::browseSound() { midi_->browseSelected(); }
 
 }  // namespace tormix::desktop

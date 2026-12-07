@@ -28,6 +28,7 @@
 #include <utility>
 #include <vector>
 
+#include "tormix/audio/preset_info.hpp"
 #include "tormix/audio/audio_tape.hpp"
 #include "tormix/audio/devices.hpp"
 #include "tormix/audio/instrument.hpp"
@@ -139,6 +140,8 @@ void usage() {
                "                                  outputs, presets, a note's level, and whether program change\n"
                "                                  switches its sounds\n"
                "       plugins params NAME [TEXT]   its parameters and their values (those whose name contains TEXT)\n"
+               "       plugins units NAME [STATE.vstpreset]  its parts, program lists and program parameters\n"
+               "       plugins sounds STATE.vstpreset        the sounds a saved state names (D16, HALion Sonic slots)\n"
                "       scarlett probe [--meters]    the Focusrite Scarlett's settings, routing and mixes, read over\n"
                "                                  USB (read-only: sends no command that changes the device);\n"
                "                                  --meters also shows levels for 5 s (or --seconds N)");
@@ -1831,6 +1834,38 @@ int cmdPlugins(const Options& o) {
   if (sub == "play") return cmdPluginPlay(o);
   if (sub == "test") return cmdPluginTest(o);
   if (sub == "render") return cmdPluginRender(o);
+  if (sub == "sounds") {
+    // What a saved state (a .vstpreset) names, read from the file alone.
+    if (o.args.size() < 2) return usage(), 2;
+    const auto sounds = tormix::audio::stateSounds(std::filesystem::path(o.args[1]));
+    if (sounds.empty()) {
+      std::println("No sound names in {}", o.args[1]);
+      return 1;
+    }
+    if (!sounds.whole.empty()) std::println("{}", sounds.whole);
+    for (std::size_t i = 0; i < sounds.slots.size(); ++i)
+      if (!sounds.slots[i].empty()) std::println("Slot {:2} (channel {}): {}", i + 1, i + 1, sounds.slots[i]);
+    return 0;
+  }
+  if (sub == "units") {
+    // What it tells a host about its parts and their sounds (silent: no audio device). With a
+    // .vstpreset (a rig's saved state), as it plays that.
+    if (o.args.size() < 2) return usage(), 2;
+    const auto plugin = findInstrument(o.args[1]);
+    if (!plugin) return 1;
+    auto inst = tormix::audio::Instrument::load(plugin->file, plugin->id, 48000.0, 128);
+    if (!inst) {
+      std::println(stderr, "{}", inst.error());
+      return 1;
+    }
+    if (o.args.size() > 2)
+      if (auto r = (*inst)->loadPreset(o.args[2]); !r) std::println(stderr, "{}", r.error());
+    for (int i = 0; i < 100; ++i) tormix::audio::runLoop(50), (*inst)->idle();  // big states load for a while
+    (void)tormix::audio::renderOffline(**inst, {}, 48000, 2.0, 10);  // some plug-ins say more once they have processed
+    for (int i = 0; i < 40; ++i) tormix::audio::runLoop(50), (*inst)->idle();
+    for (const auto& line : (*inst)->unitReport()) std::println("{}", line);
+    return 0;
+  }
   if (sub == "params") {
     // Its parameters with their values as text (silent: no audio device).
     if (o.args.size() < 2) return usage(), 2;

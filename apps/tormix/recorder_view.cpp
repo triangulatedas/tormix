@@ -199,6 +199,7 @@ void RecorderView::rebuildLanes() {
     t.source = r.output.empty() ? std::string("no output") : r.output;
     t.noOutput = r.output.empty();
     t.symbol = r.kind;
+    t.sound = r.sound;
     t.instrument = r.instrument;
     t.color = r.color;
     fromTape(*it, t);

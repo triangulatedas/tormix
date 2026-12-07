@@ -20,7 +20,7 @@ namespace tormix::desktop::recorder_ui {
 
 inline constexpr float kHeaderWidth = 230.0f;
 inline constexpr float kRulerBars = 16.0f;  // and below the time, in bars: bars and beats
-inline constexpr float kLaneHeight = 54.0f;
+inline constexpr float kLaneHeight = 60.0f;
 inline constexpr float kSplitter = 6.0f;
 inline constexpr float kVelocityHeight = 46.0f;
 inline constexpr float kTakeRow = 26.0f;

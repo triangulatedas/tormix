@@ -7,6 +7,7 @@
 #include <fstream>
 #include <numbers>
 #include <vector>
+#include <zlib.h>
 
 #include "tormix/audio/output.hpp"
 #include "tormix/audio/devices.hpp"
@@ -16,6 +17,8 @@
 #include "tormix/audio/audio_tape.hpp"
 #include "tormix/audio/offline.hpp"
 #include "tormix/audio/loudness.hpp"
+#include "tormix/audio/preset_info.hpp"
+#include "tormix/platform/files.hpp"
 #include "temp_dir.hpp"
 
 using namespace tormix::audio;
@@ -180,6 +183,8 @@ TEST_CASE("plugins: the picture a plug-in ships, the sharpest one") {
 #include "tormix/audio/audio_tape.hpp"
 #include "tormix/audio/offline.hpp"
 #include "tormix/audio/loudness.hpp"
+#include "tormix/audio/preset_info.hpp"
+#include "tormix/platform/files.hpp"
 
 TEST_CASE("audio: WAV files, written as float and read back - 16-bit read") {
   const auto dir = tormix::test::tempPath("tormix-test-wav");
@@ -754,4 +759,105 @@ TEST_CASE("wav: a file cut short while being written reads to its end - RF64 rea
   REQUIRE(wavInfo(dir / "rf64.wav"));
   CHECK(wavInfo(dir / "rf64.wav")->frames == 3);
   std::filesystem::remove_all(dir);
+}
+
+namespace {
+
+// A .vstpreset as plug-ins and Cubase write them: header, chunks, the chunk list at the end.
+std::string vstpreset(const std::vector<std::pair<std::string, std::string>>& chunks) {
+  auto le = [](std::string& s, std::uint64_t v, int n) {
+    for (int i = 0; i < n; ++i) s += static_cast<char>((v >> (8 * i)) & 0xFF);
+  };
+  std::string f = "VST3";
+  le(f, 1, 4);
+  f += "82B1BA7F65394AE1A7E1BE7DEEAE58BB";
+  const std::size_t listAt = f.size();
+  le(f, 0, 8);  // the list's offset, filled in below
+  std::vector<std::pair<std::size_t, std::size_t>> where;
+  for (const auto& [id, data] : chunks) {
+    where.emplace_back(f.size(), data.size());
+    f += data;
+  }
+  const std::uint64_t list = f.size();
+  for (int i = 0; i < 8; ++i) f[listAt + static_cast<std::size_t>(i)] = static_cast<char>((list >> (8 * i)) & 0xFF);
+  f += "List";
+  le(f, chunks.size(), 4);
+  for (std::size_t i = 0; i < chunks.size(); ++i) {
+    f += chunks[i].first;
+    le(f, where[i].first, 8);
+    le(f, where[i].second, 8);
+  }
+  return f;
+}
+
+}  // namespace
+
+TEST_CASE("presets: a .vstpreset's tags (as Cubase's MediaBay shows them) - not one: none") {
+  const std::string info = R"(<?xml version="1.0" encoding="utf-8"?>
+<MetaInfo>
+	<Attribute id="MediaType" value="VstPreset" type="string" flags="writeProtected"/>
+	<Attribute id="MusicalCategory" value="Piano" type="string" flags=""/>
+	<Attribute id="MusicalCharacter" value="Acoustic|Bright" type="string" flags=""/>
+	<Attribute id="MusicalInstrument" value="Piano|A. Piano" type="string" flags=""/>
+	<Attribute id="MusicalStyle" value="Rock &amp; Pop" type="string" flags=""/>
+</MetaInfo>)";
+  const auto file = vstpreset({{"Comp", std::string(100, 'x')}, {"Cont", "abc"}, {"Info", info}});
+  const auto i = tormix::audio::presetInfo(tormix::platform::asBytes(file));
+  CHECK(i.category == "Piano");
+  CHECK(i.instrument == "A. Piano");
+  CHECK(i.character == "Acoustic, Bright");
+  CHECK(i.style == "Rock & Pop");
+  CHECK(tormix::audio::presetInfo(tormix::platform::asBytes(vstpreset({{"Comp", "x"}}))).empty());
+  CHECK(tormix::audio::presetInfo(tormix::platform::asBytes(std::string("not a preset at all, but long enough to read a header"))).empty());
+  std::string cut = file;
+  cut.resize(60);  // its chunk list gone
+  CHECK(tormix::audio::presetInfo(tormix::platform::asBytes(cut)).empty());
+}
+
+TEST_CASE("presets: the sound's name in a D16 plug-in's saved state - edited marked, others none") {
+  const std::string d16 =
+      R"(VC2!<?xml version="1.0" encoding="UTF-8"?> <PluginState application="Phoscyon 2"><ProcessingQuality><Preset><Parameters/></Preset>)"
+      R"(</ProcessingQuality><ParametersState><Preset name="*Funky Riff 1" version="2.1.0" author="Sebastian Bachli&#324;ski / D16"><Parameters>)"
+      R"(<param name="Synthesis Preset" value="*Electric Guitar"/></Parameters></Preset></ParametersState></PluginState>)";
+  CHECK(tormix::audio::stateSoundName(tormix::platform::asBytes(vstpreset({{"Comp", d16}, {"Cont", ""}}))) == "Funky Riff 1 *");
+  std::string clean = d16;
+  clean.replace(clean.find("*Funky"), 1, "");
+  CHECK(tormix::audio::stateSoundName(tormix::platform::asBytes(vstpreset({{"Comp", clean}}))) == "Funky Riff 1");
+  std::string init = d16;
+  init.replace(init.find("*Funky Riff 1"), 13, "- Init -");
+  CHECK(tormix::audio::stateSoundName(tormix::platform::asBytes(vstpreset({{"Comp", init}}))).empty());
+  CHECK(tormix::audio::stateSoundName(tormix::platform::asBytes(vstpreset({{"Comp", std::string(500, '\x01')}}))).empty());
+}
+
+TEST_CASE("presets: the programs in HALion Sonic's slots, from its packed saved state") {
+  // Its state: a small header, then zlib; inside, fields as key\0, type (2), length (4), text\0 + BOM.
+  auto str = [](std::string_view key, std::string_view value) {
+    std::string f(key);
+    f += '\0';
+    f += std::string("\x08\x00", 2);
+    const auto n = static_cast<std::uint32_t>(value.size() + 4);  // its 0 and a byte order mark, as HALion writes
+    for (int i = 0; i < 4; ++i) f += static_cast<char>((n >> (8 * i)) & 0xff);
+    f += value;
+    f += std::string("\0\xef\xbb\xbf", 4);
+    return f;
+  };
+  std::string state = "busses" + str("name", "Program-Bus") + std::string("\0slots\0", 7);
+  state += str("name", "Slot 1") + "attributes" + str("FilePath", "vstsound://EAD4/VST3 Presets/HALion Sonic/Program/Big Beast.vstpreset");
+  state += str("name", "Slot 2");  // empty
+  state += str("name", "Slot 3") + str("FilePath", "/Users/x/Documents/My Pad.vstpreset");
+  uLongf packedSize = compressBound(static_cast<uLong>(state.size()));
+  std::string packed(packedSize, '\0');
+  REQUIRE(compress(reinterpret_cast<Bytef*>(packed.data()), &packedSize, reinterpret_cast<const Bytef*>(state.data()),
+                   static_cast<uLong>(state.size())) == Z_OK);
+  packed.resize(packedSize);
+  const auto file = vstpreset({{"Comp", std::string("\x00\x00\x00\x38\x03\x00\x00\x20", 8) + packed}, {"Cont", ""}});
+  const auto sounds = tormix::audio::stateSounds(tormix::platform::asBytes(file));
+  REQUIRE(sounds.slots.size() == 16);
+  CHECK(sounds.forChannel(1) == "Big Beast");
+  CHECK(sounds.forChannel(2).empty());
+  CHECK(sounds.forChannel(3) == "My Pad");
+  CHECK(sounds.forChannel(16).empty());
+  CHECK_FALSE(sounds.empty());
+  // Not packed, or a D16 state: no slots.
+  CHECK(tormix::audio::stateSounds(tormix::platform::asBytes(vstpreset({{"Comp", std::string(500, '\x01')}}))).empty());
 }

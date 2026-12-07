@@ -56,6 +56,8 @@ class Instrument {
   // The instrument's presets in the usual folders (macOS: /Library/Audio/Presets/<vendor>/
   // <name>/ and the same in ~/Library), sorted.
   [[nodiscard]] std::vector<std::filesystem::path> presets() const;
+  // The same for a plug-in by its maker and name, without loading it.
+  [[nodiscard]] static std::vector<std::filesystem::path> presetsOf(const std::string& vendor, const std::string& name);
   [[nodiscard]] int outputChannels() const;  // of its main output
 
   // The sounds the plug-in names itself (a VST3 program list), for the part that plays
@@ -73,6 +75,10 @@ class Instrument {
   [[nodiscard]] const Programs& programs(int channel) const;
   // How many differently named program lists it has (0 = none Tormix can use).
   [[nodiscard]] int programListCount() const;
+  // For finding out what a plug-in tells a host (tormix-cli plugins units): its units (parts)
+  // with their program lists and every entry, and its program-change parameters with their
+  // values as text. Main thread.
+  [[nodiscard]] std::vector<std::string> unitReport() const;
   // The program the part on `channel` plays now (as the plug-in says), -1 = not known.
   [[nodiscard]] int currentProgram(int channel) const;
   // Counts up when the plug-in changes its lists (programs() then has new names).

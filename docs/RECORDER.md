@@ -58,10 +58,20 @@ AUDIO TRACKS button).
 - **Lanes:** one per track, time running right, on a ruler in minutes and seconds (plus a bar
   row in bars mode). Notes for MIDI, the waveform for audio. ARMED's caught part of a take is
   drawn hatched.
-- **Track header:** two rows. The name has the top row to itself. Under it one icon and where
-  the track plays (MIDI) or records from (audio), then the buttons: for MIDI the control lane
-  button (a dot when the track holds control data), the take lanes button (with the number of
-  lanes), Record and Mute (on playback). The icon is the track's symbol when one is chosen
+- **Track header:** three rows. The name, with the buttons at its right: for MIDI the control
+  lane button (a dot when the track holds control data), the take lanes button (with the
+  number of lanes), Record and Mute (on playback). Under it one icon and where the track plays
+  (MIDI) or records from (audio); then (MIDI) the sound it plays, as the MIDI view's Sound
+  card names it (a patch, a module scene, a plug-in's sound or preset). A software
+  instrument's sound is a button: it opens the instrument's sound browser (its `.vstpreset`
+  files: search, filter columns from their MediaBay tags, arrow keys load each one as you play,
+  Return or a double-click closes), or, for plug-ins without preset files, its own window
+  (HALion Sonic's has its own browser). The name then follows by itself: the plug-in's own
+  sound list, else the name its saved state holds (D16 Group's plug-ins, "*" when edited;
+  HALion Sonic: the program in the slot of the track's channel, read when its window closes),
+  else the preset file loaded, else "Saved sound". HALion's factory library can't be listed
+  in Tormix's browser: its sounds are encrypted inside Steinberg's `.vstsound` files.
+  The icon is the track's symbol when one is chosen
   (keys, grand piano, organ, synth, synth module (19" rack), guitar, bass, drums, voice/mic, strings, brass/wind,
   effects/other), else a 5-pin DIN socket (a MIDI port) or a rack (a software instrument).
   Click the icon (here, or before the track's name in the MIDI view, where it shows dimmed

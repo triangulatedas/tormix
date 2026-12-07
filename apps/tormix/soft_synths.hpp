@@ -19,6 +19,7 @@
 
 #include "tormix/audio/devices.hpp"
 #include "tormix/audio/plugins.hpp"
+#include "tormix/audio/preset_info.hpp"
 #include "tormix/audio/rack.hpp"
 #include "tormix/midi/engine.hpp"
 #include "tormix/midi/rig.hpp"
@@ -63,6 +64,17 @@ class SoftSynths {
   std::expected<void, std::string> loadSound(const std::string& id, const std::filesystem::path& file);
   // An editor was closed since the last call (its sound may have changed: save).
   bool takeStatesChanged() { return std::exchange(statesChanged_, false); }
+  // The name of the sound an instrument's saved state holds for a MIDI channel (1-16), when
+  // the plug-in keeps it there in a form Tormix reads (D16 Group's: one sound; HALion Sonic's:
+  // the program in that channel's slot); "" otherwise. Follows each save of its state (an
+  // editor closed, the rig saved) and each sound loaded.
+  [[nodiscard]] std::string stateName(const std::string& id, int channel) const;
+
+  // The sound browser: an instrument's preset files with their tags (search, filter columns),
+  // each loaded as it is chosen (arrow keys audition). hasPresets: it has any (read once).
+  [[nodiscard]] bool hasPresets(const midi::SoftInstrument& si);
+  void openBrowser(const midi::SoftInstrument& si);
+  bool drawBrowser(midi::Rig& rig);  // true: a preset was loaded (the rig changed)
   void panic() { rack_.panic(); }
   // The recorder's audio: played inside the stream; `needed` keeps the stream open (with the
   // interface's inputs) even without instruments. Set before update().
@@ -118,7 +130,6 @@ class SoftSynths {
   [[nodiscard]] bool takesProgramChange(const std::string& id, int channel) const;
   // Its presets as menu items (in an open popup or combo); loads the one picked. True when
   // one was loaded.
-  bool presetItems(midi::SoftInstrument& si);
 
  private:
   struct Failure {
@@ -153,7 +164,17 @@ class SoftSynths {
   std::map<std::string, Failure> failed_;
   std::string status_;
   bool statesChanged_ = false;
+  mutable std::map<std::string, audio::StateSounds> stateSounds_;  // by instrument: what its saved state names
 
+  // The browser: for which instrument, its search and filters; each instrument's preset files
+  // and each file's tags (read once; again when the browser opens).
+  std::string browserFor_;
+  bool browserOpen_ = false, browserScroll_ = false;
+  std::array<char, 64> browserSearch_{};
+  std::array<std::string, 4> browserFilter_;  // category, instrument, character, style ("" = all)
+  std::map<std::string, std::vector<std::filesystem::path>> presetFiles_;
+  std::map<std::filesystem::path, audio::PresetInfo> presetInfo_;
+  const std::vector<std::filesystem::path>& presetFiles(const midi::SoftInstrument& si, bool rescan = false);
   // Scanning (a background thread; the list is read under the mutex).
   mutable std::mutex scanMutex_;
   std::vector<audio::plugins::Plugin> scanned_;

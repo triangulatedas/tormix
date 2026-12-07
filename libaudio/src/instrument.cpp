@@ -559,6 +559,43 @@ std::expected<std::unique_ptr<Instrument>, std::string> Instrument::load(const s
 
 const std::string& Instrument::name() const { return impl_->name; }
 const std::string& Instrument::vendor() const { return impl_->vendor; }
+std::vector<std::string> Instrument::unitReport() const {
+  std::vector<std::string> out;
+  auto& d = *impl_;
+  if (!d.controller) return out;
+  FUnknownPtr<IUnitInfo> units(d.controller);
+  if (!units) out.emplace_back("no IUnitInfo");
+  if (units) {
+    for (int32 i = 0, n = units->getUnitCount(); i < n; ++i) {
+      UnitInfo u{};
+      if (units->getUnitInfo(i, u) != kResultOk) continue;
+      out.push_back(std::format("unit {} \"{}\" parent {} programList {}", u.id, utf8(u.name), u.parentUnitId, u.programListId));
+    }
+    for (int32 i = 0, n = units->getProgramListCount(); i < n; ++i) {
+      ProgramListInfo li{};
+      if (units->getProgramListInfo(i, li) != kResultOk) continue;
+      out.push_back(std::format("list {} \"{}\" ({} programs)", li.id, utf8(li.name), li.programCount));
+      for (int32 k = 0; k < li.programCount && k < 8; ++k) {
+        String128 text{};
+        if (units->getProgramName(li.id, k, text) == kResultOk) out.push_back(std::format("  {}: {}", k, utf8(text)));
+      }
+    }
+    for (int ch = 0; ch < 4; ++ch) {
+      UnitID u = kRootUnitId;
+      const bool by = units->getUnitByBus(kEvent, kInput, 0, ch, u) == kResultTrue;
+      out.push_back(std::format("channel {} -> unit {}{}", ch + 1, by ? u : kRootUnitId, by ? "" : " (not said)"));
+    }
+  }
+  for (int32 i = 0, n = d.controller->getParameterCount(); i < n; ++i) {
+    ParameterInfo info{};
+    if (d.controller->getParameterInfo(i, info) != kResultOk || !(info.flags & ParameterInfo::kIsProgramChange)) continue;
+    String128 text{};
+    d.controller->getParamStringByValue(info.id, d.controller->getParamNormalized(info.id), text);
+    out.push_back(std::format("program param {} \"{}\" unit {} steps {} now \"{}\"", info.id, utf8(info.title), info.unitId, info.stepCount, utf8(text)));
+  }
+  return out;
+}
+
 std::vector<Instrument::Parameter> Instrument::parameters() const {
   std::vector<Parameter> out;
   auto& d = *impl_;
@@ -613,7 +650,10 @@ std::expected<void, std::string> Instrument::savePreset(const std::filesystem::p
   return {};
 }
 
-std::vector<std::filesystem::path> Instrument::presets() const {
+std::vector<std::filesystem::path> Instrument::presets() const { return presetsOf(impl_->vendor, impl_->name); }
+
+std::vector<std::filesystem::path> Instrument::presetsOf(const std::string& vendor, const std::string& name) {
+  if (vendor.empty() || name.empty()) return {};
   std::vector<std::filesystem::path> roots;
 #if defined(__APPLE__)
   roots.emplace_back("/Library/Audio/Presets");
@@ -626,7 +666,7 @@ std::vector<std::filesystem::path> Instrument::presets() const {
   std::vector<std::filesystem::path> out;
   for (const auto& root : roots) {
     std::error_code ec;
-    const auto dir = root / impl_->vendor / impl_->name;
+    const auto dir = root / vendor / name;
     for (auto it = std::filesystem::recursive_directory_iterator(dir, ec); !ec && it != std::filesystem::recursive_directory_iterator();
          it.increment(ec))
       if (it->path().extension() == ".vstpreset") out.push_back(it->path());

@@ -726,13 +726,41 @@ void MidiView::saveControlName() {
   engine_.setLearning(true);  // the next one
 }
 
-std::vector<MidiView::TrackSummary> MidiView::trackSummaries() const {
+void MidiView::openSoundBrowser(const std::string& id) {
+  const auto t = std::ranges::find(rig_.tracks, id, &midi::Track::id);
+  if (t == rig_.tracks.end() || t->out.none() || t->out.isPort()) return;
+  const auto it = std::ranges::find(rig_.instruments, t->out.instrument, &midi::SoftInstrument::id);
+  if (it == rig_.instruments.end()) return;
+  if (soft_.hasPresets(*it)) soft_.openBrowser(*it);
+  else soft_.openEditor(*it);  // its own browser (HALion Sonic's); its name shows when it closes
+}
+
+std::string MidiView::soundSummary(const midi::Track& t) {
+  if (t.out.none()) return {};
+  if (t.out.isPort()) {
+    const auto* profile = rig_.profile(t.profile);
+    if (profile && profile->scenes.count > 0 && t.scene >= 0) return sceneName(*profile, t.scene);
+    return t.program < 0 ? std::string{} : patchText(profile, t);
+  }
+  const auto it = std::ranges::find(rig_.instruments, t.out.instrument, &midi::SoftInstrument::id);
+  if (it == rig_.instruments.end()) return {};
+  const int ch = midi::setupChannel(t);
+  const auto* sounds = soft_.soundList(it->id, ch);
+  if (sounds && t.program >= 0) return patchText(sounds, t);  // the plug-in's own list names it
+  // Its saved state names it (D16 Group's plug-ins; HALion Sonic: the program in the channel's slot).
+  if (auto n = soft_.stateName(it->id, ch); !n.empty()) return n;
+  if (soft_.takesProgramChange(it->id, ch) && t.program >= 0) return patchText(sounds, t);
+  return it->preset.empty() ? std::string("Saved sound") : std::filesystem::path(it->preset).stem().string();
+}
+
+std::vector<MidiView::TrackSummary> MidiView::trackSummaries() {
   std::vector<TrackSummary> out;
   for (const auto& t : rig_.tracks) {
     TrackSummary s{.id = t.id, .name = t.name, .output = t.out.none() ? std::string{} : rig_.sinkName(t.out)};
     if (const auto rgb = parseRgb(t.color)) s.color = *rgb;  // a hand-edited "#GGGGGG": none
     s.kind = t.kind;
     s.instrument = !t.out.none() && !t.out.isPort();
+    s.sound = soundSummary(t);
     out.push_back(std::move(s));
   }
   return out;

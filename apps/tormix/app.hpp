@@ -66,6 +66,7 @@ class App {
   void openAbout() { showAbout_ = true; }
   void showControllerHelp() { help_.open(); }
   void showSymbols();  // the selected track's symbol grid (screenshots)
+  void browseSound();  // the selected track's sound browser (screenshots)
   void openExport(const std::string& kind = {}) { recorder_.openExport(kind); }
   void openProject(const std::string& page) { recorder_.openProject(page); }
   // Settings, in one window (⌘,): its pages.

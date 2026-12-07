@@ -13,6 +13,7 @@
 #include <tuple>
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include "midi_view_ui.hpp"
 #include "tormix/platform/text.hpp"
@@ -530,7 +531,7 @@ void MidiView::drawInstrumentSound(midi::Track& t, float w) {
   const std::string where = file.empty() ? std::string{}
                                          : file.parent_path().parent_path().filename().string() + " / " +
                                                file.parent_path().filename().string();
-  Card card("sound", "Sound", (sounds || numbers) && t.program >= 0 ? patchText(sounds, t) : preset, w, true, ui::Icon::Wave);
+  Card card("sound", "Sound", soundSummary(t), w, true, ui::Icon::Wave);
   if (!card.open()) {
     drawPatchPopup(t, sounds);
     return;
@@ -554,16 +555,21 @@ void MidiView::drawInstrumentSound(midi::Track& t, float w) {
     }
     drawPatchPopup(t, sounds);
   }
+  // The sound it plays as a whole: chosen in Tormix's browser (its preset files, with their
+  // tags), or in its own window when it has none (HALion Sonic's has its own browser). Either
+  // way its name follows: the preset loaded, else the name its saved state holds.
+  const bool browsable = soft_.hasPresets(*it);
+  const auto stateName = soft_.stateName(it->id, ch);
+  const std::string shown = !stateName.empty() ? stateName : preset;
   const float rw = row("Preset", cw);
   const float iw = ui::iconSegmentWidth();
-  ImGui::SetNextItemWidth(rw - iw - 4);
-  if (ImGui::BeginCombo("##preset", fitText(preset, rw - iw - 28).c_str(), ImGuiComboFlags_HeightLarge)) {
-    if (soft_.presetItems(*it)) changed();
-    ImGui::EndCombo();
-  }
+  if (ImGui::Button(fitText(shown, rw - iw - 12).c_str(), ImVec2(rw - iw - 4, 0))) openSoundBrowser(t.id);
   if (ImGui::IsItemHovered()) {
-    if (file.empty()) ImGui::SetTooltip("The sound saved with your rig\nPick one of %s's presets", it->name.c_str());
-    else ImGui::SetTooltip("%s\n%s", preset.c_str(), where.c_str());
+    std::string tip = shown;
+    if (!where.empty() && stateName.empty()) tip += "\n" + where;
+    tip += browsable ? std::format("\nClick to browse {}'s presets", it->name)
+                     : std::format("\nClick to choose in {}'s window (its name shows when you close it)", it->name);
+    ImGui::SetTooltip("%s", tip.c_str());
   }
   ImGui::SameLine(0, 4);
   if (ui::iconSegment("##window", ui::Icon::OpenWindow, false, kNeutralOn, ui::Seg::Only)) soft_.openEditor(*it);

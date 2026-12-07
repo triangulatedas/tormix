@@ -22,6 +22,8 @@ using namespace midiui;
 
 void MidiView::drawWindows() {
   drawUnsavedChanges();
+  if (std::exchange(browseSelected_, false)) openSoundBrowser(selected_);
+  if (soft_.drawBrowser(rig_)) changed();
   if (showAddSoft_) {
     if (auto si = soft_.drawAddWindow(&showAddSoft_, rig_, audioTarget_)) {
       const auto id = si->id;

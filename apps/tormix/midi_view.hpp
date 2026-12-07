@@ -47,6 +47,7 @@ class MidiView {
   void drawWindows();
   void showSysex() { showSysex_ = true; }
   void showSymbols() { showSymbols_ = true; }  // opens the selected track's symbol grid once
+  void browseSelected() { browseSelected_ = true; }  // opens the selected track's sound browser once
   // The Settings window's sections this view draws (no window of their own).
   enum class SettingsPage { Midi, Audio };
   std::function<void(SettingsPage)> openSettings;  // set by the app: opens Settings at a page
@@ -86,8 +87,12 @@ class MidiView {
     std::uint32_t color = 0;
     std::string kind;         // its symbol (midi::Track::kind)
     bool instrument = false;  // plays a software instrument (else a MIDI port, or nothing)
+    std::string sound;        // the sound it plays, as the Sound card names it ("" = none chosen)
   };
-  [[nodiscard]] std::vector<TrackSummary> trackSummaries() const;
+  [[nodiscard]] std::vector<TrackSummary> trackSummaries();
+  // The sound a track plays, as its Sound card names it: a patch or a module scene (hardware),
+  // a sound from the plug-in's list or its preset (software). "" when none is chosen.
+  [[nodiscard]] std::string soundSummary(const midi::Track& t);
   // A track's volume and pan (0..127; nullopt when its instrument has no such control), the
   // same ones the MIDI view's faders set: for the recorder's mixer.
   struct TrackMix {
@@ -97,6 +102,9 @@ class MidiView {
   void setTrackVolume(const std::string& id, int volume);
   void setTrackPan(const std::string& id, int pan);
   void setTrackKind(const std::string& id, const std::string& kind);  // its symbol (the recorder sets it too)
+  // Choose a track's sound in its instrument's browser: Tormix's (preset files), else the
+  // plug-in's own window (HALion's has its own); its name follows from its saved state.
+  void openSoundBrowser(const std::string& id);
   [[nodiscard]] std::uint32_t trackActivity(const std::string& id) const { return engine_.trackActivity(id); }
   // The recorder's tape machine, and the settings folder (where the rig and reels are).
   midi::Deck& deck() { return *deck_; }
@@ -406,6 +414,7 @@ class MidiView {
   void loadUiPrefs();
   void saveUiPrefs();
   bool showSymbols_ = false;
+  bool browseSelected_ = false;
   bool showSysex_ = false;     // Tools > SysEx
   bool showInstruments_ = false;                  // Tools > Instruments
   bool showAddDevice_ = false;                    // its "Add a sound list" window

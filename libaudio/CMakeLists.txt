@@ -96,7 +96,8 @@ add_library(tormix_audio STATIC
   src/audio_tape.cpp
   src/encode.cpp
   src/loudness.cpp
-  src/offline.cpp)
+  src/offline.cpp
+  src/preset_info.cpp)
 target_include_directories(tormix_audio PUBLIC include)
 target_link_libraries(tormix_audio PUBLIC tormix_platform)
 if(APPLE)
@@ -104,5 +105,5 @@ if(APPLE)
 elseif(WIN32)
   target_link_libraries(tormix_audio PRIVATE ole32 setupapi cfgmgr32 winusb)  # the audio endpoints; USB vendor requests (WinUSB)
 endif()
-target_link_libraries(tormix_audio PRIVATE rtaudio tormix_vst3sdk nlohmann_json::nlohmann_json tormix_warnings
+target_link_libraries(tormix_audio PRIVATE ZLIB::ZLIB rtaudio tormix_vst3sdk nlohmann_json::nlohmann_json tormix_warnings
                                            FLAC tormix_vorbis tormix_lame)
