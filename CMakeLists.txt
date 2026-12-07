@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.28)
 if(CMAKE_HOST_APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
   set(CMAKE_OSX_DEPLOYMENT_TARGET 13.3 CACHE STRING "Oldest macOS to run on" FORCE)
 endif()
-project(tormix VERSION 0.7.1 LANGUAGES C CXX)  # version: the git tag vX.Y.Z wins (libversion)
+project(tormix VERSION 0.7.2 LANGUAGES C CXX)  # version: the git tag vX.Y.Z wins (libversion)
 if(APPLE)
   enable_language(OBJCXX)  # the Scarlett's USB transport uses Apple's IOUSBHost framework
 endif()
