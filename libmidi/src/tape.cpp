@@ -152,12 +152,52 @@ void tidyEvents(std::vector<TapeEvent>& events) {
   events = std::move(out);
 }
 
+namespace {
+
+// The control data a newer take doesn't replace unless it has the same kind: everything but
+// notes and the pedals (sustain, sostenuto, soft, hold 2), which belong to the playing.
+std::optional<ControlKind> keptKind(const Message& m) {
+  switch (m.type()) {
+    case Type::ProgramChange: return ControlKind{ControlKind::Type::Program, 0};
+    case Type::ControlChange: {
+      const int c = m.controller();
+      if (c == 64 || c == 66 || c == 67 || c == 69) return std::nullopt;
+      if (c == 0 || c == 32) return ControlKind{ControlKind::Type::Program, 0};  // bank select goes with its program
+      return ControlKind{ControlKind::Type::Controller, c};
+    }
+    case Type::PitchBend: return ControlKind{ControlKind::Type::PitchBend, 0};
+    case Type::ChannelAftertouch: return ControlKind{ControlKind::Type::Pressure, 0};
+    default: return std::nullopt;
+  }
+}
+
+}  // namespace
+
 void flatten(TapeTrack& t) {
   if (t.takes.empty()) return;  // events as loaded or set
   std::vector<TapeEvent> out;
+  // Under a newer take an older one's control data plays on, unless the newer take has that
+  // kind there itself: a take replaces the notes and pedals under it, and only the controls
+  // it plays (a program change, a mod wheel sweep you didn't touch stay).
+  std::vector<std::vector<std::pair<double, double>>> covers(t.takes.size());
+  for (std::size_t j = 0; j < t.takes.size(); ++j) covers[j] = coverSpans(t.takes[j]);
+  auto replacedHere = [&](std::size_t k, double time, const ControlKind& kind) {
+    for (std::size_t j = t.takes.size(); j-- > k + 1;)  // the newest take over it
+      for (const auto& [a, b] : covers[j])
+        if (time >= a && time < b)
+          return std::ranges::any_of(t.takes[j].events, [&](const TapeEvent& e) {
+            return e.time >= a && e.time < b && kind.matches(e.msg);
+          });
+    return false;
+  };
   for (std::size_t k = 0; k < t.takes.size(); ++k) {
     const auto& take = t.takes[k];
     const auto visible = visibleSpans(t, k);
+    for (const auto& e : take.events) {  // its control data under newer takes
+      if (e.time < take.begin || e.time >= take.end) continue;
+      if (std::ranges::any_of(visible, [&](const auto& s) { return e.time >= s.first && e.time < s.second; })) continue;
+      if (const auto kind = keptKind(e.msg); kind && !replacedHere(k, e.time, *kind)) out.push_back(e);
+    }
     for (const auto& [a, b] : visible) {
       if (b <= a) continue;
       std::set<std::pair<int, int>> open;
@@ -370,6 +410,21 @@ double Tape::length() const {
   double end = 0;
   for (const auto& t : tracks_) {
     if (!t.events.empty()) end = std::max(end, t.events.back().time);
+    for (const auto& k : t.takes)
+      if (!k.file.empty()) end = std::max(end, k.end);
+  }
+  return end;
+}
+
+double Tape::songEnd(const std::vector<TapeTrack>& tracks) {
+  double end = 0;
+  for (const auto& t : tracks) {
+    // The last note (its end): controllers after it, a pedal let go, don't make the song longer.
+    for (auto e = t.events.rbegin(); e != t.events.rend(); ++e)
+      if (e->msg.isNoteOn() || e->msg.isNoteOff()) {
+        end = std::max(end, e->time);
+        break;
+      }
     for (const auto& k : t.takes)
       if (!k.file.empty()) end = std::max(end, k.end);
   }
@@ -927,6 +982,53 @@ bool Tape::deleteControls(const std::string& track, const ControlKind& kind, dou
   if (!any) return false;
   flatten(*t);
   tidyEvents(t->events);
+  saveUndo(std::move(before));
+  ++version_;
+  return true;
+}
+
+bool Tape::setVelocities(const std::string& track, const std::vector<NoteVelocity>& notes) {
+  auto* t = this->track(track);
+  if (!t || t->audio || recording_ || notes.empty()) return false;
+  auto before = tracks_;
+  bool any = false;
+  auto set = [&](std::vector<TapeEvent>& events) {
+    for (auto& e : events) {
+      if (!e.msg.isNoteOn()) continue;
+      for (const auto& n : notes)
+        if (e.msg.data1() == n.key && std::abs(e.time - n.start) < 1e-6) {
+          const auto v = static_cast<std::uint8_t>(std::clamp(n.velocity, 1, 127));
+          if (e.msg.bytes[2] != v) e.msg.bytes[2] = v, any = true;
+        }
+    }
+  };
+  for (auto& k : t->takes) set(k.events);
+  if (t->takes.empty()) set(t->events);
+  else flatten(*t);
+  if (!any) return false;
+  saveUndo(std::move(before));
+  ++version_;
+  return true;
+}
+
+bool Tape::changeEvents(const std::string& track, const std::vector<EventChange>& changes) {
+  auto* t = this->track(track);
+  if (!t || t->audio || recording_ || changes.empty()) return false;
+  auto before = tracks_;
+  bool any = false;
+  auto change = [&](std::vector<TapeEvent>& events) {
+    for (auto& e : events)
+      for (const auto& c : changes)
+        if (std::abs(e.time - c.time) < 1e-6 && e.msg == c.before && !(c.before == c.after)) {
+          e.msg = c.after;
+          any = true;
+          break;
+        }
+  };
+  for (auto& k : t->takes) change(k.events);
+  if (t->takes.empty()) change(t->events);
+  else flatten(*t);
+  if (!any) return false;
   saveUndo(std::move(before));
   ++version_;
   return true;

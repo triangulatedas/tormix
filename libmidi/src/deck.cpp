@@ -50,7 +50,7 @@ void Deck::run(std::stop_token stop) {
       if (preview && !previewing_) previewStart_ = t;
       previewing_ = preview;
       click_.update((tempo.click && tape_.playing()) || preview, preview ? t - previewStart_ : tape_.position(t), t,
-                    tempo, out);
+                    tempo, out, preview ? 0.0 : tape_.startPosition());
     }
     send(out);
     if (!clock.empty()) {

@@ -197,6 +197,7 @@ struct SurfaceAction {
     AuxLevel,           // the aux mix's level: `delta` steps (+ = up)
     RecallSlot,         // the selected track's sound slot `delta` (0-based): a KeyLab's select button in slot mode
     StoreSlot,          // store the selected track's sound in slot `delta` (Save, then the button); the same again clears it
+    WindRelease,        // << or >> let go (they repeat while held)
   } kind;
   SurfacePage page = SurfacePage::Inputs;
   std::string strip;
@@ -278,6 +279,7 @@ class XTouch {
   SurfacePage appPage_ = SurfacePage::Inputs;
   EncoderMode mode_ = EncoderMode::Pan;
   bool shift_ = false;                // SHIFT held
+  bool option_ = false;  // OPTION held: << >> go from marker to marker
   // Select buttons as sound slots (SurfaceModel::selectSlots): on or not in the MIDI view and
   // in the recorder, when each was pressed (a long press switches), whether that press
   // switched already, and Save waiting for a slot.

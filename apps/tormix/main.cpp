@@ -77,6 +77,7 @@ struct Options {
   bool controllerHelp = false;  // --controller-help: open "What does it do?" (screenshots)
   bool symbols = false;         // --symbols: open the selected MIDI track's symbol grid (screenshots)
   bool browse = false;          // --browse: open the selected MIDI track's sound browser (screenshots)
+  std::string track;            // --track NAME: select the recorder's track NAME (screenshots)
   bool sysex = false;             // --sysex: start with the SysEx utility open
   bool instruments = false;       // --instruments: start with the Instruments page open
   bool addDevice = false;         // --add-device: ... and its "Add a sound list" window
@@ -183,6 +184,7 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
     else if (a == "--controller-help") o.controllerHelp = true;
     else if (a == "--symbols") o.symbols = true;
     else if (a == "--browse") o.browse = true;
+    else if (a == "--track" && hasValue) o.track = argv[++i];
     else if (a == "--export") {
       o.exportWindow = true;
       if (hasValue && !std::string_view(argv[i + 1]).starts_with('-')) o.exportKind = argv[++i];
@@ -518,6 +520,7 @@ int main(int argc, char** argv) {
     if (opts->controllerHelp) app.showControllerHelp();
     if (opts->symbols) app.showSymbols();
     if (opts->browse) app.browseSound();
+    if (!opts->track.empty()) app.selectRecorderTrack(opts->track);
     if (opts->exportWindow) app.openExport(opts->exportKind);
     if (!opts->projectPage.empty()) app.openProject(opts->projectPage);
     if (!opts->settings.empty()) {

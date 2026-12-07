@@ -799,9 +799,13 @@ void AudioTape::mixClick(double at, float* out, int channels, int frames, double
     const auto& s = sectionAt(t);
     return s.firstBeat + static_cast<long>(std::floor((t - s.start) / s.beatSeconds + 1e-9));
   };
-  // Starting (or after a jump): the beat just before, so a start exactly on a beat ticks.
+  // Starting (or after a jump): the beat just before where the tape started, so a start
+  // exactly on a beat ticks. Not just before `at`: by the first block the tape has moved on,
+  // and the click runs ahead by the way out, so beat 1 would count as already past.
   if (!clickRunning_ || std::abs(static_cast<double>(beatAt(at) - lastBeat_)) > 2) {
-    lastBeat_ = beatAt(at - 0.5 / rate);
+    const double started = clockPos_.load(std::memory_order_relaxed);
+    const double from = at - started >= 0 && at - started < kClickCatchUp ? started : at;
+    lastBeat_ = beatAt(from - 0.5 / rate);
     clickRunning_ = true;
   }
   for (int f = 0; f < frames; ++f) {

@@ -38,8 +38,10 @@ class MidiClock {
 class MidiClick {
  public:
   // `running`: the click sounds now; `position`: the time on the tape's grid; `now`: the
-  // wall clock (for the notes' ends).
-  void update(bool running, double position, double now, const TapeTempo& tempo, std::vector<TapeOut>& out);
+  // wall clock (for the notes' ends); `started`: where the tape started moving (a beat there
+  // still clicks when the first update comes a little later).
+  void update(bool running, double position, double now, const TapeTempo& tempo, std::vector<TapeOut>& out,
+              double started = -1);
 
  private:
   bool running_ = false;

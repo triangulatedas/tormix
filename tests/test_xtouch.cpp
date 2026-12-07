@@ -302,6 +302,15 @@ TEST_CASE("xtouch master section: performances, scenes, jog, save, display") {
   CHECK(x.handle(Message::noteOn(1, note::Rewind, 127))[0].delta == 0);
   CHECK(x.handle(Message::noteOn(1, note::Forward, 127))[0].delta == 2);
   x.handle(Message::noteOff(1, note::Shift));
+  // They repeat while held: letting go says so. With OPTION: marker to marker.
+  const auto letGo = x.handle(Message::noteOff(1, note::Rewind));
+  REQUIRE(letGo.size() == 1);
+  CHECK(letGo[0].kind == SurfaceAction::Kind::WindRelease);
+  x.handle(Message::noteOn(1, note::Option, 127));
+  CHECK(x.handle(Message::noteOn(1, note::Rewind, 127))[0].command == Command::TransportPrevMarker);
+  CHECK(x.handle(Message::noteOn(1, note::Forward, 127))[0].command == Command::TransportNextMarker);
+  x.handle(Message::noteOff(1, note::Option));
+  x.handle(Message::noteOff(1, note::Forward));
 
   // Jog browses (display shows it), ENTER recalls, CANCEL forgets.
   x.handle(Message::cc(1, 60, 1));

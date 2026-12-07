@@ -79,7 +79,13 @@ AUDIO TRACKS button).
   with no output says so in the warning colour. Audio tracks show an input meter along the
   foot.
 - **Lower dock:** *Sound* shows the selected track larger (a piano roll with velocities, or
-  the waveform). *Mixer* shows a strip per track (MIDI: the MIDI view's volume and pan; audio:
+  the waveform). Under the notes a strip: velocities (a bar per note on a 1-127 scale; hover
+  one to see its value, note and place, drag it up or down to change it), or, chosen in its
+  dropdown, any control the track holds (controllers, pedals, bend, pressure, program changes),
+  as the control lane shows them. Its arrow folds it to give the notes the room. Changes are
+  written when you let go (Cmd+Z undoes them).
+- **Control lanes** (and the strip): drag a controller's, bend's or pressure's point up or
+  down to change its value; elsewhere, drag to select a range (Delete removes it). *Mixer* shows a strip per track (MIDI: the MIDI view's volume and pan; audio:
   playback volume and pan) and the tape's master.
 - Click or drag in the ruler to move the playhead. The mouse wheel zooms around the mouse;
   Shift + wheel or a sideways scroll moves along the tape. Double-click the scrollbar to see the
@@ -97,7 +103,9 @@ Settings > Commands.
 | Back to the start | Home | — | Play Start |
 | Record; recording: punch out | R | REC | Record |
 | ARMED on/off | Shift+R | Shift+REC | Overdub |
-| Wind back / forward | , and . | ◀◀ / ▶▶ | << / >> |
+| Wind back / forward (hold: repeats) | , and . | ◀◀ / ▶▶ | << / >> |
+| To the song's start / end | Shift+, / Shift+. | — | — |
+| To the marker before / the next | Opt+, / Opt+. | OPTION+◀◀ / ▶▶ | — |
 | Left / right marker here | I / O | MARKER / Shift+MARKER | — |
 | To the left / right marker | Shift+I / Shift+O | — | Locate (left) |
 | Loop between the markers | L | CYCLE | — |
@@ -109,7 +117,11 @@ Settings > Commands.
 | Undo the last take or edit | Cmd+Z | UNDO | Undo |
 | Save the reel | Cmd+S | SAVE (KeyLab: Save) | — |
 
-- Winding moves 5 s, or a bar in bars mode.
+- Winding moves 5 s, or a bar in bars mode. Held (the toolbar's buttons, the keys, the
+  X-Touch) it repeats like a held key: 2 a second, faster up to 10 a second.
+- With Shift the toolbar's ◀◀ ▶▶ go to the song's start and end (where its last note ends,
+  or an audio take's); with Option to the marker before or the next: the left and right
+  markers and tempo changes. Going back, the start counts as one; going on, it stops at the last.
 - On the X-Touch, Shift+◀◀/▶▶ step through performances and Shift+STOP is MIDI panic.
 - With the recorder shown, the X-Touch's jog wheel moves the playhead: half a second a click
   (Shift: 0.05 s), or a beat (Shift: a 16th) in bars mode. ZOOM switches it to zoom.
@@ -124,6 +136,10 @@ Settings > Commands.
 - **Replace or overdub** (toolbar toggle): a replace take silences what is under it from
   Record to Stop, as tape. An overdub take only silences older takes where it has notes. Audio
   takes always replace.
+- **What a MIDI take replaces:** the notes and the pedals under it (sustain, sostenuto, soft:
+  they belong to the playing), and only the controls it plays itself. Program changes (with
+  bank select), a mod wheel or expression ride, bend or pressure from an older take keep
+  playing under a new take that doesn't send that kind; one that does replaces it there.
 - **Loop:** with loop on, the tape jumps from the right marker back to the left one. Recording
   goes on and each pass becomes a new take of the same clip.
 - **Pre-roll** (toolbar: off, 1-8 s, or a count-in of 1 or 2 bars): Record with the tape
@@ -247,7 +263,7 @@ Moving the folder there moves every reel.
 
 ```
 <projects folder>/
-  recorder.json            pre-roll, ARMED seconds, replace/overdub, lower dock, open take lanes, export choices
+  recorder.json            pre-roll, ARMED seconds, replace/overdub, lower dock and its strip, open take lanes, export choices
   <reel name>/
     reel.json              tracks, takes and clips, markers, master, tempo map and click
     <track>.mid            what a MIDI track plays (for a DAW)

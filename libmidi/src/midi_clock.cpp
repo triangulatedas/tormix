@@ -57,7 +57,8 @@ void MidiClick::release(std::vector<TapeOut>& out) {
   held_ = -1;
 }
 
-void MidiClick::update(bool running, double position, double now, const TapeTempo& tempo, std::vector<TapeOut>& out) {
+void MidiClick::update(bool running, double position, double now, const TapeTempo& tempo, std::vector<TapeOut>& out,
+                       double started) {
   if (held_ >= 0 && (now >= offAt_ || !running || tempo.clickTrack != track_)) release(out);
   if (!running || tempo.clickTrack.empty()) {
     running_ = false;
@@ -65,9 +66,11 @@ void MidiClick::update(bool running, double position, double now, const TapeTemp
   }
   const auto beatAt = [&](double t) { return static_cast<long>(std::floor(tempo.beatAt(t))); };
   const long b = beatAt(position);
-  // Starting, or after a jump: the beat just before, so a start exactly on a beat clicks.
+  // Starting, or after a jump: the beat just before where the tape started, so a start
+  // exactly on a beat clicks (by the first update the tape has already moved on).
   if (!running_ || position < last_ - 0.001 || std::abs(b - lastBeat_) > 2) {
-    lastBeat_ = beatAt(position - 0.0005);
+    const double from = started >= 0 && position - started >= 0 && position - started < 0.1 ? started : position;
+    lastBeat_ = beatAt(from - 0.0005);
     running_ = true;
   }
   last_ = position;

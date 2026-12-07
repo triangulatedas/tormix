@@ -1394,6 +1394,17 @@ TEST_CASE("midi click: notes on the beats, its own note on beat 1, ended") {
   c.update(false, 1.01, 1.01, t, out);  // stopping lets go of what sounds
   CHECK(std::ranges::all_of(out, [](const TapeOut& o) { return o.msg.isNoteOff(); }));
   CHECK(std::string(gmDrumName(76)) == "Hi Wood Block");
+
+  // Recording from bar 1: the first update comes a few ms after the tape started on beat 1.
+  MidiClick late;
+  out.clear();
+  for (double x = 0.004; x <= 0.2; x += 0.001) late.update(true, x, x, t, out, 0.0);
+  CHECK(std::ranges::count_if(out, [](const TapeOut& o) { return o.msg.isNoteOn(); }) == 1);  // beat 1, not skipped
+  // Turned on mid-beat (started long ago): no click until the next beat.
+  MidiClick mid;
+  out.clear();
+  for (double x = 3.2; x <= 3.4; x += 0.001) mid.update(true, x, x, t, out, 0.0);
+  CHECK(out.empty());
   CHECK(std::string(gmDrumName(20)).empty());
 }
 
@@ -1608,4 +1619,86 @@ TEST_CASE("reel: an ARMED recording's caught first note, at the very start of th
   REQUIRE(back.deletePre("piano", t.takes[0].id));
   CHECK(pitchesPlayed(back) == std::vector<int>{64});
   std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("tape: the song's end is where its last note ends") {
+  std::vector<TapeTrack> tracks(2);
+  tracks[0].events = {{1.0, Message::noteOn(1, 60, 100)}, {3.0, Message::noteOff(1, 60)}, {7.0, Message::cc(1, 64, 0)}};
+  tracks[1].events = {{2.0, Message::noteOn(1, 62, 100)}, {2.5, Message::noteOff(1, 62)}};
+  CHECK(Tape::songEnd(tracks) == doctest::Approx(3.0));  // not the pedal let go at 7 s
+  CHECK(Tape::songEnd({}) == 0.0);
+}
+
+TEST_CASE("tape: a note's velocity is set in its take, one undo step for several") {
+  Tape tape;
+  auto& t = tape.ensure("piano");
+  t.record = true;
+  std::vector<TapeOut> out;
+  tape.record(0.0, out);
+  tape.input("piano", Message::noteOn(1, 60, 90), 1.0);
+  tape.input("piano", Message::noteOff(1, 60), 1.5);
+  tape.input("piano", Message::noteOn(1, 62, 80), 2.0);
+  tape.input("piano", Message::noteOff(1, 62), 2.5);
+  tape.pause(3.0, out);
+  const auto notes = pairNotes(tape.track("piano")->events);
+  REQUIRE(notes.size() == 2);
+  CHECK(tape.setVelocities("piano", {{.start = notes[0].start, .key = 60, .velocity = 127}, {.start = notes[1].start, .key = 62, .velocity = 0}}));
+  const auto after = pairNotes(tape.track("piano")->events);
+  CHECK(after[0].velocity == 127);
+  CHECK(after[1].velocity == 1);  // never 0 (that would be a Note Off)
+  CHECK(pairNotes(tape.track("piano")->takes.front().events)[0].velocity == 127);  // in the take: kept through edits
+  CHECK_FALSE(tape.setVelocities("piano", {{.start = notes[0].start, .key = 60, .velocity = 127}}));  // no change, no undo step
+  tape.undo(3.0, out);
+  CHECK(pairNotes(tape.track("piano")->events)[0].velocity == 90);
+  CHECK(pairNotes(tape.track("piano")->events)[1].velocity == 80);
+}
+
+TEST_CASE("tape: a controller's value changed in place, undoable") {
+  Tape tape;
+  auto& t = tape.ensure("piano");
+  t.events = {{1.0, Message::cc(1, 1, 20)}, {2.0, Message::cc(1, 1, 40)}, {3.0, Message::pitchBend(1, 0)}};
+  CHECK(tape.changeEvents("piano", {{.time = 2.0, .before = Message::cc(1, 1, 40), .after = Message::cc(1, 1, 99)},
+                                    {.time = 3.0, .before = Message::pitchBend(1, 0), .after = Message::pitchBend(1, 4000)}}));
+  CHECK(tape.track("piano")->events[1].msg == Message::cc(1, 1, 99));
+  CHECK(tape.track("piano")->events[2].msg.pitchBend() == 4000);
+  CHECK(tape.track("piano")->events[0].msg == Message::cc(1, 1, 20));  // the others as they were
+  CHECK_FALSE(tape.changeEvents("piano", {{.time = 2.0, .before = Message::cc(1, 1, 40), .after = Message::cc(1, 1, 1)}}));  // not there now
+  std::vector<TapeOut> out;
+  tape.undo(0.0, out);
+  CHECK(tape.track("piano")->events[1].msg == Message::cc(1, 1, 40));
+}
+
+TEST_CASE("tape: a new take replaces the notes and pedals under it, and only the controls it plays") {
+  Tape tape;
+  auto& t = tape.ensure("keys");
+  t.record = true;
+  std::vector<TapeOut> out;
+  // Take 1, 0-10 s: notes, the pedal, a mod wheel move, a program change, bend.
+  tape.locate(0.0, 0.0, out);
+  tape.record(0.0, out);
+  tape.input("keys", Message::programChange(1, 5), 4.0);
+  tape.input("keys", Message::noteOn(1, 60, 100), 4.5);
+  tape.input("keys", Message::cc(1, 64, 127), 4.6);
+  tape.input("keys", Message::cc(1, 1, 90), 5.0);
+  tape.input("keys", Message::pitchBend(1, 2000), 5.5);
+  tape.input("keys", Message::noteOff(1, 60), 6.0);
+  tape.input("keys", Message::cc(1, 64, 0), 6.5);
+  tape.input("keys", Message::pitchBend(1, 0), 7.0);
+  tape.pause(10.0, out);
+  // Take 2 over 3-8 s: other notes and its own bend, no pedal, no mod wheel, no program.
+  tape.locate(3.0, 20.0, out);
+  tape.record(20.0, out);
+  tape.input("keys", Message::noteOn(1, 64, 100), 22.0);  // at 5.0
+  tape.input("keys", Message::pitchBend(1, -3000), 22.5);
+  tape.input("keys", Message::noteOff(1, 64), 23.0);
+  tape.pause(25.0, out);  // out at 8.0
+  const auto& e = tape.track("keys")->events;
+  auto has = [&](const Message& m) { return std::ranges::any_of(e, [&](const TapeEvent& x) { return x.msg == m; }); };
+  CHECK(has(Message::programChange(1, 5)));      // the sound change stays
+  CHECK(has(Message::cc(1, 1, 90)));             // the mod wheel move it didn't play
+  CHECK_FALSE(has(Message::noteOn(1, 60, 100)));  // the old notes go
+  CHECK_FALSE(has(Message::cc(1, 64, 127)));      // the old pedal goes (it belongs to the playing)
+  CHECK_FALSE(has(Message::pitchBend(1, 2000)));  // its own bend replaces the old
+  CHECK(has(Message::noteOn(1, 64, 100)));
+  CHECK(has(Message::pitchBend(1, -3000)));
 }

@@ -293,7 +293,13 @@ void App::applySurface(const surface::SurfaceAction& a) {
   const auto& model = session().model();
   auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
   if (a.kind == K::Command) {
+    commandFrom_ = CommandFrom::Surface;
     run(a.command, model ? &*model : nullptr, layout);
+    commandFrom_ = CommandFrom::Other;
+    return;
+  }
+  if (a.kind == K::WindRelease) {
+    recorder_.windRelease();
     return;
   }
   if (a.kind == K::Record) {

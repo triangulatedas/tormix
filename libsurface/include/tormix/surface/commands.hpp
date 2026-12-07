@@ -43,6 +43,10 @@ enum class Command {
   TransportHome,    // back to the start
   TransportRewind,  // wind back
   TransportForward, // wind forward
+  TransportToStart,  // to the song's start
+  TransportToEnd,    // to the song's end (its last note)
+  TransportPrevMarker,  // to the marker before (the start counts as one)
+  TransportNextMarker,  // to the next marker
   TransportPunch,   // punch in / out (one footswitch)
   TransportPunchIn,
   TransportPunchOut,
@@ -117,6 +121,10 @@ inline constexpr std::array kCommands{
     CommandInfo{Command::TransportHome, "transport.home", "Recorder: back to the start", "Home", "Moves the recorder's playhead to the start."},
     CommandInfo{Command::TransportRewind, "transport.rewind", "Recorder: wind back", "Comma", "Winds the recorder's playhead back."},  // Cubase: numpad -
     CommandInfo{Command::TransportForward, "transport.forward", "Recorder: wind forward", "Period", "Winds the recorder's playhead forward."},
+    CommandInfo{Command::TransportToStart, "transport.tostart", "Recorder: to the song's start", "Shift+Comma", "Moves the playhead to the start."},
+    CommandInfo{Command::TransportToEnd, "transport.toend", "Recorder: to the song's end", "Shift+Period", "Moves the playhead to where the last note ends."},
+    CommandInfo{Command::TransportPrevMarker, "transport.marker.prev", "Recorder: previous marker", "Opt+Comma", "Moves the playhead to the marker before it (the left and right markers, tempo changes); at the first: the start."},
+    CommandInfo{Command::TransportNextMarker, "transport.marker.next", "Recorder: next marker", "Opt+Period", "Moves the playhead to the next marker; it stays at the last one."},
     CommandInfo{Command::TransportPunch, "transport.punch", "Recorder: punch in / out", "", "Punches in to record while the tape plays; again: punches out."},
     CommandInfo{Command::TransportPunchIn, "transport.punchin", "Recorder: punch in", "", "Starts recording on the marked tracks while the tape plays."},
     CommandInfo{Command::TransportPunchOut, "transport.punchout", "Recorder: punch out", "", "Stops recording; the tape plays on."},

@@ -67,6 +67,7 @@ class App {
   void showControllerHelp() { help_.open(); }
   void showSymbols();  // the selected track's symbol grid (screenshots)
   void browseSound();  // the selected track's sound browser (screenshots)
+  void selectRecorderTrack(const std::string& name) { recorder_.selectNamed(name); }
   void openExport(const std::string& kind = {}) { recorder_.openExport(kind); }
   void openProject(const std::string& page) { recorder_.openProject(page); }
   // Settings, in one window (⌘,): its pages.
@@ -365,6 +366,9 @@ class App {
   // `m`/`layout` are null when no mixer is connected (mixer commands are skipped then).
   void handleShortcuts(const DeviceModel* m, surface::DeviceLayout* layout);
   void run(surface::Command command, const DeviceModel* m, surface::DeviceLayout* layout);
+  // Where the command being run came from: keys and surface buttons can be held (<< >> repeat).
+  enum class CommandFrom : std::uint8_t { Other, Keys, Surface };
+  CommandFrom commandFrom_ = CommandFrom::Other;
   void showMix(surface::DeviceLayout& layout, const std::string& mixId);  // what the faders control
   int selectedStrip(const DeviceModel& m, const surface::DeviceLayout& layout);
   void stepInput(const DeviceModel& m, const surface::DeviceLayout& layout, int by);

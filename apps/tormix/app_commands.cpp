@@ -64,7 +64,11 @@ void App::toggleSelectedInput(const DeviceModel& m, const surface::DeviceLayout&
 
 void App::handleShortcuts(const DeviceModel* m, surface::DeviceLayout* layout) {
   if (!capturingCommand_.empty() || clash_ || ImGui::GetIO().WantTextInput) return;
-  for (const auto command : keys_.pressed(layouts_.shortcuts)) run(command, m, layout);
+  for (const auto command : keys_.pressed(layouts_.shortcuts)) {
+    commandFrom_ = CommandFrom::Keys;
+    run(command, m, layout);
+    commandFrom_ = CommandFrom::Other;
+  }
 }
 
 void App::showMix(surface::DeviceLayout& layout, const std::string& mixId) {
@@ -103,8 +107,25 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
     case surface::Command::TransportArmed: recorder_.toggleArmed(); break;
     case surface::Command::TransportStop: recorder_.stop(); break;
     case surface::Command::TransportHome: recorder_.home(); break;
-    case surface::Command::TransportRewind: recorder_.windStep(-1); break;
-    case surface::Command::TransportForward: recorder_.windStep(1); break;
+    case surface::Command::TransportRewind:
+    case surface::Command::TransportForward:
+    case surface::Command::TransportToStart:
+    case surface::Command::TransportToEnd:
+    case surface::Command::TransportPrevMarker:
+    case surface::Command::TransportNextMarker: {
+      // A held key or surface button repeats (let go: the key up, the surface's release);
+      // a footswitch or another controller's message moves once.
+      using W = RecorderView::WindTo;
+      const bool back = command == surface::Command::TransportRewind || command == surface::Command::TransportToStart ||
+                        command == surface::Command::TransportPrevMarker;
+      const W how = command == surface::Command::TransportToStart || command == surface::Command::TransportToEnd ? W::End
+                    : command == surface::Command::TransportPrevMarker || command == surface::Command::TransportNextMarker
+                        ? W::Marker
+                        : W::Step;
+      if (commandFrom_ == CommandFrom::Other) recorder_.windTo(back ? -1 : 1, how);
+      else recorder_.windPress(back ? -1 : 1, how, commandFrom_ == CommandFrom::Keys);
+      break;
+    }
     case surface::Command::TransportPunch: recorder_.punch(); break;
     case surface::Command::TransportPunchIn: recorder_.punchIn(); break;
     case surface::Command::TransportPunchOut: recorder_.punchOut(); break;

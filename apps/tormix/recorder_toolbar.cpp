@@ -699,8 +699,12 @@ void RecorderView::drawToolbar(Toolbar& tb) {
     const char* tip;
   };
   const Btn buttons[] = {
-      {"##rew", ui::Icon::Rewind, false, theme::kControlOn, tempo_.bars ? "Back a bar  (,)" : "Wind back 5 s  (,)"},
-      {"##fwd", ui::Icon::Forward, false, theme::kControlOn, tempo_.bars ? "Forward a bar  (.)" : "Wind forward 5 s  (.)"},
+      {"##rew", ui::Icon::Rewind, false, theme::kControlOn,
+       tempo_.bars ? "Back a bar  (,)\nHold: faster and faster\nShift: to the start  ·  Option: the marker before"
+                   : "Wind back 5 s  (,)\nHold: faster and faster\nShift: to the start  ·  Option: the marker before"},
+      {"##fwd", ui::Icon::Forward, false, theme::kControlOn,
+       tempo_.bars ? "Forward a bar  (.)\nHold: faster and faster\nShift: to the end (the last note)  ·  Option: the next marker"
+                   : "Wind forward 5 s  (.)\nHold: faster and faster\nShift: to the end (the last note)  ·  Option: the next marker"},
       {"##stop", ui::Icon::Stop, false, theme::kControlOn, "Stop  (Space)\nWhen stopped: back to the start  (Home)"},
       {"##play", ui::Icon::Play, playing_ && !recording_, theme::kStateOn, "Play; again: pause  (Space)"},
       {"##rec", ui::Icon::Record, recording_, theme::kStateRecord, "Record on the tracks marked with the red dot  (R)"},
@@ -712,10 +716,14 @@ void RecorderView::drawToolbar(Toolbar& tb) {
   for (std::size_t i = 0; i < std::size(buttons); ++i) {
     if (i) ImGui::SameLine(0, 1);
     const auto& b = buttons[i];
-    if (ui::iconSegment(b.id, b.icon, b.on, b.onColor, segPos(i, std::size(buttons)))) {
+    const bool clicked = ui::iconSegment(b.id, b.icon, b.on, b.onColor, segPos(i, std::size(buttons)));
+    if (i < 2) {  // << >>: on press, repeating while held
+      const auto& io = ImGui::GetIO();
+      if (ImGui::IsItemActivated())
+        windPress(i == 0 ? -1 : 1, io.KeyShift ? WindTo::End : io.KeyAlt ? WindTo::Marker : WindTo::Step);
+      if (ImGui::IsItemDeactivated()) windRelease();
+    } else if (clicked) {
       switch (i) {
-        case 0: windStep(-1); break;
-        case 1: windStep(1); break;
         case 2: stop(); break;
         case 3: playStop(); break;
         case 4: record(); break;

@@ -58,6 +58,14 @@ class RecorderView {
   void home();
   void wind(double seconds);
   void windStep(int dir);              // << >>: 5 s, or a bar in bars
+  // << >> as buttons: a move at once, then, while held, again and again: 2 a second, faster
+  // until 10 a second (like a held key). With Shift to the song's start / end, with Option
+  // to the marker before / after. `keys`: held on the keyboard (let go when no key is down).
+  enum class WindTo : std::uint8_t { Step, End, Marker };
+  void windPress(int dir, WindTo to, bool keys = false);
+  void windRelease() { windDir_ = 0; }
+  void selectNamed(std::string name) { selectName_ = std::move(name); }  // once its tracks are there (screenshots)
+  void windTo(int dir, WindTo to);     // one move
   void jog(int clicks, bool fine);     // the jog wheel: half a second (fine 0.05), or a beat (fine a 16th)
   void toggleBars();                   // the reel in seconds (free) or in bars and beats
   // Zoom in (factor > 1) or out around the playhead, keeping it where it is on screen.
@@ -293,7 +301,14 @@ class RecorderView {
   void syncSelection();
   std::string status_;
   // The transport as of the last sync().
-  double playhead_ = 0, length_ = 0;
+  double playhead_ = 0, length_ = 0, songEnd_ = 0;
+  // << >> held: which way and how (0 = not held), since when, the next repeat, by keys.
+  int windDir_ = 0;
+  WindTo windHow_ = WindTo::Step;
+  double windSince_ = 0, windNext_ = 0;
+  bool windKeys_ = false;
+  std::string selectName_;
+  void windRepeat();  // each frame
   double masterDb_ = 0;  // the tape's audio master
   midi::TapeMarkers markers_;
   enum class MarkerDrag : std::uint8_t { None, Left, Right };
@@ -386,12 +401,26 @@ class RecorderView {
   struct ControlRange {
     std::string track;
     double from = 0, to = 0;
+    midi::ControlKind kind;  // what it holds (Delete removes that)
   };
+  // A control point being dragged (a controller's value, bend, pressure): written when let go.
+  struct ControlPoint {
+    std::string track;
+    double time = 0;
+    midi::Message before, after;
+  };
+  std::optional<ControlPoint> controlPoint_;
   std::optional<ControlRange> controlSel_;
   double controlAnchor_ = 0;
   bool controlDragging_ = false;
   [[nodiscard]] float controlHeight(const Track& t) const;
-  void drawControlLane(ImDrawList* dl, Track& t, ImVec2 a, ImVec2 b, float x0);
+  // A control lane showing `k` (the track's lane: its controlShow; the lower dock's strip: its own).
+  void drawControlLane(ImDrawList* dl, Track& t, ImVec2 a, ImVec2 b, float x0, const midi::ControlKind& k, const char* id);
+  // The lower dock's strip under the piano roll: velocity or a control, folded or open.
+  bool stripOpen_ = true;
+  std::optional<midi::ControlKind> stripControl_;  // nullopt: velocity
+  [[nodiscard]] float stripHeight() const;
+  void drawStripHeader(Track& t, ImVec2 a, ImVec2 b);
   void drawControlPicker(Track& t, ImVec2 a, ImVec2 b);
   void deleteControlRange();
 
@@ -521,6 +550,19 @@ class RecorderView {
   [[nodiscard]] static double recordedSeconds(const Track& t);
   void drawPianoKeys(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b);
   void handleTimeArea(const char* id, ImVec2 a, ImVec2 b, float x0, Track* lane);
+  // The lower dock's velocity strip (a..b): a point per note; hover shows it, drag sets it
+  // (written to the tape when let go: one undo step).
+  void drawVelocityEditor(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b);
+  struct VelocityDrag {
+    std::string track;
+    double start = 0;
+    int key = 60, value = 100;
+  };
+  std::optional<VelocityDrag> velDrag_;
+  [[nodiscard]] int shownVelocity(const Track& t, const Note& n) const {
+    return velDrag_ && velDrag_->track == t.id && velDrag_->key == n.pitch && std::abs(velDrag_->start - n.start) < 1e-6 ? velDrag_->value
+                                                                                                                      : n.velocity;
+  }
   void zoomAround(float factor, float mouseX, float x0);
   void wheelOverTime(float x0);
   void drawTimeBar(ImVec2 a, ImVec2 b);

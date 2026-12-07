@@ -310,7 +310,9 @@ class Tape {
   // in seconds. The playhead stays where it is in seconds.
   void changeTempo(const TapeTempo& t);
   [[nodiscard]] double position(double now) const;
+  [[nodiscard]] double startPosition() const { return startPos_; }  // where it last started moving
   [[nodiscard]] double length() const;  // the end of the last event
+  [[nodiscard]] static double songEnd(const std::vector<TapeTrack>& tracks);  // the last note's end (audio: a take's)
   void play(double now);
   // Whether play stops by itself just past the end (on; the master export's real-time pass
   // turns it off: it records the hardware's tail).
@@ -367,6 +369,20 @@ class Tape {
   bool setComp(const std::string& track, int take);
   // A control lane's range delete: that kind's events between from and to, in every take.
   bool deleteControls(const std::string& track, const ControlKind& kind, double from, double to);
+  // Notes' velocities (1-127), each note by its start and key (as pairNotes gives them): one
+  // undo step for all of them.
+  struct NoteVelocity {
+    double start = 0;
+    int key = 60, velocity = 100;
+  };
+  bool setVelocities(const std::string& track, const std::vector<NoteVelocity>& notes);
+  // Control data changed in place: the event at `time` that is `before` becomes `after` (a
+  // controller's value, bend, pressure). One undo step.
+  struct EventChange {
+    double time = 0;
+    Message before, after;
+  };
+  bool changeEvents(const std::string& track, const std::vector<EventChange>& changes);
 
   // ---- data ----
   // A message a rig track sent (any time: ARMED keeps it; while recording, it is recorded).

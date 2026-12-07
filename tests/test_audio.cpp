@@ -551,6 +551,21 @@ TEST_CASE("audio tape: the click ticks on the beats, higher on the first - never
   tape.idle();
 }
 
+TEST_CASE("audio tape: the click's first beat sounds when the tape starts on it (record from bar 1)") {
+  constexpr int rate = 8000, frames = 800, outCh = 4;  // 0.1 s
+  AudioTape tape;
+  tape.setStream(rate, 0.02);  // the click runs ahead by half the way out
+  tape.setClick({.on = true, .sections = {{.start = 0, .beatSeconds = 0.25, .firstBeat = 0, .beats = 4}}, .gain = 1.0f, .pair = 2});
+  const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+  tape.setClock(true, 0.0, now() - 0.004);  // started on beat 1 a few ms before the first block
+  std::vector<float> out(outCh * frames);
+  tape.process(nullptr, 0, out.data(), outCh, frames);
+  float e = 0;
+  for (int f = 0; f < 240; ++f) e = std::max(e, std::fabs(out[f * outCh + 2]));
+  CHECK(e > 0.3f);
+  tape.idle();
+}
+
 TEST_CASE("offline: messages play at their own sample - the tail runs until silent") {
   // A fake synth: a note on starts a level of velocity/127 that decays by half every 100
   // frames after its note off.

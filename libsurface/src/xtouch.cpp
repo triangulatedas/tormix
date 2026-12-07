@@ -222,6 +222,11 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
       break;
     case K::Button: {
       if (e->index == note::Shift) shift_ = e->down;
+      if (e->index == note::Option) option_ = e->down;
+      if (!e->down && (e->index == note::Rewind || e->index == note::Forward)) {
+        out.push_back({SurfaceAction::Kind::WindRelease, page(), {}});
+        break;
+      }
       // Select buttons as slots: a long press switches (see update()); in slot mode a short
       // one acts when let go (a long one only switches).
       // The KeyLab resets its select buttons' lights by itself (a select press, Live): colour
@@ -345,12 +350,14 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
         case note::Undo: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportUndo}); break;
         case note::PunchIn: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportPunchIn}); break;
         case note::PunchOut: out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportPunchOut}); break;
-        case note::Rewind:
-          if (!shift_) out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportRewind});
+        case note::Rewind:  // with OPTION: the marker before; with Shift: the performance before
+          if (option_) out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportPrevMarker});
+          else if (!shift_) out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportRewind});
           else if (last_.currentPerformance > 0) recall(SurfaceAction::Kind::RecallPerformance, last_.currentPerformance - 1);
           break;
         case note::Forward:
-          if (!shift_) out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportForward});
+          if (option_) out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportNextMarker});
+          else if (!shift_) out.push_back({SurfaceAction::Kind::Command, pg, {}, 0.0f, Command::TransportForward});
           else if (last_.currentPerformance + 1 < perfCount) recall(SurfaceAction::Kind::RecallPerformance, last_.currentPerformance + 1);
           break;
         case note::Enter:

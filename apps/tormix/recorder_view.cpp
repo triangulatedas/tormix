@@ -362,6 +362,16 @@ void RecorderView::loadSettings() {
     overdub_ = j.value("overdub", false);
     lower_ = j.value("lower", std::string()) == "mixer" ? Lower::Mixer : Lower::Sound;
     editorHeight_ = std::clamp(j.value("lowerHeight", 340.0f), 140.0f, 4000.0f);
+    stripOpen_ = j.value("stripOpen", true);
+    stripControl_.reset();
+    if (const auto sc = j.find("strip"); sc != j.end() && sc->is_object()) {
+      midi::ControlKind k;
+      const auto ty = sc->value("type", std::string());
+      using CT = midi::ControlKind::Type;
+      k.type = ty == "bend" ? CT::PitchBend : ty == "pressure" ? CT::Pressure : ty == "program" ? CT::Program : CT::Controller;
+      k.number = std::clamp(sc->value("number", 1), 0, 127);
+      stripControl_ = k;
+    }
     if (const auto e = j.find("takeLanes"); e != j.end() && e->is_array())
       for (const auto& id : *e)
         if (id.is_string()) expanded_.insert(id.get<std::string>());
@@ -396,8 +406,15 @@ void RecorderView::saveSettings() {
                            {"armedSeconds", armedSeconds_},
                            {"lower", lower_ == Lower::Mixer ? "mixer" : "sound"},
                            {"lowerHeight", editorHeight_},
+                           {"stripOpen", stripOpen_},
                            {"takeLanes", expanded_},
                            {"exportDir", exportDir_.string()}};
+  if (stripControl_) {
+    using CT = midi::ControlKind::Type;
+    const auto ty = stripControl_->type;
+    j["strip"] = {{"type", ty == CT::PitchBend ? "bend" : ty == CT::Pressure ? "pressure" : ty == CT::Program ? "program" : "cc"},
+                  {"number", stripControl_->number}};
+  }
   j["export"] = {{"format", static_cast<int>(encoding_.format)},
                  {"mp3Kbps", encoding_.mp3Kbps},
                  {"oggQuality", encoding_.oggQuality},
@@ -594,6 +611,58 @@ void RecorderView::windStep(int dir) {
   const int bar = tempo_.barBeat(at).first;
   const int to = dir > 0 ? bar + 1 : (at - tempo_.timeOfBar(bar) > 0.05 ? bar : bar - 1);
   locate(std::max(0.0, tempo_.timeOfBar(std::max(1, to))));
+}
+
+void RecorderView::windTo(int dir, WindTo to) {
+  if (to == WindTo::Step) return windStep(dir);
+  const double at = std::max(0.0, playhead_);
+  if (to == WindTo::End) return locate(dir < 0 ? 0.0 : songEnd_);
+  // Markers: the left and right markers, tempo changes; going back, the start counts as one.
+  std::vector<double> marks;
+  if (markers_.left > 0 || markers_.range()) marks.push_back(markers_.left);
+  if (markers_.range()) marks.push_back(markers_.right);
+  for (const auto& s : tempo_.sections())
+    if (s.start > 0) marks.push_back(s.start);
+  std::ranges::sort(marks);
+  constexpr double kNear = 0.02;  // on a marker: the next one
+  if (dir < 0) {
+    double before = 0;
+    for (double m : marks)
+      if (m < at - kNear) before = m;
+    return locate(before);
+  }
+  for (double m : marks)
+    if (m > at + kNear) return locate(m);
+  // Past the last one: stays.
+}
+
+void RecorderView::windPress(int dir, WindTo to, bool keys) {
+  windTo(dir, to);
+  windDir_ = dir;
+  windHow_ = to;
+  windKeys_ = keys;
+  windSince_ = ImGui::GetTime();
+  windNext_ = windSince_ + 0.5;  // the first repeat, as a held key
+}
+
+void RecorderView::windRepeat() {
+  if (windDir_ == 0) return;
+  if (windKeys_) {  // the key let go (any key still down keeps it going)
+    bool down = false;
+    for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END && !down; ++k) {
+      const auto key = static_cast<ImGuiKey>(k);
+      // Keyboard keys only (gamepad and mouse come after), not the modifiers (still held after the key).
+      if (k >= ImGuiKey_GamepadStart || (k >= ImGuiKey_LeftCtrl && k <= ImGuiKey_RightSuper)) continue;
+      down = ImGui::IsKeyDown(key);
+    }
+    if (!down) return windRelease();
+  }
+  const double now = ImGui::GetTime();
+  if (now < windNext_) return;
+  windTo(windDir_, windHow_);
+  // 2 a second, rising to 10 a second over 2 s of repeating.
+  const double rate = 2.0 + 8.0 * std::clamp((now - windSince_ - 0.5) / 2.0, 0.0, 1.0);
+  windNext_ = now + 1.0 / rate;
 }
 
 void RecorderView::jog(int clicks, bool fine) {
@@ -918,6 +987,7 @@ void RecorderView::sync() {
       masterDb_ = tape.masterDb();
       tapeVersion_ = tape.version();
       length_ = tape.length();
+      songEnd_ = midi::Tape::songEnd(tape_);
       lanesDirty_ = true;
     }
   });
@@ -961,7 +1031,13 @@ void RecorderView::update(double) {
     loadLatestReel();
   }
   if (pendingTempo_ && !ImGui::IsAnyItemActive()) setTempo(*pendingTempo_);  // the drag is over
+  windRepeat();
   sync();
+  if (!selectName_.empty())
+    if (const auto t = std::ranges::find(tracks_, selectName_, &Track::name); t != tracks_.end()) {
+      selected_ = t->id;
+      selectName_.clear();
+    }
   if (audio.takeErrors)
     if (const auto errors = audio.takeErrors(); !errors.empty()) {
       status_ = "Recording: " + errors.front();

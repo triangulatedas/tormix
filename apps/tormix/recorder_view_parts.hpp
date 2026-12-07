@@ -22,7 +22,10 @@ inline constexpr float kHeaderWidth = 230.0f;
 inline constexpr float kRulerBars = 16.0f;  // and below the time, in bars: bars and beats
 inline constexpr float kLaneHeight = 60.0f;
 inline constexpr float kSplitter = 6.0f;
-inline constexpr float kVelocityHeight = 46.0f;
+inline constexpr float kVelocityHeight = 76.0f;
+inline constexpr float kStripFolded = 22.0f;  // the strip folded: its header only
+// Where velocity v (0-127) sits in the lower dock's velocity strip, whose bottom is `bottom`.
+inline float velocityY(float bottom, int v) { return bottom - 4.0f - (kVelocityHeight - 14.0f) * static_cast<float>(v) / 127.0f; }
 inline constexpr float kTakeRow = 26.0f;
 inline constexpr float kControlLane = 64.0f;  // a MIDI track's control lane, under its notes and takes
 inline constexpr float kTimeBar = 16.0f;

@@ -221,6 +221,8 @@ class AudioTape {
   int tickSound_ = 0;
   float tickAmp_ = 1;
   void mixClick(double at, float* out, int channels, int frames, double rate);
+  // A beat this close before where the click starts (the tape just started on it) still ticks.
+  static constexpr double kClickCatchUp = 0.1;
   // The audio thread's: each playback meter's (track's) gains as they ramp to a new fader or
   // pan (no zipper noise), and the tape's own mix of a block (for its true master level).
   static constexpr int kRamped = 64;
