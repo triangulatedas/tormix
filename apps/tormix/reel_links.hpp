@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "tormix/midi/rig_file.hpp"
@@ -29,6 +30,8 @@ class ReelLinks {
     std::function<bool(MixerSession&, std::string_view, ParamValue)> setParam;
     // The reel open in the recorder (its folder; empty: none).
     std::function<std::filesystem::path()> currentReel;
+    // That reel's MIDI tracks holding a recording: id and name.
+    std::function<std::vector<std::pair<std::string, std::string>>()> recordedTracks;
   };
   ReelLinks(MidiView& midi, DeviceSet& devices, surface::LayoutStore& layouts, Hooks hooks)
       : midi_(midi), devices_(devices), layouts_(layouts), hooks_(std::move(hooks)) {}
@@ -39,9 +42,10 @@ class ReelLinks {
   // while the question about a reel just opened is still open.
   void store(const std::filesystem::path& reelDir);
   void saved(const std::filesystem::path& reelDir);  // the recorder saved it (also before another opens)
-  void opened(const std::filesystem::path& reelDir);  // loads its performance; compares in draw()
-  // Each frame: notes rig saves in the open reel; once a reel's performance and its scene have
-  // loaded, compares, and asks when they differ.
+  // Loads its performance; then (in draw()) adds the tracks it was recorded with that the rig
+  // doesn't have, recalls its mixer scene, compares, and asks when something else differs.
+  void opened(const std::filesystem::path& reelDir);
+  // Each frame: notes rig saves in the open reel, and takes an opened reel through those steps.
   void draw();
 
  private:
@@ -49,6 +53,10 @@ class ReelLinks {
   // The software instruments whose sound now differs from the reel's copy (saved and compared).
   [[nodiscard]] std::set<std::string> changedSounds(const std::filesystem::path& reelDir, const midi::RecordedWith& w);
   void applyRecorded(const std::filesystem::path& reelDir, const midi::RecordedWith& w);
+  // The reel's tracks the rig doesn't have now, added.
+  void restoreTracks(const midi::RecordedWith& w);
+  // Its scene recalled; true when it was (its values take a moment to arrive).
+  bool restoreScene(const midi::RecordedWith& w);
 
   MidiView& midi_;
   DeviceSet& devices_;
@@ -57,7 +65,11 @@ class ReelLinks {
   struct Opened {
     std::filesystem::path dir;
     midi::RecordedWith with;
-    double checkAt = 0;  // ImGui time: compare then (the performance and its scene have loaded)
+    bool links = false;  // it has a recorded.json (older reels: only their tracks come back)
+    double checkAt = 0;  // ImGui time of the next step (the performance, then the scene, have loaded)
+    double openedAt = 0;  // ImGui time it opened (at start the mixer may still be connecting)
+    bool tracksBack = false;  // its tracks added (right after its performance loaded)
+    bool restored = false;    // its scene recalled
     std::vector<std::string> changes;
     bool ask = false;
   };

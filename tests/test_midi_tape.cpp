@@ -3,7 +3,9 @@
 
 #include <algorithm>
 
+#include <nlohmann/json.hpp>
 #include "tormix/midi/tape.hpp"
+#include "tormix/platform/files.hpp"
 #include "temp_dir.hpp"
 
 using namespace tormix::midi;
@@ -448,6 +450,7 @@ TEST_CASE("reel: saved and loaded, files named after the tracks") {
   REQUIRE(reel->tracks.size() == 3);
   CHECK(reel->tracks[0].events.size() == 2);
   CHECK(reel->tracks[0].record);
+  CHECK(reel->tracks[0].name == "Piano/Left");  // the reel names its MIDI tracks, also when the rig no longer has them
   CHECK(reel->tracks[1].hidden);
   CHECK(reel->tracks[2].audio);
   CHECK(reel->tracks[2].name == "Bass DI");
@@ -462,6 +465,17 @@ TEST_CASE("reel: saved and loaded, files named after the tracks") {
   REQUIRE(again->tracks[0].takes.size() == 2);
   CHECK(again->tracks[0].takes[1].pre == doctest::Approx(2.0));
   CHECK(again->tracks[0].events == tracks[0].events);
+  // A reel from before MIDI tracks had a name in reel.json: the name its file was given.
+  {
+    const auto text = tormix::platform::readFile(dir / "reel.json");
+    REQUIRE(text);
+    auto j = nlohmann::json::parse(*text);
+    j["tracks"][0].erase("name");
+    REQUIRE(tormix::platform::writeFileAtomic(dir / "reel.json", j.dump()));
+    const auto old = loadReel(dir);
+    REQUIRE(old);
+    CHECK(old->tracks[0].name == "Piano-Left");
+  }
   tracks[0].takes.clear();
   // A track emptied (undo) loses its file on the next save.
   tracks[0].events.clear();

@@ -157,6 +157,15 @@ void showInFinder(const std::string& path, bool select) {
   }
 }
 
+std::string moveToTrash(const std::string& path) {
+  @autoreleasepool {
+    NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path.c_str()]];
+    NSError* error = nil;
+    if ([[NSFileManager defaultManager] trashItemAtURL:url resultingItemURL:nil error:&error]) return {};
+    return error ? std::string(error.localizedDescription.UTF8String) : std::string("Couldn't move it to the Trash");
+  }
+}
+
 }  // namespace tormix::desktop
 
 // Shows Tormix's notifications while it is the active app too (macOS hides them then), and

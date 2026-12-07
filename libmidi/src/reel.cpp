@@ -249,6 +249,7 @@ std::expected<void, std::string> saveReel(const fs::path& dir, const std::vector
       if (!takes.empty()) j["takes"] = std::move(takes);
     } else if (!t.events.empty() || !t.takes.empty()) {
       const std::string name = nameOf ? nameOf(t.id) : t.id;
+      j["name"] = name;  // the reel says what its tracks are, also when the rig no longer has them
       const std::string base = safeFileName(name);
       auto write = [&](const std::string& stem, const std::vector<TapeEvent>& events) -> std::expected<std::string, std::string> {
         std::string file = stem + ".mid";
@@ -387,6 +388,9 @@ std::expected<Reel, std::string> readReel(const fs::path& dir) {
         if (auto events = read(file)) t.events = std::move(*events);
         else reel.problems.push_back(events.error());
       }
+    // A MIDI track saved before reels kept its name: the name its file was given.
+    if (!t.audio && t.name.empty())
+      if (const auto file = j.value("file", ""); !file.empty()) t.name = fs::path(file).stem().string();
     flatten(t);
     reel.tracks.push_back(std::move(t));
   }

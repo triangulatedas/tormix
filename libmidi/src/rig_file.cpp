@@ -72,6 +72,7 @@ json trackToJson(const Track& t) {
   j["id"] = t.id;
   j["name"] = t.name;
   if (!t.color.empty()) j["color"] = t.color;
+  if (!t.kind.empty()) j["kind"] = t.kind;
   j["in"] = sourceToJson(t.in);
   j["inChannel"] = t.inChannel;
   j["out"] = t.out.isPort() ? json{{"port", portToJson(t.out.port)}} : json{{"instrument", t.out.instrument}};
@@ -114,6 +115,7 @@ Track trackFromJson(const json& j) {
   t.id = val(j, "id", "");
   t.name = val(j, "name", "");
   t.color = val(j, "color", "");
+  t.kind = val(j, "kind", "");
   if (auto in = j.find("in"); in != j.end() && in->is_object()) {
     t.in = sourceFromJson(*in);
   }

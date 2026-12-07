@@ -103,24 +103,35 @@ A reel points to the performance it was recorded with and keeps a copy of what w
 | `sounds` | software instrument id → its sound, `Sounds/<id>.vstpreset` in the reel |
 
 It is written when recording starts, when the reel is saved (switching reels, quitting) and
-when the rig is saved while the reel is open. The software instruments' sounds are saved for
-those a track plays. Slot snapshots are copied into `Sounds/` too.
+when the rig is saved while the reel is open. A track holding a recording on the reel that the
+rig no longer has keeps its copy (`tracks` never loses it).
 
-Opening a reel from the reel menu loads its performance (and with it its scene). About 1.5 s
-later Tormix compares, and lists what differs:
+The software instruments' sounds are saved for those a track plays. Slot snapshots are copied
+into `Sounds/` too.
+
+Opening a reel (from the reel menu, at start, after one goes to the Trash) loads its
+performance (and with it the performance's scene). Then the reel's own tracks come back: every
+track in `tracks`, and every MIDI track holding a recording, that the rig doesn't have now is
+added to it (one known only from `reel.json` gets its id and name, and no output: the user
+sets it up). Its mixer `scene` is recalled when the mixer has it and another is loaded (at
+start Tormix waits up to 10 s for the mixer to connect). Track ids are unique across
+performances, so a reel's `t1` is never another performance's track. Then Tormix compares, and
+lists what differs:
 
 - per track: sound (including a software instrument's sound), volume, pan, transpose, output,
-  key range; tracks missing or added since;
+  key range; tracks in the rig now that aren't on the reel (holding no recording on it);
 - the performance no longer existing;
 - the mixer scene, and how many mixer values differ.
 
-When anything differs it asks:
+When anything differs it asks. Either way the reel's tracks and recordings are all there (they
+were added before the question); the answer is about settings:
 
-- **As saved**: the copied tracks, the instruments' sounds and the mixer values come back.
-  Missing slot snapshots are restored from the reel. The performance then shows `*`.
-- **As now** (or Escape): everything stays as it is.
+- **As saved**: the tracks' settings as copied, the instruments' sounds and the mixer values
+  come back. Rig tracks not on the reel go; a track holding a recording on the reel always
+  stays. Missing slot snapshots are restored from the reel. The performance then shows `*`.
+- **As now** (or Escape): the settings stay as they are.
 
-A reel opened at start-up loads nothing. A reel without `recorded.json` opens as it is.
+A reel without `recorded.json` gets its tracks back and nothing else.
 
 ## Saved where
 

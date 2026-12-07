@@ -19,14 +19,17 @@ namespace tormix::desktop {
 #if defined(__APPLE__)
 inline constexpr const char* kTrayPlace = "menu bar";
 inline constexpr const char* kFileManager = "Finder";
+inline constexpr const char* kTrashName = "Trash";
 inline constexpr const char* kComputers = "the Mac's";  // possessive: "the Mac's sound output"
 #elif defined(_WIN32)
 inline constexpr const char* kTrayPlace = "notification area";
 inline constexpr const char* kFileManager = "Explorer";
+inline constexpr const char* kTrashName = "Recycle Bin";
 inline constexpr const char* kComputers = "Windows'";
 #else
 inline constexpr const char* kTrayPlace = "system tray";
 inline constexpr const char* kFileManager = "the file manager";
+inline constexpr const char* kTrashName = "Trash";
 inline constexpr const char* kComputers = "the system's";
 #endif
 
@@ -72,6 +75,10 @@ void systemMaximizeButton(SDL_Window* window, std::function<bool(float, float)> 
 // The file manager (Finder, Explorer): a folder opened, or (select) the folder holding a file
 // with the file selected. The path goes to it as it is: no shell in between.
 void showInFinder(const std::string& path, bool select);
+
+// Moves a file or folder to the Trash (Windows: the Recycle Bin), where the user can put it
+// back. "" when done, else why not (it stays where it was).
+std::string moveToTrash(const std::string& path);
 
 // A notification from the system (Windows: a toast in the corner and the notification
 // centre), seen with the window closed too. `tag`: one of a kind; a newer one with the same

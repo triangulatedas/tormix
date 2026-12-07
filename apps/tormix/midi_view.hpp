@@ -46,6 +46,7 @@ class MidiView {
   // Windows that stay open on every page (the SysEx utility).
   void drawWindows();
   void showSysex() { showSysex_ = true; }
+  void showSymbols() { showSymbols_ = true; }  // opens the selected track's symbol grid once
   // The Settings window's sections this view draws (no window of their own).
   enum class SettingsPage { Midi, Audio };
   std::function<void(SettingsPage)> openSettings;  // set by the app: opens Settings at a page
@@ -83,6 +84,8 @@ class MidiView {
   struct TrackSummary {
     std::string id, name, output;
     std::uint32_t color = 0;
+    std::string kind;         // its symbol (midi::Track::kind)
+    bool instrument = false;  // plays a software instrument (else a MIDI port, or nothing)
   };
   [[nodiscard]] std::vector<TrackSummary> trackSummaries() const;
   // A track's volume and pan (0..127; nullopt when its instrument has no such control), the
@@ -93,6 +96,7 @@ class MidiView {
   [[nodiscard]] std::optional<TrackMix> trackMix(const std::string& id) const;
   void setTrackVolume(const std::string& id, int volume);
   void setTrackPan(const std::string& id, int pan);
+  void setTrackKind(const std::string& id, const std::string& kind);  // its symbol (the recorder sets it too)
   [[nodiscard]] std::uint32_t trackActivity(const std::string& id) const { return engine_.trackActivity(id); }
   // The recorder's tape machine, and the settings folder (where the rig and reels are).
   midi::Deck& deck() { return *deck_; }
@@ -124,6 +128,8 @@ class MidiView {
   }
   [[nodiscard]] bool recallPending() const { return pendingRecall_ >= 0; }  // waiting for "unsaved changes"
   void applyTracks(std::vector<midi::Track> tracks);
+  // Tracks a reel was recorded with that the rig doesn't have now: added (after the others).
+  void addTracks(std::vector<midi::Track> tracks);
   std::expected<void, std::string> saveInstrumentSound(const std::string& id, const std::filesystem::path& file) {
     return soft_.saveSound(id, file);
   }
@@ -399,6 +405,7 @@ class MidiView {
   [[nodiscard]] std::filesystem::path uiPrefsFile() const;
   void loadUiPrefs();
   void saveUiPrefs();
+  bool showSymbols_ = false;
   bool showSysex_ = false;     // Tools > SysEx
   bool showInstruments_ = false;                  // Tools > Instruments
   bool showAddDevice_ = false;                    // its "Add a sound list" window

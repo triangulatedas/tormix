@@ -31,6 +31,7 @@ Rig sampleRig() {
   a.id = "integra";
   a.name = "Integra piano";
   a.color = "#3366CC";
+  a.kind = "keys";
   a.out.port = {"INTEGRA-7", 0, 0x00123000};
   a.outChannel = 3;
   a.profile = "gs";
@@ -66,6 +67,7 @@ TEST_CASE("rig file: JSON round trip") {
   auto back = rigFromJson(rigToJson(rig));
   REQUIRE(back);
   CHECK(back->tracks == rig.tracks);
+  CHECK(back->tracks[0].kind == "keys");  // the track's symbol
   REQUIRE(back->groups.size() == 1);
   CHECK(back->groups[0].id == "all");
   CHECK(back->groups[0].members == rig.groups[0].members);

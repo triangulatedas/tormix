@@ -196,7 +196,10 @@ void RecorderView::rebuildLanes() {
     Track t;
     t.id = r.id;
     t.name = r.name;
-    t.source = r.output.empty() ? std::string("MIDI") : r.output;
+    t.source = r.output.empty() ? std::string("no output") : r.output;
+    t.noOutput = r.output.empty();
+    t.symbol = r.kind;
+    t.instrument = r.instrument;
     t.color = r.color;
     fromTape(*it, t);
     lanes.push_back(std::move(t));
@@ -224,6 +227,13 @@ std::string RecorderView::nameOf(const std::string& id) const {
   if (const auto it = std::ranges::find(refs_, id, &MidiTrackRef::id); it != refs_.end()) return it->name;
   if (const auto it = std::ranges::find(tape_, id, &midi::TapeTrack::id); it != tape_.end() && !it->name.empty()) return it->name;
   return id;
+}
+
+std::vector<std::pair<std::string, std::string>> RecorderView::recordedMidiTracks() const {
+  std::vector<std::pair<std::string, std::string>> out;
+  for (const auto& tt : tape_)
+    if (!tt.audio && (!tt.events.empty() || !tt.takes.empty())) out.emplace_back(tt.id, nameOf(tt.id));
+  return out;
 }
 
 // ---------- reels ----------
@@ -271,6 +281,8 @@ void RecorderView::openReel(const std::filesystem::path& dir) {
     savedVersion_ = tape.version();
   });
   scroll_ = 0;
+  // Its performance, scene and tracks come back with it (at start too).
+  if (links.opened) links.opened(dir);
 }
 
 void RecorderView::newReel() {

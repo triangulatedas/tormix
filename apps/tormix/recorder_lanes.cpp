@@ -1064,48 +1064,95 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
   const ImU32 col = t.color ? fromRgb(t.color) : t.kind == Track::Kind::Audio ? theme::kKindAnalog : theme::kTrackDefault;
   dl->AddRectFilled(a, ImVec2(a.x + 4.0f, b.y), col);
   const float pad = 10.0f;
-  const float buttons = (t.takes.size() > 1 ? 100.0f : 60.0f) + (t.kind == Track::Kind::Midi ? 26.0f : 0.0f);
-  dl->PushClipRect(a, ImVec2(b.x - buttons, a.y + kLaneHeight), true);
-  dl->AddText(ImVec2(a.x + pad + 2.0f, a.y + 8.0f), t.mute ? theme::kTextMuted : theme::kText, t.name.c_str());
+  // Two rows: the name across the whole header; under it the symbol and where it plays, then
+  // the buttons at the right (control lane, takes, record, mute). Each place is worked out once
+  // here, so text never runs under a button.
+  const float bs = 22.0f, y = a.y + 26.0f;
+  const std::string id = t.id;
+  const float takesW = hasTakeLanes(t) ? 26.0f + ImGui::CalcTextSize(std::to_string(t.lanes).c_str()).x : 0.0f;
+  const float recLeft = b.x - 2 * bs - 12.0f;
+  const float takesLeft = takesW > 0 ? b.x - 2 * bs - 18.0f - takesW : recLeft;
+  const float laneLeft = t.kind == Track::Kind::Midi ? b.x - 2 * bs - 18.0f - (takesW > 0 ? takesW + 4.0f : 0.0f) - bs - 4.0f : takesLeft;
+  const float buttonsLeft = laneLeft;
+  const std::string why = t.kind == Track::Kind::Audio && audio.problem ? audio.problem(t.id) : std::string{};
+  const float nameRight = b.x - 6.0f - (why.empty() ? 0.0f : 20.0f);
+  dl->PushClipRect(a, ImVec2(nameRight, a.y + kLaneHeight), true);
+  dl->AddText(ImVec2(a.x + pad + 2.0f, a.y + 6.0f), t.mute ? theme::kTextMuted : theme::kText, t.name.c_str());
   dl->PopClipRect();
-  const std::string src = std::format("{}  {}", t.kind == Track::Kind::Midi ? "MIDI" : "Audio", t.source);
-  dl->PushClipRect(a, ImVec2(b.x - buttons, a.y + kLaneHeight), true);
-  dl->AddText(ImVec2(a.x + pad + 2.0f, a.y + 28.0f), theme::kTextCaption, src.c_str());
-  dl->PopClipRect();
+  {
+    // Where it plays (MIDI) or records from (audio), after one icon: the track's symbol when
+    // chosen, else a 5-pin DIN socket (a MIDI port) or a rack (a software instrument).
+    const ui::Icon icon = t.kind == Track::Kind::Audio ? ui::Icon::Interface
+                          : ui::kindIcon(t.symbol)      ? *ui::kindIcon(t.symbol)
+                          : t.instrument                ? ui::Icon::Rack
+                                                        : ui::Icon::Midi;
+    const float is = 16.0f, cy = y + bs * 0.5f;
+    const ImVec2 ic(a.x + pad + 2.0f + is * 0.5f, cy);
+    // MIDI: the icon is a button choosing the track's symbol (as in the MIDI view). Submitted
+    // before the header's own click area, which would otherwise take its clicks.
+    bool iconHot = false;
+    if (t.kind == Track::Kind::Midi && midiSide.setKind) {
+      ImGui::SetCursorScreenPos(ImVec2(ic.x - is * 0.5f - 3.0f, cy - is * 0.5f - 3.0f));
+      if (ImGui::InvisibleButton("##kind", ImVec2(is + 6.0f, is + 6.0f))) ImGui::OpenPopup("##kinds");
+      iconHot = ImGui::IsItemHovered();
+      if (iconHot) {
+        dl->AddRectFilled(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), theme::kControlButtonHover, theme::kRadiusFrame);
+        std::string name = "none chosen";
+        for (const auto& k : ui::instrumentKinds())
+          if (k.id == t.symbol) name = std::string(k.name);
+        ImGui::SetTooltip("What this track plays: %s\nClick to choose its symbol", name.c_str());
+      }
+      if (ImGui::BeginPopup("##kinds")) {
+        std::string kind = t.symbol;
+        if (ui::kindGrid(kind)) midiSide.setKind(id, kind);
+        ImGui::EndPopup();
+      }
+    }
+    const ImU32 ink = t.noOutput ? theme::kStateWarning : iconHot ? theme::kText : theme::kTextCaption;
+    ui::drawIcon(dl, icon, ic, is, ink);
+    const float tx = ic.x + is * 0.5f + 5.0f;
+    dl->PushClipRect(ImVec2(a.x, y), ImVec2(buttonsLeft - 4.0f, y + bs), true);
+    dl->AddText(ImVec2(tx, cy - ImGui::GetTextLineHeight() * 0.5f), ink, ui::fitText(t.source, buttonsLeft - 6.0f - tx).c_str());
+    dl->PopClipRect();
+    // (Only when nothing covers the header: a popup over it, like the symbol grid, has its own tooltips.)
+    if (!iconHot && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(tx, y), ImVec2(buttonsLeft - 4.0f, y + bs))) {
+      if (t.kind == Track::Kind::Audio) ImGui::SetTooltip("Records from %s", t.source.c_str());
+      else if (t.noOutput) ImGui::SetTooltip("No output yet: choose where it plays in MIDI (the track's Output)");
+      else ImGui::SetTooltip("Plays on %s%s", t.source.c_str(), ui::kindIcon(t.symbol) ? "" : "\n(click the icon to choose the track's symbol)");
+    }
+  }
   if (t.kind == Track::Kind::Audio) {
     // Along the header's foot: its input level, to set record levels by (its playback
     // volume is in the mixer, under the lanes).
     const float level = meters_.contains(t.id) ? meters_[t.id] : 0.0f;
-    const ImVec2 m0(a.x + pad + 2.0f, b.y - 8.0f), m1(b.x - 2 * 22.0f - 18.0f - (t.takes.size() > 1 ? 40.0f : 0.0f), b.y - 5.0f);
+    const ImVec2 m0(a.x + pad + 2.0f, b.y - 5.0f), m1(buttonsLeft - 6.0f, b.y - 2.0f);
     dl->AddRectFilled(m0, m1, theme::kSurfaceWell, 1.0f);
     const float db = platform::gainToDb(level, ui::kMeterFloorDb);
     const float f = std::clamp((db - ui::kMeterFloorDb) / -ui::kMeterFloorDb, 0.0f, 1.0f);
     if (f > 0.0f)
       dl->AddRectFilled(m0, ImVec2(m0.x + (m1.x - m0.x) * f, m1.y),
                         db > -1.0f ? theme::kMeterRed : db > -12.0f ? theme::kMeterYellow : theme::kMeterGreen, 1.0f);
-    if (ImGui::IsMouseHoveringRect(ImVec2(m0.x, m0.y - 3.0f), ImVec2(m1.x, m1.y + 3.0f)))
+    if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(m0.x, m0.y - 3.0f), ImVec2(m1.x, m1.y + 3.0f)))
       ImGui::SetTooltip("Input level: what records (set it on the mixer or the source)");
-    // Why it can't record: a warning mark, the reason on hover.
-    if (const auto why = audio.problem ? audio.problem(t.id) : std::string{}; !why.empty()) {
+    // Why it can't record: a warning mark at the name row's end, the reason on hover.
+    if (!why.empty()) {
       const float r = 7.0f;
-      const ImVec2 c(b.x - 2 * 22.0f - 30.0f - (t.takes.size() > 1 ? 40.0f : 0.0f), a.y + 15.0f);
+      const ImVec2 c(b.x - 14.0f, a.y + 14.0f);
       dl->AddTriangleFilled(ImVec2(c.x, c.y - r), ImVec2(c.x - r, c.y + r * 0.8f), ImVec2(c.x + r, c.y + r * 0.8f), theme::kStateWarning);
       dl->AddLine(ImVec2(c.x, c.y - r * 0.35f), ImVec2(c.x, c.y + r * 0.25f), theme::kSurfaceWell, 1.6f);
       dl->AddCircleFilled(ImVec2(c.x, c.y + r * 0.55f), 1.0f, theme::kSurfaceWell);
-      if (ImGui::IsMouseHoveringRect(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r))) ImGui::SetTooltip("%s", why.c_str());
+      if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r))) ImGui::SetTooltip("%s", why.c_str());
     }
   }
   // Record (red dot) and Mute, at the right. Submitted before the header's own click area,
   // which would otherwise take their clicks.
-  const float bs = 22.0f, y = a.y + kLaneHeight * 0.5f - bs * 0.5f;
-  const std::string id = t.id;
   // Takes: a button that opens the take lanes (lit while open).
   bool takesClicked = false;
   if (hasTakeLanes(t)) {
     const bool open = expanded_.contains(id);
     const std::string count = std::to_string(t.lanes);
-    const float w = 26.0f + ImGui::CalcTextSize(count.c_str()).x;
-    const ImVec2 p0(b.x - 2 * bs - 18.0f - w, y), p1(p0.x + w, y + bs);
+    const float w = takesW;
+    const ImVec2 p0(takesLeft, y), p1(p0.x + w, y + bs);
     ImGui::SetCursorScreenPos(p0);
     takesClicked = ImGui::InvisibleButton("##takes", ImVec2(w, bs));
     const bool hover = ImGui::IsItemHovered();
@@ -1126,8 +1173,7 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
   // picker under the notes.
   bool laneClicked = false;
   if (t.kind == Track::Kind::Midi) {
-    const float takesW = hasTakeLanes(t) ? 26.0f + ImGui::CalcTextSize(std::to_string(t.lanes).c_str()).x + 4.0f : 0.0f;
-    const ImVec2 p0(b.x - 2 * bs - 18.0f - takesW - bs - 4.0f, y), p1(p0.x + bs, y + bs);
+    const ImVec2 p0(laneLeft, y), p1(p0.x + bs, y + bs);
     ImGui::SetCursorScreenPos(p0);
     laneClicked = ImGui::InvisibleButton("##ctllane", ImVec2(bs, bs));
     const bool hover = ImGui::IsItemHovered();
@@ -1147,7 +1193,7 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
     if (!t.kinds.empty()) dl->AddCircleFilled(ImVec2(p1.x - 2.0f, p0.y + 2.0f), 3.5f, theme::kBrandSpark, 12);
     if (t.controlLane) drawControlPicker(t, ImVec2(a.x, b.y - kControlLane), b);
   }
-  ImGui::SetCursorScreenPos(ImVec2(b.x - 2 * bs - 12.0f, y));
+  ImGui::SetCursorScreenPos(ImVec2(recLeft, y));
   const bool recClicked = ImGui::InvisibleButton("##rec", ImVec2(bs, bs));
   const bool recHover = ImGui::IsItemHovered();
   if (recHover)
@@ -1304,7 +1350,7 @@ void RecorderView::drawControlLane(ImDrawList* dl, Track& t, ImVec2 a, ImVec2 b,
     }
     if (last) segment(last->first, b.x, last->second);
     // The value under the mouse.
-    if (ImGui::IsMouseHoveringRect(a, b) && !controlDragging_) {
+    if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(a, b) && !controlDragging_) {
       const double tm = xToTime(ImGui::GetIO().MousePos.x, x0);
       std::optional<midi::Message> at;
       for (const auto& e : t.controls) {

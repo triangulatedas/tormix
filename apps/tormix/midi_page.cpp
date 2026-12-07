@@ -444,7 +444,7 @@ void MidiView::drawStripOverlays(const midi::Track& t, std::size_t index) {
     wdl->PushClipRect(wp, ImVec2(wp.x + ImGui::GetWindowWidth(), wp.y + 4), false);
     wdl->AddRectFilled(wp, ImVec2(wp.x + ImGui::GetWindowWidth(), wp.y + 4), kSurfaceMark);
     wdl->PopClipRect();
-    if (ImGui::IsMouseHoveringRect(wp, ImVec2(wp.x + ImGui::GetWindowWidth(), wp.y + 6))) ImGui::SetTooltip("On the X-Touch");
+    if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(wp, ImVec2(wp.x + ImGui::GetWindowWidth(), wp.y + 6))) ImGui::SetTooltip("On the X-Touch");
   }
   // Selection outline, just inside the strip's edge (outside it, the strip area clips it).
   if (std::ranges::contains(rig_.selected, t.id)) {

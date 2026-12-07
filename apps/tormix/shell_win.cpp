@@ -224,6 +224,23 @@ void showInFinder(const std::string& path, bool select) {
   }
 }
 
+std::string moveToTrash(const std::string& path) {
+  ComScope com;
+  IFileOperation* op = nullptr;
+  if (FAILED(CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&op)))) return "Couldn't reach the Recycle Bin";
+  IShellItem* item = nullptr;
+  HRESULT hr = op->SetOperationFlags(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOFX_RECYCLEONDELETE);
+  if (SUCCEEDED(hr)) hr = SHCreateItemFromParsingName(wide(path).c_str(), nullptr, IID_PPV_ARGS(&item));
+  if (SUCCEEDED(hr)) hr = op->DeleteItem(item, nullptr);
+  if (SUCCEEDED(hr)) hr = op->PerformOperations();
+  BOOL aborted = FALSE;
+  if (SUCCEEDED(hr)) op->GetAnyOperationsAborted(&aborted);
+  if (item) item->Release();
+  op->Release();
+  if (FAILED(hr) || aborted) return "Couldn't move it to the Recycle Bin";
+  return {};
+}
+
 // Notifications: Windows toasts. A program not installed from the Store shows them under an
 // app id it registers for the user (HKCU\Software\Classes\AppUserModelId\Tormix: its name
 // and icon); no shortcut or package needed. The icon is written next to the settings.

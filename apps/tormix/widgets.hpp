@@ -91,7 +91,20 @@ enum class Icon {
   Calibrate,                                          // calibration: three meter bars and a target line
   Overdub,                                            // recording over takes: two strips layered, the new one on top
   Combine,                                            // segments into the comp: pieces from two strips, one strip under them
+  // What a track plays (its symbol; keys use Keyboard):
+  Piano, Organ, Synth, SynthModule, Guitar, Bass, Drums, Mic, Strings, Brass, Sparkle,
 };
+// The symbols a MIDI track can have (midi::Track::kind): its id, a name for tooltips, its icon.
+struct InstrumentKind {
+  std::string_view id, name;
+  Icon icon;
+};
+std::span<const InstrumentKind> instrumentKinds();
+// The icon of a track's kind; nullopt when none is chosen (or it's unknown).
+std::optional<Icon> kindIcon(std::string_view kind);
+// Inside an open popup: the symbols in a grid (each named on hover), "none" last. True when
+// one was clicked: `kind` is then set and the popup closed.
+bool kindGrid(std::string& kind);
 // A dropdown button for a toolbar: an icon (the logo's colours), a status dot or a colour mark,
 // the current choice and a chevron. `width` fixed, so the toolbar doesn't jump. `markBar`
 // draws a thin bar under it (e.g. the X-Touch's mark). True when clicked (open your popup).

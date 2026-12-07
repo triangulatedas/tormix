@@ -98,12 +98,40 @@ void MidiView::drawTrackNameBar(midi::Track& t, float w) {
   const ImVec2 hp = ImGui::GetCursorScreenPos();
   const float hh = ImGui::GetFrameHeight() + 8;
   ImGui::GetWindowDrawList()->AddRectFilled(hp, ImVec2(hp.x + w, hp.y + hh), colors.header, 7.0f);
-  ImGui::SetCursorScreenPos(ImVec2(hp.x + 4, hp.y + 4));
+  // The track's symbol (what it plays): click to choose; shown in the recorder too.
+  auto* dl = ImGui::GetWindowDrawList();
+  const float is = ImGui::GetFrameHeight();
+  const ImVec2 ip(hp.x + 4, hp.y + 4);
+  ImGui::SetCursorScreenPos(ip);
+  if (ImGui::InvisibleButton("##kind", ImVec2(is, is))) ImGui::OpenPopup("##kinds");
+  {
+    const bool hot = ImGui::IsItemHovered();
+    if (hot) dl->AddRectFilled(ip, ImVec2(ip.x + is, ip.y + is), theme::kNamebarHover, 4.0f);
+    // Chosen: its symbol. None yet: the output's icon (a 5-pin DIN socket, or a rack for a
+    // software instrument), dimmed.
+    const auto icon = ui::kindIcon(t.kind);
+    const ImVec2 c(ip.x + is * 0.5f, ip.y + is * 0.5f);
+    const bool rack = !t.out.none() && !t.out.isPort();
+    if (icon) ui::drawIcon(dl, *icon, c, is * 0.9f, colors.text);
+    else ui::drawIcon(dl, rack ? ui::Icon::Rack : ui::Icon::Midi, c, is * 0.9f, hot ? colors.text : colors.subText);
+    if (hot) {
+      std::string name = "none chosen";
+      for (const auto& k : ui::instrumentKinds())
+        if (k.id == t.kind) name = std::string(k.name);
+      ImGui::SetTooltip("What this track plays: %s\nClick to choose its symbol (shown in the recorder too)", name.c_str());
+    }
+  }
+  if (std::exchange(showSymbols_, false)) ImGui::OpenPopup("##kinds");
+  if (ImGui::BeginPopup("##kinds")) {
+    if (ui::kindGrid(t.kind)) changed();
+    ImGui::EndPopup();
+  }
+  ImGui::SetCursorScreenPos(ImVec2(ip.x + is + 2, hp.y + 4));
   copyToBuffer(nameEdit_, t.name);
   ImGui::PushStyleColor(ImGuiCol_FrameBg, theme::kClear);
   ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, theme::kNamebarHover);
   ImGui::PushStyleColor(ImGuiCol_Text, colors.text);
-  ImGui::SetNextItemWidth(w - 8);
+  ImGui::SetNextItemWidth(w - 8 - is - 2);
   if (ImGui::InputText("##name", nameEdit_.data(), nameEdit_.size())) {
     t.name = nameEdit_.data();
     changed();

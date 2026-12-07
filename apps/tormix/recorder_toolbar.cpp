@@ -562,6 +562,30 @@ std::string RecorderView::renameReel(const std::string& wanted) {
   return {};
 }
 
+std::string RecorderView::trashReel(const std::filesystem::path& dir) {
+  const bool current = dir.filename().string() == reelName_;
+  if (current && recording_) return "Not while recording";
+  if (current && (exporting_.valid() || livePass_.active())) return "Not while exporting";
+  std::error_code ec;
+  if (current) {
+    // Saved as it is (so what's in the Trash is whole), and the tape stopped, before it goes.
+    stopAndSave();
+    if (!std::filesystem::exists(dir, ec)) {  // never saved: nothing to move, a new reel instead
+      newReel();
+      return {};
+    }
+  }
+  if (auto why = moveToTrash(dir.string()); !why.empty()) return why;
+  if (current) {
+    if (const auto reels = midi::listReels(reelsDir_); !reels.empty()) {
+      openReel(reels.front());
+    } else {
+      newReel();
+    }
+  }
+  return {};
+}
+
 void RecorderView::drawEditTools() {
   const std::array<std::tuple<const char*, ui::Icon, Tool, const char*>, 2> tools{
       {{"##ptr", ui::Icon::Pointer, Tool::Select, "Select: click a clip on the top lane to select it, drag it to move it\n(in time or to another track). In the take lanes: drag a take by its tag\n(left end) to move it, also to another lane or track; drag its edge to trim it.\nDrag anywhere else in a take lane: a segment (Cmd+drag: one more; Cmd+click: in or out;\nShift+click: a range). Cmd+C, Cmd+X, Cmd+V: copy, cut, paste at the playhead.\nEdges snap to other takes, the markers and the playhead (hold Cmd: no snapping)"},
@@ -617,17 +641,39 @@ void RecorderView::drawReelMenu() {
     }
     if (ImGui::MenuItem("Export...", menuKey("Cmd+E").c_str(), false, !recording_)) showExport_ = true;
     if (ImGui::MenuItem("Project settings...", "name, tempo, click")) openProject("reel");
+    if (ImGui::MenuItem(std::format("Move to {}", kTrashName).c_str(), nullptr, false, !recording_ && !exporting_.valid() && !livePass_.active()))
+      note(trashReel(reelsDir_ / reelName_));
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      ImGui::SetTooltip("This reel's folder goes to the %s (put it back from there);\nthe newest other reel opens", kTrashName);
     const auto reels = midi::listReels(reelsDir_);
     if (!reels.empty()) {
       ImGui::Separator();
       ImGui::TextDisabled("Open");
+      std::optional<std::filesystem::path> trash;
       for (const auto& r : reels) {
         const auto name = r.filename().string();
-        if (ImGui::MenuItem(name.c_str(), nullptr, name == reelName_) && name != reelName_) {
+        const bool current = name == reelName_;
+        ImGui::PushID(name.c_str());
+        const float rowY = ImGui::GetCursorPosY(), rowEnd = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+        ImGui::SetNextItemAllowOverlap();
+        if (ImGui::MenuItem(name.c_str(), nullptr, current) && !current) {
           openReel(r);
-          if (links.opened && reelName_ == name) links.opened(r);
         }
+        // Another reel: a trash can at the row's end while the mouse is on the row.
+        if (!current && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem)) {
+          const float h = ImGui::GetTextLineHeight() + 2.0f;
+          ImGui::SameLine(rowEnd - h);
+          ImGui::SetCursorPosY(rowY - 1.0f);
+          const ImVec2 a = ImGui::GetCursorScreenPos();
+          if (ImGui::InvisibleButton("##trash", ImVec2(h, h))) trash = r;
+          const bool hot = ImGui::IsItemHovered();
+          ui::drawIcon(ImGui::GetWindowDrawList(), ui::Icon::Trash, ImVec2(a.x + h * 0.5f, a.y + h * 0.5f), h,
+                       hot ? theme::kStateWarning : ImGui::GetColorU32(ImGuiCol_TextDisabled));
+          if (hot) ImGui::SetTooltip("Move \"%s\" to the %s", name.c_str(), kTrashName);
+        }
+        ImGui::PopID();
       }
+      if (trash) note(trashReel(*trash));
     }
     ImGui::EndPopup();
   }

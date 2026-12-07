@@ -121,6 +121,7 @@ struct Track {
   std::string id;
   std::string name;
   std::string color;  // "#RRGGBB" or empty
+  std::string kind;   // what it plays, for its symbol: "keys", "guitar", "drums"... ("" = none chosen)
 
   Source in;
   int inChannel = 0;   // 0 = any, 1..16

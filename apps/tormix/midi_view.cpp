@@ -30,10 +30,15 @@ namespace midi = tormix::midi;
 constexpr auto kAutosaveDelay = 1s;
 constexpr double kLightTime = 0.15;  // seconds a light stays on after a message
 
+// Unique across the performances too: a reel finds its tracks by id, whichever performance
+// is loaded (another performance's "t1" is another track).
 std::string newId(const midi::Rig& rig) {
   for (int n = 1;; ++n) {
     auto id = std::format("t{}", n);
-    if (!rig.track(id)) return id;
+    if (rig.track(id)) continue;
+    if (std::ranges::any_of(rig.performances, [&](const midi::Performance& p) { return std::ranges::contains(p.tracks, id, &midi::Track::id); }))
+      continue;
+    return id;
   }
 }
 
@@ -404,6 +409,17 @@ void MidiView::applyTracks(std::vector<midi::Track> tracks) {
   commit();
 }
 
+void MidiView::addTracks(std::vector<midi::Track> tracks) {
+  if (tracks.empty()) return;
+  for (auto& t : tracks) {
+    if (rig_.track(t.id)) continue;
+    if (t.color.empty()) t.color = std::format("#{:06X}", kPalette[(rig_.tracks.size() * 5 + 7) % kPalette.size()]);
+    rig_.tracks.push_back(std::move(t));
+  }
+  changed();
+  commit();
+}
+
 std::expected<void, std::string> MidiView::loadInstrumentSound(const std::string& id, const std::filesystem::path& file) {
   auto r = soft_.loadSound(id, file);
   if (r) {
@@ -713,8 +729,10 @@ void MidiView::saveControlName() {
 std::vector<MidiView::TrackSummary> MidiView::trackSummaries() const {
   std::vector<TrackSummary> out;
   for (const auto& t : rig_.tracks) {
-    TrackSummary s{t.id, t.name, t.out.none() ? std::string{} : rig_.sinkName(t.out)};
+    TrackSummary s{.id = t.id, .name = t.name, .output = t.out.none() ? std::string{} : rig_.sinkName(t.out)};
     if (const auto rgb = parseRgb(t.color)) s.color = *rgb;  // a hand-edited "#GGGGGG": none
+    s.kind = t.kind;
+    s.instrument = !t.out.none() && !t.out.isPort();
     out.push_back(std::move(s));
   }
   return out;
@@ -1009,6 +1027,14 @@ void MidiView::setTrackPan(const std::string& id, int pan) {
   auto it = std::ranges::find(rig_.tracks, id, &midi::Track::id);
   if (it == rig_.tracks.end() || it->pan == std::clamp(pan, 0, 127)) return;
   it->pan = std::clamp(pan, 0, 127);
+  changed();
+  commit();
+}
+
+void MidiView::setTrackKind(const std::string& id, const std::string& kind) {
+  auto it = std::ranges::find(rig_.tracks, id, &midi::Track::id);
+  if (it == rig_.tracks.end() || it->kind == kind) return;
+  it->kind = kind;
   changed();
   commit();
 }

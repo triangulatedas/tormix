@@ -35,6 +35,8 @@ class RecorderView {
   struct MidiTrackRef {
     std::string id, name, output;  // output: where it plays ("INTEGRA-7 part 1", "The Grand 3")
     std::uint32_t color = 0;       // 0xRRGGBB, 0 = none
+    std::string kind;              // its symbol ("keys", "guitar"...; "" = none)
+    bool instrument = false;       // a software instrument (else a MIDI port, or no output)
     bool operator==(const MidiTrackRef&) const = default;
   };
   void setMidiTracks(const std::vector<MidiTrackRef>& tracks);
@@ -91,6 +93,8 @@ class RecorderView {
   // Ends a take being recorded (it joins the reel), then saves: before the reel goes away.
   void stopAndSave();
   [[nodiscard]] const std::string& status() const { return status_; }
+  // The open reel's MIDI tracks that hold a recording: id and name (the rig's, else the reel's).
+  [[nodiscard]] std::vector<std::pair<std::string, std::string>> recordedMidiTracks() const;
   // What the lower dock shows, for the status bar ("Vocal · waveform · 0:12 recorded").
   [[nodiscard]] std::string info() const;
 
@@ -173,6 +177,7 @@ class RecorderView {
     std::function<std::optional<Mix>(const std::string& track)> mix;
     std::function<void(const std::string& track, int volume)> setVolume;
     std::function<void(const std::string& track, int pan)> setPan;
+    std::function<void(const std::string& track, const std::string& kind)> setKind;  // its symbol (midi::Track::kind)
     std::function<std::uint32_t(const std::string& track)> activity;
     // A program's name on a track's instrument ("Prog 13" when it has no list).
     std::function<std::string(const std::string& track, int bankMsb, int bankLsb, int program)> programName;
@@ -213,6 +218,9 @@ class RecorderView {
     enum class Kind : std::uint8_t { Midi, Audio } kind = Kind::Midi;
     std::string id, name, source;
     std::uint32_t color = 0;  // 0xRRGGBB, 0 = by kind
+    std::string symbol;       // MIDI: what it plays ("keys"...; "" = none chosen)
+    bool instrument = false;  // MIDI: plays a software instrument
+    bool noOutput = false;    // MIDI: plays nowhere yet
     bool record = false, mute = false, hidden = false;
     double volumeDb = 0, pan = 0;  // audio: playback level and pan
     std::vector<Note> notes;   // MIDI: what plays
@@ -484,6 +492,9 @@ class RecorderView {
   std::future<std::string> exporting_;  // the status line when done
   // Renames the open reel (its folder too); "" when done, else why not.
   std::string renameReel(const std::string& name);
+  // Moves a reel's folder to the Trash; the open reel is saved first, and the newest other
+  // reel opens in its place (a new one when none is left). "" when done, else why not.
+  std::string trashReel(const std::filesystem::path& dir);
   void drawReelMenu();
   std::string renameError_;
   void drawEditTools();

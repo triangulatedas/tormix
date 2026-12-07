@@ -398,6 +398,50 @@ bool stereoWidth(const char* id, float* v, float width) {
 }
 
 
+std::span<const InstrumentKind> instrumentKinds() {
+  static constexpr InstrumentKind kKinds[] = {
+      {"keys", "Keys", Icon::Keyboard},     {"piano", "Piano", Icon::Piano},     {"organ", "Organ", Icon::Organ},
+      {"synth", "Synth", Icon::Synth},      {"module", "Synth module (19\" rack)", Icon::SynthModule},      {"guitar", "Guitar", Icon::Guitar},  {"bass", "Bass", Icon::Bass},
+      {"drums", "Drums", Icon::Drums},      {"mic", "Voice / mic", Icon::Mic},   {"strings", "Strings", Icon::Strings},
+      {"brass", "Brass / wind", Icon::Brass}, {"fx", "Effects / other", Icon::Sparkle},
+  };
+  return kKinds;
+}
+
+std::optional<Icon> kindIcon(std::string_view kind) {
+  for (const auto& k : instrumentKinds())
+    if (k.id == kind) return k.icon;
+  return std::nullopt;
+}
+
+bool kindGrid(std::string& kind) {
+  const float cell = ImGui::GetFrameHeight() * 1.6f;
+  int n = 0;
+  bool chosen = false;
+  auto choice = [&](std::string_view id, std::optional<Icon> icon, std::string_view name) {
+    if (n++ % 4) ImGui::SameLine(0, 2);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::PushID(n);
+    if (ImGui::InvisibleButton("##k", ImVec2(cell, cell))) {
+      kind = std::string(id);
+      chosen = true;
+      ImGui::CloseCurrentPopup();
+    }
+    const bool hot = ImGui::IsItemHovered(), cur = kind == id;
+    auto* dl = ImGui::GetWindowDrawList();
+    if (cur || hot) dl->AddRectFilled(p, ImVec2(p.x + cell, p.y + cell), cur ? theme::kControlOn : theme::kControlButtonHover, theme::kRadiusFrame);
+    const ImVec2 c(p.x + cell * 0.5f, p.y + cell * 0.5f);
+    const ImU32 ink = cur ? theme::kTextOnLit : theme::kText;
+    if (icon) drawIcon(dl, *icon, c, cell * 0.72f, ink, cur ? ink : theme::kBrandSpark);
+    else dl->AddCircle(c, cell * 0.16f, ink, 16, 1.5f);
+    if (hot) ImGui::SetTooltip("%s", std::string(name).c_str());
+    ImGui::PopID();
+  };
+  for (const auto& k : instrumentKinds()) choice(k.id, k.icon, k.name);
+  choice("", std::nullopt, "None: the output's icon (a MIDI socket, or a plug-in rack)");
+  return chosen;
+}
+
 void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col) { drawIcon(dl, icon, c, s, col, col); }
 
 void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col, ImU32 accent) {
@@ -687,6 +731,158 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float s, ImU32 col, ImU32 acc
       const float w = s * 0.30f, h = s * 0.10f;
       dl->AddRectFilled(ImVec2(c.x - w - s * 0.06f, c.y + s * 0.02f), ImVec2(c.x + w - s * 0.06f, c.y + s * 0.02f + 2 * h), col, 1.5f);
       dl->AddRectFilled(ImVec2(c.x - w + s * 0.08f, c.y - s * 0.22f), ImVec2(c.x + w + s * 0.08f, c.y - s * 0.22f + 2 * h), accent, 1.5f);
+      break;
+    }
+    case Icon::Piano: {
+      // A grand piano from above: the keyboard across the front (black keys in accent), the
+      // straight left side, the curved bentside narrowing to the tail.
+      const float l = c.x - s * 0.36f, r = c.x + s * 0.36f, front = c.y + s * 0.40f, keys = c.y + s * 0.22f;
+      const float tail = c.y - s * 0.44f;
+      dl->PathLineTo(ImVec2(l, front));
+      dl->PathLineTo(ImVec2(l, tail + s * 0.08f));
+      dl->PathBezierCubicCurveTo(ImVec2(l, tail - s * 0.02f), ImVec2(c.x - s * 0.06f, tail - s * 0.02f), ImVec2(c.x - s * 0.02f, tail + s * 0.10f), 8);
+      dl->PathBezierCubicCurveTo(ImVec2(c.x + s * 0.04f, keys - s * 0.22f), ImVec2(r, keys - s * 0.18f), ImVec2(r, keys), 10);
+      dl->PathLineTo(ImVec2(r, front));
+      dl->PathStroke(col, ImDrawFlags_Closed, th * 0.9f);
+      dl->AddLine(ImVec2(l, keys), ImVec2(r, keys), col, th * 0.8f);
+      for (int i = 1; i <= 4; ++i) {
+        const float x = l + (r - l) * static_cast<float>(i) / 5.0f;
+        dl->AddLine(ImVec2(x, keys), ImVec2(x, keys + (front - keys) * 0.6f), accent, th * 0.8f);
+      }
+      break;
+    }
+    case Icon::Organ: {
+      // Two manuals, one above the other (the upper set back), drawbars over them (accent).
+      auto manual = [&](float y, float half, float h) {
+        const ImVec2 a(c.x - half, y), b(c.x + half, y + h);
+        dl->AddRect(a, b, col, 1.5f, 0, th * 0.75f);
+        const float kw = (b.x - a.x) / 6.0f;
+        for (int i = 1; i < 6; ++i)
+          if (i != 3) dl->AddRectFilled(ImVec2(a.x + kw * static_cast<float>(i) - kw * 0.22f, a.y), ImVec2(a.x + kw * static_cast<float>(i) + kw * 0.22f, a.y + h * 0.6f), col);
+      };
+      manual(c.y - s * 0.10f, s * 0.36f, s * 0.20f);
+      manual(c.y + s * 0.18f, s * 0.44f, s * 0.22f);
+      for (int i = 0; i < 4; ++i) {
+        const float x = c.x + (static_cast<float>(i) - 1.5f) * s * 0.14f;
+        dl->AddLine(ImVec2(x, c.y - s * 0.40f), ImVec2(x, c.y - s * (i % 2 ? 0.20f : 0.26f)), accent, th * 0.9f);
+      }
+      break;
+    }
+    case Icon::Synth: {
+      // A panel with a sawtooth wave (accent) and three knobs.
+      const ImVec2 a(c.x - s * 0.42f, c.y - s * 0.32f), b(c.x + s * 0.42f, c.y + s * 0.32f);
+      dl->AddRect(a, b, col, s * 0.06f, 0, th * 0.8f);
+      const float y0 = c.y + s * 0.04f, y1 = c.y - s * 0.18f;
+      dl->PathLineTo(ImVec2(a.x + s * 0.10f, y0));
+      dl->PathLineTo(ImVec2(c.x - s * 0.06f, y1));
+      dl->PathLineTo(ImVec2(c.x - s * 0.06f, y0));
+      dl->PathLineTo(ImVec2(b.x - s * 0.10f, y1));
+      dl->PathLineTo(ImVec2(b.x - s * 0.10f, y0));
+      dl->PathStroke(accent, ImDrawFlags_None, th * 0.8f);
+      for (int i = -1; i <= 1; ++i) dl->AddCircleFilled(ImVec2(c.x + static_cast<float>(i) * s * 0.22f, c.y + s * 0.19f), s * 0.05f, col, 10);
+      break;
+    }
+    case Icon::Guitar:
+    case Icon::Bass: {
+      // A guitar on a slant: the body (filled for a guitar, an outline for a bass), the neck to
+      // the head (a bass's longer), its strings' hole (accent).
+      const bool bass = icon == Icon::Bass;
+      const ImVec2 lower(c.x - s * 0.18f, c.y + s * 0.18f), upper(c.x - s * 0.04f, c.y + s * 0.04f);
+      const float rl = s * (bass ? 0.19f : 0.21f), ru = s * (bass ? 0.13f : 0.15f);
+      const float n = bass ? 0.40f : 0.32f;
+      dl->AddLine(upper, ImVec2(c.x + s * n, c.y - s * n), col, th * 1.1f);
+      dl->AddRectFilled(ImVec2(c.x + s * n - s * 0.05f, c.y - s * n - s * 0.05f), ImVec2(c.x + s * n + s * 0.07f, c.y - s * n + s * 0.07f), col, 1.5f);
+      if (bass) {
+        dl->AddCircle(lower, rl, col, 20, th * 0.9f);
+        dl->AddCircle(upper, ru, col, 16, th * 0.9f);
+      } else {
+        dl->AddCircleFilled(lower, rl, col, 20);
+        dl->AddCircleFilled(upper, ru, col, 16);
+      }
+      dl->AddCircleFilled(ImVec2((lower.x + upper.x) * 0.5f, (lower.y + upper.y) * 0.5f), s * 0.05f, accent, 10);
+      break;
+    }
+    case Icon::Drums: {
+      // A snare drum: the head (an ellipse), the shell with its lugs (accent), the bottom rim.
+      const float rx = s * 0.40f, ry = s * 0.12f, top = c.y - s * 0.16f, bottom = c.y + s * 0.20f;
+      dl->AddEllipse(ImVec2(c.x, top), ImVec2(rx, ry), col, 0.0f, 24, th * 0.9f);
+      dl->AddLine(ImVec2(c.x - rx, top), ImVec2(c.x - rx, bottom), col, th * 0.9f);
+      dl->AddLine(ImVec2(c.x + rx, top), ImVec2(c.x + rx, bottom), col, th * 0.9f);
+      dl->PathEllipticalArcTo(ImVec2(c.x, bottom), ImVec2(rx, ry), 0.0f, 0.0f, kPi, 16);
+      dl->PathStroke(col, ImDrawFlags_None, th * 0.9f);
+      for (int i = -1; i <= 1; ++i) {
+        const float x = c.x + static_cast<float>(i) * rx * 0.62f;
+        const float dy = ry * std::sqrt(1.0f - (x - c.x) * (x - c.x) / (rx * rx));
+        dl->AddLine(ImVec2(x, top + dy + s * 0.03f), ImVec2(x, bottom + dy - s * 0.03f), accent, th * 0.9f);
+      }
+      break;
+    }
+    case Icon::Mic: {
+      // A microphone: the capsule (accent grille), its holder, the stand and its foot.
+      const float w = s * 0.13f;
+      dl->AddRectFilled(ImVec2(c.x - w, c.y - s * 0.42f), ImVec2(c.x + w, c.y + s * 0.02f), accent, w);
+      dl->PathArcTo(ImVec2(c.x, c.y - s * 0.06f), s * 0.22f, 0.0f, kPi, 14);
+      dl->PathStroke(col, ImDrawFlags_None, th * 0.9f);
+      dl->AddLine(ImVec2(c.x, c.y + s * 0.16f), ImVec2(c.x, c.y + s * 0.36f), col, th);
+      dl->AddLine(ImVec2(c.x - s * 0.18f, c.y + s * 0.38f), ImVec2(c.x + s * 0.18f, c.y + s * 0.38f), col, th);
+      break;
+    }
+    case Icon::Strings: {
+      // A violin: the body's two halves, the neck up to the scroll, the bow across (accent).
+      dl->AddEllipse(ImVec2(c.x - s * 0.06f, c.y + s * 0.20f), ImVec2(s * 0.17f, s * 0.15f), col, 0.0f, 18, th * 0.9f);
+      dl->AddEllipse(ImVec2(c.x - s * 0.06f, c.y - s * 0.04f), ImVec2(s * 0.13f, s * 0.11f), col, 0.0f, 16, th * 0.9f);
+      dl->AddLine(ImVec2(c.x - s * 0.06f, c.y - s * 0.15f), ImVec2(c.x - s * 0.06f, c.y - s * 0.40f), col, th);
+      dl->AddCircleFilled(ImVec2(c.x - s * 0.06f, c.y - s * 0.42f), s * 0.05f, col, 8);
+      dl->AddLine(ImVec2(c.x - s * 0.34f, c.y + s * 0.02f), ImVec2(c.x + s * 0.40f, c.y - s * 0.30f), accent, th * 0.8f);
+      break;
+    }
+    case Icon::Brass: {
+      // A trumpet: the mouthpiece, the tube to the bell (open to the right), three valves (accent).
+      const float y = c.y + s * 0.06f, l = c.x - s * 0.42f, bell = c.x + s * 0.14f, r = c.x + s * 0.42f;
+      dl->AddLine(ImVec2(l, y), ImVec2(bell, y), col, th);
+      dl->AddLine(ImVec2(bell, y - th * 0.5f), ImVec2(r, y - s * 0.22f), col, th * 0.9f);
+      dl->AddLine(ImVec2(bell, y + th * 0.5f), ImVec2(r, y + s * 0.22f), col, th * 0.9f);
+      dl->AddLine(ImVec2(r, y - s * 0.22f), ImVec2(r, y + s * 0.22f), col, th * 0.9f);
+      dl->AddLine(ImVec2(l, y - s * 0.08f), ImVec2(l, y + s * 0.08f), col, th);
+      for (int i = 0; i < 3; ++i) {
+        const float x = c.x - s * 0.24f + static_cast<float>(i) * s * 0.13f;
+        dl->AddLine(ImVec2(x, y - s * 0.26f), ImVec2(x, y), accent, th * 0.9f);
+      }
+      break;
+    }
+    case Icon::SynthModule: {
+      // A 19" rack unit: the front panel, its ears with two screw holes each, a display
+      // (accent) and a row of knobs.
+      const float w = s * 0.48f, h = s * 0.26f;
+      const ImVec2 a(c.x - w, c.y - h), b(c.x + w, c.y + h);
+      dl->AddRect(a, b, col, s * 0.03f, 0, th * 0.85f);
+      const float ear = s * 0.11f;
+      dl->AddLine(ImVec2(a.x + ear, a.y), ImVec2(a.x + ear, b.y), col, th * 0.6f);
+      dl->AddLine(ImVec2(b.x - ear, a.y), ImVec2(b.x - ear, b.y), col, th * 0.6f);
+      for (const float x : {a.x + ear * 0.5f, b.x - ear * 0.5f})
+        for (const float y : {c.y - h * 0.5f, c.y + h * 0.5f}) dl->AddCircleFilled(ImVec2(x, y), s * 0.03f, col, 6);
+      dl->AddRectFilled(ImVec2(a.x + ear + s * 0.05f, c.y - h * 0.45f), ImVec2(a.x + ear + s * 0.28f, c.y + h * 0.10f), accent, 1.0f);
+      for (int i = 0; i < 3; ++i)
+        dl->AddCircleFilled(ImVec2(c.x + s * 0.06f + static_cast<float>(i) * s * 0.10f, c.y - h * 0.15f), s * 0.04f, col, 10);
+      dl->AddLine(ImVec2(a.x + ear + s * 0.05f, c.y + h * 0.50f), ImVec2(b.x - ear - s * 0.05f, c.y + h * 0.50f), col, th * 0.6f);
+      break;
+    }
+    case Icon::Sparkle: {
+      // Effects and the rest: a four-pointed star, a small one beside it (accent).
+      auto star = [&](ImVec2 p, float r, ImU32 ink) {
+        const float k = r * 0.28f;
+        dl->PathLineTo(ImVec2(p.x, p.y - r));
+        dl->PathLineTo(ImVec2(p.x + k, p.y - k));
+        dl->PathLineTo(ImVec2(p.x + r, p.y));
+        dl->PathLineTo(ImVec2(p.x + k, p.y + k));
+        dl->PathLineTo(ImVec2(p.x, p.y + r));
+        dl->PathLineTo(ImVec2(p.x - k, p.y + k));
+        dl->PathLineTo(ImVec2(p.x - r, p.y));
+        dl->PathLineTo(ImVec2(p.x - k, p.y - k));
+        dl->PathFillConvex(ink);
+      };
+      star(ImVec2(c.x - s * 0.06f, c.y + s * 0.06f), s * 0.34f, col);
+      star(ImVec2(c.x + s * 0.28f, c.y - s * 0.28f), s * 0.14f, accent);
       break;
     }
     case Icon::Combine: {

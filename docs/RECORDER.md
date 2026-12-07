@@ -58,9 +58,16 @@ AUDIO TRACKS button).
 - **Lanes:** one per track, time running right, on a ruler in minutes and seconds (plus a bar
   row in bars mode). Notes for MIDI, the waveform for audio. ARMED's caught part of a take is
   drawn hatched.
-- **Track header:** name, source, Record, Mute (on playback), the take lanes button (with the
-  number of lanes), and for MIDI the control lane button (a dot when the track holds control
-  data). Audio tracks show an input meter.
+- **Track header:** two rows. The name has the top row to itself. Under it one icon and where
+  the track plays (MIDI) or records from (audio), then the buttons: for MIDI the control lane
+  button (a dot when the track holds control data), the take lanes button (with the number of
+  lanes), Record and Mute (on playback). The icon is the track's symbol when one is chosen
+  (keys, grand piano, organ, synth, synth module (19" rack), guitar, bass, drums, voice/mic, strings, brass/wind,
+  effects/other), else a 5-pin DIN socket (a MIDI port) or a rack (a software instrument).
+  Click the icon (here, or before the track's name in the MIDI view, where it shows dimmed
+  until a symbol is chosen) to choose the symbol; audio tracks show the interface. A track
+  with no output says so in the warning colour. Audio tracks show an input meter along the
+  foot.
 - **Lower dock:** *Sound* shows the selected track larger (a piano roll with velocities, or
   the waveform). *Mixer* shows a strip per track (MIDI: the MIDI view's volume and pan; audio:
   playback volume and pan) and the tape's master.
@@ -244,10 +251,15 @@ Moving the folder there moves every reel.
   millisecond and nothing implies bars. They open in Cubase as played.
 - The reel saves itself about a second after a change (at most 10 s later). A new reel with
   nothing recorded writes no folder. Cmd+S saves it by hand, with the rig as it is now.
-- The reel menu: New reel, Undo the last take, Show in Finder, Export, Project settings, and
-  the reels to open (newest first). The last reel opens at start. A new reel is "Reel N" and
-  keeps the tracks and their Record marks, without recordings. Rename it in project settings
-  (its folder is renamed too).
+- The reel menu: New reel, Undo the last take, Show in Finder, Export, Project settings, Move
+  to Trash, and the reels to open (newest first). The last reel opens at start. A new reel is
+  "Reel N" and keeps the tracks and their Record marks, without recordings. Rename it in
+  project settings (its folder is renamed too).
+- **Deleting a reel** moves its folder to the Trash (Windows: the Recycle Bin), so Finder's
+  Put Back brings it back. *Move to Trash* takes the open reel: it is saved first, then the
+  newest other reel opens (a new one when none is left); not while recording or exporting.
+  Another reel: rest the mouse on its row in the open list and click the trash can at its end;
+  the menu stays open for the next one.
 - **What it was recorded with:** `recorded.json` keeps the performance, the mixer scene and mix,
   the rig's tracks and the instruments' sounds. It is written when recording starts and when
   the reel is saved. Opening a reel loads its performance; if anything differs, Tormix lists it
