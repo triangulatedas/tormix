@@ -7,6 +7,7 @@
 //
 // Elsewhere other programs' sound joins Tormix's in the driver: open() says no.
 
+#include <optional>
 #include <string>
 
 namespace tormix::audio::computer {
@@ -21,6 +22,18 @@ void close(const std::string& device);
 // The default output the user had before Tormix's took its place (a PipeWire node name);
 // empty when Tormix's isn't the default.
 [[nodiscard]] std::string replacedDefault();
+// Its volume in the system's sound settings (the volume keys) is the Play 1/2 fader's: the
+// two move together (the system backend keeps them so), and only Tormix applies it.
+struct Volume {
+  float linear = 1.0f;  // 1 = 100 % (0 dB)
+  bool mute = false;
+};
+void setVolume(Volume v);
+// A volume the desktop set on Tormix's output since the last call (the user moved its slider).
+[[nodiscard]] std::optional<Volume> takeVolumeChange();
+// The interface's own volume in the system (its output's), when known: below 100 % everything
+// comes out quieter than Tormix's meters say.
+[[nodiscard]] std::optional<Volume> interfaceVolume();
 // Its node name in PipeWire.
 inline constexpr const char* kNodeName = "tormix";
 

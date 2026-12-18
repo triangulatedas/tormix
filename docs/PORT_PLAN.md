@@ -182,6 +182,10 @@ through its own: no sound from a browser). ALSA through RtAudio when no PipeWire
   into it and come in on the interface's Play 1/2 (its fader sets their level), in the same
   cycle (no added latency). When Tormix lets go, the default goes back to what it was. Tormix's
   own stream is the JACK client "Tormix audio", so the two don't share a name.
+- **One volume per source:** the "Tormix" output's volume in the system (the volume keys, the
+  desktop's slider) is the Play 1/2 fader, both ways; the output itself applies none. The
+  interface's own volume isn't offered as a control on Linux (it would be a third stage for
+  the same sound): Tormix only warns when it isn't at 100 % or is muted.
 - Twin devices (two NVidia cards) are numbered "#2" in every list, on every system.
 - Settings that named a device as ALSA did ("Steinberg UR22mkII (USB Audio)") are chosen again.
 

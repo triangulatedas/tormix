@@ -200,6 +200,9 @@ std::vector<std::string> DeviceSet::problems(const surface::LayoutStore& layouts
     };
     if (low("device.clock.locked"))
       out.push_back(std::format("{}: clock not locked", m->info.name));
+    // Linux: the interface turned down in the system's sound settings.
+    if (const auto* p = m->find("device.systemVolume"))
+      if (const auto* t = std::get_if<std::string>(&p->value); t && !t->empty()) out.push_back(std::format("{}: {}", m->info.name, *t));
     // A software mixer whose inputs are too slow to hear (docs/INTERFACES.md, "Latency").
     if (low("device.inputsHeard") && d.session->getFloat("device.mixInTormix").value_or(0.0f) >= 0.5f) {
       const auto* lat = m->find("device.latency");

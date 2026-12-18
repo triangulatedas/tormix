@@ -18,6 +18,7 @@ struct Node {
   std::uint32_t device = 0;  // 0: a node of no device (an app, a filter)
   std::string name;          // node.name ("alsa_output.usb-...")
   std::string description;   // node.description: the name of its client on the JACK side
+  std::string mediaClass;    // media.class ("Audio/Sink", "Audio/Source")
 };
 
 struct Graph {

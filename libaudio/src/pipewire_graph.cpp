@@ -54,7 +54,8 @@ void onGlobal(void* data, std::uint32_t id, std::uint32_t, const char* type, std
     look.graph.nodes.push_back({.id = id,
                                 .device = number(lookup(props, PW_KEY_DEVICE_ID)),
                                 .name = std::string(lookup(props, PW_KEY_NODE_NAME)),
-                                .description = std::string(lookup(props, PW_KEY_NODE_DESCRIPTION))});
+                                .description = std::string(lookup(props, PW_KEY_NODE_DESCRIPTION)),
+                                .mediaClass = std::string(lookup(props, PW_KEY_MEDIA_CLASS))});
   } else if (std::strcmp(type, PW_TYPE_INTERFACE_Device) == 0) {
     auto name = trimmed(lookup(props, PW_KEY_DEVICE_DESCRIPTION));
     if (name.empty()) name = trimmed(lookup(props, PW_KEY_DEVICE_NICK));

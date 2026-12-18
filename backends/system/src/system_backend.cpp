@@ -88,7 +88,7 @@ float dbToGain(double db) { return db <= kFaderFloorDb ? 0.0f : static_cast<floa
 
 // What the driver controls (not the mix): never in scenes or the state file.
 bool hardwareParam(std::string_view id) {
-  if (id.starts_with("output.") || id == "device.latency" || id == "device.inputsHeard") return true;
+  if (id.starts_with("output.") || id == "device.latency" || id == "device.inputsHeard" || id == "device.systemVolume") return true;
   const auto ip = splitInputParam(id);
   return ip && ip->prefix.empty() && (ip->rest == "gain" || ip->rest == "blocked");
 }
@@ -168,6 +168,8 @@ DeviceModel makeSystemModel(const DeviceShape& d) {
   addParam(m, "device.dim", ParamKind::Toggle, 0.0f);
   addParam(m, "device.latency", ParamKind::Text, std::string("—"), 0, 1, {}, Curve::Linear, "Input to output", "Device", true);
   addParam(m, "device.inputsHeard", ParamKind::Toggle, 1.0f, 0, 1, {}, Curve::Linear, {}, {}, true);
+  // Linux: the interface's own volume in the system, when it isn't 100 % (empty when it is).
+  addParam(m, "device.systemVolume", ParamKind::Text, std::string{}, 0, 1, {}, Curve::Linear, {}, {}, true);
   if (const auto why = loopWhy(d.name); !why.empty())
     for (int n = 1; n <= ins; ++n)
       addParam(m, std::format("input.{}.blocked", n), ParamKind::Text, std::string(why), 0, 1, {}, Curve::Linear, {}, {}, true);
@@ -498,6 +500,7 @@ class SystemBackend final : public IMixerBackend {
         }
         if (mixer_) {
           flushHardware();
+          syncComputerVolume();
           applyGains();
           hostStream();
           if (now >= nextMeters) {
@@ -538,6 +541,7 @@ class SystemBackend final : public IMixerBackend {
     // Other programs play into Tormix (Linux: its output in PipeWire becomes the default), on
     // Play 1/2; before the mixer is attached, so the stream that opens for it reads that too.
     audio::computer::open(shape_.name);
+    computerSent_.reset();  // its volume set from the fader at once
     audio::mixers::attach(shape_.name, mixer_, shape_.isDefaultOutput);
     playing_.open(shape_.name, audio::mixers::bufferFrames());
     // The model below is the whole state: changes queued before it go, messages stay.
@@ -587,7 +591,55 @@ class SystemBackend final : public IMixerBackend {
                                                                   lat.inputMs, lat.outputMs, frames)
                                                     : std::string("—"));
     putLocked("device.inputsHeard", heard ? 1.0f : 0.0f);
+    // Below 100 % (or muted) in the system, the interface plays quieter than the meters say.
+    std::string quieter;
+    if (audio::computer::device() == shape_.name)
+      if (const auto v = audio::computer::interfaceVolume()) {
+        if (v->mute) quieter = "muted in the system's sound settings";
+        else if (v->linear < 0.995f)  // as the desktop shows it: the cube root, in percent
+          quieter = std::format("its volume in the system's sound settings is {:.0f} %, not 100 %", 100.0 * std::cbrt(v->linear));
+      }
+    putLocked("device.systemVolume", quieter);
     readHardwareLocked();
+  }
+
+  // Linux: Tormix's output's volume in the system (the volume keys, the desktop's slider) is
+  // the Play 1/2 fader: one moved, the other follows. The fader's own level is what Tormix
+  // applies; the output's volume touches no sound.
+  void syncComputerVolume() {
+    if (shape_.outputs() < 1 || audio::computer::device() != shape_.name) return;
+    const int first = shape_.inputs() + 1, second = shape_.outputs() >= 2 ? first + 1 : first;
+    const auto level = [](int n) { return std::format("mix.main.input.{}.level", n); };
+    const auto mute = [](int n) { return std::format("mix.main.input.{}.mute", n); };
+    if (const auto v = audio::computer::takeVolumeChange()) {
+      const float pos = v->linear <= 0.0f ? 0.0f : static_cast<float>(dbToFader(20.0 * std::log10(v->linear)));
+      std::scoped_lock lock(mutex_);
+      if (!model_) return;
+      for (const int n : {first, second}) {
+        putLocked(level(n), pos);
+        putLocked(mute(n), v->mute ? 1.0f : 0.0f);
+      }
+      gainsDirty_ = saveDirty_ = true;
+      changedAt_ = Clock::now();
+      computerSent_ = {pos, v->mute};
+      return;
+    }
+    std::pair<float, bool> now;
+    {
+      std::scoped_lock lock(mutex_);
+      if (!model_) return;
+      const auto value = [&](const std::string& id) {
+        const auto* p = model_->find(id);
+        const auto* f = p ? std::get_if<float>(&p->value) : nullptr;
+        return f ? *f : 0.0f;
+      };
+      now = {value(level(first)), value(mute(first)) >= 0.5f};
+    }
+    if (computerSent_ == now) return;
+    computerSent_ = now;
+    const double db = faderToDb(now.first);
+    audio::computer::setVolume({.linear = now.first <= 0.0f || db <= kFaderFloorDb ? 0.0f : static_cast<float>(std::pow(10.0, db / 20.0)),
+                                .mute = now.second});
   }
 
   void applyGains() {
@@ -667,6 +719,7 @@ class SystemBackend final : public IMixerBackend {
   // Everything the device plays, other programs' sound too (Linux: PipeWire's monitor of its
   // outputs), as the meters "device.out.l/r"; never open elsewhere.
   audio::PlayingMeter playing_;
+  std::optional<std::pair<float, bool>> computerSent_;  // Play 1/2's level and mute, as last given to Tormix's output
   unsigned ownFrames_ = 0;
   Clock::time_point retryStreamAt_{}, changedAt_{};
   std::string streamError_;
