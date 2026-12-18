@@ -49,6 +49,9 @@ FetchContent_Declare(rtaudio
   SYSTEM)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(RTAUDIO_BUILD_TESTING OFF CACHE INTERNAL "")
+# Linux: through PipeWire's JACK side Tormix has a stream of its own (libaudio's
+# jack_stream.cpp: RtAudio's stops at the first change of block size); ALSA through RtAudio
+# when no PipeWire runs.
 set(RTAUDIO_API_JACK OFF CACHE INTERNAL "")
 set(RTAUDIO_API_PULSE OFF CACHE INTERNAL "")
 if(WIN32)

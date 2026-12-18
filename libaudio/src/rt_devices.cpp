@@ -1,6 +1,12 @@
 #include "rt_devices.hpp"
 #include "tormix/audio/devices.hpp"
 
+#if defined(__linux__)
+#include <jack/jack.h>
+
+#include "pipewire_graph.hpp"
+#endif
+
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -10,6 +16,8 @@
 
 #include <algorithm>
 #include <map>
+#include <optional>
+#include <mutex>
 #include <format>
 #include <cctype>
 #include <chrono>
@@ -139,9 +147,160 @@ long asioResets() { return InterlockedCompareExchange(&tormix_asio_resets, 0, 0)
 
 #else
 
+#if defined(__linux__)
+namespace {
+
+struct JackLook {
+  std::vector<Device> devices;
+  std::map<std::string, JackCard> cards;  // by the devices' names
+};
+
+// The devices on the JACK side, or nothing when no JACK server (PipeWire's) runs. Only physical
+// ports count: apps (a browser, Tormix itself), filters and monitor ports aren't devices.
+std::optional<JackLook> lookJack() {
+  static std::once_flag quiet;
+  std::call_once(quiet, [] {
+    jack_set_error_function([](const char*) {});  // "cannot connect to server" when there is none
+    jack_set_info_function([](const char*) {});
+  });
+  jack_client_t* client = jack_client_open("Tormix devices", JackNoStartServer, nullptr);
+  if (!client) return std::nullopt;
+  struct Client {
+    std::string name;
+    unsigned play = 0, record = 0;  // physical ports: JACK's inputs play, its outputs record
+  };
+  std::vector<Client> clients;
+  if (const char** ports = jack_get_ports(client, nullptr, JACK_DEFAULT_AUDIO_TYPE, JackPortIsPhysical)) {
+    for (int i = 0; ports[i]; ++i) {
+      const std::string_view port = ports[i];
+      const auto colon = port.find(':');
+      if (colon == std::string_view::npos) continue;
+      const auto name = port.substr(0, colon);
+      auto it = std::ranges::find(clients, name, &Client::name);
+      if (it == clients.end()) it = clients.insert(clients.end(), Client{std::string(name)});
+      const auto* p = jack_port_by_name(client, ports[i]);
+      if (p && (jack_port_flags(p) & JackPortIsInput)) ++it->play;
+      else ++it->record;
+    }
+    jack_free(ports);
+  }
+  const unsigned rate = jack_get_sample_rate(client);
+  jack_client_close(client);
+
+  // The JACK clients of one PipeWire device together (a client is a node, named for its
+  // node.description); without PipeWire, or a name two nodes share, each client is a device.
+  const auto graph = pw::graph();
+  struct Card {
+    std::string key, name;
+    const Client* play = nullptr;
+    const Client* record = nullptr;
+    bool isDefault = false;
+  };
+  std::vector<Card> cards;
+  for (const auto& c : clients) {
+    const pw::Node* node = nullptr;
+    int same = 0;
+    if (graph)
+      for (const auto& n : graph->nodes)
+        if (n.description == c.name) node = &n, ++same;
+    std::string key = "client " + c.name, name = c.name;
+    if (same == 1 && node->device != 0) {
+      key = std::format("device {}", node->device);
+      if (const auto d = graph->devices.find(node->device); d != graph->devices.end() && !d->second.empty()) name = d->second;
+    }
+    auto card = std::ranges::find(cards, key, &Card::key);
+    if (card == cards.end()) card = cards.insert(cards.end(), Card{key, name});
+    if (c.play > (card->play ? card->play->play : 0)) {
+      card->play = &c;
+      card->isDefault = same == 1 && node->name == graph->defaultSink;
+    }
+    if (c.record > (card->record ? card->record->record : 0)) card->record = &c;
+  }
+
+  JackLook out;
+  std::vector<std::string> names;
+  for (const auto& c : cards) names.push_back(c.name);
+  tormix::audio::numberTwins(names);
+  for (std::size_t i = 0; i < cards.size(); ++i) {
+    const auto& c = cards[i];
+    JackCard jc{.play = c.play ? c.play->name : std::string{},
+                .record = c.record ? c.record->name : std::string{},
+                .outputs = c.play ? c.play->play : 0,
+                .inputs = c.record ? c.record->record : 0,
+                .rate = rate};
+    RtAudio::DeviceInfo info;
+    info.name = names[i];
+    info.outputChannels = jc.outputs;
+    info.inputChannels = jc.inputs;
+    info.currentSampleRate = info.preferredSampleRate = rate;
+    info.sampleRates = {rate};
+    info.isDefaultOutput = c.isDefault;
+    out.devices.push_back({RtAudio::UNIX_JACK, std::move(info)});
+    out.cards.emplace(names[i], std::move(jc));
+  }
+  return out;
+}
+
+}  // namespace
+
+std::optional<JackExtra> jackExtra(const std::string& name) {
+  const auto card = jackCard(name);
+  if (!card) return std::nullopt;
+  jack_client_t* client = jack_client_open("Tormix latency", JackNoStartServer, nullptr);
+  if (!client) return std::nullopt;
+  const unsigned block = jack_get_buffer_size(client);
+  // The first physical port of a client that way: its latency on the device's side.
+  auto side = [&](const std::string& owner, unsigned long flags, jack_latency_callback_mode_t mode) -> std::optional<unsigned> {
+    if (owner.empty()) return std::nullopt;
+    std::string pattern = "^";
+    for (const char c : owner) {
+      if (std::string_view("()[]{}*+?$^.|\\").contains(c)) pattern += '\\';
+      pattern += c;
+    }
+    pattern += ':';
+    const char** ports = jack_get_ports(client, pattern.c_str(), JACK_DEFAULT_AUDIO_TYPE, flags | JackPortIsPhysical);
+    if (!ports) return std::nullopt;
+    std::optional<unsigned> out;
+    if (ports[0])
+      if (auto* port = jack_port_by_name(client, ports[0])) {
+        jack_latency_range_t range{};
+        jack_port_get_latency_range(port, mode, &range);
+        out = range.max > block ? range.max - block : 0;
+      }
+    jack_free(ports);
+    return out;
+  };
+  JackExtra extra;
+  extra.rate = jack_get_sample_rate(client);
+  if (const auto p = side(card->play, JackPortIsInput, JackPlaybackLatency)) extra.play = *p, extra.hasPlay = true;
+  if (const auto r = side(card->record, JackPortIsOutput, JackCaptureLatency)) extra.record = *r, extra.hasRecord = true;
+  jack_client_close(client);
+  return extra;
+}
+
+std::optional<JackCard> jackCard(const std::string& name) {
+  auto look = lookJack();
+  if (!look) return std::nullopt;
+  const auto it = look->cards.find(name);
+  if (it == look->cards.end()) return std::nullopt;
+  return it->second;
+}
+#endif
+
 std::vector<Device> devices() {
   std::vector<Device> out;
+#if defined(__linux__)
+  if (auto jack = lookJack()) return std::move(jack->devices);
+  // No PipeWire: ALSA. One RtAudio for every look, kept: ALSA can't open a device that is
+  // playing (Tormix's own stream on it included) to ask it its channels, and RtAudio then
+  // leaves it out of a fresh list. A kept one knows the devices it has asked before and doesn't
+  // ask them again (one unplugged goes, and is asked anew when it comes back).
+  static std::mutex lock;
+  static const auto rt = make(RtAudio::LINUX_ALSA);
+  std::scoped_lock held(lock);
+#else
   auto rt = make(RtAudio::UNSPECIFIED);
+#endif
   for (auto& [id, info] : namedDevices(*rt)) {
     if (info.inputChannels == 0 && info.outputChannels == 0) continue;
     out.push_back({rt->getCurrentApi(), std::move(info)});

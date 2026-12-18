@@ -8,6 +8,7 @@
 #include <cfloat>
 #include <cmath>
 #include <format>
+#include <map>
 #include <optional>
 #include <span>
 #include <tuple>
@@ -217,14 +218,22 @@ void App::drawDevicesPopup() {
       for (auto& d : audio::systemDevices())
         if (d.outputs() > 0 && !backends::nativeAudioDevice(d.name)) systemDevices_.push_back(std::move(d));
     }
-    // Chosen ones that aren't connected now stay listed, so they can be switched off.
+    // Chosen ones that aren't connected now stay listed, so they can be switched off. A choice
+    // saved under another name that means a connected device (audio::matchDevice: Linux, a name
+    // from ALSA's days) is that device's tick.
     std::vector<std::pair<std::string, std::string>> rows;  // device name, what it has
+    std::map<std::string, std::string> chosenAs;             // device name: the id it was chosen under
     for (const auto& d : systemDevices_)
       rows.emplace_back(d.name, std::format("{} in, {} out", d.inputs(), d.outputs()));
     for (const auto& id : layouts_.devices)
       if (backends::kindOf(id) == "system") {
         const auto name = backends::optionsFor(id, {}).device;
-        if (std::ranges::none_of(rows, [&](const auto& r) { return r.first == name; })) rows.emplace_back(name, "not connected");
+        if (std::ranges::any_of(rows, [&](const auto& r) { return r.first == name; })) continue;
+        const auto means = std::ranges::find_if(systemDevices_, [&](const auto& d) { return audio::matchDevice(d.name, name); });
+        if (means != systemDevices_.end() && !std::ranges::contains(layouts_.devices, backends::systemId(means->name)))
+          chosenAs.emplace(means->name, id);
+        else
+          rows.emplace_back(name, "not connected");
       }
     if (!rows.empty()) {
       ImGui::Dummy(ImVec2(0, 6));
@@ -232,7 +241,8 @@ void App::drawDevicesPopup() {
       ImGui::TextDisabled("Tormix mixes their inputs and what it plays in software (Settings > Audio for the latency).");
     }
     for (const auto& [name, what] : rows) {
-      const auto id = backends::systemId(name);
+      const auto as = chosenAs.find(name);
+      const auto id = as != chosenAs.end() ? as->second : backends::systemId(name);
       bool use = std::ranges::contains(layouts_.devices, id);
       const bool last = use && layouts_.devices.size() == 1;
       ImGui::BeginDisabled(last);

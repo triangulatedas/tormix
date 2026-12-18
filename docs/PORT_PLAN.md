@@ -157,6 +157,22 @@ only make the taskbar entry flash, not raise the window (KWin's focus-stealing p
 wants an activation token; then pass `XDG_ACTIVATION_TOKEN` in Activate's platform data).
 Until step 9 installs a desktop file, KDE shows a generic icon for the window.
 
+Linux step 5 begun (2026-12-18), audio through PipeWire: RtAudio's JACK back end, with
+PipeWire's `libjack` (`pipewire-jack`), so Tormix shares every device with other programs
+(ALSA directly made a device Tormix played through its own: no sound from a browser). ALSA
+when no JACK server runs.
+- **Devices:** PipeWire shows a device as several JACK clients (the UR22mkII: "… Stereo Output"
+  for its outputs, "… 0" for its inputs, "… Input 1/2" for split channels). `rt_devices.cpp`
+  lists physical JACK ports only, groups their clients by PipeWire device (`pipewire_graph.cpp`:
+  node, device and default output from the registry), names the device for PipeWire's device
+  description ("Steinberg UR22mkII"), and plays to the client with the most physical playback
+  ports, records from the one with the most capture ports, in one stream.
+- **Block size:** `PIPEWIRE_LATENCY` set to the buffer setting before connecting; checked:
+  128 frames. The rate is the graph's (48 kHz here).
+- **RtAudio patch 6:** its JACK port pattern holds the client's whole name ("^name:").
+- Twin devices (two NVidia cards) are numbered "#2" in every list, on every system.
+- Settings that named a device as ALSA did ("Steinberg UR22mkII (USB Audio)") are chosen again.
+
 Decided (2026-12-05):
 - Targets: **TriOS** (changed 2026-12-18, was Ubuntu 26.04.1 LTS): the user's own Linux
   distribution, based on Arch and tuned for audio and gaming (KDE Plasma on Wayland,

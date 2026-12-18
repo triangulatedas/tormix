@@ -34,6 +34,7 @@ std::vector<SystemDevice> systemDevices();
 // An ASIO driver (Windows) is named for a family: it matches a setting that holds its name
 // without "ASIO" and "Driver" ("Quantum HD ASIO" for "Quantum HD 8"); Focusrite's for a
 // Scarlett or Clarett. On Windows ASIO's devices come first in systemDevices().
+// Linux: a setting from ALSA's days, "Card (Part)", means the device "Card" (PipeWire's name).
 // Every place that looks a device up by its setting uses this, so they all find the same one.
 bool matchDevice(std::string_view name, std::string_view setting);
 // Devices of the same name told apart, in place, in the system's order: the first keeps its

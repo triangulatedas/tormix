@@ -1,0 +1,31 @@
+#pragma once
+// What PipeWire has (Linux, inside libaudio only): its audio nodes, the devices they belong to
+// and the default output. Tormix plays through PipeWire's JACK side, where a device shows as
+// several clients (the UR22: one for its outputs, one for its inputs, more for split
+// channels); this tells which belong together.
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace tormix::audio::pw {
+
+struct Node {
+  std::uint32_t id = 0;
+  std::uint32_t device = 0;  // 0: a node of no device (an app, a filter)
+  std::string name;          // node.name ("alsa_output.usb-...")
+  std::string description;   // node.description: the name of its client on the JACK side
+};
+
+struct Graph {
+  std::vector<Node> nodes;
+  std::map<std::uint32_t, std::string> devices;  // id: device.description ("Steinberg UR22mkII")
+  std::string defaultSink;                       // node.name of the default output
+};
+
+// Asked anew each time (a few milliseconds); nothing when PipeWire isn't running or doesn't answer.
+std::optional<Graph> graph();
+
+}  // namespace tormix::audio::pw

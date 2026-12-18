@@ -36,6 +36,11 @@ TEST_CASE("audio: a setting finds its device, an ASIO driver by its stem") {
   CHECK(matchDevice("Main L/R (2- Quantum HD 8)", "quantum hd 8"));
   // The driver is named for the family, the setting for the device (the mixer's name).
   CHECK(matchDevice("Quantum HD ASIO", "Quantum HD 8"));
+#if defined(__linux__)
+  CHECK(matchDevice("Steinberg UR22mkII", "Steinberg UR22mkII (USB Audio)"));  // ALSA's name, from before PipeWire
+  CHECK_FALSE(matchDevice("Steinberg UR22", "Steinberg UR22mkII (USB Audio)"));
+  CHECK_FALSE(matchDevice("HD-Audio Generic", "HD-Audio Generic (ALC1220 Analog"));
+#endif
   CHECK(matchDevice("AudioBox ASIO Driver", "AudioBox USB 96"));
   CHECK(matchDevice("Focusrite USB ASIO", "Scarlett 18i20"));
   CHECK_FALSE(matchDevice("Quantum ES ASIO", "Quantum HD 8"));

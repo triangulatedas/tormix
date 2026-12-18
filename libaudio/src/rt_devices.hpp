@@ -14,6 +14,7 @@
 
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,8 +26,29 @@ struct Device {
   RtAudio::DeviceInfo info;
 };
 
-// Every device of every API, ASIO's first.
+// Every device of every API, ASIO's first. Linux: through PipeWire's JACK side when it runs
+// (devices are shared with every other program), else ALSA (a device playing is Tormix's alone).
 std::vector<Device> devices();
+
+#if defined(__linux__)
+// A device on the JACK side: PipeWire shows one as several JACK clients (the UR22: its outputs
+// in one, its inputs in another, split channels in more); Tormix plays to the client with the
+// most physical playback ports and records from the one with the most physical capture ports.
+struct JackCard {
+  std::string play, record;  // client names; empty: none that way
+  unsigned outputs = 0, inputs = 0, rate = 0;
+};
+// The device of that name (as devices() names it), asked anew.
+std::optional<JackCard> jackCard(const std::string& name);
+// What PipeWire adds on each side of that device beyond a block, in frames (its headroom: 64
+// on a USB device), now; nothing when it isn't there. PipeWire tells a device's latency as one
+// block plus this, the block being the asking client's, so it changes with the graph's block.
+struct JackExtra {
+  unsigned play = 0, record = 0, rate = 0;
+  bool hasPlay = false, hasRecord = false;
+};
+std::optional<JackExtra> jackExtra(const std::string& name);
+#endif
 
 // An RtAudio for one API that keeps its warnings to itself (RtAudio prints them otherwise).
 std::unique_ptr<RtAudio> make(RtAudio::Api api);

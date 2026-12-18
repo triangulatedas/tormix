@@ -267,7 +267,17 @@ std::vector<SystemDevice> systemDevices() {
   }
   return out;
 }
+#if defined(__linux__)
+// Through PipeWire: a block (Tormix's) plus what PipeWire adds on the device's side, now.
+Latency latencyOf(std::string_view device, unsigned frames) {
+  const auto extra = rt::jackExtra(std::string(device));
+  if (!extra || extra->rate == 0) return {};
+  const double ms = 1000.0 / extra->rate;
+  return {.outputMs = extra->hasPlay ? (frames + extra->play) * ms : 0.0, .inputMs = extra->hasRecord ? (frames + extra->record) * ms : 0.0};
+}
+#else
 Latency latencyOf(std::string_view, unsigned) { return {}; }
+#endif
 #ifdef _WIN32
 namespace {
 std::string utf8(const wchar_t* w) {
@@ -450,6 +460,13 @@ void numberTwins(std::vector<std::string>& names) {
 
 bool matchDevice(std::string_view name, std::string_view setting) {
   if (name == setting || platform::containsNoCase(name, setting)) return true;
+#if defined(__linux__)
+  // A setting from when Tormix reached devices through ALSA, which names a card's PCM device
+  // "Card (Part)": "Steinberg UR22mkII (USB Audio)" for "Steinberg UR22mkII" through PipeWire.
+  if (setting.size() > name.size() + 2 && setting.ends_with(')') && setting.substr(name.size(), 2) == " (" &&
+      platform::containsNoCase(setting.substr(0, name.size()), name))
+    return true;
+#endif
   // An ASIO driver is named for a family ("Quantum HD ASIO"), a setting often for the device
   // ("Quantum HD 8", the mixer's name): the driver when the setting holds its stem. Focusrite's
   // drivers ("Focusrite USB ASIO") serve the Scarletts and Claretts.
