@@ -15,7 +15,10 @@
 #include <jack/jack.h>
 #endif
 
+#include <condition_variable>
+#include <functional>
 #include <memory>
+#include <thread>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -57,6 +60,30 @@ std::optional<JackExtra> jackExtra(const std::string& name);
 jack_client_t* openJackClient(const char* name, unsigned frames, unsigned rate);
 // A pattern (for jack_get_ports) of exactly one client's ports.
 std::string jackClientPattern(const std::string& client);
+
+// Makes a client's connections again when ports come: PipeWire takes a device's ports away
+// and makes new ones when it hands the device to another program and gets it back (a DAW
+// asking for it through ALSA), and the links to the old ones are gone with them. start()
+// before jack_activate(); `link` runs on a thread of its own (JACK allows no connecting in
+// its callbacks), a moment after the last port came, and connects what isn't (an existing
+// link is no harm). stop() before the client is closed.
+class Relinker {
+ public:
+  Relinker() = default;
+  Relinker(const Relinker&) = delete;
+  Relinker& operator=(const Relinker&) = delete;
+  ~Relinker() { stop(); }
+  void start(jack_client_t* client, std::function<void()> link);
+  void stop();
+
+ private:
+  static void onPort(jack_port_id_t, int registered, void* self);
+  std::function<void()> link_;
+  std::mutex mutex_;
+  std::condition_variable_any wake_;
+  bool wanted_ = false;
+  std::jthread thread_;
+};
 #endif
 
 // An RtAudio for one API that keeps its warnings to itself (RtAudio prints them otherwise).

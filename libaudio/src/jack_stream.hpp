@@ -52,9 +52,12 @@ class JackStream {
   static int onXrun(void* self);
   static void onShutdown(void* self);
   void connectComputerHere();
+  void linkDevice();
 
   jack_client_t* client_ = nullptr;
   std::string device_;
+  JackCard card_;
+  Relinker relinker_;
   std::vector<jack_port_t*> outs_, ins_, computer_;
   std::vector<float> outBuf_, inBuf_, computerBuf_;  // interleaved, for the largest block PipeWire runs
   unsigned capacity_ = 0;

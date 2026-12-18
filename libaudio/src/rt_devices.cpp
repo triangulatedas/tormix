@@ -258,6 +258,43 @@ std::string jackClientPattern(const std::string& client) {
   return out + ':';
 }
 
+void Relinker::start(jack_client_t* client, std::function<void()> link) {
+  stop();
+  link_ = std::move(link);
+  wanted_ = false;
+  jack_set_port_registration_callback(client, &Relinker::onPort, this);
+  thread_ = std::jthread([this](std::stop_token st) {
+    std::unique_lock lock(mutex_);
+    while (!st.stop_requested()) {
+      if (!wake_.wait(lock, st, [this] { return wanted_; })) break;
+      // Ports come in a burst: a moment for the rest.
+      wake_.wait_for(lock, st, std::chrono::milliseconds(150), [] { return false; });
+      wanted_ = false;
+      lock.unlock();
+      if (!st.stop_requested()) link_();
+      lock.lock();
+    }
+  });
+}
+
+void Relinker::stop() {
+  if (thread_.joinable()) {
+    thread_.request_stop();
+    thread_.join();
+  }
+  thread_ = {};
+}
+
+void Relinker::onPort(jack_port_id_t, int registered, void* self) {
+  if (!registered) return;
+  auto& r = *static_cast<Relinker*>(self);
+  {
+    std::scoped_lock lock(r.mutex_);
+    r.wanted_ = true;
+  }
+  r.wake_.notify_all();
+}
+
 jack_client_t* openJackClient(const char* name, unsigned frames, unsigned rate) {
   // PipeWire's JACK side reads the block a client wants from this when it connects.
   static std::mutex envLock;

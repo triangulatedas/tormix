@@ -67,15 +67,18 @@ std::expected<void, std::string> JackStream::open(const std::string& device, con
   jack_set_buffer_size_callback(client_, &JackStream::onBlock, this);
   jack_set_xrun_callback(client_, &JackStream::onXrun, this);
   jack_on_shutdown(client_, &JackStream::onShutdown, this);
+  card_ = card;
+  // The device's ports made again (another program had it): connected again, and the computer's sound.
+  relinker_.start(client_, [this] {
+    linkDevice();
+    std::scoped_lock lock(streamsMutex);
+    if (computerOn_.load(std::memory_order_relaxed)) connectComputerHere();
+  });
   if (jack_activate(client_) != 0) {
     close();
     return std::unexpected(std::string("PipeWire didn't start Tormix's stream"));
   }
-  // Connected to the device's own ports, in order.
-  const auto playback = physicalPorts(client_, card.play, JackPortIsInput);
-  const auto capture = physicalPorts(client_, card.record, JackPortIsOutput);
-  for (std::size_t c = 0; c < outs_.size() && c < playback.size(); ++c) jack_connect(client_, jack_port_name(outs_[c]), playback[c].c_str());
-  for (std::size_t c = 0; c < ins_.size() && c < capture.size(); ++c) jack_connect(client_, capture[c].c_str(), jack_port_name(ins_[c]));
+  linkDevice();
   const bool computer = computer::device() == device;
   std::scoped_lock lock(streamsMutex);
   streams.push_back(this);
@@ -83,7 +86,16 @@ std::expected<void, std::string> JackStream::open(const std::string& device, con
   return {};
 }
 
+// Connected to the device's own ports, in order.
+void JackStream::linkDevice() {
+  const auto playback = physicalPorts(client_, card_.play, JackPortIsInput);
+  const auto capture = physicalPorts(client_, card_.record, JackPortIsOutput);
+  for (std::size_t c = 0; c < outs_.size() && c < playback.size(); ++c) jack_connect(client_, jack_port_name(outs_[c]), playback[c].c_str());
+  for (std::size_t c = 0; c < ins_.size() && c < capture.size(); ++c) jack_connect(client_, capture[c].c_str(), jack_port_name(ins_[c]));
+}
+
 void JackStream::close() {
+  relinker_.stop();
   {
     std::scoped_lock lock(streamsMutex);
     std::erase(streams, this);

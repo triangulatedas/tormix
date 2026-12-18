@@ -414,6 +414,15 @@ still clashes: the control surfaces (the X-Touch in Mackie mode, the KeyLab's DA
 MIDI devices both drive. So on Linux a running DAW pauses the surfaces and controllers, and
 the audio stays unless the user says otherwise (to decide when trying it).
 
+Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour").
+- Ardour's **ALSA** backend can't open an interface PipeWire runs; asking, it makes PipeWire
+  hand the device over and make it again afterwards, with new ports. Tormix's streams and the
+  meter now connect again when ports come (`rt::Relinker`).
+- Its **JACK** backend (PipeWire's) works next to Tormix. But it connects itself to the first
+  devices it finds (the webcam's microphone, the Jabra): that joins them into one graph, and
+  the webcam's clock drove it; the Notepad, following another clock, played choppy. Connect
+  Ardour to the interface only (Window > Audio Connections).
+
 ## Steps (Linux)
 
 1. **Build on the box:** install the toolchain (GCC 16, CMake, Ninja; ALSA, libusb,
