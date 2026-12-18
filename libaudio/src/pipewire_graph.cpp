@@ -30,17 +30,6 @@ std::string trimmed(std::string_view s) {
   return std::string(s);
 }
 
-// {"name":"alsa_output.usb-..."}: the name (node names hold no quotes or escapes).
-std::string defaultNodeName(std::string_view json) {
-  constexpr std::string_view key = "\"name\"";
-  auto at = json.find(key);
-  if (at == std::string_view::npos) return {};
-  at = json.find('"', json.find(':', at + key.size()));
-  if (at == std::string_view::npos) return {};
-  const auto end = json.find('"', at + 1);
-  return end == std::string_view::npos ? std::string{} : std::string(json.substr(at + 1, end - at - 1));
-}
-
 struct Look {
   pw_main_loop* loop = nullptr;
   pw_registry* registry = nullptr;
@@ -52,7 +41,7 @@ struct Look {
 
 int onProperty(void* data, std::uint32_t subject, const char* key, const char*, const char* value) {
   auto& look = *static_cast<Look*>(data);
-  if (subject == PW_ID_CORE && key && value && std::strcmp(key, "default.audio.sink") == 0) look.graph.defaultSink = defaultNodeName(value);
+  if (subject == PW_ID_CORE && key && value && std::strcmp(key, "default.audio.sink") == 0) look.graph.defaultSink = nameInJson(value);
   return 0;
 }
 
@@ -98,6 +87,17 @@ void roundTrip(Look& look, pw_core* core) {
 }
 
 }  // namespace
+
+// Node names hold no quotes or escapes.
+std::string nameInJson(std::string_view json) {
+  constexpr std::string_view key = "\"name\"";
+  auto at = json.find(key);
+  if (at == std::string_view::npos) return {};
+  at = json.find('"', json.find(':', at + key.size()));
+  if (at == std::string_view::npos) return {};
+  const auto end = json.find('"', at + 1);
+  return end == std::string_view::npos ? std::string{} : std::string(json.substr(at + 1, end - at - 1));
+}
 
 std::optional<Graph> graph() {
   static std::once_flag init;

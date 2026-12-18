@@ -6,6 +6,11 @@
 #include <format>
 #include <mutex>
 #include <string_view>
+#include <chrono>
+#include <thread>
+
+#include "computer_block.hpp"
+#include "tormix/audio/computer_sound.hpp"
 
 namespace tormix::audio::rt {
 namespace {
@@ -23,12 +28,19 @@ std::vector<std::string> physicalPorts(jack_client_t* client, const std::string&
   return out;
 }
 
+// The open streams, for connectComputer().
+std::mutex streamsMutex;
+std::vector<JackStream*> streams;
+
 }  // namespace
 
-std::expected<void, std::string> JackStream::open(const JackCard& card, int outputs, int inputs, unsigned frames, Process process,
-                                                  void* user) {
+std::expected<void, std::string> JackStream::open(const std::string& device, const JackCard& card, int outputs, int inputs,
+                                                  unsigned frames, Process process, void* user) {
   close();
-  client_ = openJackClient("Tormix", frames, card.rate);
+  device_ = device;
+  computerOn_ = false;
+  // Not "Tormix": that is Tormix's output (computer_sound.hpp), which other programs play into.
+  client_ = openJackClient("Tormix audio", frames, card.rate);
   if (!client_) return std::unexpected(std::string("can't reach PipeWire's JACK side"));
   rate_ = jack_get_sample_rate(client_);
   capacity_ = kMaxFrames;
@@ -43,7 +55,11 @@ std::expected<void, std::string> JackStream::open(const JackCard& card, int outp
     if (auto* p = jack_port_register(client_, std::format("out {}", c + 1).c_str(), JACK_DEFAULT_AUDIO_TYPE, JackPortIsOutput, 0)) outs_.push_back(p);
   for (int c = 0; c < inputs; ++c)
     if (auto* p = jack_port_register(client_, std::format("in {}", c + 1).c_str(), JACK_DEFAULT_AUDIO_TYPE, JackPortIsInput, 0)) ins_.push_back(p);
-  if (outs_.size() != static_cast<std::size_t>(std::max(outputs, 0)) || ins_.size() != static_cast<std::size_t>(std::max(inputs, 0))) {
+  computerBuf_.assign(static_cast<std::size_t>(capacity_) * 2, 0.0f);
+  for (const char* side : {"computer L", "computer R"})
+    if (auto* p = jack_port_register(client_, side, JACK_DEFAULT_AUDIO_TYPE, JackPortIsInput, 0)) computer_.push_back(p);
+  if (outs_.size() != static_cast<std::size_t>(std::max(outputs, 0)) || ins_.size() != static_cast<std::size_t>(std::max(inputs, 0)) ||
+      computer_.size() != 2) {
     close();
     return std::unexpected(std::string("can't make Tormix's ports in PipeWire"));
   }
@@ -60,10 +76,18 @@ std::expected<void, std::string> JackStream::open(const JackCard& card, int outp
   const auto capture = physicalPorts(client_, card.record, JackPortIsOutput);
   for (std::size_t c = 0; c < outs_.size() && c < playback.size(); ++c) jack_connect(client_, jack_port_name(outs_[c]), playback[c].c_str());
   for (std::size_t c = 0; c < ins_.size() && c < capture.size(); ++c) jack_connect(client_, capture[c].c_str(), jack_port_name(ins_[c]));
+  const bool computer = computer::device() == device;
+  std::scoped_lock lock(streamsMutex);
+  streams.push_back(this);
+  if (computer) connectComputerHere();
   return {};
 }
 
 void JackStream::close() {
+  {
+    std::scoped_lock lock(streamsMutex);
+    std::erase(streams, this);
+  }
   if (client_) {
     jack_deactivate(client_);
     jack_client_close(client_);
@@ -71,6 +95,33 @@ void JackStream::close() {
   client_ = nullptr;
   outs_.clear();
   ins_.clear();
+  computer_.clear();
+}
+
+void JackStream::connectComputer(const std::string& device) {
+  std::scoped_lock lock(streamsMutex);
+  for (auto* s : streams)
+    if (s->device_ == device) s->connectComputerHere();
+}
+
+// With streamsMutex held. What the other programs play into Tormix's output: its monitor ports,
+// which come a moment after the output itself.
+void JackStream::connectComputerHere() {
+  if (!client_ || computer_.size() != 2) return;
+  const auto pattern = jackClientPattern("Tormix") + "monitor_";
+  for (int tries = 0; tries < 50; ++tries) {
+    if (const char** ports = jack_get_ports(client_, pattern.c_str(), JACK_DEFAULT_AUDIO_TYPE, JackPortIsOutput)) {
+      std::vector<std::string> monitors;
+      for (int i = 0; ports[i]; ++i) monitors.emplace_back(ports[i]);
+      jack_free(ports);
+      if (monitors.size() >= 2) {
+        for (std::size_t c = 0; c < 2; ++c) jack_connect(client_, monitors[c].c_str(), jack_port_name(computer_[c]));
+        computerOn_.store(true, std::memory_order_relaxed);
+        return;
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
 }
 
 int JackStream::onProcess(jack_nframes_t n, void* data) {
@@ -86,7 +137,17 @@ int JackStream::onProcess(jack_nframes_t n, void* data) {
     for (jack_nframes_t f = 0; f < n; ++f) s.inBuf_[f * ins + c] = from[f];
   }
   std::memset(s.outBuf_.data(), 0, sizeof(float) * n * outs);
+  // Never connected (no Tormix output for this device): not handed on. (Once it was, what comes
+  // is silence after the output goes.)
+  if (s.computerOn_.load(std::memory_order_relaxed)) {
+    for (std::size_t c = 0; c < 2; ++c) {
+      const auto* from = static_cast<const float*>(jack_port_get_buffer(s.computer_[c], n));
+      for (jack_nframes_t f = 0; f < n; ++f) s.computerBuf_[f * 2 + c] = from[f];
+    }
+    detail::computerBlock = {s.computerBuf_.data(), n};
+  }
   s.process_(ins ? s.inBuf_.data() : nullptr, s.outBuf_.data(), n, s.user_);
+  detail::computerBlock = {};
   for (std::size_t c = 0; c < outs; ++c) {
     auto* to = static_cast<float*>(jack_port_get_buffer(s.outs_[c], n));
     for (jack_nframes_t f = 0; f < n; ++f) to[f] = s.outBuf_[f * outs + c];

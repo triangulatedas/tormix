@@ -29,8 +29,14 @@ class JackStream {
 
   // Plays `outputs` channels to the card's playback ports and records `inputs` from its capture
   // ports. `frames`: the block Tormix asks PipeWire for (the graph takes the smallest asked).
-  std::expected<void, std::string> open(const JackCard& card, int outputs, int inputs, unsigned frames, Process process, void* user);
+  // `device`: its name as devices() gives it. Every stream has two more inputs for Tormix's
+  // output in PipeWire (computer_sound.hpp), connected while that is there for this device and
+  // handed to `process` as detail::computerBlock (computer_block.hpp).
+  std::expected<void, std::string> open(const std::string& device, const JackCard& card, int outputs, int inputs, unsigned frames,
+                                        Process process, void* user);
   void close();
+  // Tormix's output has come for that device: the open stream on it connects to it.
+  static void connectComputer(const std::string& device);
 
   // Running, and the server still there.
   [[nodiscard]] bool running() const { return client_ && !gone_.load(std::memory_order_acquire); }
@@ -45,10 +51,12 @@ class JackStream {
   static int onBlock(jack_nframes_t n, void* self);
   static int onXrun(void* self);
   static void onShutdown(void* self);
+  void connectComputerHere();
 
   jack_client_t* client_ = nullptr;
-  std::vector<jack_port_t*> outs_, ins_;
-  std::vector<float> outBuf_, inBuf_;  // interleaved, for the largest block PipeWire runs
+  std::string device_;
+  std::vector<jack_port_t*> outs_, ins_, computer_;
+  std::vector<float> outBuf_, inBuf_, computerBuf_;  // interleaved, for the largest block PipeWire runs
   unsigned capacity_ = 0;
   unsigned rate_ = 0;
   Process process_ = nullptr;
@@ -56,6 +64,7 @@ class JackStream {
   std::atomic<unsigned> frames_{0};
   std::atomic<std::uint64_t> xruns_{0};
   std::atomic<bool> gone_{false};
+  std::atomic<bool> computerOn_{false};  // its computer inputs connected
 };
 
 }  // namespace tormix::audio::rt

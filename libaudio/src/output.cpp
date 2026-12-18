@@ -212,7 +212,7 @@ std::expected<void, std::string> Output::openOne(int apiNumber, const std::strin
     impl_->peakLoad = 0.0f;
     impl_->blockRate = card->rate;
     auto stream = std::make_unique<rt::JackStream>();
-    if (auto r = stream->open(*card, impl_->channels, impl_->inChannels, settings.bufferFrames, &Impl::jackProcess, impl_.get()); !r)
+    if (auto r = stream->open(name, *card, impl_->channels, impl_->inChannels, settings.bufferFrames, &Impl::jackProcess, impl_.get()); !r)
       return std::unexpected(std::format("can't open {}: {}", name, r.error()));
     impl_->jack = std::move(stream);
     impl_->device = name;

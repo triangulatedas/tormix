@@ -19,6 +19,7 @@
 
 #include "tormix/audio/devices.hpp"
 #include "tormix/audio/output.hpp"
+#include "tormix/audio/computer_sound.hpp"
 #include "tormix/audio/playing_meter.hpp"
 #include "tormix/audio/soft_mixer.hpp"
 #include "tormix/mixer/event_queue.hpp"
@@ -534,6 +535,9 @@ class SystemBackend final : public IMixerBackend {
     mixer_ = std::make_shared<audio::SoftMixer>(shape_.inputs(), shape_.outputs());
     gainsDirty_ = true;
     applyGainsLocked();
+    // Other programs play into Tormix (Linux: its output in PipeWire becomes the default), on
+    // Play 1/2; before the mixer is attached, so the stream that opens for it reads that too.
+    audio::computer::open(shape_.name);
     audio::mixers::attach(shape_.name, mixer_, shape_.isDefaultOutput);
     playing_.open(shape_.name, audio::mixers::bufferFrames());
     // The model below is the whole state: changes queued before it go, messages stay.
@@ -554,6 +558,7 @@ class SystemBackend final : public IMixerBackend {
     ownStream_.close();
     playing_.close();
     audio::mixers::detach(shape_.name);
+    audio::computer::close(shape_.name);
     std::scoped_lock lock(mutex_);
     if (saveDirty_) saveStateLocked(), saveDirty_ = false;
     const auto id = model_ ? model_->info.id : std::string{};

@@ -1,6 +1,7 @@
 #include "tormix/audio/soft_mixer.hpp"
 #include "tormix/audio/devices.hpp"
 #include "tormix/platform/text.hpp"
+#include "computer_block.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -10,6 +11,8 @@
 #include <mutex>
 
 namespace tormix::audio {
+
+thread_local detail::ComputerBlock detail::computerBlock;
 
 namespace {
 // The largest block a stream hands over (RtAudio may give more than asked for).
@@ -30,7 +33,8 @@ SoftMixer::SoftMixer(int inputs, int outputs)
       mixCurrent_(static_cast<std::size_t>(mixes_), 1.0f),
       channelPeak_(static_cast<std::size_t>(inputs_ + outputs_)),
       mixPeak_(static_cast<std::size_t>(mixes_) * 2),
-      scratch_(static_cast<std::size_t>(kMaxFrames) * 2, 0.0f) {
+      scratch_(static_cast<std::size_t>(kMaxFrames) * 2, 0.0f),
+      playWithComputer_(static_cast<std::size_t>(kMaxFrames) * static_cast<std::size_t>(std::max(outputs_, 2)), 0.0f) {
   for (auto& g : target_) g.store(0.0f);
   for (auto& g : mixTarget_) g.store(1.0f);
   for (auto& p : channelPeak_) p.store(0.0f);
@@ -62,6 +66,17 @@ bool SoftMixer::process(const float* in, int inChannels, const float* play, floa
   frames_.store(frames, std::memory_order_relaxed);
   const auto f = static_cast<std::size_t>(frames);
   const auto oc = static_cast<std::size_t>(outChannels);
+  // The other programs' sound (Linux, computer_sound.hpp) plays on Play 1/2, with what Tormix plays there.
+  if (const auto& pc = detail::computerBlock; pc.data && pc.frames == static_cast<unsigned>(frames) && outChannels >= 2 &&
+                                              f * oc <= playWithComputer_.size()) {
+    if (play) std::memcpy(playWithComputer_.data(), play, sizeof(float) * f * oc);
+    else std::memset(playWithComputer_.data(), 0, sizeof(float) * f * oc);
+    for (std::size_t i = 0; i < f; ++i) {
+      playWithComputer_[i * oc] += pc.data[i * 2];
+      playWithComputer_[i * oc + 1] += pc.data[i * 2 + 1];
+    }
+    play = playWithComputer_.data();
+  }
   // The strips' levels, before anything else.
   const int ins = in ? std::min(inChannels, inputs_) : 0;
   for (int c = 0; c < ins; ++c) {

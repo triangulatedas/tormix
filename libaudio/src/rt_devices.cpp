@@ -5,6 +5,7 @@
 #include <jack/jack.h>
 
 #include "pipewire_graph.hpp"
+#include "tormix/audio/computer_sound.hpp"
 #endif
 
 #ifdef _WIN32
@@ -191,6 +192,10 @@ std::optional<JackLook> lookJack() {
   // The JACK clients of one PipeWire device together (a client is a node, named for its
   // node.description); without PipeWire, or a name two nodes share, each client is a device.
   const auto graph = pw::graph();
+  // While Tormix's own output (computer_sound.hpp) is the default, the system output is still
+  // the device it replaced: Tormix plays there.
+  std::string defaultSink = graph ? graph->defaultSink : std::string{};
+  if (defaultSink == computer::kNodeName) defaultSink = computer::replacedDefault();
   struct Card {
     std::string key, name;
     const Client* play = nullptr;
@@ -213,7 +218,7 @@ std::optional<JackLook> lookJack() {
     if (card == cards.end()) card = cards.insert(cards.end(), Card{key, name});
     if (c.play > (card->play ? card->play->play : 0)) {
       card->play = &c;
-      card->isDefault = same == 1 && node->name == graph->defaultSink;
+      card->isDefault = same == 1 && node->name == defaultSink;
     }
     if (c.record > (card->record ? card->record->record : 0)) card->record = &c;
   }

@@ -8,6 +8,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace tormix::audio::pw {
@@ -27,5 +28,7 @@ struct Graph {
 
 // Asked anew each time (a few milliseconds); nothing when PipeWire isn't running or doesn't answer.
 std::optional<Graph> graph();
+// The name in a default's value ({"name":"alsa_output.usb-..."}); empty when there is none.
+std::string nameInJson(std::string_view json);
 
 }  // namespace tormix::audio::pw

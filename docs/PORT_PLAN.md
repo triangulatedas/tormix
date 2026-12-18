@@ -177,6 +177,11 @@ through its own: no sound from a browser). ALSA through RtAudio when no PipeWire
 - **All playing:** the Monitor strip of a system device ends in a meter of everything the
   interface plays, other programs too (`PlayingMeter`: PipeWire's monitor ports of the output).
   Linux only: elsewhere other programs' sound joins Tormix's in the driver.
+- **Other programs through Tormix:** while Tormix mixes for an interface it makes an output named
+  "Tormix" in PipeWire (a null sink, `computer_sound`) the default; a browser, a player play
+  into it and come in on the interface's Play 1/2 (its fader sets their level), in the same
+  cycle (no added latency). When Tormix lets go, the default goes back to what it was. Tormix's
+  own stream is the JACK client "Tormix audio", so the two don't share a name.
 - Twin devices (two NVidia cards) are numbered "#2" in every list, on every system.
 - Settings that named a device as ALSA did ("Steinberg UR22mkII (USB Audio)") are chosen again.
 
