@@ -1,5 +1,6 @@
 #include "tormix/audio/rack.hpp"
 #include "tormix/platform/levels.hpp"
+#include "computer_block.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -88,6 +89,15 @@ void Rack::render(const float* in, int inChannels, float* out, int channels, int
   // The instruments' level: `dst` holds only their sum here (cleared first).
   if (const float g = gain_.load(std::memory_order_relaxed); g != 1.0f)
     for (std::size_t i = 0; i < n; ++i) dst[i] *= g;
+  // The other programs' sound (Linux, computer_sound.hpp) on Play 1/2, with the instruments
+  // there: the recorder takes it from there too, and the mixer mustn't add it again.
+  if (auto& pc = detail::computerBlock; pc.data && pc.frames == static_cast<unsigned>(frames) && channels >= 2) {
+    for (std::size_t i = 0; i < static_cast<std::size_t>(frames); ++i) {
+      dst[i * static_cast<std::size_t>(channels)] += pc.data[i * 2];
+      dst[i * static_cast<std::size_t>(channels) + 1] += pc.data[i * 2 + 1];
+    }
+    pc = {};
+  }
   // The recorder: it takes the inputs and the instruments' sound, and plays the tape into `dst`.
   if (auto* tap = tap_.load(std::memory_order_acquire)) tap->process(in, inChannels, dst, channels, frames);
   if (mixer && !mixer->process(in, inChannels, dst, out, channels, frames)) std::copy_n(dst, n, out);

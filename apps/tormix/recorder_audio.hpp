@@ -44,6 +44,8 @@ class RecorderAudio : public midi::TapeAudio {
       std::string input, why;
     };
     std::map<std::string, Loopback> loopbacks;
+    // Linux: other programs play into Tormix (computer_sound.hpp) on Play 1/2 of this device.
+    bool computerOnFirstPair = false;
   };
   // Every frame: follows the tape's audio tracks and the reel's folder.
   void update(midi::Deck& deck, const std::filesystem::path& reelFolder, const Stream& stream);

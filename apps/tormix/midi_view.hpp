@@ -114,8 +114,13 @@ class MidiView {
   // The recorder's USB tracks of other apps: the loopback each records from (set by the app).
   void setLoopbacks(std::map<std::string, RecorderAudio::Stream::Loopback> l) { loopbacks_ = std::move(l); }
   [[nodiscard]] double instrumentsLevelDb() const { return rig_.audio.levelDb; }  // Settings > Audio
-  // The USB pair Tormix's instruments play into (0-based first channel: 2 = USB 3/4).
-  [[nodiscard]] int instrumentsPair() const { return rig_.instruments.empty() ? 2 : rig_.instruments.front().outputPair; }
+  // The USB pair Tormix's instruments play into (0-based first channel: 2 = USB 3/4). Without
+  // instruments: 3/4 (the click plays there), or 1/2 on an interface with only those.
+  [[nodiscard]] int instrumentsPair() const {
+    if (!rig_.instruments.empty()) return rig_.instruments.front().outputPair;
+    const int channels = soft_.streamChannels();
+    return channels > 0 && channels < 4 ? 0 : 2;
+  }
   [[nodiscard]] std::filesystem::path settingsDir() const { return rigFile_.empty() ? std::filesystem::path{} : rigFile_.parent_path(); }
   // Performances, for the X-Touch and keyboard shortcuts.
   [[nodiscard]] std::vector<std::string> performanceNames() const;

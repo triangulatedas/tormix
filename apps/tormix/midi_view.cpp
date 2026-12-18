@@ -12,6 +12,7 @@
 #include <imgui.h>
 
 #include "midi_view_ui.hpp"
+#include "tormix/audio/computer_sound.hpp"
 #include "tormix/midi/integra.hpp"
 #include "tormix/midi/profiles.hpp"
 #include "tormix/midi/rig_file.hpp"
@@ -130,7 +131,10 @@ void MidiView::update() {
     deck_->setClockOutputs(rig_.clockOutputs);
     updateControlInputs();
     takeSoundKnob();
-    recAudio_.update(*deck_, reelFolder_, {soft_.streamDevice(), soft_.streamInputs(), instrumentsPair(), loopbacks_});
+    const auto streamDevice = soft_.streamDevice();
+    recAudio_.update(*deck_, reelFolder_,
+                     {streamDevice, soft_.streamInputs(), instrumentsPair(), loopbacks_,
+                      !streamDevice.empty() && audio::computer::device() == streamDevice});
     soft_.setRecorder(&recAudio_.tape(), recAudio_.wanted());
     soft_.update(rig_, engine_, audioTarget_, paused_);
     // A preset Tormix chose itself (the plug-in's first): remember which, so its name shows.
