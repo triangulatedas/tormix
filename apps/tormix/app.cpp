@@ -361,7 +361,7 @@ void App::draw() {
   } else {
     const auto& d = devices_.focused();
     const auto* desc = backends::findBackend(d.backend);
-    ImGui::TextUnformatted(std::format("{}: {}", DeviceSet::nameOf(d), d.wasConnected ? "lost, looking for it again..."
+    ImGui::TextUnformatted(std::format("{}: {}", DeviceSet::nameOf(d), d.wasConnected ? "not found, looking for it..."
                                                                                : "connecting...").c_str());
     if (desc) ImGui::TextDisabled("%s", desc->displayName.c_str());
     if (!session().log().empty()) ImGui::TextDisabled("%s", session().log().back().text.c_str());

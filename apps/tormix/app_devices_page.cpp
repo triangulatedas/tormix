@@ -160,7 +160,7 @@ void App::drawDeviceSwitcher(Toolbar& tb) {
     return d.session->connected() ? theme::kStateOn : d.wasConnected ? theme::kStateWarning : theme::kStateDim;
   };
   auto statusOf = [](const DeviceSet::Device& d) {
-    return std::string(d.session->connected() ? "connected" : d.wasConnected ? "lost" : "not connected");
+    return std::string(d.session->connected() ? "connected" : d.wasConnected ? "not found" : "not connected");
   };
   auto onController = [&](std::size_t i) { return surfaces_.anyConnected() && devices_[i].backend == devices_.controllerBackend(); };
   const auto& cur = devices_.focused();
