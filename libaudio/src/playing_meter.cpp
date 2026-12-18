@@ -43,10 +43,15 @@ bool PlayingMeter::open(std::string_view device, unsigned frames) {
   if (!card || card->play.empty()) return false;
   auto* client = rt::openJackClient("Tormix meter", frames, card->rate);
   if (!client) return false;
-  // The output's monitor ports: the play client's own outputs (not physical).
+  // The output's monitor ports: the play client's own outputs, not physical ones. A device
+  // whose playback and recording share a name (the Notepad: "… Analog Stereo" both) has its
+  // inputs under the same client too, as physical outputs.
   std::vector<std::string> monitors;
   if (const char** names = jack_get_ports(client, rt::jackClientPattern(card->play).c_str(), JACK_DEFAULT_AUDIO_TYPE, JackPortIsOutput)) {
-    for (int i = 0; names[i]; ++i) monitors.emplace_back(names[i]);
+    for (int i = 0; names[i]; ++i) {
+      const auto* port = jack_port_by_name(client, names[i]);
+      if (port && !(jack_port_flags(port) & JackPortIsPhysical)) monitors.emplace_back(names[i]);
+    }
     jack_free(names);
   }
   if (monitors.empty()) {
