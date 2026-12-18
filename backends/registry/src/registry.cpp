@@ -95,18 +95,21 @@ BackendOptions optionsFor(std::string_view id, BackendOptions base) {
 
 std::string systemId(std::string_view device) { return "system:" + std::string(device); }
 
-bool nativeAudioDevice(std::string_view name) {
+bool nativeAudioDevice(std::string_view name) { return !nativeBackendOf(name).empty(); }
+
+std::string_view nativeBackendOf(std::string_view name) {
   // The Quantum (Universal Control) and the Scarlett 18i20 2nd gen (its USB control): Tormix
   // drives their own mixers. Other Scarletts (the 6i6 and 18i8 2nd gen too, until they have a
   // model in scarlett2) are plain devices, so they get the software mixer meanwhile.
-  if (name.contains("Quantum") || (name.contains("Scarlett") && name.contains("18i20 USB"))) return true;
+  if (name.contains("Quantum")) return "quantum";
+  if (name.contains("Scarlett") && name.contains("18i20 USB")) return "scarlett2";
 #ifdef _WIN32
   // On Windows the Scarlett's devices carry its driver's name ("Focusrite USB ASIO",
   // "Speakers (Focusrite USB Audio)"): native when the Focusrite device plugged in is a model
   // scarlett2 drives. (A second, other Scarlett next to it would count as native too.)
-  if (name.contains("Focusrite USB")) return scarlett2::knownModelPlugged();
+  if (name.contains("Focusrite USB") && scarlett2::knownModelPlugged()) return "scarlett2";
 #endif
-  return false;
+  return {};
 }
 
 }  // namespace tormix::backends

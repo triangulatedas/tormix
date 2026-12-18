@@ -10,6 +10,7 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <tuple>
 #include <utility>
@@ -192,70 +193,76 @@ void App::drawDeviceSwitcher(Toolbar& tb) {
 }
 
 void App::drawDevicesPopup() {
-  caption("DEVICES");
+  // One list of interfaces, the ones plugged in (and ticked ones that aren't, so they can be
+  // switched off). Whether Tormix drives an interface's own mixer (the Quantum, the Scarlett)
+  // or mixes in software (any other one, docs/INTERFACES.md) is said on its row, not by
+  // separate lists: to the user both are just their interface.
+  caption("AUDIO INTERFACES");
+  ImGui::TextDisabled("Tick the ones Tormix mixes for.");
   ImGui::BeginDisabled(fixedDevices_);
+  const auto now = ImGui::GetTime();
+  if (now - systemDevicesAt_ > 3.0) {
+    systemDevicesAt_ = now;
+    systemDevices_.clear();
+    for (auto& d : audio::systemDevices())
+      if (d.outputs() > 0) systemDevices_.push_back(std::move(d));
+  }
+  struct Row {
+    std::string id, name, what, tip;
+  };
+  std::vector<Row> list;
+  // Interfaces Tormix has a backend of its own for: plugged in when the system has a device of
+  // theirs, or their session is connected.
   for (const auto& desc : backends::builtinBackends()) {
-    if (!desc.create || desc.id == "system") continue;
-    bool use = std::ranges::contains(layouts_.devices, desc.id);
+    if (!desc.create || desc.id == "system" || desc.id == "mock") continue;
+    const auto dev = std::ranges::find_if(systemDevices_, [&](const auto& d) { return backends::nativeBackendOf(d.name) == desc.id; });
+    const bool connected = std::ranges::any_of(
+        std::views::iota(std::size_t{0}, devices_.size()),
+        [&](std::size_t i) { return devices_[i].backend == desc.id && devices_[i].session->connected(); });
+    const bool present = dev != systemDevices_.end() || connected;
+    if (!present && !std::ranges::contains(layouts_.devices, desc.id)) continue;
+    list.push_back({desc.id, dev != systemDevices_.end() ? dev->name : desc.displayName, present ? "its own mixer" : "not connected",
+                    "Tormix works the interface's own mixer, as its maker's app does."});
+  }
+  // Any other interface: speakers and HDMI included. A choice saved under another name that
+  // means a connected device (audio::matchDevice: Linux, a name from ALSA's days) is that
+  // device's tick.
+  const char* softTip = "Tormix mixes its inputs and what it plays in software (Settings > Audio for the latency).";
+  std::map<std::string, std::string> chosenAs;  // device name: the id it was chosen under
+  for (const auto& d : systemDevices_)
+    if (!backends::nativeAudioDevice(d.name)) list.push_back({{}, d.name, std::format("{} in, {} out", d.inputs(), d.outputs()), softTip});
+  for (const auto& id : layouts_.devices)
+    if (backends::kindOf(id) == "system") {
+      const auto name = backends::optionsFor(id, {}).device;
+      if (std::ranges::any_of(list, [&](const auto& r) { return r.id.empty() && r.name == name; })) continue;
+      const auto means = std::ranges::find_if(systemDevices_, [&](const auto& d) { return audio::matchDevice(d.name, name); });
+      if (means != systemDevices_.end() && !std::ranges::contains(layouts_.devices, backends::systemId(means->name)))
+        chosenAs.emplace(means->name, id);
+      else
+        list.push_back({id, name, "not connected", softTip});
+    }
+  // The mock (no hardware) only while it is chosen: --backend mock is the way to it.
+  if (std::ranges::contains(layouts_.devices, "mock")) list.push_back({"mock", "Mock mixer", "no hardware", "A made-up mixer, for trying Tormix."});
+  for (auto& r : list)
+    if (r.id.empty()) {
+      const auto as = chosenAs.find(r.name);
+      r.id = as != chosenAs.end() ? as->second : backends::systemId(r.name);
+    }
+  if (list.empty()) ImGui::TextDisabled("None found. Plug one in, or check the system's sound settings.");
+  for (const auto& r : list) {
+    bool use = std::ranges::contains(layouts_.devices, r.id);
     const bool last = use && layouts_.devices.size() == 1;
     ImGui::BeginDisabled(last);
-    if (ImGui::Checkbox(std::format("{}##use{}", desc.displayName, desc.id).c_str(), &use)) {
-      if (use) layouts_.devices.push_back(desc.id);
-      else std::erase(layouts_.devices, desc.id);
+    if (ImGui::Checkbox(std::format("{}##use{}", r.name, r.id).c_str(), &use)) {
+      if (use) layouts_.devices.push_back(r.id);
+      else std::erase(layouts_.devices, r.id);
       devicesChanged_ = true;  // at the next update(): this frame still draws with the sessions it began with
       markLayoutDirty();
     }
     ImGui::EndDisabled();
-  }
-  // Any other audio interface (docs/INTERFACES.md): every device of the system,
-  // speakers and HDMI included, except the ones a native backend drives. Each one ticked
-  // gets Tormix's software mixer.
-  {
-    const auto now = ImGui::GetTime();
-    if (now - systemDevicesAt_ > 3.0) {
-      systemDevicesAt_ = now;
-      systemDevices_.clear();
-      for (auto& d : audio::systemDevices())
-        if (d.outputs() > 0 && !backends::nativeAudioDevice(d.name)) systemDevices_.push_back(std::move(d));
-    }
-    // Chosen ones that aren't connected now stay listed, so they can be switched off. A choice
-    // saved under another name that means a connected device (audio::matchDevice: Linux, a name
-    // from ALSA's days) is that device's tick.
-    std::vector<std::pair<std::string, std::string>> rows;  // device name, what it has
-    std::map<std::string, std::string> chosenAs;             // device name: the id it was chosen under
-    for (const auto& d : systemDevices_)
-      rows.emplace_back(d.name, std::format("{} in, {} out", d.inputs(), d.outputs()));
-    for (const auto& id : layouts_.devices)
-      if (backends::kindOf(id) == "system") {
-        const auto name = backends::optionsFor(id, {}).device;
-        if (std::ranges::any_of(rows, [&](const auto& r) { return r.first == name; })) continue;
-        const auto means = std::ranges::find_if(systemDevices_, [&](const auto& d) { return audio::matchDevice(d.name, name); });
-        if (means != systemDevices_.end() && !std::ranges::contains(layouts_.devices, backends::systemId(means->name)))
-          chosenAs.emplace(means->name, id);
-        else
-          rows.emplace_back(name, "not connected");
-      }
-    if (!rows.empty()) {
-      ImGui::Dummy(ImVec2(0, 6));
-      caption("OTHER AUDIO INTERFACES");
-      ImGui::TextDisabled("Tormix mixes their inputs and what it plays in software (Settings > Audio for the latency).");
-    }
-    for (const auto& [name, what] : rows) {
-      const auto as = chosenAs.find(name);
-      const auto id = as != chosenAs.end() ? as->second : backends::systemId(name);
-      bool use = std::ranges::contains(layouts_.devices, id);
-      const bool last = use && layouts_.devices.size() == 1;
-      ImGui::BeginDisabled(last);
-      if (ImGui::Checkbox(std::format("{}##use{}", name, id).c_str(), &use)) {
-        if (use) layouts_.devices.push_back(id);
-        else std::erase(layouts_.devices, id);
-        devicesChanged_ = true;
-        markLayoutDirty();
-      }
-      ImGui::EndDisabled();
-      ImGui::SameLine();
-      ImGui::TextDisabled("%s", what.c_str());
-    }
+    ImGui::SetItemTooltip("%s", r.tip.c_str());
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", r.what.c_str());
   }
   ImGui::EndDisabled();
   if (fixedDevices_) ImGui::TextDisabled("Chosen on the command line (--backend) for this run.");
