@@ -19,6 +19,7 @@
 
 #include "tormix/audio/devices.hpp"
 #include "tormix/audio/output.hpp"
+#include "tormix/audio/playing_meter.hpp"
 #include "tormix/audio/soft_mixer.hpp"
 #include "tormix/mixer/event_queue.hpp"
 #include "tormix/mixer/taper.hpp"
@@ -534,6 +535,7 @@ class SystemBackend final : public IMixerBackend {
     gainsDirty_ = true;
     applyGainsLocked();
     audio::mixers::attach(shape_.name, mixer_, shape_.isDefaultOutput);
+    playing_.open(shape_.name, audio::mixers::bufferFrames());
     // The model below is the whole state: changes queued before it go, messages stay.
     events_.drainInto(discard_);
     for (auto& e : discard_)
@@ -550,6 +552,7 @@ class SystemBackend final : public IMixerBackend {
   void disconnect(const std::string& why) {
     if (!mixer_) return;
     ownStream_.close();
+    playing_.close();
     audio::mixers::detach(shape_.name);
     std::scoped_lock lock(mutex_);
     if (saveDirty_) saveStateLocked(), saveDirty_ = false;
@@ -566,6 +569,7 @@ class SystemBackend final : public IMixerBackend {
       disconnect(now ? "its channels changed" : "unplugged");
       return;
     }
+    if (!playing_.isOpen()) playing_.open(shape_.name, audio::mixers::bufferFrames());  // PipeWire restarted
     const int frames = mixer_->blockFrames() > 0 ? mixer_->blockFrames() : static_cast<int>(audio::mixers::bufferFrames());
     auto lat = audio::latencyOf(shape_.name, static_cast<unsigned>(frames));
     if (lat.outputMs <= 0 && ownStream_.isOpen())  // the system can't tell (Windows): its stream's figures
@@ -631,6 +635,11 @@ class SystemBackend final : public IMixerBackend {
       ev.levels.push_back({std::format("mix.{}.l", model_->mixes[k].id), mixer_->takeMixPeak(m, 0)});
       ev.levels.push_back({std::format("mix.{}.r", model_->mixes[k].id), mixer_->takeMixPeak(m, 1)});
     }
+    if (const int n = playing_.channels(); n > 0) {
+      const float l = playing_.takePeak(0), r = n > 1 ? playing_.takePeak(1) : l;
+      ev.levels.push_back({"device.out.l", l});
+      ev.levels.push_back({"device.out.r", r});
+    }
     events_.push(std::move(ev));
   }
 
@@ -650,6 +659,9 @@ class SystemBackend final : public IMixerBackend {
   Scenes scenes_;
   std::shared_ptr<audio::SoftMixer> mixer_;
   audio::Output ownStream_;
+  // Everything the device plays, other programs' sound too (Linux: PipeWire's monitor of its
+  // outputs), as the meters "device.out.l/r"; never open elsewhere.
+  audio::PlayingMeter playing_;
   unsigned ownFrames_ = 0;
   Clock::time_point retryStreamAt_{}, changedAt_{};
   std::string streamError_;

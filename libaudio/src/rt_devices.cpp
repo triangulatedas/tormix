@@ -15,6 +15,7 @@
 #endif
 
 #include <algorithm>
+#include <cstdlib>
 #include <map>
 #include <optional>
 #include <mutex>
@@ -243,6 +244,23 @@ std::optional<JackLook> lookJack() {
 
 }  // namespace
 
+std::string jackClientPattern(const std::string& client) {
+  std::string out = "^";
+  for (const char c : client) {
+    if (std::string_view("()[]{}*+?$^.|\\").contains(c)) out += '\\';
+    out += c;
+  }
+  return out + ':';
+}
+
+jack_client_t* openJackClient(const char* name, unsigned frames, unsigned rate) {
+  // PipeWire's JACK side reads the block a client wants from this when it connects.
+  static std::mutex envLock;
+  std::scoped_lock held(envLock);
+  if (frames > 0 && rate > 0) setenv("PIPEWIRE_LATENCY", std::format("{}/{}", frames, rate).c_str(), 1);
+  return jack_client_open(name, JackNoStartServer, nullptr);
+}
+
 std::optional<JackExtra> jackExtra(const std::string& name) {
   const auto card = jackCard(name);
   if (!card) return std::nullopt;
@@ -252,13 +270,7 @@ std::optional<JackExtra> jackExtra(const std::string& name) {
   // The first physical port of a client that way: its latency on the device's side.
   auto side = [&](const std::string& owner, unsigned long flags, jack_latency_callback_mode_t mode) -> std::optional<unsigned> {
     if (owner.empty()) return std::nullopt;
-    std::string pattern = "^";
-    for (const char c : owner) {
-      if (std::string_view("()[]{}*+?$^.|\\").contains(c)) pattern += '\\';
-      pattern += c;
-    }
-    pattern += ':';
-    const char** ports = jack_get_ports(client, pattern.c_str(), JACK_DEFAULT_AUDIO_TYPE, flags | JackPortIsPhysical);
+    const char** ports = jack_get_ports(client, jackClientPattern(owner).c_str(), JACK_DEFAULT_AUDIO_TYPE, flags | JackPortIsPhysical);
     if (!ports) return std::nullopt;
     std::optional<unsigned> out;
     if (ports[0])

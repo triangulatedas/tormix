@@ -209,6 +209,7 @@ class App {
   [[nodiscard]] std::vector<const Mix*> activeRoutes(const DeviceModel& m, const surface::DeviceLayout& layout) const;
   void drawMonitorStrip(float height);  // main out, mute/dim, speakers, phones (device.* params)
   void drawOutputsSection(float width);
+  void drawPlayingMeter(float width);
   // A scene: the device's mix (on the device) and the channels shown (in the layout).
   void recallScene(const DeviceModel& m, surface::DeviceLayout& layout, const std::string& name);
   void storeScene(const DeviceModel& m, surface::DeviceLayout& layout, const std::string& name);
@@ -272,7 +273,7 @@ class App {
   // A device without a mixer (an interface that only routes): a routing matrix, sources
   // (with levels) across, outputs down, a lit cell where they connect. Instead of strips.
   void drawRouterView(const DeviceModel& m, float height);
-  std::vector<audio::SystemDevice> systemDevices_;  // the devices list's plain interfaces, read now and then
+  std::vector<audio::SystemDevice> systemDevices_;  // the devices list: every interface that plays, read now and then
   double systemDevicesAt_ = -10.0;
   std::array<char, 48> gearName_{};
   int gearOutput_ = 0, gearCount_ = 8;

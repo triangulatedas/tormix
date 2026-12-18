@@ -157,19 +157,26 @@ only make the taskbar entry flash, not raise the window (KWin's focus-stealing p
 wants an activation token; then pass `XDG_ACTIVATION_TOKEN` in Activate's platform data).
 Until step 9 installs a desktop file, KDE shows a generic icon for the window.
 
-Linux step 5 begun (2026-12-18), audio through PipeWire: RtAudio's JACK back end, with
-PipeWire's `libjack` (`pipewire-jack`), so Tormix shares every device with other programs
-(ALSA directly made a device Tormix played through its own: no sound from a browser). ALSA
-when no JACK server runs.
+Linux step 5 begun (2026-12-18), audio through PipeWire's JACK side (`pipewire-jack`), so
+Tormix shares every device with other programs (ALSA directly made a device Tormix played
+through its own: no sound from a browser). ALSA through RtAudio when no PipeWire runs.
 - **Devices:** PipeWire shows a device as several JACK clients (the UR22mkII: "… Stereo Output"
   for its outputs, "… 0" for its inputs, "… Input 1/2" for split channels). `rt_devices.cpp`
   lists physical JACK ports only, groups their clients by PipeWire device (`pipewire_graph.cpp`:
   node, device and default output from the registry), names the device for PipeWire's device
   description ("Steinberg UR22mkII"), and plays to the client with the most physical playback
-  ports, records from the one with the most capture ports, in one stream.
-- **Block size:** `PIPEWIRE_LATENCY` set to the buffer setting before connecting; checked:
-  128 frames. The rate is the graph's (48 kHz here).
-- **RtAudio patch 6:** its JACK port pattern holds the client's whole name ("^name:").
+  ports, records from the one with the most capture ports.
+- **Stream:** Tormix's own (`jack_stream.cpp`), not RtAudio's: RtAudio's stops processing at
+  the first change of the graph's block, and PipeWire changes it whenever a program asks for
+  another (Tormix opened while Firefox held a large block, then fell silent). Any block up to
+  PipeWire's limit; its xruns count as late blocks. The buffer setting is asked for through
+  `PIPEWIRE_LATENCY`; PipeWire keeps the block while a JACK client runs (lock-quantum), so a
+  JACK program started first at 256 holds Tormix at 256.
+- **Latency, live:** the block now plus PipeWire's headroom on each side (4 ms key to sound,
+  8 ms input to output at 128 frames).
+- **All playing:** the Monitor strip of a system device ends in a meter of everything the
+  interface plays, other programs too (`PlayingMeter`: PipeWire's monitor ports of the output).
+  Linux only: elsewhere other programs' sound joins Tormix's in the driver.
 - Twin devices (two NVidia cards) are numbered "#2" in every list, on every system.
 - Settings that named a device as ALSA did ("Steinberg UR22mkII (USB Audio)") are chosen again.
 

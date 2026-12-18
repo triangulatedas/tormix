@@ -991,6 +991,29 @@ void App::drawOutputsSection(float w) {
     }
     ImGui::PopID();
   }
+  drawPlayingMeter(w);
+}
+
+// What the interface plays, every program's sound with Tormix's (Linux: PipeWire's monitor of
+// its outputs). Only where the backend sends it ("device.out.l/r"), at the strip's foot.
+void App::drawPlayingMeter(float w) {
+  const auto l = meterView("device.out.l"), r = meterView("device.out.r");
+  if (!l || !r) return;
+  ImGui::Spacing();
+  ImGui::Separator();
+  ImGui::Spacing();
+  caption("ALL PLAYING", w);
+  const float h = std::max(40.0f, ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ItemSpacing.y);
+  const float barW = std::min(10.0f, (w - 6.0f) * 0.5f);
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  const float x = p.x + (w - (barW * 2.0f + 3.0f)) * 0.5f;
+  auto* dl = ImGui::GetWindowDrawList();
+  ui::meterBar(dl, ImVec2(x, p.y), ImVec2(x + barW, p.y + h), *l, true);
+  ui::meterBar(dl, ImVec2(x + barW + 3.0f, p.y), ImVec2(x + barW * 2.0f + 3.0f, p.y + h), *r, true);
+  ImGui::Dummy(ImVec2(w, h));
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Everything the interface plays: Tormix and every other program (a browser, a player), together.\n"
+                      "Only a meter: other programs' levels are set in them or in the system's sound settings.");
 }
 
 void App::drawMonitorStrip(float height) {

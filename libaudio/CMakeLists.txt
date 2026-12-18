@@ -97,7 +97,8 @@ add_library(tormix_audio STATIC
   src/encode.cpp
   src/loudness.cpp
   src/offline.cpp
-  src/preset_info.cpp)
+  src/preset_info.cpp
+  src/playing_meter.cpp)
 target_include_directories(tormix_audio PUBLIC include)
 target_link_libraries(tormix_audio PUBLIC tormix_platform)
 if(APPLE)

@@ -13,20 +13,10 @@ namespace {
 // PipeWire's largest block (clock.quantum-limit); a bigger one is played as silence.
 constexpr unsigned kMaxFrames = 8192;
 
-// A pattern for exactly one client's ports.
-std::string clientPattern(const std::string& client) {
-  std::string out = "^";
-  for (const char c : client) {
-    if (std::string_view("()[]{}*+?$^.|\\").contains(c)) out += '\\';
-    out += c;
-  }
-  return out + ':';
-}
-
 std::vector<std::string> physicalPorts(jack_client_t* client, const std::string& owner, unsigned long direction) {
   std::vector<std::string> out;
   if (owner.empty()) return out;
-  if (const char** ports = jack_get_ports(client, clientPattern(owner).c_str(), JACK_DEFAULT_AUDIO_TYPE, direction | JackPortIsPhysical)) {
+  if (const char** ports = jack_get_ports(client, jackClientPattern(owner).c_str(), JACK_DEFAULT_AUDIO_TYPE, direction | JackPortIsPhysical)) {
     for (int i = 0; ports[i]; ++i) out.emplace_back(ports[i]);
     jack_free(ports);
   }
@@ -38,14 +28,7 @@ std::vector<std::string> physicalPorts(jack_client_t* client, const std::string&
 std::expected<void, std::string> JackStream::open(const JackCard& card, int outputs, int inputs, unsigned frames, Process process,
                                                   void* user) {
   close();
-  {
-    // PipeWire's JACK side takes the block a client wants from this when it connects (frames
-    // at the graph's rate).
-    static std::mutex envLock;
-    std::scoped_lock held(envLock);
-    if (frames > 0 && card.rate > 0) setenv("PIPEWIRE_LATENCY", std::format("{}/{}", frames, card.rate).c_str(), 1);
-    client_ = jack_client_open("Tormix", JackNoStartServer, nullptr);
-  }
+  client_ = openJackClient("Tormix", frames, card.rate);
   if (!client_) return std::unexpected(std::string("can't reach PipeWire's JACK side"));
   rate_ = jack_get_sample_rate(client_);
   capacity_ = kMaxFrames;

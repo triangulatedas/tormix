@@ -11,6 +11,9 @@
 // come from the last look instead of being asked again.
 
 #include <RtAudio.h>
+#if defined(__linux__)
+#include <jack/jack.h>
+#endif
 
 #include <memory>
 #include <mutex>
@@ -48,6 +51,12 @@ struct JackExtra {
   bool hasPlay = false, hasRecord = false;
 };
 std::optional<JackExtra> jackExtra(const std::string& name);
+// A JACK client of Tormix's (not activated): it asks PipeWire for `frames` at `rate` (the graph
+// takes the smallest block any client asks for, and keeps it while a JACK client runs: one asking
+// for more first would hold Tormix's stream at more). nullptr when no server runs.
+jack_client_t* openJackClient(const char* name, unsigned frames, unsigned rate);
+// A pattern (for jack_get_ports) of exactly one client's ports.
+std::string jackClientPattern(const std::string& client);
 #endif
 
 // An RtAudio for one API that keeps its warnings to itself (RtAudio prints them otherwise).
