@@ -442,6 +442,18 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    X11 plug-in windows (XWayland) and the run loop; rack pictures later. HALion, The Grand
    and Arturia have no Linux versions: try them through yabridge (Wine), and native ones
    (Surge XT, Pianoteq).
+   **Done on the dev machine (2026-12-19)** with Surge XT, Dexed and Odin 2 (Arch's
+   `surge-xt-vst3 dexed-vst3 odin2-synthesizer-vst3`): they load, play, open their windows,
+   keep their settings when closed and opened again, and give the rack its pictures.
+   - Windows: `plugin_window_linux.cpp`, a plain X11 window (in XWayland) the editor embeds
+     into, its events pumped from the main loop. Sizes in pixels.
+   - The run loop: plug-ins ask their frame for `Linux::IRunLoop` and hand it their X
+     connection and timers; Tormix's main loop runs them every frame (`audio::runLoop(0)`).
+   - Each bundle once: `/usr/lib64` is a link to `/usr/lib` on Arch, and the SDK searches both.
+   - A window takes other sizes when the editor can (`editorResizable()`); this was missing on
+     macOS and Windows too (the Mac and Windows halves still to build there).
+   Still open: yabridge for Windows plug-ins; the scale on a scaled screen (X11 plug-ins
+   under XWayland draw at 100 % unless KDE scales them); Pianoteq.
 7. **Scarlett** (see above). On Windows: through Focusrite's driver (`usb_win.cpp`, see
    "The Scarlett on Windows"); reads and writes work (settings, mixes, routing).
 8. **Quantum** (see above; investigation first, with the user).

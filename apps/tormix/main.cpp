@@ -282,6 +282,7 @@ int capturePlugin(const std::string& name, const std::filesystem::path& out) {
   const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(2500);
   while (std::chrono::steady_clock::now() < until) {
     SDL_PumpEvents();
+    tormix::desktop::pumpPluginWindows();
     tormix::audio::runLoop(30);
   }
   int pw = 0, ph = 0;
@@ -311,6 +312,7 @@ int capturePlugin(const std::string& name, const std::filesystem::path& out) {
     };
     while (!finished() && std::chrono::steady_clock::now() < limit) {
       SDL_PumpEvents();
+      tormix::desktop::pumpPluginWindows();
       tormix::audio::runLoop(20);
     }
     std::lock_guard lock(shot->m);
@@ -665,6 +667,12 @@ int main(int argc, char** argv) {
     int frame = 0;
     while (running) {
       updateTray();
+#if defined(__linux__)
+      // Plug-in windows and the plug-ins' own descriptors and timers: Linux has no system loop
+      // for them, this is it (plugin_window.hpp, audio::runLoop).
+      tormix::desktop::pumpPluginWindows();
+      tormix::audio::runLoop(0);
+#endif
       SDL_Event e;
       while (SDL_PollEvent(&e)) {
         ImGui_ImplSDL3_ProcessEvent(&e);

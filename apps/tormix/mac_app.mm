@@ -278,6 +278,14 @@ void resizePluginWindow(PluginWindow* w, int width, int height) {
   w->delegate.quiet = NO;
 }
 
+void setPluginWindowResizable(PluginWindow* w, bool resizable) {
+  if (!w || !w->window) return;
+  NSWindowStyleMask style = w->window.styleMask;
+  if (resizable) style |= NSWindowStyleMaskResizable;
+  else style &= ~NSWindowStyleMaskResizable;
+  w->window.styleMask = style;
+}
+
 void raisePluginWindow(PluginWindow* w) {
   if (w) [w->window makeKeyAndOrderFront:nil];
 }

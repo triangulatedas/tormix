@@ -1,4 +1,7 @@
 #include "tormix/audio/instrument.hpp"
+#if defined(__linux__)
+#include <poll.h>
+#endif
 #include "tormix/platform/paths.hpp"
 #include "tormix/platform/text.hpp"
 
@@ -81,6 +84,88 @@ constexpr int kEditParams = 96;  // ... of which an editor's edits may take (the
 
 using platform::lower;
 
+#if defined(__linux__)
+// The host's run loop a Linux plug-in asks its frame for (VST3's Linux::IRunLoop): it hands
+// over the file descriptors it waits on (its X connection) and its timers, and the host calls
+// them back from the UI thread. Tormix runs it from its main loop (runLoop()).
+class RunLoop : public Linux::IRunLoop {
+ public:
+  tresult PLUGIN_API registerEventHandler(Linux::IEventHandler* handler, Linux::FileDescriptor fd) override {
+    if (!handler || fd < 0) return kInvalidArgument;
+    fds_.push_back({handler, fd});
+    return kResultTrue;
+  }
+  tresult PLUGIN_API unregisterEventHandler(Linux::IEventHandler* handler) override {
+    std::erase_if(fds_, [&](const Fd& f) { return f.handler == handler; });
+    return kResultTrue;
+  }
+  tresult PLUGIN_API registerTimer(Linux::ITimerHandler* handler, Linux::TimerInterval ms) override {
+    if (!handler) return kInvalidArgument;
+    const auto every = std::chrono::milliseconds(std::max<Linux::TimerInterval>(ms, 1));
+    timers_.push_back({handler, every, std::chrono::steady_clock::now() + every});
+    return kResultTrue;
+  }
+  tresult PLUGIN_API unregisterTimer(Linux::ITimerHandler* handler) override {
+    std::erase_if(timers_, [&](const Timer& t) { return t.handler == handler; });
+    return kResultTrue;
+  }
+  tresult PLUGIN_API queryInterface(const TUID want, void** obj) override {
+    if (FUnknownPrivate::iidEqual(want, Linux::IRunLoop::iid) || FUnknownPrivate::iidEqual(want, FUnknown::iid)) {
+      *obj = this;
+      return kResultTrue;
+    }
+    *obj = nullptr;
+    return kNoInterface;
+  }
+  uint32 PLUGIN_API addRef() override { return 1; }  // one for the whole program
+  uint32 PLUGIN_API release() override { return 1; }
+
+  // Waits up to `ms` for a descriptor, then calls what is due. A handler may unregister
+  // itself (or another) while called: each is looked up again before its call.
+  void run(int ms) {
+    const auto now = std::chrono::steady_clock::now();
+    for (const auto& t : timers_)
+      ms = std::min<int>(ms, static_cast<int>(std::max<long long>(
+                                 0, std::chrono::duration_cast<std::chrono::milliseconds>(t.next - now).count())));
+    std::vector<pollfd> polls;
+    for (const auto& f : fds_) polls.push_back({f.fd, POLLIN, 0});
+    if (!polls.empty()) ::poll(polls.data(), polls.size(), ms);
+    else if (ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    const auto fds = fds_;
+    for (std::size_t i = 0; i < polls.size() && i < fds.size(); ++i)
+      if (polls[i].revents && std::ranges::any_of(fds_, [&](const Fd& f) { return f.handler == fds[i].handler; }))
+        fds[i].handler->onFDIsSet(fds[i].fd);
+    const auto later = std::chrono::steady_clock::now();
+    const auto timers = timers_;
+    for (const auto& t : timers) {
+      if (later < t.next) continue;
+      auto it = std::ranges::find(timers_, t.handler, &Timer::handler);
+      if (it == timers_.end()) continue;
+      it->next = later + it->every;
+      t.handler->onTimer();
+    }
+  }
+
+ private:
+  struct Fd {
+    Linux::IEventHandler* handler;
+    int fd;
+  };
+  struct Timer {
+    Linux::ITimerHandler* handler;
+    std::chrono::milliseconds every;
+    std::chrono::steady_clock::time_point next;
+  };
+  std::vector<Fd> fds_;
+  std::vector<Timer> timers_;
+};
+
+RunLoop& runLoopHere() {
+  static RunLoop loop;
+  return loop;
+}
+#endif
+
 // Where a plug-in's editor asks for another size.
 class Frame : public IPlugFrame {
  public:
@@ -97,6 +182,9 @@ class Frame : public IPlugFrame {
       addRef();
       return kResultTrue;
     }
+#if defined(__linux__)
+    if (FUnknownPrivate::iidEqual(want, Linux::IRunLoop::iid)) return runLoopHere().queryInterface(want, obj);
+#endif
     *obj = nullptr;
     return kNoInterface;
   }
@@ -864,6 +952,13 @@ void runLoop(int ms) {
     if (now >= until) break;
     MsgWaitForMultipleObjects(0, nullptr, FALSE, static_cast<DWORD>(until - now), QS_ALLINPUT);
   }
+#elif defined(__linux__)
+  // The plug-ins' descriptors and timers (RunLoop), for `ms` (0: what is due now).
+  const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+  do {
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count();
+    runLoopHere().run(static_cast<int>(std::max<long long>(0, left)));
+  } while (std::chrono::steady_clock::now() < until);
 #else
   std::this_thread::sleep_for(std::chrono::milliseconds(ms));
 #endif

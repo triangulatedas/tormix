@@ -894,12 +894,12 @@ void SoftSynths::openEditor(const midi::SoftInstrument& si) {
         // The user closed it: a last picture (its latest settings), then detach the plug-in,
         // while its view still exists.
         if (auto e = editors_.find(id); e != editors_.end() && pendingPictures_.contains(id)) {
-          int w = 0, h = 0;
-          const auto rgba = capturePluginWindow(e->second, w, h);
+          int pw = 0, ph = 0;
+          const auto rgba = capturePluginWindow(e->second, pw, ph);
           const auto file = capturedPicture(pendingPictures_[id].pluginId);
           std::error_code ec;
           std::filesystem::create_directories(file.parent_path(), ec);
-          if (!rgba.empty() && writePng(file, w, h, rgba)) picturesReady_->add(pendingPictures_[id].pluginId);
+          if (!rgba.empty() && writePng(file, pw, ph, rgba)) picturesReady_->add(pendingPictures_[id].pluginId);
         }
         pendingPictures_.erase(id);
         if (auto* i = rack_.instrument(id)) i->closeEditor();
@@ -929,6 +929,9 @@ void SoftSynths::openEditor(const midi::SoftInstrument& si) {
     editors_.erase(id);
     return;
   }
+  // Edges to drag where the editor can take other sizes (Surge XT); set before its size, so
+  // Windows sizes the new frame around it.
+  setPluginWindowResizable(w, inst->editorResizable());
   resizePluginWindow(w, size->width, size->height);
   // No picture of it yet: take one once it has drawn (for the rack).
   {

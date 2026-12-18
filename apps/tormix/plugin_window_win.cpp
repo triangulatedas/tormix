@@ -125,6 +125,15 @@ void resizePluginWindow(PluginWindow* w, int width, int height) {
   w->sizing = false;
 }
 
+void setPluginWindowResizable(PluginWindow* w, bool resizable) {
+  if (!w || !w->hwnd || w->resizable == resizable) return;
+  w->resizable = resizable;
+  SetWindowLongPtrW(w->hwnd, GWL_STYLE, static_cast<LONG_PTR>(styleFor(resizable) | WS_VISIBLE));
+  w->sizing = true;  // the frame changes, the content doesn't: no onResize for that
+  SetWindowPos(w->hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+  w->sizing = false;
+}
+
 void raisePluginWindow(PluginWindow* w) {
   if (!w || !w->hwnd) return;
   if (IsIconic(w->hwnd)) ShowWindow(w->hwnd, SW_RESTORE);

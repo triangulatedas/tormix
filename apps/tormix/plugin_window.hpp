@@ -1,10 +1,10 @@
 #pragma once
 // A window for a plug-in's own editor, and pictures of it for the rack.
 // macOS: mac_app.mm (NSWindow/NSView). Windows: plugin_window_win.cpp (HWND, sizes in
-// pixels). Linux: not yet (X11 is step 6 of docs/PORT_PLAN.md): call only where
-// TORMIX_HAS_PLUGIN_WINDOWS is set.
+// pixels). Linux: plugin_window_linux.cpp (an X11 window, in XWayland on a Wayland desktop;
+// sizes in pixels).
 
-#if defined(__APPLE__) || defined(_WIN32)
+#if defined(__APPLE__) || defined(_WIN32) || defined(__linux__)
 #define TORMIX_HAS_PLUGIN_WINDOWS 1
 #endif
 
@@ -22,6 +22,8 @@ PluginWindow* openPluginWindow(const std::string& title, int width, int height, 
                                std::function<void()> onClose, std::function<void(int, int)> onResize);
 void* pluginWindowView(PluginWindow* w);  // the NSView* for the plug-in
 void resizePluginWindow(PluginWindow* w, int width, int height);
+// Edges to drag or not: set once the editor is open and says whether it can take other sizes.
+void setPluginWindowResizable(PluginWindow* w, bool resizable);
 void raisePluginWindow(PluginWindow* w);
 void closePluginWindow(PluginWindow* w);  // closes it without calling onClose
 void freePluginWindow(PluginWindow* w);   // after the user closed it (onClose was called)
@@ -36,5 +38,12 @@ std::vector<std::uint8_t> capturePluginWindow(PluginWindow* w, int& width, int& 
 // card): ScreenCaptureKit, for this app's own windows, which needs no permission (macOS
 // 14.4+). Answers later, on another thread: `done(rgba, width, height)`, empty on failure.
 void captureWindowAsShown(PluginWindow* w, std::function<void(std::vector<std::uint8_t>, int, int)> done);
+// Linux: the windows' events (closed, resized), from the main loop, every frame. Elsewhere
+// the system's own event loop delivers them.
+#if defined(__linux__)
+void pumpPluginWindows();
+#else
+inline void pumpPluginWindows() {}
+#endif
 
 }  // namespace tormix::desktop

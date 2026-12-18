@@ -135,7 +135,8 @@ class Instrument {
 bool namesTellApart(const std::vector<Instrument::Program>& programs);
 
 // Lets the main thread's run loop work for `ms` milliseconds (plug-ins use its timers and
-// messages); for programs without a UI loop of their own (tormix-cli).
+// messages); for programs without a UI loop of their own (tormix-cli). Linux: there is no
+// system loop for plug-ins, Tormix's is theirs: the app calls this every frame (0 ms).
 void runLoop(int ms);
 
 }  // namespace tormix::audio
