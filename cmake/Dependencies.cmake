@@ -160,7 +160,8 @@ if(TORMIX_BUILD_DESKTOP)
   FetchContent_Declare(imgui
     URL https://github.com/ocornut/imgui/archive/refs/tags/v1.91.8.tar.gz
     URL_HASH SHA256=db3a2e02bfd6c269adf0968950573053d002f40bdfb9ef2e4a90bce804b0f286
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_LIST_DIR}/patch_imgui.cmake)  # tooltips clear of their control
   FetchContent_MakeAvailable(imgui)
   find_package(OpenGL REQUIRED)
   add_library(imgui STATIC
