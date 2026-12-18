@@ -91,8 +91,8 @@ class Frame : public IPlugFrame {
     view->onSize(r);
     return kResultTrue;
   }
-  tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
-    if (FUnknownPrivate::iidEqual(iid, IPlugFrame::iid) || FUnknownPrivate::iidEqual(iid, FUnknown::iid)) {
+  tresult PLUGIN_API queryInterface(const TUID want, void** obj) override {
+    if (FUnknownPrivate::iidEqual(want, IPlugFrame::iid) || FUnknownPrivate::iidEqual(want, FUnknown::iid)) {
       *obj = this;
       addRef();
       return kResultTrue;

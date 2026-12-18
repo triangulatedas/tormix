@@ -402,10 +402,13 @@ std::expected<Reel, std::string> readReel(const fs::path& dir) {
 
 std::vector<fs::path> listReels(const fs::path& folder) {
   std::vector<std::pair<fs::file_time_type, fs::path>> found;
+  // A folder it may not look into is skipped (a reel can't be in it), never an exception.
   std::error_code ec;
-  for (const auto& e : fs::directory_iterator(folder, ec))
-    if (e.is_directory() && fs::exists(e.path() / "reel.json"))
-      found.emplace_back(fs::last_write_time(e.path() / "reel.json", ec), e.path());
+  for (auto it = fs::directory_iterator(folder, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+    std::error_code look;
+    if (!it->is_directory(look) || !fs::exists(it->path() / "reel.json", look)) continue;
+    found.emplace_back(fs::last_write_time(it->path() / "reel.json", look), it->path());
+  }
   std::ranges::sort(found, std::greater{}, &decltype(found)::value_type::first);
   std::vector<fs::path> out;
   for (auto& [t, p] : found) out.push_back(std::move(p));

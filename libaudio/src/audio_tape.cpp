@@ -209,10 +209,10 @@ struct AudioTape::Ring {
 // ARMED's buffer of one source: the last seconds of its input, written by the audio thread
 // only, and its level every 10 ms (for where the sound starts).
 struct AudioTape::PreBuffer {
-  PreBuffer(int ch, unsigned r, double seconds)
+  PreBuffer(int ch, unsigned r, double length)
       : channels(ch),
         rate(r),
-        frames(static_cast<std::size_t>(std::ceil(seconds * r))),
+        frames(static_cast<std::size_t>(std::ceil(length * r))),
         buf(frames * static_cast<std::size_t>(ch), 0.0f),
         slotFrames(std::max<std::size_t>(1, r / 100)),
         slots(frames / slotFrames + 2),

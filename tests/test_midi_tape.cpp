@@ -485,6 +485,26 @@ TEST_CASE("reel: saved and loaded, files named after the tracks") {
   std::filesystem::remove_all(dir);
 }
 
+#if !defined(_WIN32)
+TEST_CASE("reel: the list skips a folder it may not look into - no exception") {
+  const auto root = tormix::test::tempPath("tormix-test-reels");
+  std::filesystem::remove_all(root);
+  std::vector<TapeTrack> tracks;
+  tracks.push_back({.id = "t1", .events = {{1.0, Message::noteOn(1, 60, 100)}, {2.0, Message::noteOff(1, 60)}}});
+  REQUIRE(saveReel(root / "Song", tracks, [](const std::string&) { return std::string("Piano"); }));
+  // Another user's folder next to it (as in /tmp): its contents can't be looked at.
+  const auto closed = root / "closed";
+  std::filesystem::create_directories(closed);
+  std::filesystem::permissions(closed, std::filesystem::perms::none);
+  std::vector<std::filesystem::path> reels;
+  CHECK_NOTHROW(reels = listReels(root));
+  REQUIRE(reels.size() == 1);
+  CHECK(reels[0].filename() == "Song");
+  std::filesystem::permissions(closed, std::filesystem::perms::owner_all);
+  std::filesystem::remove_all(root);
+}
+#endif
+
 TEST_CASE("reel: a take's first note at its very start survives saving (ARMED, pre-roll) - a missing take file costs that take") {
   const auto dir = tormix::test::tempPath("tormix-test-reel-grid");
   std::filesystem::remove_all(dir);

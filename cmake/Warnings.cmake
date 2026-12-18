@@ -3,6 +3,11 @@ if(MSVC)
   target_compile_options(tormix_warnings INTERFACE /W4 /permissive- /utf-8)
 else()
   target_compile_options(tormix_warnings INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion)
+  # GCC also warns about designated initializers that leave members out (`{.pid = 1}`), which
+  # Tormix uses on purpose: the rest keep their defaults. Clang only warns without designators.
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(tormix_warnings INTERFACE -Wno-missing-field-initializers)
+  endif()
 endif()
 
 # Warnings as errors (CI, and before a release): -DTORMIX_WERROR=ON.

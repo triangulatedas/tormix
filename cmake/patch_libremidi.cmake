@@ -22,3 +22,21 @@ foreach(part copy move)
   endif()
 endforeach()
 file(WRITE ${file} "${src}")
+
+# libremidi 5.4.3's threaded ALSA input marks its client open even when the sequencer couldn't be
+# opened (the kernel's client slots full, no /dev/snd/seq), and open_port() then crashes on the
+# missing client. A failed client stays closed: open_port() says "not connected" instead.
+set(file include/libremidi/backends/alsa_seq/midi_in.hpp)
+file(READ ${file} src)
+set(from "      this->libremidi_handle_error(this->configuration, \"error creating eventfd.\");\n      return;\n    }\n\n    this->client_open_ = stdx::error{};\n")
+set(to "      this->libremidi_handle_error(this->configuration, \"error creating eventfd.\");\n      return;\n    }\n\n    // Tormix: not without a sequencer client (cmake/patch_libremidi.cmake)\n    if (!this->seq)\n      return;\n    this->client_open_ = stdx::error{};\n")
+string(FIND "${src}" "${from}" at)
+if(at EQUAL -1)
+  string(FIND "${src}" "${to}" done)
+  if(done EQUAL -1)
+    message(FATAL_ERROR "patch_libremidi.cmake: alsa_seq/midi_in.hpp's constructor isn't as expected; check the patch")
+  endif()
+else()
+  string(REPLACE "${from}" "${to}" src "${src}")
+  file(WRITE ${file} "${src}")
+endif()

@@ -31,6 +31,20 @@ namespace {
 
 constexpr std::string_view kClientName = "Tormix";
 
+// ALSA: every libremidi input, output and observer is a sequencer client of its own, named
+// "Tormix" (as other programs list it), and its port is visible to everyone, Tormix included.
+#if defined(__linux__)
+libremidi::alsa_seq::input_configuration alsaIn() { return {.client_name = std::string(kClientName)}; }
+libremidi::alsa_seq::output_configuration alsaOut() { return {.client_name = std::string(kClientName)}; }
+libremidi::alsa_seq::observer_configuration alsaObserver() { return {.client_name = std::string(kClientName)}; }
+#endif
+
+// A port of Tormix's own (ALSA lists them; CoreMIDI and WinMM don't). Never opened: each one
+// opened would make another, until the kernel's sequencer has no clients left.
+bool isOwnPort(const libremidi::port_information& p) {
+  return p.api == libremidi::API::ALSA_SEQ && p.device_name == kClientName;
+}
+
 // Display name, with stray spaces trimmed (the MIDISPORT 2x2 reports "MIDISPORT 2x2 Anniv A ").
 // WinMM: the system's own name; libremidi's display name adds a counter ("X-Touch 1"), and
 // ports with the same name are numbered here (number()).
@@ -66,6 +80,7 @@ std::vector<std::pair<PortInfo, Port>> number(std::vector<Port> ports, Direction
   const auto deviceNames = winmmNames.empty() ? std::map<std::string, detail::WinmmPort>{}
                                               : detail::winmmPortNames(dir == Direction::In, winmmNames);
   for (auto& p : ports) {
+    if (isOwnPort(p)) continue;
     PortInfo info;
     info.ref.name = portName(p);
     info.ref.location = usbLocation(p);
@@ -121,6 +136,9 @@ class InputImpl final : public Input {
             // WinMM hands SysEx over in buffers it has to be given back; 4 of 1 KB (libremidi's
             // default) run dry when a synth sends a bulk dump. The decoder joins the pieces.
             libremidi::winmm_input_configuration{.sysex_buffer_size = 8192, .sysex_buffer_count = 16}
+#elif defined(__linux__)
+            ,
+            alsaIn()
 #endif
         ) {}
 
@@ -138,7 +156,11 @@ class InputImpl final : public Input {
 
 class OutputImpl final : public Output {
  public:
+#if defined(__linux__)
+  explicit OutputImpl(PortRef ref) : ref_(std::move(ref)), out_(libremidi::output_configuration{}, alsaOut()) {}
+#else
   explicit OutputImpl(PortRef ref) : ref_(std::move(ref)) {}
+#endif
 
   std::string open(const libremidi::output_port& p) {
     if (auto err = out_.open_port(p, kClientName); err.is_set()) { const auto msg = err.message(); return std::string(msg.data(), msg.size()); }
@@ -168,7 +190,11 @@ struct Ports::Impl {
       .track_hardware = true,
       .track_virtual = true,
       .notify_in_constructor = false,
-  }};
+  }
+#if defined(__linux__)
+  , alsaObserver()
+#endif
+  };
   std::vector<PortInfo> known;  // as of the last poll()
 };
 

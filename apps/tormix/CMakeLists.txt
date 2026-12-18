@@ -132,6 +132,11 @@ if(APPLE)
   endif()
 endif()
 
+# Linux: the shell (platform_shell.hpp).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(tormix PRIVATE shell_linux.cpp)
+endif()
+
 # Windows: the icon in the .exe (Explorer, taskbar), and the shell (platform_shell.hpp).
 if(WIN32)
   set(TORMIX_ICO "${PROJECT_SOURCE_DIR}/design/logo/Tormix.ico")

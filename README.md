@@ -87,7 +87,7 @@ Other gear may well work; device-specific features need someone to add them.
 
 ## Status
 
-Tormix is a personal project, built for one real studio and growing one device at a time. It's **early (0.7.x)**: it works every day on **macOS**; the Windows port compiles and seems to work but isn't finished, and Linux is planned. Things will change, and saved files may change with them until 1.0.
+Tormix is a personal project, built for one real studio and growing one device at a time. It's **early (0.7.x)**: it works every day on **macOS**; the Windows port compiles and seems to work but isn't finished, and the Linux port (on TriOS) has started. Things will change, and saved files may change with them until 1.0.
 
 ## Getting it
 
@@ -112,6 +112,19 @@ cmake -B build-win -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build-win
 ctest --test-dir build-win -j 8
 build-win\apps\tormix\tormix.exe --backend mock
+```
+
+**Linux (TriOS; not finished):** the libraries, `tormix-cli` and the tests build and pass, and the
+app runs with the pretend mixer; the rest of the port is under way ([docs/PORT_PLAN.md](docs/PORT_PLAN.md)).
+You need GCC 15+ (or Clang), CMake and Ninja, and the development files SDL3 and Tormix use:
+
+```sh
+sudo pacman -S --needed base-devel cmake ninja git alsa-lib libx11 libxext libxrandr libxcursor \
+  libxi libxss libxkbcommon wayland wayland-protocols libdecor mesa dbus
+cmake -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build-linux
+ctest --test-dir build-linux -j 8
+build-linux/apps/tormix/tormix --backend mock
 ```
 
 ## The name

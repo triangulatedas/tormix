@@ -95,9 +95,30 @@ Plug-in windows are in `plugin_window.hpp` (Mac and Windows; Linux at step 6). L
 yet (`shell_linux.cpp`), so its desktop build doesn't link until then. The macOS version was declared feature complete on
 2026-12-04; this is the last big item in docs/TODO.md.
 
+Linux step 1 done (2026-12-18, on the dev machine: TriOS, GCC 16.2, KDE Plasma on Wayland, no
+rig): everything builds without a warning (`-DTORMIX_WERROR=ON`), all 350 tests pass, and
+`tormix --backend mock` runs natively on Wayland with Tormix's own window buttons. Found on the
+way: GCC warns about designated initializers that leave members out (off for GCC, as Tormix
+means them); `listReels` threw on a folder it may not read (in /tmp: systemd's private ones);
+the GL context asked for 3.0 core, which doesn't exist (now 3.2 core, `#version 150`,
+everywhere: Windows too). **ALSA lists a program's own MIDI ports**, unlike CoreMIDI and WinMM:
+every port Tormix opened made a "Tormix" port it then opened too, until the kernel's 64
+sequencer clients for programs were used up (63 here), and libremidi crashed on the client it
+couldn't make. Now Tormix's clients are named "Tormix", their ports are never listed, and
+libremidi is patched to report the failed client (`patch_libremidi.cmake`). For step 4: each
+libremidi input and output is still a client of its own (4 here; a rig of 20 ports needs 20 of
+the 64): one shared client (libremidi's `context`) is better. `shell_linux.cpp` is in, with what
+is simple working (no frame, double-click on the toolbar, autostart, the portal's dialogs
+through SDL, the folder in the file manager) and the rest marked "Step 3": notifications, the
+Trash, one Tormix at a time, selecting a file in Dolphin, the save dialog's suggested name
+(SDL 3.2 doesn't pass it to the portal).
+
 Decided (2026-12-05):
-- Targets: **Ubuntu 26.04.1 LTS and newer**, and **Windows 11** (not 10). APIs that only
-  exist on these systems are fine, such as Windows MIDI Services and per-process loopback.
+- Targets: **TriOS** (changed 2026-12-18, was Ubuntu 26.04.1 LTS): the user's own Linux
+  distribution, based on Arch and tuned for audio and gaming (KDE Plasma on Wayland,
+  PipeWire, zen kernel, GCC 16). And **Windows 11** (not 10). APIs that only exist on these
+  systems are fine, such as Windows MIDI Services and per-process loopback. Other
+  distributions are welcome, not a goal.
 - **Windows first** (changed 2026-12-05, was Linux first), then Linux. Windows work happens on
   the user's Windows 11 PC; Linux work on a Linux dev machine. The steps below are written for
   Linux; Windows follows the same order (see "Then Windows 11").
@@ -138,7 +159,7 @@ Decided (2026-12-05):
 | Plug-in windows | NSWindow/NSView | X11 window + VST3 `IRunLoop` (Wayland only via XWayland) | HWND (done) |
 | Rack pictures | ScreenCaptureKit | XGetImage / skip at first | PrintWindow (done) |
 | `runLoop` (`instrument.cpp`) | CFRunLoop | drive the `IRunLoop` fds/timers | message pump (done) |
-| DAW watch (`daw_watch.cpp`) | libproc | `/proc` | Toolhelp32 (done) |
+| DAW watch (`daw_watch.cpp`) | libproc | `/proc`, Linux DAWs (below) | Toolhelp32 (done) |
 | Device list, "device lost", driver volume/mute (`libaudio/src/devices.cpp`, `output.cpp`) | Core Audio | ALSA (+ PipeWire) | WASAPI, `IAudioEndpointVolume` (done) |
 | USB vendor requests (Notepad source chooser) | IOKit | libusb | WinUSB, on an interface that has it (below) |
 | Audio streams | RtAudio Core Audio | RtAudio ALSA; turn on PipeWire/JACK (switched off in `Dependencies.cmake` today) | RtAudio ASIO + WASAPI (done) |
@@ -302,26 +323,49 @@ USB pass-through: no.
 - MIDI isn't part of the lag: an identity request to the INTEGRA-7 and its reply take
   ~1.5 ms through WinMM (midisrv).
 
+## The DAW watch on Linux (decided 2026-12-18)
+
+Cubase, Nuendo, Logic, Studio One, Pro Tools, FL Studio, Ableton Live and Reason don't run on
+Linux. The ones that do: **Ardour** (and Mixbus), **Bitwig Studio**, **REAPER**, **Qtractor**,
+**Rosegarden**, **MusE**, **LMMS**, Zrythm, Renoise, Tracktion Waveform. Program names come
+from `/proc/<pid>/comm` (15 characters) or the executable's name: `ardour8` /
+`ardour-8.x`, `bitwig-studio` (its Java process: match on the command line), `reaper`,
+`qtractor`. They show with their proper names ("Ardour 8", "Bitwig Studio").
+
+What "stepping aside" means changes too. Through PipeWire, a DAW and Tormix share the audio
+interface (both are clients of the same graph), so Tormix need not let go of the audio. What
+still clashes: the control surfaces (the X-Touch in Mackie mode, the KeyLab's DAW port) and
+MIDI devices both drive. So on Linux a running DAW pauses the surfaces and controllers, and
+the audio stays unless the user says otherwise (to decide when trying it).
+
 ## Steps (Linux)
 
-1. **Build on the box:** install the toolchain (GCC 15 or Clang, CMake, Ninja, ALSA,
-   libusb, X11/Wayland dev packages for SDL3), configure, fix compile errors. First the
-   libraries + `tormix-cli` + tests (`TORMIX_BUILD_DESKTOP=OFF`), then the desktop app.
+1. **Build on the box:** install the toolchain (GCC 16, CMake, Ninja; ALSA, libusb,
+   X11/Wayland, PipeWire/JACK and D-Bus development files are on TriOS already), configure,
+   fix compile errors. First the libraries + `tormix-cli` + tests
+   (`TORMIX_BUILD_DESKTOP=OFF`), then the desktop app (a stub `shell_linux.cpp` first so it
+   links; the GL context asks for 3.0 core, which doesn't exist: 3.2 core, `#version 150`).
    Write the package list into README.
 2. **Tests green** on Linux (`ctest`).
 3. **App shell:** split `mac_app.hpp` into a platform interface (`platform_shell.hpp`)
    with a Mac and a Linux implementation: tray, start at login, dialogs, show in folder,
    Ctrl shortcuts, own window bar.
 4. **MIDI:** port list, rig routing, virtual ports, SysEx on the real devices.
-5. **Audio:** RtAudio on ALSA/PipeWire, the system backend (`backends/system`), device
+5. **Audio:** RtAudio's JACK back end, served by PipeWire (`pipewire-jack`), ALSA as fallback, the system backend (`backends/system`), device
    lost/driver volume, latency limit, recording and export.
 6. **VST3:** load `.so` plug-ins from `~/.vst3`, `/usr/lib/vst3`, `/usr/local/lib/vst3`;
-   X11 plug-in windows and the run loop; rack pictures later.
+   X11 plug-in windows (XWayland) and the run loop; rack pictures later. HALion, The Grand
+   and Arturia have no Linux versions: try them through yabridge (Wine), and native ones
+   (Surge XT, Pianoteq).
 7. **Scarlett** (see above). On Windows: through Focusrite's driver (`usb_win.cpp`, see
    "The Scarlett on Windows"); reads and writes work (settings, mixes, routing).
 8. **Quantum** (see above; investigation first, with the user).
-9. **Package:** AppImage or .deb + a `.desktop` file and icon; "installed = latest build"
+9. **Package:** for TriOS (a PKGBUILD, or part of the distribution) + a `.desktop` file and icon; "installed = latest build"
    like on the Mac.
+
+Where the work happens (2026-12-18): steps 1–3, and what can be tried without the rig in 5
+and 6 (the computer's own audio, native plug-ins), on the Linux dev machine (TriOS, no rig).
+The rig parts (4, the rig side of 5, 7, 8) on a second TriOS machine connected to the rig.
 
 Then Windows 11, same order (build, shell, MIDI via Windows MIDI Services, ASIO/WASAPI,
 HWND plug-in windows, Quantum via Universal Control for Windows, Scarlett via the
@@ -329,8 +373,9 @@ Focusrite driver's own channel: direct USB is not possible there).
 
 ## Open questions
 
-- Which desktop session on the Linux box: Wayland (Ubuntu default) or X11? Plug-in
-  windows need X11/XWayland.
-- PipeWire as the audio path (Ubuntu default) or plain ALSA / JACK for low latency?
-- Package format: AppImage, .deb or just "build and run" for now?
-- How the repo gets to the Linux box and back (a private remote, or git bundles).
+- Desktop session: KDE Plasma on Wayland (TriOS). Plug-in windows need XWayland; check
+  they sit well next to Tormix's Wayland window.
+- Audio path: JACK through PipeWire proposed (all of an interface's channels, low latency,
+  shared with the DAW); not confirmed yet.
+- Package format: a PKGBUILD, shipped with TriOS, or just "build and run" for now?
+- How the repo gets to the rig's TriOS machine (the GitHub remote, as here?).

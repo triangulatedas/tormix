@@ -7,6 +7,7 @@
 //   Windows: shell_win.cpp. The window has no system frame either: the toolbar is the top
 //          of the window, and Tormix draws its own minimise / maximise / close buttons at its
 //          right end (kOwnWindowButtons); dragging and resizing go through SDL's hit test.
+//   Linux: shell_linux.cpp. Like Windows: no frame, Tormix's own buttons, SDL's hit test.
 
 #include <functional>
 #include <string>
