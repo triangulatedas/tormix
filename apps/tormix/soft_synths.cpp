@@ -122,7 +122,21 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
   const auto now = std::chrono::steady_clock::now();
   // The user's device, else the interface whose mixer Tormix shows, else the system output.
   // Its inputs: for the recorder, and for a software mixer on that device (docs/INTERFACES.md).
-  const std::string deviceSetting = rig.audio.device.empty() ? target.device : rig.audio.device;
+  if (!rig.audio.device.empty() && now >= chosenCheckAt_) {
+    chosenCheckAt_ = now + std::chrono::seconds(2);
+#if defined(__linux__)
+    // PipeWire's devices, a few milliseconds (systemDevicePresent() can't tell there yet).
+    const bool missing = !audio::findSystemDevice(rig.audio.device);
+#else
+    const bool missing = !audio::systemDevicePresent(rig.audio.device);
+#endif
+    if (missing != chosenMissing_ && !target.device.empty())
+      status_ = missing ? std::format("{} isn't connected: the instruments play on {}", rig.audio.device, target.device)
+                        : std::format("{} is back: the instruments play there", rig.audio.device);
+    chosenMissing_ = missing;
+  }
+  const bool useChosen = !rig.audio.device.empty() && !(chosenMissing_ && !target.device.empty());
+  const std::string deviceSetting = useChosen ? rig.audio.device : target.device;
   const audio::Output::Settings wanted{deviceSetting, static_cast<unsigned>(std::max(16, rig.audio.bufferFrames)),
                                        recorderNeeded_ || audio::mixers::wantsInputs(deviceSetting)};
   if (rack_.output().isOpen() && wanted != opened_) {

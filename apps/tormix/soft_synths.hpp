@@ -82,6 +82,7 @@ class SoftSynths {
   // The open stream, for the recorder: its device ("" = closed) and inputs.
   [[nodiscard]] std::string streamDevice() const { return rack_.output().isOpen() ? rack_.output().device() : std::string{}; }
   [[nodiscard]] int streamInputs() const { return rack_.output().inputChannels(); }
+  [[nodiscard]] int streamChannels() const { return rack_.output().isOpen() ? rack_.output().channels() : 0; }
   void detach(midi::Engine& engine);  // before the engine goes
 
   // A copy of an instrument for an export (docs/EXPORT.md, "Master"): loaded offline at
@@ -161,6 +162,10 @@ class SoftSynths {
   std::chrono::steady_clock::time_point retryAudioAt_{};
   std::chrono::steady_clock::time_point rateCheckAt_{};  // when to compare the device's rate with the stream's
   std::string audioError_;
+  // The device chosen in Settings > Audio isn't there (unplugged, swapped for another): the
+  // interface whose mixer Tormix shows instead, until it is back. Looked at every two seconds.
+  bool chosenMissing_ = false;
+  std::chrono::steady_clock::time_point chosenCheckAt_{};
   std::map<std::string, Failure> failed_;
   std::string status_;
   bool statesChanged_ = false;
