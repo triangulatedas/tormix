@@ -629,13 +629,27 @@ int main(int argc, char** argv) {
       SDL_SetWindowSize(window, winFrame.w, winFrame.h);
       SDL_SetWindowPosition(window, winFrame.x, winFrame.y);
     }
+    // Wayland tells no program where its window is: on KDE KWin does (keepWindowPlace), and
+    // puts it back there when it is shown.
+    bool placeFromKwin = false;
+#if defined(__linux__)
+    if (keepFrame && std::string_view(SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "") == "wayland") {
+      std::optional<std::pair<int, int>> at;
+      if (saved && (saved->x != 0 || saved->y != 0)) at = std::pair{saved->x, saved->y};  // 0,0: from before, unknown
+      placeFromKwin = tormix::desktop::keepWindowPlace(at, [&winFrame, window](int x, int y) {
+        if (SDL_GetWindowFlags(window) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) return;
+        winFrame.x = x;
+        winFrame.y = y;
+      });
+    }
+#endif
     // The normal frame follows the window while it is neither maximized nor full screen.
     auto noteFrame = [&] {
       const auto flags = SDL_GetWindowFlags(window);
       winFrame.maximized = (flags & SDL_WINDOW_MAXIMIZED) != 0;
       winFrame.fullscreen = (flags & SDL_WINDOW_FULLSCREEN) != 0;
       if (winFrame.maximized || winFrame.fullscreen || (flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN))) return;
-      SDL_GetWindowPosition(window, &winFrame.x, &winFrame.y);
+      if (!placeFromKwin) SDL_GetWindowPosition(window, &winFrame.x, &winFrame.y);
       SDL_GetWindowSize(window, &winFrame.w, &winFrame.h);
     };
     auto keepWindowFrame = [&] {
@@ -747,6 +761,7 @@ int main(int argc, char** argv) {
     }
     keepWindowFrame();
 #if defined(__linux__)
+    if (placeFromKwin) tormix::desktop::forgetWindowPlace();
     if (tray) tormix::desktop::hideTrayIcon();
 #else
     if (tray) SDL_DestroyTray(tray);

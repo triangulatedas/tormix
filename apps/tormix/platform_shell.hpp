@@ -13,7 +13,9 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct SDL_Window;
@@ -117,6 +119,14 @@ inline constexpr const char* kAppId = "io.github.triangulatedas.Tormix";
 // these on the main thread. False when the desktop has no tray (then try again later).
 bool showTrayIcon(const std::vector<std::uint8_t>& rgba, int size, std::function<void()> open, std::function<void()> quit);
 void hideTrayIcon();
+
+// KDE on Wayland: the window where it was. Wayland lets no program place its own window, so
+// KWin put Tormix's in the middle each time it was shown (from the tray, at a start). A KWin
+// script puts it at `at` whenever it appears, and tells `moved` (on the main thread) where it
+// is whenever it moves. False without KWin (other desktops place it themselves).
+bool keepWindowPlace(std::optional<std::pair<int, int>> at, std::function<void(int x, int y)> moved);
+// At the end: the script taken away.
+void forgetWindowPlace();
 #endif
 
 // "Start at login" (macOS: a login item; Windows: the user's Run key, with --at-login).
