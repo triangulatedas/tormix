@@ -129,7 +129,7 @@ TEST_CASE("broken files: a reel.json that isn't one is an error - a broken MIDI 
   for (const auto& e : fs::directory_iterator(dir))
     if (e.path().extension() == ".mid") mids.push_back(e.path());
   REQUIRE_FALSE(mids.empty());
-  for (const std::string& garbage : {std::string("MThd"), std::string("MThd\0\0\0\x06\0\x01\0\x01\x01\xF4MTrk\0\0\xFF\xFF", 26),
+  for (const std::string& garbage : {std::string("MThd"), std::string("MThd\0\0\0\x06\0\x01\0\x01\x01\xF4MTrk\0\0\xFF\xFF", 22),
                                     std::string(1000, '\xFF')}) {
     for (const auto& m : mids) write(m, garbage);
     std::expected<Reel, std::string> r;
@@ -148,6 +148,7 @@ TEST_CASE("broken files: readSmf on bytes that aren't a MIDI file is an error") 
       {'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 1, 0, 1, 0x01, 0xF4, 'M', 'T', 'r', 'k', 0x7F, 0, 0, 0},  // track longer than the file
       {'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xF4, 'M', 'T', 'r', 'k', 0, 0, 0, 4, 0x00, 0x90, 60},  // cut off
       {'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xF4, 'M', 'T', 'r', 'k', 0, 0, 0, 6, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF},  // endless delta
+      {'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xF4, 'M', 'T', 'r', 'k', 0, 0, 0, 2, 0x00, 0xFF},  // a meta event's last byte
   };
   for (const auto& bytes : cases) {
     CAPTURE(bytes.size());
@@ -155,6 +156,8 @@ TEST_CASE("broken files: readSmf on bytes that aren't a MIDI file is an error") 
   }
   CHECK_FALSE(readSmf(cases[0]));
   CHECK_FALSE(readSmf(cases[1]));
+  CHECK_FALSE(readSmf(cases[3]));  // cut short: an error, not the events that are left
+  CHECK(readSmf(cases[6]));        // a meta event with no room left ends the track
 }
 
 TEST_CASE("layout store: saving where it can't write is an error - the file there stays as it was") {

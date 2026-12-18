@@ -113,6 +113,20 @@ through SDL, the folder in the file manager) and the rest marked "Step 3": notif
 Trash, one Tormix at a time, selecting a file in Dolphin, the save dialog's suggested name
 (SDL 3.2 doesn't pass it to the portal).
 
+Linux step 2 done (2026-12-18): all tests pass ten times in a row in parallel, and again
+under AddressSanitizer and UndefinedBehaviorSanitizer (a build of its own: `-fsanitize=
+address,undefined`, Debug, `TORMIX_BUILD_DESKTOP=OFF`). They found three tests reading past
+their own data (a made-up MIDI file 4 bytes shorter than the test said, which had hidden that
+a reel's MIDI file cut short loaded as if fine; two X-Touch tests reading every SysEx as if 15
+bytes long), a read past a track's end in `readSmf` (a meta event at its last byte), and a
+signed overflow in 32-bit integer export. Fixed: a track longer than its file is now an error
+(the reel lists it as a problem), a meta event with no room ends its track. Left alone: LAME
+and Vorbis report undefined shifts and one index out of bounds inside their own code (old,
+known upstream). Two tests are opt-in by environment and were run by hand:
+`TORMIX_TEST_SYSTEM_DEVICE="Default ALSA Device"` passes; the VST3 ones need a Linux VST3
+instrument (step 6). Seen on the way, for step 5: ALSA's devices list with 0 Hz and no latency
+figures, and the two NVidia cards' outputs come out with the same names.
+
 Decided (2026-12-05):
 - Targets: **TriOS** (changed 2026-12-18, was Ubuntu 26.04.1 LTS): the user's own Linux
   distribution, based on Arch and tuned for audio and gaming (KDE Plasma on Wayland,

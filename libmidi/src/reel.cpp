@@ -150,7 +150,10 @@ std::expected<std::vector<TapeEvent>, std::string> readSmf(std::span<const std::
       --t;
       continue;
     }
-    const std::size_t end = std::min(b.size(), at + 8 + u32(at + 4));
+    // A track longer than what is left: the file was cut short (written when the computer
+    // went down). Its takes are a problem to report, not events to guess at.
+    if (u32(at + 4) > b.size() - at - 8) return std::unexpected("a MIDI file cut short");
+    const std::size_t end = at + 8 + u32(at + 4);
     std::size_t p = at + 8;
     std::uint64_t tick = 0;
     std::uint8_t running = 0;
@@ -168,6 +171,7 @@ std::expected<std::vector<TapeEvent>, std::string> readSmf(std::span<const std::
       if (p >= end) break;
       std::uint8_t status = b[p];
       if (status == 0xFF) {  // meta
+        if (p + 1 >= end) break;  // no room for its type: the track ends here (nothing read past it)
         const std::uint8_t type = b[p + 1];
         p += 2;
         const auto len = var();
