@@ -1,6 +1,11 @@
 #include "tormix/audio/devices.hpp"
 #include "tormix/platform/text.hpp"
 
+#include <format>
+#include <map>
+#include <string>
+#include <vector>
+
 #ifdef __APPLE__
 #include <mutex>
 #include <map>
@@ -436,6 +441,12 @@ std::string asioStem(std::string_view name) {
   return out;
 }
 }  // namespace
+
+void numberTwins(std::vector<std::string>& names) {
+  std::map<std::string, int> seen;
+  for (auto& n : names)
+    if (const int count = ++seen[n]; count > 1) n = std::format("{} #{}", n, count);
+}
 
 bool matchDevice(std::string_view name, std::string_view setting) {
   if (name == setting || platform::containsNoCase(name, setting)) return true;

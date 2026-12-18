@@ -36,6 +36,10 @@ std::vector<SystemDevice> systemDevices();
 // Scarlett or Clarett. On Windows ASIO's devices come first in systemDevices().
 // Every place that looks a device up by its setting uses this, so they all find the same one.
 bool matchDevice(std::string_view name, std::string_view setting);
+// Devices of the same name told apart, in place, in the system's order: the first keeps its
+// name, the next are "... #2", "... #3" (as twin MIDI ports are). Linux: two graphics cards
+// both call their outputs "HDA NVidia (HDMI 0)".
+void numberTwins(std::vector<std::string>& names);
 // The device a setting means: the one of that very name, else the first matchDevice() finds.
 std::optional<SystemDevice> findSystemDevice(std::string_view setting);
 // Whether the system has an audio device a setting means (matchDevice), cheaply: names only,

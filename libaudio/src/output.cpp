@@ -192,8 +192,8 @@ std::expected<void, std::string> Output::openOne(int apiNumber, const std::strin
   // ID numbers are the RtAudio object's own: found again by name.
   unsigned id = 0;
   RtAudio::DeviceInfo info;
-  for (const unsigned d : rt.getDeviceIds()) {
-    if (auto i = rt.getDeviceInfo(d); i.name == name) {
+  for (auto& [d, i] : rt::namedDevices(rt)) {  // twins by their numbered names
+    if (i.name == name) {
       id = d;
       info = std::move(i);
       break;

@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <numbers>
+#include <string>
 #include <vector>
 #include <zlib.h>
 
@@ -875,4 +876,11 @@ TEST_CASE("presets: the programs in HALion Sonic's slots, from its packed saved 
   CHECK_FALSE(sounds.empty());
   // Not packed, or a D16 state: no slots.
   CHECK(tormix::audio::stateSounds(tormix::platform::asBytes(vstpreset({{"Comp", std::string(500, '\x01')}}))).empty());
+}
+
+TEST_CASE("audio devices: twins get numbers - the first keeps its name") {
+  std::vector<std::string> names{"HDA NVidia (HDMI 0)", "HDA NVidia (HDMI 1)", "HDA NVidia (HDMI 0)", "Jabra", "HDA NVidia (HDMI 0)"};
+  tormix::audio::numberTwins(names);
+  CHECK(names == std::vector<std::string>{"HDA NVidia (HDMI 0)", "HDA NVidia (HDMI 1)", "HDA NVidia (HDMI 0) #2", "Jabra",
+                                          "HDA NVidia (HDMI 0) #3"});
 }

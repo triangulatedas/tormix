@@ -28,6 +28,7 @@
 #include <atomic>
 #include <cctype>
 #include <cerrno>
+#include <cmath>
 #include <chrono>
 #include <cstdlib>
 #include <ctime>
@@ -631,12 +632,25 @@ float placeWindowButtons(SDL_Window*, float) { return 0.0f; }
 
 bool isDoubleClick() {
   // Neither KWin nor X11 tells a double-click on a part of the window SDL hands to it for
-  // moving, so Tormix tells it: two mouse-downs on the title bar within the usual time.
-  // The hit test asks on each mouse-down there.
-  static Uint64 last = 0;
+  // moving, so Tormix tells it: two presses on the title bar, close in time and place.
+  // The hit test is asked on every pointer move too (for the cursor), and SDL notes a move's
+  // position (in fractions of a pixel) before asking; a press comes where the pointer already
+  // is. So an ask at exactly the last ask's position is a press. (The button state can't tell:
+  // once KWin has taken a press for a move, SDL never hears the button come up.)
+  float x = 0, y = 0;
+  SDL_GetMouseState(&x, &y);
+  static float lastAskX = -1e9f, lastAskY = -1e9f;
+  const bool press = x == lastAskX && y == lastAskY;
+  lastAskX = x;
+  lastAskY = y;
+  if (!press) return false;
+  static Uint64 lastPress = 0;
+  static float pressX = 0, pressY = 0;
   const Uint64 now = SDL_GetTicks();
-  const bool twice = last != 0 && now - last <= 400;
-  last = twice ? 0 : now;
+  const bool twice = lastPress != 0 && now - lastPress <= 400 && std::abs(x - pressX) <= 6 && std::abs(y - pressY) <= 6;
+  lastPress = twice ? 0 : now;
+  pressX = x;
+  pressY = y;
   return twice;
 }
 

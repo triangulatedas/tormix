@@ -1,4 +1,5 @@
 #include "rt_devices.hpp"
+#include "tormix/audio/devices.hpp"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -8,6 +9,8 @@
 #endif
 
 #include <algorithm>
+#include <map>
+#include <format>
 #include <cctype>
 #include <chrono>
 #include <string_view>
@@ -37,6 +40,16 @@ int skipAsio(const char* name) {
 }
 }  // namespace
 #endif
+
+std::vector<std::pair<unsigned, RtAudio::DeviceInfo>> namedDevices(RtAudio& rt) {
+  std::vector<std::pair<unsigned, RtAudio::DeviceInfo>> out;
+  for (const unsigned id : rt.getDeviceIds()) out.emplace_back(id, rt.getDeviceInfo(id));
+  std::vector<std::string> names;
+  for (const auto& [id, info] : out) names.push_back(info.name);
+  tormix::audio::numberTwins(names);
+  for (std::size_t i = 0; i < out.size(); ++i) out[i].second.name = std::move(names[i]);
+  return out;
+}
 
 std::unique_ptr<RtAudio> make(RtAudio::Api api) {
 #ifdef _WIN32
@@ -74,8 +87,7 @@ bool asioHereImpl() {
 std::vector<Device> lookAsio() {
   std::vector<Device> out;
   auto rt = make(RtAudio::WINDOWS_ASIO);
-  for (const unsigned id : rt->getDeviceIds()) {
-    auto info = rt->getDeviceInfo(id);
+  for (auto& [id, info] : namedDevices(*rt)) {
     if (info.inputChannels == 0 && info.outputChannels == 0) continue;
     // ASIO has no default device (RtAudio calls the first one that): the system's is WASAPI's.
     info.isDefaultOutput = info.isDefaultInput = false;
@@ -100,8 +112,7 @@ std::vector<Device> asioDevices() {
 std::vector<Device> devices() {
   auto out = asioDevices();
   auto rt = make(RtAudio::WINDOWS_WASAPI);
-  for (const unsigned id : rt->getDeviceIds()) {
-    auto info = rt->getDeviceInfo(id);
+  for (auto& [id, info] : namedDevices(*rt)) {
     if (info.inputChannels == 0 && info.outputChannels == 0) continue;
     out.push_back({RtAudio::WINDOWS_WASAPI, std::move(info)});
   }
@@ -131,8 +142,7 @@ long asioResets() { return InterlockedCompareExchange(&tormix_asio_resets, 0, 0)
 std::vector<Device> devices() {
   std::vector<Device> out;
   auto rt = make(RtAudio::UNSPECIFIED);
-  for (const unsigned id : rt->getDeviceIds()) {
-    auto info = rt->getDeviceInfo(id);
+  for (auto& [id, info] : namedDevices(*rt)) {
     if (info.inputChannels == 0 && info.outputChannels == 0) continue;
     out.push_back({rt->getCurrentApi(), std::move(info)});
   }

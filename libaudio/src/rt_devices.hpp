@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tormix::audio::rt {
@@ -29,6 +30,12 @@ std::vector<Device> devices();
 
 // An RtAudio for one API that keeps its warnings to itself (RtAudio prints them otherwise).
 std::unique_ptr<RtAudio> make(RtAudio::Api api);
+
+// Every device of `rt`'s API with its RtAudio id, in RtAudio's order, with twins numbered
+// (numberTwins in devices.hpp). Settings and the app know a device by this name; opening one
+// finds it again here.
+std::vector<std::pair<unsigned, RtAudio::DeviceInfo>> namedDevices(RtAudio& rt);
+
 
 // Whether this thread can use ASIO: its drivers need a single-threaded COM apartment.
 bool asioHere();
