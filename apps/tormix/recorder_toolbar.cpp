@@ -583,7 +583,8 @@ std::string RecorderView::trashReel(const std::filesystem::path& dir) {
       newReel();
     }
   }
-  return {};
+  // Said: the new reel after the last one may well have the same name ("Reel 1").
+  return std::format("\"{}\" is in the {}", dir.filename().string(), kTrashName);
 }
 
 void RecorderView::drawEditTools() {
@@ -659,8 +660,9 @@ void RecorderView::drawReelMenu() {
         if (ImGui::MenuItem(name.c_str(), nullptr, current) && !current) {
           openReel(r);
         }
-        // Another reel: a trash can at the row's end while the mouse is on the row.
-        if (!current && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem)) {
+        // A trash can at the row's end while the mouse is on the row: the open reel's too (the
+        // last one left has no other row; trashReel() opens the newest other, or a new one).
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem) && (!current || (!recording_ && !exporting_.valid() && !livePass_.active()))) {
           const float h = ImGui::GetTextLineHeight() + 2.0f;
           ImGui::SameLine(rowEnd - h);
           ImGui::SetCursorPosY(rowY - 1.0f);
@@ -669,7 +671,9 @@ void RecorderView::drawReelMenu() {
           const bool hot = ImGui::IsItemHovered();
           ui::drawIcon(ImGui::GetWindowDrawList(), ui::Icon::Trash, ImVec2(a.x + h * 0.5f, a.y + h * 0.5f), h,
                        hot ? theme::kStateWarning : ImGui::GetColorU32(ImGuiCol_TextDisabled));
-          if (hot) ImGui::SetTooltip("Move \"%s\" to the %s", name.c_str(), kTrashName);
+          if (hot)
+            ImGui::SetTooltip(current ? "Move \"%s\" to the %s; the newest other reel opens (or a new one)" : "Move \"%s\" to the %s", name.c_str(),
+                              kTrashName);
         }
         ImGui::PopID();
       }
