@@ -127,6 +127,36 @@ known upstream). Two tests are opt-in by environment and were run by hand:
 instrument (step 6). Seen on the way, for step 5: ALSA's devices list with 0 Hz and no latency
 figures, and the two NVidia cards' outputs come out with the same names.
 
+Linux step 3 written (2026-12-18), the shell (`shell_linux.cpp`): all of it over the session's
+D-Bus through sd-bus (libsystemd), on a thread of its own; what the bus hears for the app runs
+on the main thread through `SDL_RunOnMainThread`. No GTK, no appindicator.
+- **One Tormix at a time:** the bus name `io.github.triangulatedas.Tormix` (`kAppId`, also the
+  Wayland app id: the desktop file's name in step 9). A second start calls the first one's
+  `org.freedesktop.Application.Activate` and exits. Checked: the second start exits at once.
+- **Tray:** SDL's tray needs GTK3 and libayatana-appindicator (not on TriOS), so Tormix is its
+  own StatusNotifierItem with a `com.canonical.dbusmenu` menu (Open Tormix, Quit Tormix), on a
+  bus connection of its own: closing it takes the icon away. Registered again when plasmashell
+  restarts. Checked: KDE's watcher lists it, the icon and menu answer, Quit from the menu ends
+  Tormix and the item goes.
+- **Notifications:** `org.freedesktop.Notifications`, the same tag replaces the last one, a
+  click opens the window. Checked with a stand-in `reaper`: "Paused for REAPER", then "Tormix
+  took over again" replacing it.
+- **Dialogs:** the portal's FileChooser called directly, with the suggested name, the folder,
+  a filter and the window as parent; SDL's dialogs where there is no portal.
+- **File manager:** `FileManager1.ShowItems` (Dolphin selects the file) / `ShowFolders`;
+  `xdg-open` without it.
+- **Trash:** the freedesktop Trash in libplatform (`freedesktop.cpp`, tested): the home Trash,
+  or `$topdir/.Trash-$uid` on another file system.
+- **DAW watch:** Ardour, Mixbus, Bitwig Studio, REAPER, Qtractor, Rosegarden, MusE, LMMS,
+  Zrythm, Renoise, Waveform, Tracktion, from `/proc` (tested).
+To try at the screen: moving, resizing and snapping the frameless window on KWin and
+double-clicking the toolbar; the tray (left click, the menu); a click on a notification; the
+save dialog (export) and the folder dialog (reels folder); Show in file manager; deleting a
+reel (back from Dolphin's Trash); start at login. Possible snag: a second start's Activate may
+only make the taskbar entry flash, not raise the window (KWin's focus-stealing prevention
+wants an activation token; then pass `XDG_ACTIVATION_TOKEN` in Activate's platform data).
+Until step 9 installs a desktop file, KDE shows a generic icon for the window.
+
 Decided (2026-12-05):
 - Targets: **TriOS** (changed 2026-12-18, was Ubuntu 26.04.1 LTS): the user's own Linux
   distribution, based on Arch and tuned for audio and gaming (KDE Plasma on Wayland,
@@ -164,9 +194,9 @@ Decided (2026-12-05):
 
 | Area | macOS today | Linux | Windows 11 |
 |---|---|---|---|
-| Menu-bar mode, dock | `mac_app.mm` | SDL3 tray (`SDL_CreateTray`) | SDL3 tray |
+| Menu-bar mode, dock | `mac_app.mm` | own StatusNotifierItem over D-Bus (SDL's needs GTK + appindicator) | SDL3 tray |
 | Start at login | ServiceManagement | `~/.config/autostart/*.desktop` | registry `Run` key |
-| Save / folder dialogs | `mac_app.mm` | SDL3 dialogs (portal) | SDL3 dialogs |
+| Save / folder dialogs | `mac_app.mm` | the portal's FileChooser over D-Bus (SDL's as fallback) | IFileDialog (done) |
 | Show in Finder | `showInFinder` | `xdg-open` (or the FileManager1 D-Bus call to select a file) | `explorer /select,` |
 | Window bar | native buttons in the toolbar | borderless + SDL hit test, own buttons | done |
 | Shortcuts | Cmd | Ctrl (`key_bindings.cpp`) | Ctrl |

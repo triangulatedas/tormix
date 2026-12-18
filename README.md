@@ -120,7 +120,7 @@ You need GCC 15+ (or Clang), CMake and Ninja, and the development files SDL3 and
 
 ```sh
 sudo pacman -S --needed base-devel cmake ninja git alsa-lib libx11 libxext libxrandr libxcursor \
-  libxi libxss libxkbcommon wayland wayland-protocols libdecor mesa dbus
+  libxi libxss libxkbcommon wayland wayland-protocols libdecor mesa dbus systemd-libs
 cmake -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build-linux
 ctest --test-dir build-linux -j 8

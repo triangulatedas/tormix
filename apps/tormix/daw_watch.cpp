@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <filesystem>
+#include <format>
 #include <string_view>
 #include <vector>
 
@@ -9,11 +11,10 @@
 
 #if defined(__APPLE__)
 #include <libproc.h>
-#elif defined(_WIN32)
-#include <cctype>
-
+#elif defined(_WIN32) || defined(__linux__)
 #include "tormix/platform/processes.hpp"
 #endif
+#include <cctype>
 
 namespace tormix::desktop {
 
@@ -28,6 +29,35 @@ bool isDawName(const std::string& programName) {
   // Whole words only: Ableton Live's program on the Mac is just "Live"; "Reason" but not
   // ReasonLabs (an antivirus on Windows).
   return n == "live" || n == "fl64" || n == "reason" || n.starts_with("reason ");
+}
+
+std::string linuxDawName(std::string_view program) {
+  const std::string n = platform::lower(program);
+  // The program's name, then the major version where its file carries one: "ardour-8.12.0",
+  // "ardour8" and "mixbus10" keep it ("Ardour 8"), Waveform's "Waveform13" too.
+  struct Daw {
+    std::string_view prefix, shown;
+    bool version;  // a major version follows the prefix (digits, maybe after '-')
+  };
+  static constexpr std::array<Daw, 12> kDaws{{
+      {"ardour", "Ardour", true},       {"mixbus", "Mixbus", true},         {"bitwigstudio", "Bitwig Studio", false},
+      {"bitwig-studio", "Bitwig Studio", false}, {"reaper", "REAPER", false}, {"qtractor", "Qtractor", false},
+      {"rosegarden", "Rosegarden", false}, {"lmms", "LMMS", false},        {"zrythm", "Zrythm", false},
+      {"renoise", "Renoise", false},    {"waveform", "Waveform", true},     {"tracktion", "Tracktion", true},
+  }};
+  for (const auto& d : kDaws) {
+    if (!n.starts_with(d.prefix)) continue;
+    std::string_view rest = std::string_view(n).substr(d.prefix.size());
+    if (!d.version) return std::string(d.shown);
+    if (rest.starts_with('-')) rest.remove_prefix(1);
+    std::size_t digits = 0;
+    while (digits < rest.size() && std::isdigit(static_cast<unsigned char>(rest[digits]))) ++digits;
+    return digits > 0 ? std::format("{} {}", d.shown, rest.substr(0, digits)) : std::string(d.shown);
+  }
+  // MusE, but not MuseScore: "muse" alone or with its version ("muse4").
+  if (n.starts_with("muse") && std::ranges::all_of(n.substr(4), [](unsigned char c) { return std::isdigit(c); }))
+    return "MusE";
+  return {};
 }
 
 std::string findRunningDaw() {
@@ -54,6 +84,14 @@ std::string findRunningDaw() {
         !platform::equalsNoCase(n, "fl64"))
       n.insert(digits, " ");
     return n;
+  }
+#elif defined(__linux__)
+  // Its process name (15 letters at most) or its program file: Ardour's script starts
+  // "ardour-8.12.0", Bitwig's launcher "BitwigStudio".
+  for (const auto& p : platform::listProcesses()) {
+    if (auto shown = linuxDawName(p.name); !shown.empty()) return shown;
+    if (const auto file = std::filesystem::path(p.path).filename().string(); !file.empty())
+      if (auto shown = linuxDawName(file); !shown.empty()) return shown;
   }
 #endif
   return {};

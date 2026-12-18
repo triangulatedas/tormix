@@ -132,9 +132,12 @@ if(APPLE)
   endif()
 endif()
 
-# Linux: the shell (platform_shell.hpp).
+# Linux: the shell (platform_shell.hpp), over the session's D-Bus through sd-bus (libsystemd).
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
   target_sources(tormix PRIVATE shell_linux.cpp)
+  target_link_libraries(tormix PRIVATE PkgConfig::SYSTEMD)
 endif()
 
 # Windows: the icon in the .exe (Explorer, taskbar), and the shell (platform_shell.hpp).

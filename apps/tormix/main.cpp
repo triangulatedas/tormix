@@ -434,6 +434,10 @@ int main(int argc, char** argv) {
   // A second start shows the running Tormix's window instead. Screenshots and plug-in
   // pictures are tools that run beside it.
   if (opts->screenshot.empty() && opts->capturePlugin.empty() && !tormix::desktop::claimSingleInstance()) return 0;
+#if defined(__linux__)
+  // The window's app id on Wayland: the desktop file's name, for its icon and name.
+  SDL_SetHint(SDL_HINT_APP_ID, tormix::desktop::kAppId);
+#endif
   if (!SDL_Init(SDL_INIT_VIDEO)) {
     std::println(stderr, "SDL_Init failed: {}", SDL_GetError());
     return 1;
@@ -571,6 +575,21 @@ int main(int argc, char** argv) {
       tormix::desktop::showInDock(false);
       shown = false;
     };
+#if defined(__linux__)
+    // Tormix's own tray icon (platform_shell.hpp): SDL's needs GTK and appindicator.
+    bool tray = false;
+    auto updateTray = [&] {
+      if (app.keepRunning() == tray) return;
+      if (tray) {
+        tormix::desktop::hideTrayIcon();
+        tray = false;
+        return;
+      }
+      constexpr int kTrayPx = 64;
+      tray = tormix::desktop::showTrayIcon(tormix::desktop::logoPixels(kTrayPx, false), kTrayPx,
+                                           [] { openWindow = true; }, [] { quit = true; });
+    };
+#else
     SDL_Tray* tray = nullptr;
     auto updateTray = [&] {
       if (app.keepRunning() == (tray != nullptr)) return;
@@ -594,6 +613,7 @@ int main(int argc, char** argv) {
       entry(1, nullptr, nullptr);
       entry(2, "Quit Tormix", [](void*, SDL_TrayEntry*) { quit = true; });
     };
+#endif
     // Started by the login: straight to the menu bar (the notification area on Windows).
     const bool startHidden = app.keepRunning() && opts->screenshot.empty() && tormix::desktop::startedAtLogin();
     tormix::desktop::onReopen([] { openWindow = true; });
@@ -726,7 +746,11 @@ int main(int argc, char** argv) {
       SDL_GL_SwapWindow(window);
     }
     keepWindowFrame();
+#if defined(__linux__)
+    if (tray) tormix::desktop::hideTrayIcon();
+#else
     if (tray) SDL_DestroyTray(tray);
+#endif
     tormix::desktop::onReopen({});
     tormix::desktop::routeAboutMenu({});  // the app goes away with this scope
     SDL_SetWindowHitTest(window, nullptr, nullptr);
