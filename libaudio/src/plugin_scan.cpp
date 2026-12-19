@@ -232,8 +232,10 @@ Cache scan(const Cache& cache, const std::vector<std::string>& probeCommand,
   Cache out;
   for (const auto& file : files()) {
     const auto modified = modifiedSeconds(file);
+    const bool windows = windowsBridge(file);
     if (auto it = known.find(file); it != known.end() && it->second->modified == modified) {
       out.files.push_back(*it->second);
+      for (auto& p : out.files.back().plugins) p.windows = windows;  // a cache from before the mark
       continue;
     }
     if (progress) progress(file);
@@ -243,6 +245,7 @@ Cache scan(const Cache& cache, const std::vector<std::string>& probeCommand,
     if (auto text = run(args, timeoutSeconds); !text) f.error = text.error();
     else if (auto list = pluginsFromJson(*text); !list) f.error = list.error();
     else f.plugins = std::move(*list);
+    for (auto& p : f.plugins) p.windows = windows;
     out.files.push_back(std::move(f));
   }
   return out;

@@ -131,7 +131,32 @@ TEST_CASE("plugins: cache and probe output survive JSON, listed by vendor and na
   CHECK(*probed == std::vector<Plugin>{grand});
   CHECK_FALSE(pluginsFromJson("Segmentation fault"));
   CHECK_FALSE(cacheFromJson("[]"));
+
+  auto bridged = grand;
+  bridged.windows = true;
+  const auto marked = pluginsFromJson(toJson(std::vector<Plugin>{bridged}));
+  REQUIRE(marked);
+  CHECK(marked->at(0).windows);
 }
+
+#if defined(__linux__)
+TEST_CASE("plugins: a bundle yabridge made is told by its link to the Windows plug-in") {
+  namespace fs = std::filesystem;
+  using tormix::audio::plugins::windowsBridge;
+  const auto dir = tormix::test::tempPath("tormix-yabridge");
+  fs::remove_all(dir);
+  const auto windowsPlugin = dir / "drive_c" / "Surge XT.vst3";
+  fs::create_directories(windowsPlugin);
+  const auto bridge = dir / "yabridge" / "Surge XT.vst3";
+  fs::create_directories(bridge / "Contents" / "x86_64-linux");
+  CHECK_FALSE(windowsBridge(bridge));  // a Linux bundle
+  fs::create_directory_symlink(windowsPlugin, bridge / "Contents" / "x86_64-win");
+  CHECK(windowsBridge(bridge));
+  fs::remove_all(windowsPlugin);  // the Windows plug-in removed: the link leads nowhere
+  CHECK_FALSE(windowsBridge(bridge));
+  fs::remove_all(dir);
+}
+#endif
 
 #include "tormix/audio/midi_queue.hpp"
 

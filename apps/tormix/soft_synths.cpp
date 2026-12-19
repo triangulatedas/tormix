@@ -416,8 +416,10 @@ std::optional<midi::SoftInstrument> SoftSynths::drawAddWindow(bool* open, const 
       vendor = v;
       ImGui::TextDisabled("%s", vendor.c_str());
     }
-    ImGui::PushID(p.id.c_str());
-    if (ImGui::Selectable(("   " + p.name).c_str(), chosen_ && chosen_->id == p.id)) chosen_ = p;
+    // By file too: a Windows plug-in through yabridge has the class ID of its Linux version.
+    ImGui::PushID((p.id + p.file.string()).c_str());
+    const bool picked = chosen_ && chosen_->id == p.id && chosen_->file == p.file;
+    if (ImGui::Selectable(("   " + p.name + (p.windows ? "  (Windows)" : "")).c_str(), picked)) chosen_ = p;
     ImGui::PopID();
   }
   if (list.empty()) ImGui::TextDisabled(scanning ? "Looking..." : "No VST3 instruments found");
@@ -426,7 +428,7 @@ std::optional<midi::SoftInstrument> SoftSynths::drawAddWindow(bool* open, const 
   if (ImGui::Button(scanning ? "Looking for plug-ins..." : "Look again", ImVec2(-FLT_MIN, 0))) startScan(true);
   ImGui::EndDisabled();
   if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-    ImGui::SetTooltip("Reads every VST3 plug-in on this Mac again (each in a process of its own,\n"
+    ImGui::SetTooltip("Reads every VST3 plug-in on this computer again (each in a process of its own,\n"
                       "so one that crashes can't take Tormix with it)");
   ImGui::EndChild();
   ImGui::SameLine();
@@ -443,6 +445,7 @@ std::optional<midi::SoftInstrument> SoftSynths::drawAddWindow(bool* open, const 
     const auto& p = *chosen_;
     ImGui::TextUnformatted(p.name.c_str());
     ImGui::TextDisabled("%s · %s · version %s", shortVendor(p.vendor).c_str(), p.categories.c_str(), p.version.c_str());
+    if (p.windows) ImGui::TextDisabled("The Windows version, through yabridge (Wine)");
     ImGui::Spacing();
     if (addPair_ < 0) {
       // 3/4 when it can be heard, else the first that can.

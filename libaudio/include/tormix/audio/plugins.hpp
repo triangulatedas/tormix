@@ -25,6 +25,7 @@ struct Plugin {
   std::string version;
   std::string categories;  // "Instrument|Piano" (VST3 sub-categories)
   std::filesystem::path file;
+  bool windows = false;  // Linux: the Windows version, through yabridge (Wine); see windowsBridge()
   [[nodiscard]] bool instrument() const;  // an instrument (not an effect)
   bool operator==(const Plugin&) const = default;
 };
@@ -51,6 +52,11 @@ std::expected<std::vector<Plugin>, std::string> pluginsFromJson(std::string_view
 // The picture of its window a plug-in ships (VST3 "snapshots": Contents/Resources/Snapshots/
 // <class id>_snapshot[_2.0x].png); the sharpest one, or "" when there is none.
 std::filesystem::path snapshot(const std::filesystem::path& file, std::string_view classId);
+
+// A bundle yabridge made for a Windows plug-in (Linux, yabridgectl sync: ~/.vst3/yabridge):
+// a Linux stub that runs the Windows plug-in in Wine, which Contents/x86_64-win points to. Its
+// class ID is the Windows plug-in's, the same as a native Linux version's where there is one.
+bool windowsBridge(const std::filesystem::path& file);
 
 // Every plug-in in the cache, sorted by vendor, then name.
 std::vector<Plugin> all(const Cache& cache);
