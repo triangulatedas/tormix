@@ -326,7 +326,12 @@ std::optional<Session> connect(const Options& o) {
     }
   }
 
-  Session s{desc->create(tormix::backends::optionsFor(o.backend, o.backendOptions)), std::nullopt};
+  // What a backend keeps of a device (what the device can't tell) is shared with the desktop
+  // app: its settings folder's Devices.
+  auto options = o.backendOptions;
+  if (options.stateDir.empty())
+    if (const auto dir = tormix::platform::prefDir(); !dir.empty()) options.stateDir = dir / "Devices";
+  Session s{desc->create(tormix::backends::optionsFor(o.backend, options)), std::nullopt};
   if (auto r = s.backend->start(); !r) {
     std::println(stderr, "start failed: {}", r.error().message);
     return std::nullopt;

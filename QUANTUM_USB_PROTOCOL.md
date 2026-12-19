@@ -240,6 +240,9 @@ from the status each time: LED brightness, dim amount, mute button mode, main an
 phones 1/2 and S/PDIF sources, mute, dim, speaker switching (mode, then id 6 = 1 as the service
 does) and the speakers, In 5 trim, In 7 gain, In 3 HPF, In 5 pad. Not tried on the device: 48V,
 auto gain (it sets the gain itself), the link.
+- **Input names** (section 1, `St32` id 0): acked; they can't be read back. Universal Control's
+  names are "In  1".."In  8", "S/PDIF  1/2", "ADAT  1".."ADAT  16", "USB  1".."USB  10" (two
+  spaces), written at every connect.
 - **Mute and dim** are one value (id 0): Tormix sends both bits.
 - **Speakers** (id 6) are one value: in "A - B" 1 or 2 (one speaker), in "A - A + B" 1 or 3 (A always).
   With switching off there is nothing to send.

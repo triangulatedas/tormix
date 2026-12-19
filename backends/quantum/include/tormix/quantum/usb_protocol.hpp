@@ -128,6 +128,7 @@ struct StatusLayout {
   struct Input {
     ChannelRef channel;
     Source kind = Source::Analog;
+    std::string defaultName;  // the name Universal Control gives it ("In  1": its spacing)
   };
   std::vector<Input> inputs;
   // The output meters, a left/right pair each, in the status's order: a mix's output (by number)

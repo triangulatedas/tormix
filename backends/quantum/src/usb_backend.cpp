@@ -6,6 +6,8 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <filesystem>
+#include <fstream>
 #include <format>
 #include <map>
 #include <mutex>
@@ -13,8 +15,11 @@
 #include <set>
 #include <thread>
 
+#include <nlohmann/json.hpp>
+
 #include "tormix/mixer/event_queue.hpp"
 #include "tormix/mixer/taper.hpp"
+#include "tormix/platform/files.hpp"
 
 namespace tormix::quantum {
 
@@ -214,7 +219,8 @@ constexpr std::array kWritableGlobals = std::to_array<std::string_view>(
      "device.mainOutVolumeLink", "device.speakerSelectMode", "device.speakerA", "device.speakerB",
      "device.phones1_volume", "device.phones2_volume", "device.phones1_src", "device.phones2_src",
      "device.spdifSource", "device.ledBrightness", "device.mixerMode"});
-constexpr std::array kWritableInput = std::to_array<std::string_view>({"gain", "trim", "phantom", "pad", "hpf", "link", "autogain"});
+constexpr std::array kWritableInput =
+    std::to_array<std::string_view>({"gain", "trim", "phantom", "pad", "hpf", "link", "autogain", "name"});
 
 // "input.5.gain" -> {5, "gain"}.
 std::optional<std::pair<int, std::string_view>> inputSetting(std::string_view id) {
@@ -247,6 +253,17 @@ std::expected<std::vector<usb::Message>, std::string> usbWrite(const DeviceModel
     return std::unexpected(std::format("'{}' is read-only: Tormix doesn't write it to the Quantum", paramId));
   if (const auto* b = m.find(std::format("{}.blocked", paramId)))
     if (const auto* why = std::get_if<std::string>(&b->value); why && !why->empty()) return std::unexpected(*why);
+  if (const auto in = inputSetting(paramId); in && in->second == "name") {
+    // "" is the name Universal Control gives the input.
+    const auto* name = std::get_if<std::string>(&value);
+    const auto i = static_cast<std::size_t>(in->first - 1);
+    if (!name) return std::unexpected(std::format("'{}' takes text", paramId));
+    if (i >= l.inputs.size()) return std::unexpected(std::format("unknown parameter '{}'", paramId));
+    std::vector<usb::Message> out;
+    out.push_back(usb::makeSetName(0, kSectionInput, static_cast<std::uint32_t>(i), 0,
+                                   name->empty() ? l.inputs[i].defaultName : *name));
+    return out;
+  }
   const auto* f = std::get_if<float>(&value);
   if (!f || !std::isfinite(*f)) return std::unexpected(std::format("'{}' takes a number from 0 to 1", paramId));
   const float v = std::clamp(*f, 0.0f, 1.0f);
@@ -331,7 +348,7 @@ std::expected<std::vector<usb::Message>, std::string> usbWrite(const DeviceModel
 }
 
 DeviceModel usbDeviceModel(const usb::Device& d, const usb::StatusLayout& l, const usb::Status& s,
-                           const std::optional<usb::AudioState>& audio) {
+                           const std::optional<usb::AudioState>& audio, const std::vector<std::string>& names) {
   DeviceModel m;
   m.info = DeviceInfo{.id = deviceIdFor(d), .name = d.product.empty() ? "Quantum" : d.product, .serial = d.serial,
                       .firmware = s.firmware, .backend = "quantum"};
@@ -352,6 +369,14 @@ DeviceModel usbDeviceModel(const usb::Device& d, const usb::StatusLayout& l, con
   for (auto& p : statusParams(d, l, s)) m.params.insert_or_assign(p.info.id, std::move(p));
   if (audio)
     for (auto& p : audioParams(d, l, *audio)) m.params.insert_or_assign(p.info.id, std::move(p));
+  // The inputs' names: the device can't tell them, so they are Tormix's copy ("" = the name
+  // Universal Control gives it, which the model shows as no name of the user's).
+  for (std::size_t i = 0; i < l.inputs.size(); ++i) {
+    Param p = text(std::format("input.{}.name", i + 1), i < names.size() ? names[i] : std::string{});
+    p.info.readOnly = false;
+    m.params.insert_or_assign(p.info.id, std::move(p));
+    m.refreshLabel(std::format("input.{}.name", i + 1));
+  }
   if (const auto fits = usb::mixerModesFromMeters(l, s); !fits.empty()) {
     std::vector<std::string> labels;
     for (const auto& x : l.mixerModes) labels.push_back(x.label);
@@ -394,7 +419,8 @@ namespace {
 
 class QuantumUsbBackend final : public IMixerBackend {
  public:
-  QuantumUsbBackend(BackendOptions /*options*/, UsbOpener open) : open_(open ? std::move(open) : UsbOpener(usb::openUsb)) {}
+  QuantumUsbBackend(BackendOptions options, UsbOpener open)
+      : options_(std::move(options)), open_(open ? std::move(open) : UsbOpener(usb::openUsb)) {}
   ~QuantumUsbBackend() override { stop(); }
   QuantumUsbBackend(const QuantumUsbBackend&) = delete;
   QuantumUsbBackend& operator=(const QuantumUsbBackend&) = delete;
@@ -451,9 +477,50 @@ class QuantumUsbBackend final : public IMixerBackend {
 
   void run(std::stop_token stop);
 
-  // Whether the status holds a parameter's value (the mixer mode only shows in the meters).
-  static bool statusHolds(std::string_view pid) { return pid != "device.mixerMode"; }
+  // Whether the status holds a parameter's value (the mixer mode only shows in the meters; the
+  // names are Tormix's copy).
+  static bool statusHolds(std::string_view pid) { return pid != "device.mixerMode" && !pid.ends_with(".name"); }
 
+  // Tormix's copy of what the device can't tell (the inputs' names), as the computer that drives
+  // it keeps it (Universal Control does the same): <stateDir>/<device id>.json. nullopt when there
+  // is none yet: then nothing is written at connect.
+  [[nodiscard]] std::filesystem::path stateFile(const std::string& deviceId) const {
+    return options_.stateDir.empty() ? std::filesystem::path{} : options_.stateDir / (deviceId + ".json");
+  }
+  [[nodiscard]] std::optional<std::vector<std::string>> loadNames(const std::string& deviceId, std::size_t count) const {
+    const auto file = stateFile(deviceId);
+    if (file.empty()) return std::nullopt;
+    std::ifstream in(file);
+    if (!in) return std::nullopt;
+    const auto root = nlohmann::json::parse(in, nullptr, false);
+    const auto it = root.is_object() ? root.find("inputNames") : root.end();
+    if (!root.is_object() || it == root.end() || !it->is_object()) return std::nullopt;
+    std::vector<std::string> names(count);
+    for (const auto& [key, v] : it->items()) {
+      std::size_t n = 0;
+      if (std::from_chars(key.data(), key.data() + key.size(), n).ec == std::errc{} && n >= 1 && n <= count && v.is_string())
+        names[n - 1] = v.get<std::string>();
+    }
+    return names;
+  }
+  void saveNames(const std::string& deviceId, const DeviceModel& m, std::size_t count) {
+    const auto file = stateFile(deviceId);
+    if (file.empty()) return;
+    nlohmann::json root = nlohmann::json::object();
+    if (std::ifstream in(file); in) {
+      auto old = nlohmann::json::parse(in, nullptr, false);
+      if (old.is_object()) root = std::move(old);
+    }
+    nlohmann::json names = nlohmann::json::object();
+    for (std::size_t i = 1; i <= count; ++i)
+      if (const auto* p = m.find(std::format("input.{}.name", i)))
+        if (const auto* s = std::get_if<std::string>(&p->value); s && !s->empty()) names[std::to_string(i)] = *s;
+    root["inputNames"] = std::move(names);
+    if (auto r = platform::writeFileAtomic(file, root.dump(2) + "\n"); !r)
+      log(LogEvent::Level::Warn, std::format("Quantum: keeping the input names in {}: {}", file.string(), r.error()));
+  }
+
+  BackendOptions options_;
   UsbOpener open_;
   EventQueue<BackendEvent> events_;
   std::mutex m_;
@@ -545,7 +612,21 @@ void QuantumUsbBackend::run(std::stop_token stop) {
         continue;
       }
       readAudio();
-      auto model = usbDeviceModel(*dev, *layout, *status, audio);
+      // Tormix's copy of the names, written at connect as Universal Control writes its own: the
+      // computer that drives the device holds what the device can't tell.
+      const auto names = loadNames(deviceIdFor(*dev), layout->inputs.size());
+      if (names) {
+        int failed = 0;
+        for (std::size_t i = 0; i < layout->inputs.size(); ++i) {
+          const auto& name = (*names)[i].empty() ? layout->inputs[i].defaultName : (*names)[i];
+          client->allowWrites(true);
+          auto answer = client->exchange(usb::makeSetName(0, usb::kSectionInput, static_cast<std::uint32_t>(i), 0, name));
+          client->allowWrites(false);
+          if (!answer || answer->op != 0) ++failed;
+        }
+        if (failed) log(LogEvent::Level::Warn, std::format("Quantum: {} of the input names weren't taken", failed));
+      }
+      auto model = usbDeviceModel(*dev, *layout, *status, audio, names.value_or(std::vector<std::string>{}));
       id = model.info.id;
       for (const auto& [pid, p] : model.params) values[pid] = p.value;
       {
@@ -610,12 +691,14 @@ void QuantumUsbBackend::run(std::stop_token stop) {
           p->value = it->second;  // a value set() took that the device didn't (yet) report back, or didn't take
           if (!statusHolds(pid)) events_.push(ValueChangedEvent{id, pid, it->second});
         } else {
-          // Not in the status (the mixer mode): what was written; the meters correct it if the
-          // device didn't take it.
+          // Not in the status (the mixer mode, the names): what was written; the meters correct
+          // the mixer mode if the device didn't take it.
           it->second = p->value;
           events_.push(ValueChangedEvent{id, pid, p->value});
         }
       }
+      if (std::ranges::any_of(confirm, [&](const std::string& pid) { return pid.ends_with(".name") && !failed.contains(pid); }))
+        saveNames(id, model_, layout->inputs.size());
     }
     // The mixer mode, from the meters: follow another one once it has held.
     if (const auto fits = usb::mixerModesFromMeters(*layout, *status); !fits.empty()) {

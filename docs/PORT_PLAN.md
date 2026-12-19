@@ -422,7 +422,18 @@ Writes, one kind at a time with the user's go-ahead, each read back on the devic
   computer, so only the device knows its state.
   Turning the mixer on sends the mode alone; Universal Control also sends the whole gain matrix
   then, which waits for the mix writes.
-- Next: the input names and the mix, which Tormix keeps and writes; the mix last.
+- Input names (2026-12-19): `input.N.name` (all 36), `SetP Appl` section 1 `St32` id 0, cut to 31
+  bytes on a character boundary; "" is Universal Control's name ("In  1", "ADAT  3": its spacing,
+  in the layout). The HD 8 can't tell them, so the computer holds them, as Universal Control
+  does: Tormix's copy is `<stateDir>/quantum-<serial>.json` ("inputNames"; the app's
+  `Devices` folder, shared with tormix-cli), made by the first name set; once there is one it is
+  written at every connect (the last computer to connect wins, as with Universal Control). Tried
+  on the HD 8: ADAT 1 named, written again at the next connect, named back.
+- Next: the mix, the same way; its starting copy is Universal Control's default (today's
+  captures), which is what the HD 8 holds.
+- Then: export and import of a device's settings (the user's idea, 2026-12-19), to carry the mix,
+  names and settings between computers: a file per device with what Tormix keeps (names, mix)
+  and the settings the status reports; import writes it to the device, with the user's say.
 
 ## The Notepad-8FX on Windows (looked at 2026-12-06; to test again)
 

@@ -2,7 +2,11 @@
 
 #include <bit>
 #include <deque>
+#include <filesystem>
 #include <format>
+#include <fstream>
+#include <iterator>
+#include <map>
 #include <mutex>
 
 #include "tormix/mixer/bytes.hpp"
@@ -11,6 +15,7 @@
 #include "tormix/quantum/usb_backend.hpp"
 #include "tormix/quantum/usb.hpp"
 #include "tormix/quantum/usb_protocol.hpp"
+#include "temp_dir.hpp"
 #include "wait_event.hpp"
 
 using namespace tormix::quantum::usb;
@@ -378,6 +383,7 @@ struct FakeQuantum {
   int opened = 0;
   int writes = 0;  // messages other than GetP
   bool ignoreMixerMode = false;  // acks a mixer mode but doesn't take it
+  std::map<int, std::string> names;  // the names written, by channel
 
   FakeQuantum() {
     putFloat(status, 284, -16.85f);  // main
@@ -427,6 +433,8 @@ struct FakeQuantumLink final : Link {
       // A global int setting lands in the status where the device reports it (the LED here).
       if (m->op == kSet && m->kind == kInt && m->section == kSectionGlobal && m->body.size() >= 12 && m->body[4] == 15)
         std::copy_n(m->body.begin() + 8, 4, q->status.begin() + 316);
+      if (m->op == kSet && m->kind == kName && m->body.size() >= 40)
+        q->names[m->body[0]] = std::string(reinterpret_cast<const char*>(m->body.data() + 8));
       // The mixer mode isn't in the status; the output meters show it.
       if (m->op == kSet && m->kind == kInt && m->section == kSectionGlobal && m->body.size() >= 12 && m->body[4] == 14)
         if (!q->ignoreMixerMode) q->mixerMeters(m->body[8]);
@@ -822,6 +830,91 @@ TEST_CASE("quantum usb backend: the mixer mode follows the meters, and is set") 
   }
   CHECK_FALSE(modeChange());
   b->stop();
+}
+
+TEST_CASE("quantum usb names: Tormix's copy, written as St32, Universal Control's name for none") {
+  auto q = std::make_shared<FakeQuantum>();
+  const auto d = fakeDevice(q);
+  const auto* l = findLayout(0x0210);
+  REQUIRE(l != nullptr);
+  CHECK(l->inputs[0].defaultName == "In  1");
+  CHECK(l->inputs[9].defaultName == "S/PDIF  2");
+  CHECK(l->inputs[25].defaultName == "ADAT  16");
+  CHECK(l->inputs[35].defaultName == "USB  10");
+  auto s = parseStatus(q->status, *l);
+  REQUIRE(s);
+  std::vector<std::string> names(36);
+  names[2] = "Synth L";
+  const auto m = tormix::quantum::usbDeviceModel(d, *l, *s, std::nullopt, names);
+  const auto* p = m.find("input.3.name");
+  REQUIRE(p != nullptr);
+  CHECK_FALSE(p->info.readOnly);
+  CHECK(std::get<std::string>(p->value) == "Synth L");
+  CHECK(m.inputs[2].userLabel == "Synth L");
+  CHECK(std::get<std::string>(m.find("input.36.name")->value).empty());
+  CHECK(m.inputs[0].userLabel.empty());
+
+  auto sent = [&](std::string_view id, tormix::ParamValue v) {
+    auto r = tormix::quantum::usbWrite(m, *l, id, v);
+    REQUIRE_MESSAGE(r, id);
+    REQUIRE(r->size() == 1);
+    auto st = parseSetting(r->front());
+    REQUIRE(st);
+    return *st;
+  };
+  auto named = sent("input.11.name", std::string("Vocal mic"));
+  CHECK((named.section == 1 && named.ch == 10 && named.id == 0 && named.kind == kName && named.name == "Vocal mic"));
+  CHECK(sent("input.11.name", std::string()).name == "ADAT  1");  // none: Universal Control's
+  // Cut to 31 bytes, not inside a UTF-8 character.
+  CHECK(sent("input.1.name", std::string(30, 'x') + "\xc3\xa6").name == std::string(30, 'x'));
+  CHECK_FALSE(tormix::quantum::usbWrite(m, *l, "input.1.name", 0.5f));
+}
+
+TEST_CASE("quantum usb backend: names are kept, and written at connect once there is a copy") {
+  using namespace tormix;
+  const auto dir = test::tempPath("quantum-names");
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  auto q = std::make_shared<FakeQuantum>();
+  {
+    auto b = quantum::createQuantumUsbBackend({.stateDir = dir}, opener(q));
+    std::vector<BackendEvent> seen;
+    REQUIRE(b->start());
+    REQUIRE(test::waitEvent<ConnectedEvent>(*b, seen));
+    {
+      std::lock_guard lock(q->m);
+      CHECK(q->writes == 0);  // no copy yet: nothing written at connect
+    }
+    REQUIRE(b->set("", "input.3.name", std::string("Synth L")));
+    auto named = test::waitEvent<ValueChangedEvent>(*b, seen, [](const ValueChangedEvent& e) { return e.paramId == "input.3.name"; });
+    REQUIRE(named);
+    CHECK(std::get<std::string>(named->value) == "Synth L");
+    b->stop();
+  }
+  {
+    std::ifstream in(dir / "quantum-QT1.json");
+    REQUIRE(in);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(text.find("\"3\": \"Synth L\"") != std::string::npos);
+  }
+  {
+    std::lock_guard lock(q->m);
+    q->writes = 0;
+    q->names.clear();
+  }
+  // The next connect writes the whole copy, every input's name.
+  auto b = quantum::createQuantumUsbBackend({.stateDir = dir}, opener(q));
+  std::vector<BackendEvent> seen;
+  REQUIRE(b->start());
+  auto connected = test::waitEvent<ConnectedEvent>(*b, seen);
+  REQUIRE(connected);
+  CHECK(connected->model.inputs[2].userLabel == "Synth L");
+  b->stop();
+  std::lock_guard lock(q->m);
+  CHECK(q->writes == 36);
+  CHECK(q->names[2] == "Synth L");
+  CHECK(q->names[0] == "In  1");
+  std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("quantum usb backend: writes the LED brightness, and the status confirms it") {

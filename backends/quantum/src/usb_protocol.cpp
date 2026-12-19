@@ -117,7 +117,9 @@ Message makeSetName(std::uint32_t seq, std::uint32_t section, std::uint32_t ch, 
   Message m = makeSet(seq, kAppl, section, kName);
   appendLe32(m.body, ch);
   appendLe32(m.body, id);
-  const auto text = name.substr(0, 31);
+  auto text = name.substr(0, 31);
+  if (text.size() < name.size())  // not inside a UTF-8 character
+    while (!text.empty() && (static_cast<unsigned char>(name[text.size()]) & 0xC0) == 0x80) text.remove_suffix(1);
   m.body.insert(m.body.end(), text.begin(), text.end());
   m.body.resize(m.body.size() + (32 - text.size()), 0);
   return m;
@@ -189,13 +191,15 @@ namespace {
 std::vector<StatusLayout::Input> hd8Inputs() {
   using S = StatusLayout::Source;
   std::vector<StatusLayout::Input> in;
-  auto add = [&](bool capture, int first, int count, S kind) {
-    for (int i = 0; i < count; ++i) in.push_back({{capture, static_cast<std::uint8_t>(first + i)}, kind});
+  // The names as Universal Control writes them at connect (capture 01).
+  auto add = [&](bool capture, int first, int count, S kind, std::string_view name) {
+    for (int i = 0; i < count; ++i)
+      in.push_back({{capture, static_cast<std::uint8_t>(first + i)}, kind, std::format("{}  {}", name, i + 1)});
   };
-  add(true, 0, 8, S::Analog);
-  add(true, 12, 2, S::Digital);
-  add(true, 14, 16, S::Digital);
-  add(false, 0, 10, S::Computer);
+  add(true, 0, 8, S::Analog, "In");
+  add(true, 12, 2, S::Digital, "S/PDIF");
+  add(true, 14, 16, S::Digital, "ADAT");
+  add(false, 0, 10, S::Computer, "USB");
   return in;
 }
 std::vector<StatusLayout::MeterPair> hd8OutputMeters() {

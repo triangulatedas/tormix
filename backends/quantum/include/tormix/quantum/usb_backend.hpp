@@ -11,8 +11,10 @@
 // keeps its rate while no audio runs, so the last rate seen stays. The mixer mode, which the
 // status doesn't hold, is read from the output meters on every read: when they show another mode
 // for a second (shorter changes come with clock and rate changes), the model follows; where they
-// fit more than one mode, the value it has stays if it is one of them. Nothing is kept between
-// connects: the device may have been changed on another computer. Unplugged or lost ->
+// fit more than one mode, the value it has stays if it is one of them; it isn't kept between
+// connects. The inputs' names can't be read at all: Tormix keeps its copy in
+// BackendOptions::stateDir and, once it has one (the first name set), writes it at every
+// connect, as Universal Control writes its own. Unplugged or lost ->
 // DisconnectedEvent, and it keeps looking every 2 s.
 //
 // Writes: the settings the status holds (usbWritable). set() builds the messages (usbWrite) and
@@ -42,10 +44,12 @@ using UsbOpener = std::function<std::expected<usb::Device, std::string>()>;
 
 // The model of a connected device: its names, the parameters its status holds, the clock and
 // rate when its audio side was read (`audio`, with the last rate seen filled in), and the mixer
-// mode its output meters show (usb::mixerModesFromMeters; the most specific where two fit).
-// Pure, for tests.
+// mode its output meters show (usb::mixerModesFromMeters; the most specific where two fit), and
+// the inputs' names from Tormix's copy (`names`, by input; "" or missing = the name Universal
+// Control gives it). Pure, for tests.
 [[nodiscard]] DeviceModel usbDeviceModel(const usb::Device& device, const usb::StatusLayout& layout,
-                                         const usb::Status& status, const std::optional<usb::AudioState>& audio);
+                                         const usb::Status& status, const std::optional<usb::AudioState>& audio,
+                                         const std::vector<std::string>& names = {});
 // Just the values (normalized, as in the model), to compare one read with the next.
 [[nodiscard]] std::vector<std::pair<std::string, ParamValue>> usbValues(const usb::Device& device,
                                                                         const usb::StatusLayout& layout,
