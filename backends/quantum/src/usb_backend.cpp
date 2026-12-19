@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -67,18 +68,6 @@ Param text(std::string id, std::string value, std::string label = {}) {
   return p;
 }
 
-// The message that sets a parameter to `value` (normalised, as the model holds it), for the
-// parameters Tormix writes; nullopt for the rest. Its seq is set when it is sent. One kind at a
-// time, each read back on the device first (PORT_PLAN.md): the LED brightness so far.
-std::optional<usb::Message> writeFor(std::string_view paramId, const ParamValue& value) {
-  const auto* v = std::get_if<float>(&value);
-  if (!v || !std::isfinite(*v)) return std::nullopt;
-  const auto n = std::clamp(*v, 0.0f, 1.0f);
-  if (paramId == "device.ledBrightness")
-    return usb::makeSetInt(0, usb::kSectionGlobal, 0, 15, static_cast<std::int32_t>(std::lround(n * 100.0f)));
-  return std::nullopt;
-}
-
 // The parameter a global setting is, for the globals that are one parameter ("" for the rest).
 std::string_view globalParamId(std::uint32_t id) {
   switch (id) {
@@ -137,12 +126,7 @@ std::vector<Param> statusParams(const usb::Device& d, const usb::StatusLayout& l
         add(choice("device.spdifSource", std::move(labels), g.i == kSpdifOut ? static_cast<std::int32_t>(mixes.size()) : g.i));
         break;
       }
-      case 15: {
-        auto p = level("device.ledBrightness", 0.0, 100.0, "%", Curve::Linear, linear(g.i, 0.0, 100.0));
-        p.info.readOnly = !writeFor(p.info.id, 0.0f);
-        add(std::move(p));
-        break;
-      }
+      case 15: add(level("device.ledBrightness", 0.0, 100.0, "%", Curve::Linear, linear(g.i, 0.0, 100.0))); break;
       default: break;
     }
   }
@@ -165,6 +149,7 @@ std::vector<Param> statusParams(const usb::Device& d, const usb::StatusLayout& l
     add(makeParam(std::format("input.{}.link", n), ParamKind::Toggle, in.link ? 1.0f : 0.0f));
     add(makeParam(std::format("input.{}.autogain", n), ParamKind::Toggle, in.autoGain ? 1.0f : 0.0f));
   }
+  for (auto& p : out) p.info.readOnly = p.info.kind == ParamKind::Text || !usbWritable(p.info.id);
   return out;
 }
 
@@ -219,6 +204,126 @@ std::string rateText(unsigned hz) {
   if (hz == 0) return "not known yet (no audio has run)";
   if (hz % 1000 == 0) return std::format("{} kHz", hz / 1000);
   return std::format("{:.1f} kHz", hz / 1000.0);
+}
+
+namespace {
+
+constexpr std::array kWritableGlobals = std::to_array<std::string_view>(
+    {"device.mute", "device.dim", "device.muteButtonMode", "device.mainOutVolume", "device.dimLevel",
+     "device.mainOutVolumeLink", "device.speakerSelectMode", "device.speakerA", "device.speakerB",
+     "device.phones1_volume", "device.phones2_volume", "device.phones1_src", "device.phones2_src",
+     "device.spdifSource", "device.ledBrightness"});
+constexpr std::array kWritableInput = std::to_array<std::string_view>({"gain", "trim", "phantom", "pad", "hpf", "link", "autogain"});
+
+// "input.5.gain" -> {5, "gain"}.
+std::optional<std::pair<int, std::string_view>> inputSetting(std::string_view id) {
+  if (!id.starts_with("input.")) return std::nullopt;
+  id.remove_prefix(6);
+  const auto dot = id.find('.');
+  int n = 0;
+  if (dot == std::string_view::npos || std::from_chars(id.data(), id.data() + dot, n).ptr != id.data() + dot || n < 1)
+    return std::nullopt;
+  return std::pair{n, id.substr(dot + 1)};
+}
+
+bool on(float v) { return v >= 0.5f; }
+
+}  // namespace
+
+bool usbWritable(std::string_view paramId) {
+  if (std::ranges::find(kWritableGlobals, paramId) != kWritableGlobals.end()) return true;
+  const auto in = inputSetting(paramId);
+  return in && std::ranges::find(kWritableInput, in->second) != kWritableInput.end();
+}
+
+std::expected<std::vector<usb::Message>, std::string> usbWrite(const DeviceModel& m, std::string_view paramId,
+                                                              const ParamValue& value) {
+  using usb::kSectionGlobal;
+  using usb::kSectionInput;
+  const auto* p = m.find(paramId);
+  if (!p) return std::unexpected(std::format("unknown parameter '{}'", paramId));
+  if (p->info.readOnly || !usbWritable(paramId))
+    return std::unexpected(std::format("'{}' is read-only: Tormix doesn't write it to the Quantum", paramId));
+  if (const auto* b = m.find(std::format("{}.blocked", paramId)))
+    if (const auto* why = std::get_if<std::string>(&b->value); why && !why->empty()) return std::unexpected(*why);
+  const auto* f = std::get_if<float>(&value);
+  if (!f || !std::isfinite(*f)) return std::unexpected(std::format("'{}' takes a number from 0 to 1", paramId));
+  const float v = std::clamp(*f, 0.0f, 1.0f);
+  auto current = [&](std::string_view id) {
+    const auto* q = m.find(id);
+    const auto* x = q ? std::get_if<float>(&q->value) : nullptr;
+    return x ? *x : 0.0f;
+  };
+  auto setInt = [](std::uint32_t section, std::uint32_t ch, std::uint32_t id, std::int32_t x) {
+    return usb::makeSetInt(0, section, ch, id, x);
+  };
+  auto setFloat = [](std::uint32_t section, std::uint32_t ch, std::uint32_t id, double x) {
+    return usb::makeSetFloat(0, section, ch, id, static_cast<float>(x));
+  };
+  const auto index = p->info.kind == ParamKind::Enum ? enumIndex(v, p->info.enumLabels.size()) : std::nullopt;
+  const auto idx = static_cast<std::int32_t>(index.value_or(0));
+  const double scaled = p->info.min + v * (p->info.max - p->info.min);  // a level in its own units
+
+  std::vector<usb::Message> out;
+  if (paramId == "device.mute" || paramId == "device.dim") {
+    const bool mute = paramId == "device.mute" ? on(v) : on(current("device.mute"));
+    const bool dim = paramId == "device.dim" ? on(v) : on(current("device.dim"));
+    out.push_back(setInt(kSectionGlobal, 0, 0, (mute ? 2 : 0) | (dim ? 1 : 0)));
+  } else if (paramId == "device.muteButtonMode") {
+    out.push_back(setInt(kSectionGlobal, 0, 1, idx));
+  } else if (paramId == "device.mainOutVolume" || paramId == "device.phones1_volume" || paramId == "device.phones2_volume") {
+    const std::uint32_t id = paramId == "device.mainOutVolume" ? 2 : paramId == "device.phones1_volume" ? 7 : 9;
+    out.push_back(setFloat(kSectionGlobal, 0, id, volumeToDb(v)));
+  } else if (paramId == "device.dimLevel") {
+    out.push_back(setFloat(kSectionGlobal, 0, 3, scaled));
+  } else if (paramId == "device.mainOutVolumeLink") {
+    out.push_back(setInt(kSectionGlobal, 0, 4, idx));
+  } else if (paramId == "device.speakerSelectMode") {
+    // As Universal Control: the mode, then the speakers it starts with (A; none when off).
+    out.push_back(setInt(kSectionGlobal, 0, 5, kSpeakerModes[std::min<std::size_t>(index.value_or(0), kSpeakerModes.size() - 1)]));
+    out.push_back(setInt(kSectionGlobal, 0, 6, idx == 0 ? 0 : 1));
+  } else if (paramId == "device.speakerA" || paramId == "device.speakerB") {
+    // Both speakers' bits in one value (1 A, 2 B), as the mode allows: "A - B" plays one of
+    // them, "A - A + B" always A and B with it or not.
+    const auto* mode = m.find("device.speakerSelectMode");
+    const auto modeIndex = mode ? enumIndex(*mode) : std::nullopt;
+    if (!modeIndex || *modeIndex == 0) return std::unexpected(std::string("Speaker switching is off"));
+    const bool isA = paramId == "device.speakerA";
+    std::int32_t bits = 0;
+    if (*modeIndex == 1) bits = (isA == on(v)) ? 1 : 2;
+    else if (isA) {
+      if (!on(v)) return std::unexpected(std::string("A is always on in A - A + B"));
+      bits = 1 | (on(current("device.speakerB")) ? 2 : 0);
+    } else bits = on(v) ? 3 : 1;
+    out.push_back(setInt(kSectionGlobal, 0, 6, bits));
+  } else if (paramId == "device.phones1_src" || paramId == "device.phones2_src") {
+    out.push_back(setInt(kSectionGlobal, 0, paramId == "device.phones1_src" ? 8 : 10, idx));
+  } else if (paramId == "device.spdifSource") {
+    // The last choice is the S/PDIF output's own channels; the others are mixes by number.
+    const bool own = index && *index + 1 == p->info.enumLabels.size();
+    out.push_back(setInt(kSectionGlobal, 0, 11, own ? kSpdifOut : idx));
+  } else if (paramId == "device.ledBrightness") {
+    out.push_back(setInt(kSectionGlobal, 0, 15, static_cast<std::int32_t>(std::lround(scaled))));
+  } else if (const auto in = inputSetting(paramId)) {
+    const auto ch = static_cast<std::uint32_t>(in->first - 1);
+    const auto& what = in->second;
+    if (what == "gain") out.push_back(setFloat(kSectionInput, ch, 2, scaled));
+    else if (what == "trim") out.push_back(setFloat(kSectionInput, ch, 3, scaled));
+    else if (what == "hpf") out.push_back(setInt(kSectionInput, ch, 4, on(v)));
+    else if (what == "pad") out.push_back(setInt(kSectionInput, ch, 5, on(v)));
+    else if (what == "phantom") out.push_back(setInt(kSectionInput, ch, 10, on(v)));
+    else if (what == "autogain") {
+      if (!on(v)) return std::unexpected(std::string("Auto gain ends by itself"));
+      out.push_back(setInt(kSectionInput, ch, 6, 1));
+    } else if (what == "link") {
+      // Sent for both channels of the pair, as Universal Control does.
+      const auto first = ch - ch % 2;
+      out.push_back(setInt(kSectionInput, first, 1, on(v)));
+      out.push_back(setInt(kSectionInput, first + 1, 1, on(v)));
+    }
+  }
+  if (out.empty()) return std::unexpected(std::format("'{}' is read-only: Tormix doesn't write it to the Quantum", paramId));
+  return out;
 }
 
 DeviceModel usbDeviceModel(const usb::Device& d, const usb::StatusLayout& l, const usb::Status& s,
@@ -308,14 +413,16 @@ class QuantumUsbBackend final : public IMixerBackend {
     if (deviceId_.empty()) return std::unexpected(Error{Error::Code::NotConnected, "the Quantum isn't connected"});
     if (!deviceId.empty() && deviceId != deviceId_)
       return std::unexpected(Error{Error::Code::NotFound, std::format("unknown device '{}'", deviceId)});
-    if (!params_.contains(paramId))
-      return std::unexpected(Error{Error::Code::NotFound, std::format("unknown parameter '{}'", paramId)});
-    if (!writeFor(paramId, 0.0f))
-      return std::unexpected(Error{Error::Code::InvalidArgument,
-                                   std::format("'{}' is read-only: Tormix doesn't write it to the Quantum yet", paramId)});
-    if (!writeFor(paramId, value))
-      return std::unexpected(Error{Error::Code::InvalidArgument, std::format("'{}' takes a number from 0 to 1", paramId)});
-    pending_.insert_or_assign(std::string(paramId), std::move(value));  // a newer value replaces one not sent yet
+    auto* p = model_.find(paramId);
+    if (!p) return std::unexpected(Error{Error::Code::NotFound, std::format("unknown parameter '{}'", paramId)});
+    auto messages = usbWrite(model_, paramId, value);
+    if (!messages) return std::unexpected(Error{Error::Code::InvalidArgument, std::move(messages.error())});
+    // In order; a newer value replaces one not sent yet. The model takes the value now, so a
+    // change that depends on it (dim after mute: one value with both bits) builds on it.
+    auto it = std::ranges::find(pending_, paramId, &Pending::first);
+    if (it != pending_.end()) it->second = std::move(*messages);
+    else pending_.emplace_back(std::string(paramId), std::move(*messages));
+    p->value = std::move(value);
     return {};
   }
 
@@ -337,10 +444,12 @@ class QuantumUsbBackend final : public IMixerBackend {
   std::mutex m_;
   std::condition_variable_any cv_;
   std::jthread thread_;
-  // Shared with set(): the connected device's id, its parameters, and the changes to send.
+  // Shared with set(): the connected device's id, its model with the values last read, and the
+  // changes to send, in the order asked for.
+  using Pending = std::pair<std::string, std::vector<usb::Message>>;
   std::string deviceId_;
-  std::set<std::string, std::less<>> params_;
-  std::map<std::string, ParamValue, std::less<>> pending_;
+  DeviceModel model_;
+  std::vector<Pending> pending_;
 };
 
 void QuantumUsbBackend::run(std::stop_token stop) {
@@ -364,7 +473,7 @@ void QuantumUsbBackend::run(std::stop_token stop) {
     {
       std::lock_guard lock(m_);
       deviceId_.clear();
-      params_.clear();
+      model_ = {};
       pending_.clear();
     }
     if (!id.empty()) events_.push(DisconnectedEvent{id, std::move(reason)});
@@ -421,8 +530,7 @@ void QuantumUsbBackend::run(std::stop_token stop) {
       {
         std::lock_guard lock(m_);
         deviceId_ = id;
-        params_.clear();
-        for (const auto& [pid, p] : model.params) params_.insert(pid);
+        model_ = model;
       }
       lastProblem.clear();
       log(LogEvent::Level::Info, std::format("connected to {} over USB (firmware {})", model.info.name,
@@ -435,20 +543,20 @@ void QuantumUsbBackend::run(std::stop_token stop) {
 
     // The changes asked for since the last read, each its own message with writes on for it
     // alone; the status read after them confirms the values (sent even when unchanged).
-    std::map<std::string, ParamValue, std::less<>> writes;
+    std::vector<Pending> writes;
     {
       std::lock_guard lock(m_);
       writes.swap(pending_);
     }
     std::set<std::string, std::less<>> confirm;
-    for (const auto& [pid, v] : writes) {
-      auto message = writeFor(pid, v);
-      if (!message) continue;
-      client->allowWrites(true);
-      auto answer = client->exchange(std::move(*message));
-      client->allowWrites(false);
-      if (!answer) log(LogEvent::Level::Warn, std::format("Quantum: setting {}: {}", pid, answer.error()));
-      else if (answer->op != 0) log(LogEvent::Level::Warn, std::format("Quantum: setting {}: no ack", pid));
+    for (auto& [pid, messages] : writes) {
+      for (auto& message : messages) {
+        client->allowWrites(true);
+        auto answer = client->exchange(std::move(message));
+        client->allowWrites(false);
+        if (!answer) log(LogEvent::Level::Warn, std::format("Quantum: setting {}: {}", pid, answer.error()));
+        else if (answer->op != 0) log(LogEvent::Level::Warn, std::format("Quantum: setting {}: no ack", pid));
+      }
       confirm.insert(pid);
     }
 
@@ -461,11 +569,18 @@ void QuantumUsbBackend::run(std::stop_token stop) {
       continue;
     }
     if (std::chrono::steady_clock::now() - lastAudioRead >= kAudioInterval) readAudio();
-    for (auto& [pid, v] : usbValues(*dev, *layout, *status, audio)) {
-      auto it = values.find(pid);
-      if (it == values.end() || (it->second == v && !confirm.contains(pid))) continue;  // only parameters in the snapshot
-      it->second = v;
-      events_.push(ValueChangedEvent{id, pid, std::move(v)});
+    {
+      std::lock_guard lock(m_);
+      for (auto& [pid, v] : usbValues(*dev, *layout, *status, audio)) {
+        auto it = values.find(pid);
+        if (it == values.end() || (it->second == v && !confirm.contains(pid))) continue;  // only parameters in the snapshot
+        it->second = v;
+        if (auto* p = model_.find(pid)) p->value = v;
+        events_.push(ValueChangedEvent{id, pid, std::move(v)});
+      }
+      // A value set() took that the device didn't (yet) report back: the model keeps the device's.
+      for (const auto& pid : confirm)
+        if (auto* p = model_.find(pid); p && values.contains(pid)) p->value = values[pid];
     }
     events_.push(MetersEvent{id, usbMeters(*layout, *status)});
     if (!sleepFor(stop, kPollInterval)) break;

@@ -11,10 +11,10 @@
 // keeps its rate while no audio runs, so the last rate seen stays. Unplugged or lost ->
 // DisconnectedEvent, and it keeps looking every 2 s.
 //
-// Writes come one kind at a time, each read back on the device before the next: the LED
-// brightness so far. set() queues the change and the I/O thread sends it before its next status
-// read, which confirms the value (a ValueChangedEvent, also when it didn't change). Every other
-// parameter is readOnly and set() refuses it. What the device can't be
+// Writes: the settings the status holds (usbWritable). set() builds the messages (usbWrite) and
+// queues them; the I/O thread sends them, with writes on for each message alone, before its next
+// status read, which confirms the values (a ValueChangedEvent, also when unchanged). The rest is
+// readOnly and set() refuses it. What the device can't be
 // asked for (the mixer mode, input names, the mix) isn't in the model: Tormix is to keep those
 // itself, with the writes.
 
@@ -23,6 +23,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "tormix/mixer/backend.hpp"
@@ -45,6 +46,15 @@ using UsbOpener = std::function<std::expected<usb::Device, std::string>()>;
                                                                         const usb::StatusLayout& layout,
                                                                         const usb::Status& status,
                                                                         const std::optional<usb::AudioState>& audio);
+// Whether Tormix writes a parameter to the Quantum: the settings in its status (the globals and
+// the preamps). The model marks the others readOnly.
+[[nodiscard]] bool usbWritable(std::string_view paramId);
+// The messages that set `paramId` to `value` (normalised, as the model holds it), built from the
+// model's current values (the speakers' and dim/mute's bits are one value each); their seq is set
+// when sent. An error says why not: unknown, read-only, greyed out (its "<id>.blocked"), a speaker
+// the mode doesn't allow, auto gain turned off (it ends by itself).
+[[nodiscard]] std::expected<std::vector<usb::Message>, std::string> usbWrite(const DeviceModel& model, std::string_view paramId,
+                                                                            const ParamValue& value);
 // "48 kHz", "44.1 kHz"; for 0, that it isn't known yet.
 [[nodiscard]] std::string rateText(unsigned hz);
 // "input.N" in the layout's input order; the output meters as the layout names them:

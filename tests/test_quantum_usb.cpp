@@ -514,7 +514,9 @@ TEST_CASE("quantum usb model: names from the device, settings from the status") 
   CHECK(value(m, "input.1.link") == 1.0f);
   CHECK(m.find("input.9.gain") == nullptr);  // no preamp
   CHECK(m.find("device.mixerMode") == nullptr);  // not in the status
-  for (const auto& [pid, p] : m.params) CHECK_MESSAGE(p.info.readOnly == (pid != "device.ledBrightness"), pid);
+  for (const auto& [pid, p] : m.params) CHECK_MESSAGE(p.info.readOnly == !tormix::quantum::usbWritable(pid), pid);
+  CHECK_FALSE(m.find("device.mainOutVolume")->info.readOnly);
+  CHECK(m.find("device.mainOutVolumeLink.blocked")->info.readOnly);
 
   const auto meters = tormix::quantum::usbMeters(*l, *s);
   REQUIRE(meters.size() == 36 + 32);
@@ -590,9 +592,12 @@ TEST_CASE("quantum usb backend: connects, follows the front panel, refuses chang
   CHECK(changed->paramId == "device.mute");
   CHECK(std::get<float>(changed->value) == 1.0f);
 
-  auto refused = b->set("", "device.mute", 0.0f);
+  auto refused = b->set("", "device.mainOutVolumeLink.blocked", std::string("no"));  // read-only
   REQUIRE_FALSE(refused);
   CHECK(refused.error().code == Error::Code::InvalidArgument);
+  auto greyed = b->set("", "device.mainOutVolumeLink", 0.0f);  // off while speaker switching is on
+  REQUIRE_FALSE(greyed);
+  CHECK(greyed.error().message == "Off while speaker switching is on");
   CHECK(b->set("", "device.nothing", 0.0f).error().code == Error::Code::NotFound);
   CHECK(b->set("quantum-other", "device.mute", 0.0f).error().code == Error::Code::NotFound);
 
@@ -615,6 +620,99 @@ TEST_CASE("quantum usb backend: connects, follows the front panel, refuses chang
   CHECK(q->writes == 0);  // nothing but reads went to the device
 }
 
+TEST_CASE("quantum usb writes: each status setting as Universal Control sends it") {
+  using tormix::enumValue;
+  using tormix::quantum::usbWrite;
+  auto q = std::make_shared<FakeQuantum>();
+  const auto d = fakeDevice(q);
+  const auto* l = findLayout(0x0210);
+  REQUIRE(l != nullptr);
+  auto s = parseStatus(q->status, *l);
+  REQUIRE(s);
+  auto m = tormix::quantum::usbDeviceModel(d, *l, *s, std::nullopt);
+  // The settings each change sends: section, ch, id, and the int or float value.
+  auto sent = [&](std::string_view id, tormix::ParamValue v) {
+    auto r = usbWrite(m, id, v);
+    REQUIRE_MESSAGE(r, id);
+    std::vector<Setting> out;
+    for (const auto& msg : *r) {
+      CHECK(msg.op == kSet);
+      CHECK(msg.target == kAppl);
+      auto st = parseSetting(msg);
+      REQUIRE(st);
+      out.push_back(*st);
+    }
+    return out;
+  };
+  auto why = [&](std::string_view id, tormix::ParamValue v) {
+    auto r = usbWrite(m, id, v);
+    return r ? std::string() : r.error();
+  };
+  auto set = [&](std::string_view id, float v) { m.find(id)->value = v; };
+
+  // Mute and dim: one value, both bits.
+  auto mute = sent("device.mute", 1.0f);
+  REQUIRE(mute.size() == 1);
+  CHECK((mute[0].section == 0 && mute[0].id == 0 && mute[0].kind == kInt && mute[0].i == 2));
+  set("device.mute", 1.0f);
+  CHECK(sent("device.dim", 1.0f)[0].i == 3);
+  CHECK(sent("device.mute", 0.0f)[0].i == 0);  // dim still off in the model
+
+  CHECK(sent("device.muteButtonMode", enumValue(0, 2))[0].i == 0);
+  auto main = sent("device.mainOutVolume", 0.5f)[0];
+  CHECK((main.id == 2 && main.kind == kFloat));
+  CHECK(main.f == doctest::Approx(tormix::volumeToDb(0.5)));
+  CHECK(sent("device.phones1_volume", 0.0f)[0].f == doctest::Approx(tormix::kFaderFloorDb));
+  CHECK(sent("device.phones2_volume", 1.0f)[0].id == 9);
+  CHECK(sent("device.dimLevel", 0.5f)[0].f == doctest::Approx(-15.0));
+  CHECK(sent("device.ledBrightness", 0.4f)[0].i == 40);
+  CHECK(sent("device.phones1_src", enumValue(13, 15))[0].i == 13);  // Loopback 1
+  CHECK(sent("device.phones2_src", enumValue(1, 15))[0].id == 10);
+  CHECK(sent("device.spdifSource", enumValue(15, 16))[0].i == 15);  // its own channels
+  CHECK(sent("device.spdifSource", enumValue(0, 16))[0].i == 0);    // Main
+
+  // The main encoder is greyed out while speaker switching is on (A - B here).
+  CHECK(why("device.mainOutVolumeLink", enumValue(1, 7)) == "Off while speaker switching is on");
+  // A - B: one speaker; A - A + B: A, and B with it or not.
+  CHECK(sent("device.speakerB", 1.0f)[0].i == 2);
+  CHECK(sent("device.speakerA", 0.0f)[0].i == 2);
+  CHECK(sent("device.speakerA", 1.0f)[0].i == 1);
+  auto mode = sent("device.speakerSelectMode", enumValue(2, 3));
+  REQUIRE(mode.size() == 2);
+  CHECK((mode[0].id == 5 && mode[0].i == 30 && mode[1].id == 6 && mode[1].i == 1));
+  set("device.speakerSelectMode", enumValue(2, 3));
+  CHECK(sent("device.speakerB", 1.0f)[0].i == 3);
+  CHECK(sent("device.speakerB", 0.0f)[0].i == 1);
+  CHECK(why("device.speakerA", 0.0f) == "A is always on in A - A + B");
+  auto off = sent("device.speakerSelectMode", enumValue(0, 3));
+  CHECK((off[0].i == 0 && off[1].i == 0));
+  set("device.speakerSelectMode", enumValue(0, 3));
+  CHECK(why("device.speakerB", 1.0f) == "Speaker switching is off");
+
+  // The preamps: section 1, channels from 0.
+  auto gain = sent("input.1.gain", 0.5f)[0];
+  CHECK((gain.section == 1 && gain.ch == 0 && gain.id == 2 && gain.kind == kFloat));
+  CHECK(gain.f == doctest::Approx(37.5));
+  CHECK(sent("input.8.trim", 1.0f)[0].f == doctest::Approx(12.0));
+  CHECK(sent("input.8.trim", 1.0f)[0].ch == 7);
+  CHECK(sent("input.3.hpf", 1.0f)[0].id == 4);
+  CHECK(sent("input.3.pad", 1.0f)[0].id == 5);
+  auto phantom = sent("input.4.phantom", 1.0f)[0];
+  CHECK((phantom.ch == 3 && phantom.id == 10 && phantom.i == 1));
+  auto link = sent("input.4.link", 0.0f);
+  REQUIRE(link.size() == 2);
+  CHECK((link[0].ch == 2 && link[1].ch == 3 && link[0].id == 1 && link[0].i == 0));
+  CHECK(sent("input.5.autogain", 1.0f)[0].id == 6);
+  CHECK(why("input.5.autogain", 0.0f) == "Auto gain ends by itself");
+
+  // Not written: unknown, read-only, not a number.
+  CHECK_FALSE(why("input.9.gain", 0.5f).empty());
+  CHECK_FALSE(why("device.mainOutVolumeLink.blocked", std::string("x")).empty());
+  CHECK_FALSE(why("device.mute", std::string("on")).empty());
+  CHECK(tormix::quantum::usbWritable("input.12.phantom"));
+  CHECK_FALSE(tormix::quantum::usbWritable("input.1.blocked"));
+}
+
 TEST_CASE("quantum usb backend: writes the LED brightness, and the status confirms it") {
   using namespace tormix;
   auto q = std::make_shared<FakeQuantum>();
@@ -624,7 +722,7 @@ TEST_CASE("quantum usb backend: writes the LED brightness, and the status confir
   REQUIRE(test::waitEvent<ConnectedEvent>(*b, seen));
 
   CHECK(b->set("", "device.ledBrightness", std::string("bright")).error().code == Error::Code::InvalidArgument);
-  CHECK(b->set("", "device.mute", 1.0f).error().code == Error::Code::InvalidArgument);  // not written yet
+  CHECK(b->set("", "device.mainOutVolumeLink", 0.0f).error().code == Error::Code::InvalidArgument);  // greyed out
   REQUIRE(b->set("", "device.ledBrightness", 0.4f));
   auto led = test::waitEvent<ValueChangedEvent>(*b, seen, [](const ValueChangedEvent& e) { return e.paramId == "device.ledBrightness"; });
   REQUIRE(led);

@@ -137,8 +137,9 @@ won't pass class requests to it. On Linux Tormix reads both from the ALSA card i
 
 S/PDIF and USB channels only get a name. ADAT channels get 1–5 and 10, no 6.
 
-**Linked pairs:** the Quantum applies a gain, auto gain or 48V sent for one channel of a linked pair to
-both (the status shows both change). The link itself (id 1) is sent for both channels.
+**Linked pairs:** the Quantum applies a gain, trim, HPF, pad, auto gain or 48V sent for one channel of
+a linked pair to both (the status shows both change; trim, HPF and pad seen from Tormix 2026-12-19).
+The link itself (id 1) is sent for both channels.
 
 ## Mixer gains (`mprm`)
 The Quantum's mixer is **a gain matrix**: 15 stereo mixes × 2 sides × 36 sources = 1080 gains.
@@ -224,8 +225,14 @@ about 0.3 s. The first time on a fresh Windows (the mixer off) it wrote back the
 
 ## Writes from Tormix (Linux)
 Sent as Universal Control sends them, one message per change, each answered by an ack; the next
-status read shows the value. Tried on the HD 8 (2026-12-19): LED brightness (global 15) 60 → 20 → 60,
-read back from the status each time.
+status read shows the value. Tried on the HD 8 (2026-12-19), each changed and put back, read back
+from the status each time: LED brightness, dim amount, mute button mode, main and phones volumes,
+phones 1/2 and S/PDIF sources, mute, dim, speaker switching (mode, then id 6 = 1 as the service
+does) and the speakers, In 5 trim, In 7 gain, In 3 HPF, In 5 pad. Not tried on the device: 48V,
+auto gain (it sets the gain itself), the link.
+- **Mute and dim** are one value (id 0): Tormix sends both bits.
+- **Speakers** (id 6) are one value: in "A - B" 1 or 2 (one speaker), in "A - A + B" 1 or 3 (A always).
+  With switching off there is nothing to send.
 
 ## What can't be read
 `GetP` works for the status only. Asked for one setting (`GetP Appl` with `Pari`, `Para` or `St32`

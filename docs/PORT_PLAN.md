@@ -409,8 +409,13 @@ Writes, one kind at a time with the user's go-ahead, each read back on the devic
   `Pari` id 15, 0–100, as Universal Control sends it. set() queues it, the I/O thread sends it with
   writes on for that message alone, the device acks, the next status confirms. Tried on the HD 8:
   60 → 20 (confirmed by the status and a separate probe) → 60.
-- Next, by the same path: the other globals in the status (read back from it), then the input
-  settings, then what can't be read (mixer mode, names, the mix), which Tormix keeps.
+- The other settings in the status (done 2026-12-19): every global and the preamps
+  (`usbWritable`, `usbWrite`). set() builds the messages from the model's current values and
+  refuses what the device wouldn't take (greyed out, A off in "A - A + B", speakers with switching
+  off, auto gain off). Tried on the HD 8, each changed and put back (QUANTUM_USB_PROTOCOL.md,
+  "Writes from Tormix"); 48V, auto gain and the link not tried on the device.
+- Next: what can't be read (mixer mode, names, the mix), which Tormix keeps and writes at
+  connect; the mix last.
 
 ## The Notepad-8FX on Windows (looked at 2026-12-06; to test again)
 
