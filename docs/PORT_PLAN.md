@@ -455,7 +455,20 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    - Each bundle once: `/usr/lib64` is a link to `/usr/lib` on Arch, and the SDK searches both.
    - A window takes other sizes when the editor can (`editorResizable()`); this was missing on
      macOS and Windows too (the Mac and Windows halves still to build there).
-   Still open: yabridge for Windows plug-ins; the scale on a scaled screen (X11 plug-ins
+   **yabridge, begun (2026-12-19):** Arch's `yabridge yabridgectl` 5.1.1 with Wine Staging
+   11.23, the prefix `~/.wine`, `yabridgectl add "~/.wine/drive_c/Program Files/Common
+   Files/VST3"` and `sync`: bridges in `~/.vst3/yabridge`, which Tormix finds with the rest.
+   Surge XT 1.3.4 for Windows: the probe reads it in 0.5 s, it loads and plays (the VST3 test
+   with `TORMIX_TEST_VST3` on the bridge passes), its window opens in Tormix. A bridge has
+   the class ID of its Windows plug-in, the same as a native Linux version's: the instrument
+   list says "(Windows)" (`plugins::windowsBridge`: `Contents/x86_64-win` points to the
+   Windows plug-in) and tells two rows with one ID apart (Dear ImGui reported their IDs as
+   one). Not working: Surge XT's window (JUCE 8) doesn't redraw, resize or follow the mouse,
+   in Tormix and just the same as a standalone in Wine without Tormix or yabridge; Wine's
+   Notepad works. Not Direct2D (`d2d1` off) nor DirectComposition (`dcomp` off); Wine's
+   Wayland driver quits at start. To try: a plug-in not built with JUCE 8 (Dexed 1.1.1 is
+   JUCE 8.0.17 too), and the user's own (HALion Sonic, The Grand: VSTGUI; Arturia).
+   Still open: yabridge windows (above); the scale on a scaled screen (X11 plug-ins
    under XWayland draw at 100 % unless KDE scales them); Pianoteq.
 7. **Scarlett** (see above). On Windows: through Focusrite's driver (`usb_win.cpp`, see
    "The Scarlett on Windows"); reads and writes work (settings, mixes, routing).
