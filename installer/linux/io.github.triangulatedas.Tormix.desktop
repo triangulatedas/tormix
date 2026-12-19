@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Tormix
+GenericName=Studio mixer
+Comment=Mix, route and play your studio hardware
+Exec=tormix
+Icon=io.github.triangulatedas.Tormix
+Terminal=false
+Categories=AudioVideo;Audio;Mixer;Midi;
+Keywords=mixer;midi;audio;interface;recorder;vst;
+StartupWMClass=io.github.triangulatedas.Tormix
+SingleMainWindow=true
+DBusActivatable=false

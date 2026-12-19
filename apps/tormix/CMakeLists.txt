@@ -139,6 +139,20 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_sources(tormix PRIVATE shell_linux.cpp plugin_window_linux.cpp)
   find_package(X11 REQUIRED)  # plug-in windows (VST3 on Linux draws with X11)
   target_link_libraries(tormix PRIVATE PkgConfig::SYSTEMD X11::X11)
+  # The package (installer/linux/PKGBUILD): cmake --install <build> --component tormix. The
+  # dependencies' own install rules (headers, static libraries) are left out that way.
+  include(GNUInstallDirs)
+  set_property(SOURCE shell_linux.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+               "TORMIX_INSTALLED_EXE=\"${CMAKE_INSTALL_FULL_BINDIR}/tormix\"")
+  install(TARGETS tormix RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT tormix)
+  install(FILES "${PROJECT_SOURCE_DIR}/installer/linux/io.github.triangulatedas.Tormix.desktop"
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/applications COMPONENT tormix)
+  install(FILES "${PROJECT_SOURCE_DIR}/design/logo/tormix-icon.svg"
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
+          RENAME io.github.triangulatedas.Tormix.svg COMPONENT tormix)
+  install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/tormix COMPONENT tormix)
+  install(FILES "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/tormix
+          COMPONENT tormix)
 endif()
 
 # Windows: the icon in the .exe (Explorer, taskbar), and the shell (platform_shell.hpp).

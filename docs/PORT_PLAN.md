@@ -462,6 +462,16 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
 8. **Quantum** (see above; investigation first, with the user).
 9. **Package:** for TriOS (a PKGBUILD, or part of the distribution) + a `.desktop` file and icon; "installed = latest build"
    like on the Mac.
+   **Written (2026-12-19):** `installer/linux/PKGBUILD`, package `tormix-git`, built from the
+   last commit of the repository it is in (`git+file://`, its checked-out branch), so
+   `makepkg -si` there installs the latest build. Its version is the tag and Tormix's build
+   number (`0.7.2.r313.g2821a82` is "0.7.2 (build 313)"). It holds `/usr/bin/tormix` and
+   `tormix-cli`, `io.github.triangulatedas.Tormix.desktop` (the app id, so KDE shows the icon
+   for the window), the SVG icon in hicolor, the licences. `cmake --install --component tormix`
+   leaves out what the dependencies would install. The installed Tormix takes over a login
+   entry a build in `build-linux` made. Release build with makepkg's flags; the tests run in
+   `check()`. makepkg writes the new version into the PKGBUILD each time (a changed file in git).
+   To try at the screen: the app menu entry and its icon, the window's icon, the login entry.
 
 Where the work happens (2026-12-18): steps 1–3, and what can be tried without the rig in 5
 and 6 (the computer's own audio, native plug-ins), on the Linux dev machine (TriOS, no rig).
@@ -477,5 +487,5 @@ Focusrite driver's own channel: direct USB is not possible there).
   they sit well next to Tormix's Wayland window.
 - Audio path: JACK through PipeWire proposed (all of an interface's channels, low latency,
   shared with the DAW); not confirmed yet.
-- Package format: a PKGBUILD, shipped with TriOS, or just "build and run" for now?
+- Package format: a PKGBUILD (decided 2026-12-19); TriOS may ship it later.
 - How the repo gets to the rig's TriOS machine (the GitHub remote, as here?).

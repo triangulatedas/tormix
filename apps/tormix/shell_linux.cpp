@@ -13,7 +13,8 @@
 // (Activate, the tray's menu, a notification clicked) runs on the main thread through SDL.
 //   - KDE on Wayland: where the window is, through a KWin script (Wayland lets no program
 //     place its own window: KWin centred it each time it was shown);
-// Not over the bus: the autostart folder, the freedesktop Trash (libplatform).
+// Not over the bus: the autostart folder (the installed Tormix takes over an entry a build in
+// the source folder made), the freedesktop Trash (libplatform).
 #include "platform_shell.hpp"
 
 #include <SDL3/SDL.h>
@@ -746,8 +747,12 @@ void notify(const std::string& title, const std::string& text, const std::string
 
 void showInDock(bool) {}  // the taskbar follows the window
 
+namespace {
+void adoptLoginEntry();
+}
+
 bool claimSingleInstance() {
-  return Service::get().call([] {
+  const bool only = Service::get().call([] {
     auto& s = Service::get();
     if (!s.bus) return true;  // no session bus: nothing to tell by
     const int r = sd_bus_request_name(s.bus, kAppId, 0);
@@ -762,6 +767,8 @@ bool claimSingleInstance() {
     sd_bus_error_free(&error);
     return false;
   });
+  if (only) adoptLoginEntry();
+  return only;
 }
 
 namespace {
@@ -925,6 +932,34 @@ bool startsAtLogin() {
   return !file.empty() && fs::exists(file, ec);
 }
 
+namespace {
+
+// The login entry that starts `exe`.
+std::string loginEntry(const fs::path& exe) {
+  return "[Desktop Entry]\n"
+         "Type=Application\n"
+         "Name=Tormix\n"
+         "Comment=Mix, route and play your studio hardware\n"
+         "Exec=" + execQuoted(exe.string()) + " " + std::string(kAtLogin) + "\n"
+         "Icon=" + std::string(kAppId) + "\n"
+         "Terminal=false\n"
+         "X-GNOME-Autostart-enabled=true\n";
+}
+
+// The installed Tormix (the package's, TORMIX_INSTALLED_EXE) takes over the login entry when
+// it starts: one made by a build in the source folder would otherwise go on starting that.
+void adoptLoginEntry() {
+  std::error_code ec;
+  const auto exe = fs::read_symlink("/proc/self/exe", ec);
+  if (ec || exe != fs::path(TORMIX_INSTALLED_EXE) || !startsAtLogin()) return;
+  const auto file = autostartFile();
+  std::ifstream in(file, std::ios::binary);
+  const std::string now((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  if (const std::string entry = loginEntry(exe); now != entry) (void)platform::writeFileAtomic(file, entry);
+}
+
+}  // namespace
+
 std::string setStartAtLogin(bool on) {
   const auto file = autostartFile();
   if (file.empty()) return "Could not find the autostart folder";
@@ -937,15 +972,7 @@ std::string setStartAtLogin(bool on) {
   const auto exe = fs::read_symlink("/proc/self/exe", ec);
   if (ec || exe.empty()) return "Could not find Tormix's own program file";
   fs::create_directories(file.parent_path(), ec);
-  const std::string entry = "[Desktop Entry]\n"
-                            "Type=Application\n"
-                            "Name=Tormix\n"
-                            "Comment=Mix, route and play your studio hardware\n"
-                            "Exec=" + execQuoted(exe.string()) + " " + std::string(kAtLogin) + "\n"
-                            "Icon=" + std::string(kAppId) + "\n"
-                            "Terminal=false\n"
-                            "X-GNOME-Autostart-enabled=true\n";
-  if (auto written = platform::writeFileAtomic(file, entry); !written)
+  if (auto written = platform::writeFileAtomic(file, loginEntry(exe)); !written)
     return "Could not add Tormix to autostart: " + written.error();
   return "";
 }

@@ -127,6 +127,9 @@ ctest --test-dir build-linux -j 8
 build-linux/apps/tormix/tormix --backend mock
 ```
 
+To install Tormix (in the app menu, with its icon), build the package from the last commit:
+`cd installer/linux && makepkg -si`. Run it again after new commits to update.
+
 ## The name
 
 **Tor** is Norwegian for Thor: the god of thunder, and a fair description of a loud rehearsal room. Quietly, it also stands for **T**he **O**pen **R**ig **Mix**er.
