@@ -147,7 +147,14 @@ build-linux/apps/tormix/tormix --backend mock
 
 To install Tormix on TriOS or Arch (in the app menu, with its icon), build the package from the
 last commit: `cd installer/linux && makepkg -si`. Run it again after new commits to update.
-Ubuntu has no Tormix package yet: run it from the build folder.
+On Ubuntu, make the .deb and install it (it brings `pipewire-jack`, and only suggests yabridge):
+
+```sh
+cmake -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build-linux
+(cd build-linux && cpack -G DEB)            # build-linux/packages/tormix_<version>-<build>_amd64.deb
+sudo apt install ./build-linux/packages/tormix_*.deb
+```
 
 Windows VST3 plug-ins work through [yabridge](https://github.com/robbert-vdh/yabridge) and Wine,
 which are optional: `sudo pacman -S yabridge` on TriOS, `sudo apt install yabridge` on Ubuntu

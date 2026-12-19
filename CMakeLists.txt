@@ -59,3 +59,8 @@ if(TORMIX_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)
 endif()
+
+# Linux: `cpack -G DEB` in the build folder makes Tormix's .deb (Ubuntu).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  include(cmake/PackageDeb.cmake)
+endif()

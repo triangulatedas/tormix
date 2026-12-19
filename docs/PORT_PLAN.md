@@ -454,7 +454,7 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    RUNPATH (top `CMakeLists.txt`, as `pw-jack` does), so PipeWire's loads when `pipewire-jack`
    is installed, without changing the system. Checked in an ubuntu:26.04 container on the
    Ubuntu dev machine's PipeWire: "Built-in Audio Analog Stereo", 48000 Hz, 2.7 ms. Ubuntu's
-   .deb (to come) must depend on `pipewire-jack`. Arch needs nothing: its pipewire-jack is the
+   .deb depends on `pipewire-jack`. Arch needs nothing: its pipewire-jack is the
    system's libjack.
 4b. **One ALSA client for Tormix's MIDI** (before or with step 4 on the rig box): libremidi
    makes a sequencer client per opened port (6 "Tormix" clients here); programs share about
@@ -527,9 +527,18 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    `check()`. makepkg writes the new version into the PKGBUILD each time (a changed file in git).
    Checked at the screen (2026-12-19): installed with `makepkg -si`, Tormix is in the app menu
    with its icon, the taskbar shows its icon, and the login entry now starts `/usr/bin/tormix`.
+   **Ubuntu's .deb (2026-12-19):** CPack, `cmake/PackageDeb.cmake`: `cd <build> && cpack -G
+   DEB` gives `packages/tormix_0.7.2-328_amd64.deb` from the same `tormix` component as the
+   PKGBUILD. Version: the tag and the build number, read when cpack runs
+   (`cmake/PackageDebVersion.cmake`), as ironkey numbers its .debs (version-commits). Depends:
+   what dpkg-shlibdeps finds, `pipewire-jack`, and what SDL loads itself (Wayland, X11's
+   extensions, libdecor, EGL); Suggests: yabridge. cpack stops unless the build installs into
+   /usr (the app knows its installed path). Checked in a clean ubuntu:26.04: `apt install
+   ./tormix_*.deb` brings pipewire-jack and no Wine, yabridge only suggested; Tormix loads
+   PipeWire's libjack and sees the computer's PipeWire device. Not yet on repo.trisec.no.
    **yabridge stays optional (decided 2026-12-19):** not everyone goes the Windows plug-in way
    (Wine). Tormix runs without it: it only lists the bridges `yabridgectl sync` makes in
-   `~/.vst3/yabridge`. The PKGBUILD names it in `optdepends`; Ubuntu's .deb (to come) names it
+   `~/.vst3/yabridge`. The PKGBUILD names it in `optdepends`; Ubuntu's .deb names it
    in `Suggests`, not `Recommends`, which apt installs by default and would pull in Wine.
 
 Ubuntu smoke test (2026-12-19), in an ubuntu:26.04 container on the Ubuntu 26.04 dev machine
