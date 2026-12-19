@@ -155,6 +155,8 @@ save dialog (export) and the folder dialog (reels folder); Show in file manager;
 reel (back from Dolphin's Trash); start at login. Possible snag: a second start's Activate may
 only make the taskbar entry flash, not raise the window (KWin's focus-stealing prevention
 wants an activation token; then pass `XDG_ACTIVATION_TOKEN` in Activate's platform data).
+Checked at the screen (2026-12-19): start at login. After logging in again, Tormix started
+with `--at-login` from `~/.config/autostart`, as a tray icon only, with no window.
 Until step 9 installs a desktop file, KDE shows a generic icon for the window.
 
 Linux step 5 begun (2026-12-18), audio through PipeWire's JACK side (`pipewire-jack`), so
