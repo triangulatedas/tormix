@@ -488,7 +488,9 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    **Windows work (2026-12-19)** with yabridge from its main branch: 5.1.1 doesn't take
    clicks in plug-in windows with Wine 9.22 and newer (Wine 11 here; the fix is unreleased).
    TriOS ships that build as its `yabridge` and `yabridgectl` (`vendor/yabridge` in the TriOS
-   repo: 64-bit only, no LTO, as Wine programs don't link with it). Surge XT 1.2.3's window in Tormix: draws, resizes,
+   repo: 64-bit only, no LTO, as Wine programs don't link with it). For Ubuntu (2026-12-19): `installer/linux/yabridge/build-deb.sh` builds
+   master as `yabridge`/`yabridgectl` .debs in an ubuntu:26.04 container (5.1.1+git72.g7529c2d6-1, Ubuntu's Wine 10;
+   installed and started in a clean container), `publish-deb.sh` adds them to the APT repo at repo.trisec.no. Surge XT 1.2.3's window in Tormix: draws, resizes,
    knobs and buttons answer wherever the window is. JUCE 8 plug-ins (Surge XT 1.3.4, Dexed
    1.1.1) don't work in Wine at all, Tormix or not: their windows don't redraw (JUCE 8 waits
    on DXGI's WaitForVBlank, a stub in Wine) or show nothing. Not helped by Wine 9.21, DXVK
