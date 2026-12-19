@@ -189,6 +189,9 @@ input's name and settings, the mixer configuration and the whole gain matrix (so
 about 0.3 s. The first time on a fresh Windows (the mixer off) it wrote back the values it had just read.
 
 ## Not seen yet
-- The speaker A/B bits' meaning in each switching mode; Universal Control's "Device Mode" setting.
+- The speaker A/B bits' meaning in each switching mode.
+- Universal Control's "Device Mode" setting: greyed out on the HD 8 (it can't be changed here). Perhaps
+  for other Quantum HD models. A **Quantum HD 2** is on order (2026-12-19): map it the same way when it
+  comes (its product id, interfaces, channel counts, which settings and mixes it has, Device Mode).
 - Polarity (if the Quantum has it), scenes (probably the service's own, like the mix).
 - What the device does with the mix when it powers up without a host (does it keep the last one?).
