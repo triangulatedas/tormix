@@ -289,7 +289,7 @@ protocols OK"); this plan is that ask. Recording is passive. Tormix
 sends the Quantum only reads; **ask the user before any write**.
 
 Needed first (not there on 2026-12-19):
-1. The Quantum HD 8 plugged into the laptop (`lsusb` showed no PreSonus, vendor 0x194f).
+1. The Quantum HD 8 plugged into the laptop (`lsusb` showed no PreSonus, vendor 0x194f). Done: it is Fender's 0x1ed8, USB-C, high speed.
    Believed USB-C, which is what lets it be handed to the VM; a Thunderbolt-only device
    couldn't be. The first look confirms it.
 2. Capture tools, which need the user's password (the user runs them with `!`):
@@ -299,7 +299,7 @@ Needed first (not there on 2026-12-19):
 
 Steps:
 1. **First look, without Windows:** with the Quantum plugged in, its USB descriptors
-   (`lsusb -v -d 194f:`: interfaces, endpoints, which are audio class and which vendor), what
+   (`lsusb -v -d 1ed8:0210`: interfaces, endpoints, which are audio class and which vendor), what
    ALSA makes of it (`aplay -l`, `arecord -l`, `amidi -l`, `/proc/asound/cards`), whether it
    plays class-compliant (and through PipeWire: `tormix-cli audio devices`), and what the
    kernel log says on plugging in (`journalctl -k`). Read only.
@@ -312,6 +312,48 @@ Steps:
    SCARLETT_PROTOCOL.md (a QUANTUM_USB_PROTOCOL.md).
 4. **A Linux transport** for backends/quantum (libusb, or whatever step 1 shows), reads
    first; writes only after the user says so, one kind at a time, read back each time.
+
+**Step 1, first look (done 2026-12-19, read only):** the Quantum on the laptop's USB 2 port
+(bus 1, `usb 1-9`), high speed. It is **Fender's now: vendor 0x1ed8, product 0x0210**
+("Fender", "Quantum HD 8"; bcdDevice 3.03 = firmware v3.03), not PreSonus' 0x194f. Seven
+interfaces:
+
+| if | class | endpoints | driver | what |
+|---|---|---|---|---|
+| 0 | audio control (UAC2) | 0x84 interrupt IN, 6 bytes | snd-usb-audio | clocks (internal 7, external 8–10, selector 11), a volume feature unit on 8 channels, an extension unit 0xae01 |
+| 1 | audio streaming | 0x83 iso IN | snd-usb-audio | capture: 30 / 22 / 14 channels (altsets 1–3), S32_LE, 44.1–192 kHz |
+| 2 | audio streaming | 0x03 iso OUT, 0x85 feedback | snd-usb-audio | playback: 30 / 22 / 14 channels |
+| 3, 4 | MIDI (USB MIDI 1.0) | 0x02 / 0x82 bulk | snd-usb-audio | two ports: `hw:2,0,0` **"Quantum HD 8 Control"** (an embedded jack, no socket) and `hw:2,0,1` "Quantum HD 8 MIDI" (the DIN pair) |
+| 5 | **vendor (0xff), "Quantum HD 8 Control"** | altset 1: **0x01 bulk OUT, 0x81 bulk IN**, 512 | **none** | the likely control channel |
+| 6 | DFU, "Quantum HD 8 DFU" | – | none | firmware updates: never touched |
+
+- **Class compliant on Linux:** ALSA makes card 2 "Q8" with all channels, no driver needed.
+  The kernel logs `1:3: usb_set_interface failed (-32)` ten times at plug-in (capture altset
+  3, the 14-channel one, refuses) and `clock source 8 is not valid` (no external clock); both
+  harmless so far.
+- **Two candidates for control**: the vendor bulk pair on interface 5, which no kernel driver
+  claims (so a libusb transport can claim it beside snd-usb-audio, the audio untouched), and
+  the "Control" MIDI port (SysEx?). The Control port sends nothing at rest (6 s listened,
+  input only). The captures show which one Universal Control uses.
+- The device node is `root:root 0664`: reading descriptors works as the user, claiming an
+  interface will need a udev rule (`1ed8:0210`, group `audio` or uaccess); the .deb can ship it.
+- For the captures: usbmon on bus 1, filtered to the Quantum's device address (6 now; it
+  changes when replugged). Bus 1 also carries the X-Touch, KeyLab and MIDISPORT.
+
+**Steps 2 and 3, captures and decoding (done 2026-12-19):** the VM "Win11 UC" (qemu:///system,
+TPM + Secure Boot; a local account through `start ms-cxh:localonly` at Shift+F10), the Quantum
+handed over with `virsh attach-device` (`captures/quantum-usb/quantum-hostdev.xml`), ten captures in
+`captures/quantum-usb/` (not in git). Written up in **QUANTUM_USB_PROTOCOL.md**; decoder
+`tools/quantum_usb_pcap.py`. In short: the control channel is interface 5's bulk pair (WinUSB on
+Windows), messages `GetP`/`SetP` with a status read (`QUSt`: meters and all settings) and settings
+in real units; the mixer is a write-only matrix of 1080 gains (`mprm`), and mute, solo, pan and
+master faders are worked out by the host. So on Linux Tormix keeps the mix itself and writes it at
+connect, as PreSonus' service does. The user's calibrated matrix, as the service sent it at the
+reconnect, is in `captures/quantum-usb/mix-matrix-2026-12-19.json`. Still to capture: 48V, auto
+gain, polarity, the menu labels of the choice settings.
+
+Step 4 next: a libusb transport (claim interface 5 altsetting 1; a udev rule for `1ed8:0210`),
+reading the status first.
 
 ## The Notepad-8FX on Windows (looked at 2026-12-06; to test again)
 

@@ -1,0 +1,170 @@
+# Quantum HD 8 – USB control protocol notes
+
+These notes come only from watching USB traffic (usbmon on Linux) between Windows' "PreSonus Hardware
+Access Service" (behind Universal Control) and the Quantum, the Quantum handed to a Windows 11 VM.
+No binary disassembly was used. Captured 2026-12-19, Quantum HD 8 firmware v3.03.112204, Universal
+Control for Windows. The captures (not in git) are in `captures/quantum-usb/`; `tools/quantum_usb_pcap.py`
+decodes them. Facts marked **(guess)** are not confirmed.
+
+Universal Control on the Mac and Windows talks to a daemon (`ucdaemon`, PROTOCOL.md); the daemon talks
+to the Quantum as described here. On Linux Tormix has to be that daemon.
+
+## The device
+- USB **`1ed8:0210`** ("Fender", "Quantum HD 8"; Fender bought PreSonus), high speed, bcdDevice 3.03.
+- Audio and MIDI are class compliant (UAC2, USB MIDI 1.0): interfaces 0–4. Linux' `snd-usb-audio`
+  drives them; this protocol doesn't touch them.
+- **Interface 5, "Quantum HD 8 Control"**, vendor class 0xff. Altsetting 1 has **bulk OUT 0x01** and
+  **bulk IN 0x81** (512 bytes). The control protocol runs there. No Linux driver claims it.
+- Interface 6 is DFU (firmware updates). Never touched.
+- The device carries Microsoft OS 2.0 descriptors (vendor request 0xA5) giving interfaces 5 and 6 the
+  compatible ID `WINUSB`, so Windows binds Microsoft's WinUSB to them: the service does plain bulk I/O.
+  libusb does the same on Linux.
+
+## Opening
+Seen from the service, in order:
+1. `SET_INTERFACE` interface 5, altsetting 1.
+2. Vendor IN requests to interface 5 (`bmRequestType 0xC1`, `wIndex 5`):
+   `bRequest 0`, 2 bytes → `01 00`; `bRequest 1`, `wValue 0` and `wValue 1`, 4 bytes each → `00 08 00 00`
+   (2048: **(guess)** the largest message per direction).
+3. Then messages on the bulk pair, below. The service starts polling the status at once.
+
+## Messages
+Little endian. Every message gets an answer on 0x81 with the same sequence number.
+```
+len:u16 | 01 | dir:u8 | seq:u32 | op:4 | target:4 | section:u32 | kind:4 | size:u32 | body
+```
+- `len` is the whole message. `dir` is `01` from the host, `81` in answers. `seq` counts up per message.
+- `op`, `target`, `kind` are four-letter codes **stored byte-reversed** (`"PteS"` on the wire = `SetP`).
+- `size` = 8 + the body's length (it counts `kind` and `size` themselves).
+- The answer to a `SetP` is the 8-byte header alone (`len` 8, `dir` 81, the same `seq`): an ack.
+
+| op | target | kind | what |
+|---|---|---|---|
+| `GetP` | `Appl` | `QUSt` | read the status: meters and settings (below). Request body 724 zero bytes; answer `Rply` with the data |
+| `SetP` | `Appl` | `Pari` | set an int setting |
+| `SetP` | `Appl` | `Para` | set a float setting, **in real units** (dB), not 0..1 as ucdaemon |
+| `SetP` | `Appl` | `St32` | set a name (32 bytes, NUL padded) |
+| `SetP` | (zero) | `mprm` | set mixer gains (below) |
+
+`Pari` / `Para` / `St32` body: `ch:u32 | id:u32 | value` (i32, f32 or 32 bytes). `section` 0 is the
+global settings (`ch` 0), section 1 the 36 input channels (`ch` 0..35, in ucdaemon's order: In 1–8,
+S/PDIF 1–2, ADAT 1–16, USB 1–10).
+
+## Global settings (section 0)
+| id | kind | setting | values seen |
+|---|---|---|---|
+| 0 | int | dim / mute, **bits** | 1 dim, 2 mute |
+| 1 | int | mute button mode | 0 Mute, 1 Dim |
+| 2 | float | main out volume, dB | −18.48 … −16.85 |
+| 3 | float | dim amount, dB | −10.0 … −10.39 |
+| 4 | int | what the main encoder controls (`mainOutVolumeLink`) | 0 None, 1 All, 2 1-2, 3 1-4, 4 1-6, 5 1-8, 6 All + ADAT |
+| 5 | int | speaker switching | 0 Off, 26 A - B, 30 A - A + B |
+| 6 | int | speakers on, **bits** | 1 A, 2 B, 3 A+B (0 with switching off) |
+| 7 | float | phones 1, dB | −24.87 … −27.85 |
+| 8 | int | phones 1 source | **a mix number**: 0 Main L/R, 1 Out 3/4 … 12 ADAT 15/16, 13 Loopback 1, 14 Loopback 2 |
+| 9 | float | phones 2, dB | −96 |
+| 10 | int | phones 2 source | as phones 1 |
+| 11 | int | S/PDIF out source | a mix number as phones, or 15 "S/PDIF Out" (its own USB channels) |
+| 14 | int | mixer configuration ("Sends") | 3 Analog + ADAT, 5 Analog Out; with the mixer off ("Mixer Bypass") it isn't sent |
+| 15 | int | LED brightness | 55–60 |
+
+The labels are ucdaemon's (PROTOCOL.md, "Monitor section"), matched by their order; the values seen
+fit them. Not seen: what turns the mixer off on the wire.
+
+## Input settings (section 1)
+| id | kind | setting |
+|---|---|---|
+| 0 | St32 | name ("In 1", "ADAT 3", …) |
+| 1 | int | stereo link with the neighbour; set on both channels of the pair |
+| 2 | float | preamp **gain**, dB (Universal Control shows it as "Gain" on In 7–8 only; the device keeps one for every input: In 1–2 had 1.0, the service wrote its own 2.0 at the reconnect) |
+| 3 | float | **trim**, dB (shown as "Trim" on In 1–6) |
+| 4 | int | high-pass filter on/off |
+| 5 | int | pad −20 dB on/off |
+| 6 | int | **auto gain**: 1 starts it. Nobody sends 0: it runs about 10 s and ends by itself (status byte +15) |
+| 10 | int | **48V** on/off |
+
+S/PDIF and USB channels only get a name. ADAT channels get 1–5 and 10, no 6.
+
+**Linked pairs:** the Quantum applies a gain, auto gain or 48V sent for one channel of a linked pair to
+both (the status shows both change). The link itself (id 1) is sent for both channels.
+
+## Mixer gains (`mprm`)
+The Quantum's mixer is **a gain matrix**: 15 stereo mixes × 2 sides × 36 sources = 1080 gains.
+```
+SetP, target 0, section 0, kind mprm, size 0x1f0
+body: 00 00 00 00 | 60 slots × { src:u8 | 00 | mix:u8 | side:u8 | gain:f32 dB } | count:u32
+```
+- Always 516 bytes; `count` says how many slots count (60 in a full one).
+- `side` 0 left, 1 right. Off is **−145 dB**; a fader at the bottom of Universal Control sends −96.
+
+| mix | output (Universal Control's "Returns") |
+|---|---|
+| 0 | Main L/R (the channel faders) |
+| 1–4 | Out 3/4, 5/6, 7/8, 9/10 |
+| 5–12 | ADAT 1/2, 3/4, 5/6, 7/8, 9/10, 11/12, 13/14, 15/16 |
+| 13, 14 | Loopback 1, Loopback 2 (mixes recorded back into the computer) |
+
+| src | input |
+|---|---|
+| 0–7 | In 1–8 |
+| 8–9 | S/PDIF 1–2 (S/PDIF 1 confirmed) |
+| 10–19 | USB 1–10, the computer's playback (by default USB 1/2 → Main, 3/4 → mix 1, … 9/10 → mix 4, at 0 dB) |
+| 20–35 | ADAT 1–16 (by their pattern: 16 unlinked channels, centre-panned) |
+
+The order differs from section 1's (In, S/PDIF, ADAT, USB). In Universal Control the channel faders are
+mix 0; the "Sends" rows of each channel are mixes 1–14 (the highlighted return doesn't change what the
+faders drive).
+
+Everything Universal Control shows as mixer controls is turned into gains by the service; the device has
+no mute, solo, pan or master fader of its own:
+- **Fader / send:** the source's gain in that mix. A linked pair sends 4 gains (both sources, both sides).
+- **Pan:** the gains into the two sides. Constant power: centre is −3 dB on each side (fader −96 →
+  −99 into both). A linked pair hard-panned: left source only to L, right only to R (the other −145).
+- **Mute:** the source's gains in all 15 mixes go to −145; unmute sends the old values back.
+- **Solo:** in-place, in Main only: every other source's Main gains to −145.
+- **A mix's master fader** (Main L/R in Universal Control) is added to every gain of that mix.
+- Turning the mixer on, changing the mixer configuration, and connecting send the **whole matrix**
+  (18 packets). One fader move sends one packet with 4 gains; a drag sends one every ~20 ms.
+- With the mixer off ("not enabled" in Universal Control), the service sends no gains at all.
+
+**The gains can't be read back:** the status has none of them. Whoever drives the Quantum has to keep
+the mix and write it all at connect (as the service does).
+
+## Status (`QUSt`)
+`GetP Appl QUSt` → a 724-byte body. The service polls it every ~6 ms (about 170/s).
+- Bytes 0–143: input meters, f32 linear, 36 **(guess: in section 1's order)**.
+- Bytes 144–271: output / mix meters, f32; all 0 while the mixer is off.
+- From byte 280, the settings:
+
+| byte | setting (global id) | | byte | setting |
+|---|---|---|---|---|
+| 280 | dim/mute (0) | | 312 | speakers (6) |
+| 284 | main volume f32 (2) | | 316 | LED brightness (15) |
+| 288 | dim amount f32 (3) | | 320 | firmware string ("v3.03.112204") |
+| 292 | mute button mode (1) | | 336 | phones 1 source (8) |
+| 296 | phones 1 f32 (7) | | 340 | phones 2 source (10) |
+| 300 | phones 2 f32 (9) | | 344 | S/PDIF source (11) |
+| 304 | main encoder (4) | | 348 | inputs, 19 bytes each, packed |
+| 308 | speaker mode (5) | | | |
+
+Per input (from 348 + 19 × ch, packed, so the floats are unaligned):
+
+| offset | | offset | |
+|---|---|---|---|
+| +0 | gain f32 (id 2) | +12 | pad (id 5) |
+| +4 | trim f32 (id 3) | +13 | link (id 1) |
+| +9 | 48V (id 10) | +15 | auto gain state: 0 idle, 1 measuring, 3 done |
+| +11 | HPF (id 4) | +18 | auto gain on (id 6) |
+
++8, +10, +14, +16, +17 not yet known. There is room for about 19 channels; checked for In 1–8.
+
+## What the service does at connect
+Every time the Quantum arrives it reads the status, then writes **its own state** back: all globals, every
+input's name and settings, the mixer configuration and the whole gain matrix (some parts twice), within
+about 0.3 s. The first time on a fresh Windows (the mixer off) it wrote back the values it had just read.
+
+## Not seen yet
+- Turning the mixer off ("Mixer Bypass"), and the speaker A/B bits' meaning in each switching mode.
+- Polarity (if the Quantum has it), the clock source and sample rate (probably the audio class requests
+  on interface 0), scenes (probably the service's own, like the mix).
+- What the device does with the mix when it powers up without a host (does it keep the last one?).
