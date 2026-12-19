@@ -25,6 +25,7 @@ using namespace std::chrono_literals;
 constexpr auto kPollInterval = 33ms;  // status (levels and settings) about 30 times a second
 constexpr auto kRetryInterval = 2s;   // looking for the device
 constexpr auto kAudioInterval = 1s;   // the clock and rate, from the system's audio side
+constexpr auto kMixerModeHold = 1s;   // how long the meters must show another mixer mode
 
 // Speaker switching as the device numbers it, in the order of its labels.
 constexpr std::array kSpeakerModes{0, 26, 30};
@@ -212,7 +213,7 @@ constexpr std::array kWritableGlobals = std::to_array<std::string_view>(
     {"device.mute", "device.dim", "device.muteButtonMode", "device.mainOutVolume", "device.dimLevel",
      "device.mainOutVolumeLink", "device.speakerSelectMode", "device.speakerA", "device.speakerB",
      "device.phones1_volume", "device.phones2_volume", "device.phones1_src", "device.phones2_src",
-     "device.spdifSource", "device.ledBrightness"});
+     "device.spdifSource", "device.ledBrightness", "device.mixerMode"});
 constexpr std::array kWritableInput = std::to_array<std::string_view>({"gain", "trim", "phantom", "pad", "hpf", "link", "autogain"});
 
 // "input.5.gain" -> {5, "gain"}.
@@ -236,8 +237,8 @@ bool usbWritable(std::string_view paramId) {
   return in && std::ranges::find(kWritableInput, in->second) != kWritableInput.end();
 }
 
-std::expected<std::vector<usb::Message>, std::string> usbWrite(const DeviceModel& m, std::string_view paramId,
-                                                              const ParamValue& value) {
+std::expected<std::vector<usb::Message>, std::string> usbWrite(const DeviceModel& m, const usb::StatusLayout& l,
+                                                              std::string_view paramId, const ParamValue& value) {
   using usb::kSectionGlobal;
   using usb::kSectionInput;
   const auto* p = m.find(paramId);
@@ -302,6 +303,9 @@ std::expected<std::vector<usb::Message>, std::string> usbWrite(const DeviceModel
     // The last choice is the S/PDIF output's own channels; the others are mixes by number.
     const bool own = index && *index + 1 == p->info.enumLabels.size();
     out.push_back(setInt(kSectionGlobal, 0, 11, own ? kSpdifOut : idx));
+  } else if (paramId == "device.mixerMode") {
+    if (!index || *index >= l.mixerModes.size()) return std::unexpected(std::string("not a mixer mode"));
+    out.push_back(setInt(kSectionGlobal, 0, 14, l.mixerModes[*index].value));
   } else if (paramId == "device.ledBrightness") {
     out.push_back(setInt(kSectionGlobal, 0, 15, static_cast<std::int32_t>(std::lround(scaled))));
   } else if (const auto in = inputSetting(paramId)) {
@@ -348,6 +352,13 @@ DeviceModel usbDeviceModel(const usb::Device& d, const usb::StatusLayout& l, con
   for (auto& p : statusParams(d, l, s)) m.params.insert_or_assign(p.info.id, std::move(p));
   if (audio)
     for (auto& p : audioParams(d, l, *audio)) m.params.insert_or_assign(p.info.id, std::move(p));
+  if (const auto fits = usb::mixerModesFromMeters(l, s); !fits.empty()) {
+    std::vector<std::string> labels;
+    for (const auto& x : l.mixerModes) labels.push_back(x.label);
+    auto p = choice("device.mixerMode", std::move(labels), static_cast<std::int32_t>(fits.front()));
+    p->info.readOnly = false;
+    m.params.insert_or_assign(p->info.id, std::move(*p));
+  }
   m.refreshStereoPairs();
   return m;
 }
@@ -415,7 +426,8 @@ class QuantumUsbBackend final : public IMixerBackend {
       return std::unexpected(Error{Error::Code::NotFound, std::format("unknown device '{}'", deviceId)});
     auto* p = model_.find(paramId);
     if (!p) return std::unexpected(Error{Error::Code::NotFound, std::format("unknown parameter '{}'", paramId)});
-    auto messages = usbWrite(model_, paramId, value);
+    auto messages = layout_ ? usbWrite(model_, *layout_, paramId, value)
+                            : std::unexpected(std::string("the Quantum isn't connected"));
     if (!messages) return std::unexpected(Error{Error::Code::InvalidArgument, std::move(messages.error())});
     // In order; a newer value replaces one not sent yet. The model takes the value now, so a
     // change that depends on it (dim after mute: one value with both bits) builds on it.
@@ -439,6 +451,9 @@ class QuantumUsbBackend final : public IMixerBackend {
 
   void run(std::stop_token stop);
 
+  // Whether the status holds a parameter's value (the mixer mode only shows in the meters).
+  static bool statusHolds(std::string_view pid) { return pid != "device.mixerMode"; }
+
   UsbOpener open_;
   EventQueue<BackendEvent> events_;
   std::mutex m_;
@@ -449,6 +464,7 @@ class QuantumUsbBackend final : public IMixerBackend {
   using Pending = std::pair<std::string, std::vector<usb::Message>>;
   std::string deviceId_;
   DeviceModel model_;
+  const usb::StatusLayout* layout_ = nullptr;
   std::vector<Pending> pending_;
 };
 
@@ -462,6 +478,9 @@ void QuantumUsbBackend::run(std::stop_token stop) {
   std::optional<usb::AudioState> audio;  // the clock and rate, when the audio side could be read
   unsigned lastRate = 0;                 // the device keeps its rate while no audio runs
   auto lastAudioRead = std::chrono::steady_clock::time_point{};
+  // Another mixer mode the meters show, and since when (it must hold kMixerModeHold).
+  std::optional<std::size_t> otherMode;
+  auto otherModeSince = std::chrono::steady_clock::time_point{};
 
   auto problem = [&](std::string text) {
     if (text != lastProblem) log(LogEvent::Level::Warn, text);
@@ -474,6 +493,7 @@ void QuantumUsbBackend::run(std::stop_token stop) {
       std::lock_guard lock(m_);
       deviceId_.clear();
       model_ = {};
+      layout_ = nullptr;
       pending_.clear();
     }
     if (!id.empty()) events_.push(DisconnectedEvent{id, std::move(reason)});
@@ -481,6 +501,7 @@ void QuantumUsbBackend::run(std::stop_token stop) {
     values.clear();
     audio.reset();
     lastRate = 0;  // another device, or the same after a power cycle: its rate is read anew
+    otherMode.reset();
   };
   // Reads the audio side into `audio`; a failed read keeps what was read before.
   auto readAudio = [&] {
@@ -531,6 +552,7 @@ void QuantumUsbBackend::run(std::stop_token stop) {
         std::lock_guard lock(m_);
         deviceId_ = id;
         model_ = model;
+        layout_ = layout;
       }
       lastProblem.clear();
       log(LogEvent::Level::Info, std::format("connected to {} over USB (firmware {})", model.info.name,
@@ -548,14 +570,16 @@ void QuantumUsbBackend::run(std::stop_token stop) {
       std::lock_guard lock(m_);
       writes.swap(pending_);
     }
-    std::set<std::string, std::less<>> confirm;
+    std::set<std::string, std::less<>> confirm, failed;
     for (auto& [pid, messages] : writes) {
       for (auto& message : messages) {
         client->allowWrites(true);
         auto answer = client->exchange(std::move(message));
         client->allowWrites(false);
-        if (!answer) log(LogEvent::Level::Warn, std::format("Quantum: setting {}: {}", pid, answer.error()));
-        else if (answer->op != 0) log(LogEvent::Level::Warn, std::format("Quantum: setting {}: no ack", pid));
+        if (!answer || answer->op != 0) {
+          log(LogEvent::Level::Warn, std::format("Quantum: setting {}: {}", pid, answer ? std::string("no ack") : answer.error()));
+          failed.insert(pid);
+        }
       }
       confirm.insert(pid);
     }
@@ -578,9 +602,38 @@ void QuantumUsbBackend::run(std::stop_token stop) {
         if (auto* p = model_.find(pid)) p->value = v;
         events_.push(ValueChangedEvent{id, pid, std::move(v)});
       }
-      // A value set() took that the device didn't (yet) report back: the model keeps the device's.
-      for (const auto& pid : confirm)
-        if (auto* p = model_.find(pid); p && values.contains(pid)) p->value = values[pid];
+      for (const auto& pid : confirm) {
+        auto* p = model_.find(pid);
+        auto it = values.find(pid);
+        if (!p || it == values.end()) continue;
+        if (statusHolds(pid) || failed.contains(pid)) {
+          p->value = it->second;  // a value set() took that the device didn't (yet) report back, or didn't take
+          if (!statusHolds(pid)) events_.push(ValueChangedEvent{id, pid, it->second});
+        } else {
+          // Not in the status (the mixer mode): what was written; the meters correct it if the
+          // device didn't take it.
+          it->second = p->value;
+          events_.push(ValueChangedEvent{id, pid, p->value});
+        }
+      }
+    }
+    // The mixer mode, from the meters: follow another one once it has held.
+    if (const auto fits = usb::mixerModesFromMeters(*layout, *status); !fits.empty()) {
+      std::lock_guard lock(m_);
+      auto* p = model_.find("device.mixerMode");
+      const auto current = p ? enumIndex(*p) : std::nullopt;
+      const auto now = std::chrono::steady_clock::now();
+      if (!p || (current && std::ranges::find(fits, *current) != fits.end())) {
+        otherMode.reset();
+      } else if (otherMode != fits.front()) {
+        otherMode = fits.front();
+        otherModeSince = now;
+      } else if (now - otherModeSince >= kMixerModeHold) {
+        p->value = enumValue(*otherMode, layout->mixerModes.size());
+        values[p->info.id] = p->value;
+        events_.push(ValueChangedEvent{id, p->info.id, p->value});
+        otherMode.reset();
+      }
     }
     events_.push(MetersEvent{id, usbMeters(*layout, *status)});
     if (!sleepFor(stop, kPollInterval)) break;

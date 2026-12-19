@@ -8,7 +8,11 @@
 // front panel or another program). Once a second it reads the clock and the sample rate from
 // the system's audio side (usb::AudioSide): the clock source and whether it is locked, the
 // rate, and the channels the device turns off at that rate (input.N.blocked). The device
-// keeps its rate while no audio runs, so the last rate seen stays. Unplugged or lost ->
+// keeps its rate while no audio runs, so the last rate seen stays. The mixer mode, which the
+// status doesn't hold, is read from the output meters on every read: when they show another mode
+// for a second (shorter changes come with clock and rate changes), the model follows; where they
+// fit more than one mode, the value it has stays if it is one of them. Nothing is kept between
+// connects: the device may have been changed on another computer. Unplugged or lost ->
 // DisconnectedEvent, and it keeps looking every 2 s.
 //
 // Writes: the settings the status holds (usbWritable). set() builds the messages (usbWrite) and
@@ -36,9 +40,10 @@ using UsbOpener = std::function<std::expected<usb::Device, std::string>()>;
 
 [[nodiscard]] std::unique_ptr<IMixerBackend> createQuantumUsbBackend(BackendOptions options, UsbOpener open = {});
 
-// The model of a connected device: its names, the parameters its status holds, and the clock
-// and rate when its audio side was read (`audio`, with the last rate seen filled in). Pure, for
-// tests.
+// The model of a connected device: its names, the parameters its status holds, the clock and
+// rate when its audio side was read (`audio`, with the last rate seen filled in), and the mixer
+// mode its output meters show (usb::mixerModesFromMeters; the most specific where two fit).
+// Pure, for tests.
 [[nodiscard]] DeviceModel usbDeviceModel(const usb::Device& device, const usb::StatusLayout& layout,
                                          const usb::Status& status, const std::optional<usb::AudioState>& audio);
 // Just the values (normalized, as in the model), to compare one read with the next.
@@ -47,14 +52,15 @@ using UsbOpener = std::function<std::expected<usb::Device, std::string>()>;
                                                                         const usb::Status& status,
                                                                         const std::optional<usb::AudioState>& audio);
 // Whether Tormix writes a parameter to the Quantum: the settings in its status (the globals and
-// the preamps). The model marks the others readOnly.
+// the preamps) and the mixer mode. The model marks the others readOnly.
 [[nodiscard]] bool usbWritable(std::string_view paramId);
 // The messages that set `paramId` to `value` (normalised, as the model holds it), built from the
 // model's current values (the speakers' and dim/mute's bits are one value each); their seq is set
 // when sent. An error says why not: unknown, read-only, greyed out (its "<id>.blocked"), a speaker
 // the mode doesn't allow, auto gain turned off (it ends by itself).
-[[nodiscard]] std::expected<std::vector<usb::Message>, std::string> usbWrite(const DeviceModel& model, std::string_view paramId,
-                                                                            const ParamValue& value);
+[[nodiscard]] std::expected<std::vector<usb::Message>, std::string> usbWrite(const DeviceModel& model,
+                                                                            const usb::StatusLayout& layout,
+                                                                            std::string_view paramId, const ParamValue& value);
 // "48 kHz", "44.1 kHz"; for 0, that it isn't known yet.
 [[nodiscard]] std::string rateText(unsigned hz);
 // "input.N" in the layout's input order; the output meters as the layout names them:

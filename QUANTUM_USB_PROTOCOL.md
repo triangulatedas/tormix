@@ -79,7 +79,17 @@ S/PDIF 1–2, ADAT 1–16, USB 1–10).
 | 15 | int | LED brightness | 55–60 |
 
 The labels are ucdaemon's (PROTOCOL.md, "Monitor section"), matched by their order; the values seen
-fit them. Turning the mixer on (to 3 or 5) makes the service send the whole gain matrix; to 1, none.
+fit them.
+
+**The mixer mode shows in the output meters** (it isn't in the status, and GetP can't read it). In
+the captures, every mode change: bypass (1) puts all 32 output meters at exactly 0; Analog + ADAT
+(3) has every mix playing (at least the noise floor, about −169 dBFS); Analog Out (5) silences
+exactly the ADAT Out mixes (5–12, meters 10–25). Only a mix with every source fully off (−145)
+reads 0 when it plays, so Analog Out and Analog + ADAT with every ADAT mix's sources off look
+alike; with sources at the fader floor (−96, as Universal Control leaves them) a mix shows the
+noise floor and the meters tell the modes apart. Tormix reads the mode from the meters on every
+status read and keeps nothing between connects (the interface is used from more than one
+computer). Read this way on the HD 8 (2026-12-19): Analog + ADAT, every mix at about −169 dBFS. Turning the mixer on (to 3 or 5) makes the service send the whole gain matrix; to 1, none.
 After every sample-rate or clock change the service sends ids 8, 10, 4 and 11 again; at 192 kHz it
 changed the main encoder from 6 (All + ADAT) to 5 (1-8) and left it there.
 
@@ -240,6 +250,20 @@ and a body `ch | id | zeros`), the device answers `Rply` with the zeros it was s
 mixer mode (global 14), LED brightness (15; the status says 60), main volume (2), In 1's name and
 gain (2026-12-19). So what isn't in the status can't be read back: **the mixer mode, the input
 names, and the mixer gains**. Whoever drives the device keeps them, and writes them at connect.
+
+Probed again 2026-12-19, reads only, every request body filled with a marker (`A5`) so an echo
+can't pass for a reading:
+- `GetP` for a single setting (`Pari`, `Para`, `St32`: the LED, whose value the status gives,
+  the mixer mode, main volume, In 1's name and gain), with target `Appl` and with target 0 (the
+  one `mprm` is written to): the answer is the request, marker and all.
+- `GetP mprm` (target 0 and `Appl`; a record list for Main L, or all marker): the request back.
+- `GetP Appl QUSt`: section 0 and section 1 give the same status, byte for byte; sections 2–5,
+  8, 16 and 255 get a bare ack. `QUSt` with target 0: the request back.
+So the firmware answers one read, the status; any other `GetP` comes back as sent. In the
+captures (all 14, 409 515 reads) Universal Control's service never asks for anything else
+either, and the device never sends anything it wasn't asked for: each of its 2 829 acks answers
+one of the service's 2 829 writes. A read for a kind not tried here can't be ruled out from the
+wire alone.
 
 ## Not seen yet
 - The speaker A/B bits' meaning in each switching mode.

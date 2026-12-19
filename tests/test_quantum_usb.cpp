@@ -377,6 +377,7 @@ struct FakeQuantum {
   bool plugged = true;
   int opened = 0;
   int writes = 0;  // messages other than GetP
+  bool ignoreMixerMode = false;  // acks a mixer mode but doesn't take it
 
   FakeQuantum() {
     putFloat(status, 284, -16.85f);  // main
@@ -395,6 +396,14 @@ struct FakeQuantum {
     status[348 + 13] = 1;            // In 1 linked
     status[348 + 19 + 13] = 1;       // In 2 linked
     putFloat(status, 0, 0.5f);       // In 1 level
+  }
+  // The output meters a mixer mode shows: none in bypass (1), every mix in Analog + ADAT (3), all
+  // but the ADAT Out mixes (5..12, meters 10..25) in Analog Out (5). Called with q->m held.
+  void mixerMeters(int mode) {
+    for (std::size_t j = 0; j < 32; ++j) {
+      const bool adat = j >= 10 && j < 26;
+      putFloat(status, 144 + 4 * j, mode == 1 || (mode == 5 && adat) ? 0.0f : 1e-8f);
+    }
   }
 };
 
@@ -418,6 +427,9 @@ struct FakeQuantumLink final : Link {
       // A global int setting lands in the status where the device reports it (the LED here).
       if (m->op == kSet && m->kind == kInt && m->section == kSectionGlobal && m->body.size() >= 12 && m->body[4] == 15)
         std::copy_n(m->body.begin() + 8, 4, q->status.begin() + 316);
+      // The mixer mode isn't in the status; the output meters show it.
+      if (m->op == kSet && m->kind == kInt && m->section == kSectionGlobal && m->body.size() >= 12 && m->body[4] == 14)
+        if (!q->ignoreMixerMode) q->mixerMeters(m->body[8]);
       answer = encode(Message{.fromDevice = true, .seq = m->seq});  // the ack: the header alone
       return {};
     }
@@ -513,7 +525,7 @@ TEST_CASE("quantum usb model: names from the device, settings from the status") 
   CHECK(tormix::formatValue(*m.find("input.1.trim")) == "6.0 dB");
   CHECK(value(m, "input.1.link") == 1.0f);
   CHECK(m.find("input.9.gain") == nullptr);  // no preamp
-  CHECK(m.find("device.mixerMode") == nullptr);  // not in the status
+  CHECK(tormix::formatValue(*m.find("device.mixerMode")) == "Mixer Bypass");  // from the meters: all 0
   for (const auto& [pid, p] : m.params) CHECK_MESSAGE(p.info.readOnly == !tormix::quantum::usbWritable(pid), pid);
   CHECK_FALSE(m.find("device.mainOutVolume")->info.readOnly);
   CHECK(m.find("device.mainOutVolumeLink.blocked")->info.readOnly);
@@ -632,7 +644,7 @@ TEST_CASE("quantum usb writes: each status setting as Universal Control sends it
   auto m = tormix::quantum::usbDeviceModel(d, *l, *s, std::nullopt);
   // The settings each change sends: section, ch, id, and the int or float value.
   auto sent = [&](std::string_view id, tormix::ParamValue v) {
-    auto r = usbWrite(m, id, v);
+    auto r = usbWrite(m, *l, id, v);
     REQUIRE_MESSAGE(r, id);
     std::vector<Setting> out;
     for (const auto& msg : *r) {
@@ -645,7 +657,7 @@ TEST_CASE("quantum usb writes: each status setting as Universal Control sends it
     return out;
   };
   auto why = [&](std::string_view id, tormix::ParamValue v) {
-    auto r = usbWrite(m, id, v);
+    auto r = usbWrite(m, *l, id, v);
     return r ? std::string() : r.error();
   };
   auto set = [&](std::string_view id, float v) { m.find(id)->value = v; };
@@ -711,6 +723,105 @@ TEST_CASE("quantum usb writes: each status setting as Universal Control sends it
   CHECK_FALSE(why("device.mute", std::string("on")).empty());
   CHECK(tormix::quantum::usbWritable("input.12.phantom"));
   CHECK_FALSE(tormix::quantum::usbWritable("input.1.blocked"));
+}
+
+TEST_CASE("quantum usb: the mixer mode, from the output meters") {
+  FakeQuantum q;
+  const auto* l = findLayout(0x0210);
+  REQUIRE(l != nullptr);
+  REQUIRE(l->mixerModes.size() == 3);
+  auto read = [&] {
+    auto s = parseStatus(q.status, *l);
+    REQUIRE(s);
+    return *s;
+  };
+  q.mixerMeters(1);
+  CHECK(mixerModesFromMeters(*l, read()) == std::vector<std::size_t>{0});
+  q.mixerMeters(3);
+  CHECK(mixerModesFromMeters(*l, read()) == std::vector<std::size_t>{1});
+  // The ADAT mixes silent: Analog Out, or Analog + ADAT with nothing sent to them.
+  q.mixerMeters(5);
+  CHECK(mixerModesFromMeters(*l, read()) == std::vector<std::size_t>{2, 1});
+
+  // In the model: an enum with the modes' labels, writable, sent as global 14; the most
+  // specific mode where two fit.
+  const auto d = fakeDevice(std::make_shared<FakeQuantum>());
+  const auto m = tormix::quantum::usbDeviceModel(d, *l, read(), std::nullopt);
+  const auto* p = m.find("device.mixerMode");
+  REQUIRE(p != nullptr);
+  CHECK(p->info.enumLabels == std::vector<std::string>{"Mixer Bypass", "Analog + ADAT", "Analog Out"});
+  CHECK_FALSE(p->info.readOnly);
+  CHECK(tormix::formatValue(*p) == "Analog Out");
+  auto w = tormix::quantum::usbWrite(m, *l, "device.mixerMode", tormix::enumValue(2, 3));
+  REQUIRE(w);
+  REQUIRE(w->size() == 1);
+  auto st = parseSetting(w->front());
+  REQUIRE(st);
+  CHECK((st->section == 0 && st->id == 14 && st->i == 5));
+}
+
+TEST_CASE("quantum usb backend: the mixer mode follows the meters, and is set") {
+  using namespace tormix;
+  using namespace std::chrono_literals;
+  auto q = std::make_shared<FakeQuantum>();
+  {
+    std::lock_guard lock(q->m);
+    q->mixerMeters(1);
+  }
+  auto b = quantum::createQuantumUsbBackend({}, opener(q));
+  std::vector<BackendEvent> seen;
+  REQUIRE(b->start());
+  auto connected = test::waitEvent<ConnectedEvent>(*b, seen);
+  REQUIRE(connected);
+  CHECK(formatValue(*connected->model.find("device.mixerMode")) == "Mixer Bypass");
+  auto modeChange = [&] {
+    return test::waitEvent<ValueChangedEvent>(*b, seen, [](const ValueChangedEvent& e) { return e.paramId == "device.mixerMode"; },
+                                              3s);
+  };
+
+  // Set: sent as global 14 and confirmed at once; the meters then agree (the fake lights them).
+  REQUIRE(b->set("", "device.mixerMode", enumValue(1, 3)));
+  auto mode = modeChange();
+  REQUIRE(mode);
+  CHECK(std::get<float>(mode->value) == enumValue(1, 3));
+
+  // Changed elsewhere (another computer, before this one connected): the meters show it, and
+  // once it has held the model follows.
+  {
+    std::lock_guard lock(q->m);
+    q->mixerMeters(1);
+  }
+  mode = modeChange();
+  REQUIRE(mode);
+  CHECK(std::get<float>(mode->value) == enumValue(0, 3));
+
+  // A mode the device didn't take: the value set comes back, then the meters put it right.
+  {
+    std::lock_guard lock(q->m);
+    q->ignoreMixerMode = true;
+  }
+  REQUIRE(b->set("", "device.mixerMode", enumValue(2, 3)));
+  mode = modeChange();
+  REQUIRE(mode);
+  CHECK(std::get<float>(mode->value) == enumValue(2, 3));
+  mode = modeChange();
+  REQUIRE(mode);
+  CHECK(std::get<float>(mode->value) == enumValue(0, 3));
+
+  // Meters that fit two modes keep the one the model has: Analog + ADAT stays when the ADAT
+  // mixes go quiet.
+  {
+    std::lock_guard lock(q->m);
+    q->ignoreMixerMode = false;
+  }
+  REQUIRE(b->set("", "device.mixerMode", enumValue(1, 3)));
+  REQUIRE(modeChange());
+  {
+    std::lock_guard lock(q->m);
+    q->mixerMeters(5);
+  }
+  CHECK_FALSE(modeChange());
+  b->stop();
 }
 
 TEST_CASE("quantum usb backend: writes the LED brightness, and the status confirms it") {

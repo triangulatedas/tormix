@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <functional>
 #include <format>
 
 #include "tormix/mixer/bytes.hpp"
@@ -240,12 +241,35 @@ const StatusLayout* findLayout(std::uint16_t productId) {
       // captures 05, 09 and 12: a send to mix k moved meters 2k, 2k+1; 30, 31 follow the S/PDIF
       // source and read 0 when it is "S/PDIF Out".
       .outputMeterPairs = hd8OutputMeters(),
+      // Universal Control's "Sends": in Analog Out the ADAT Out mixes (5..12) are silent (capture 09).
+      .mixerModes = {{.value = 1, .label = "Mixer Bypass", .bypass = true, .silentMixes = {}},
+                     {.value = 3, .label = "Analog + ADAT", .bypass = false, .silentMixes = {}},
+                     {.value = 5, .label = "Analog Out", .bypass = false, .silentMixes = {5, 6, 7, 8, 9, 10, 11, 12}}},
       // Above 96 kHz, ADAT In and Out 9-16 (capture and playback 22..29) are off.
       .rateLimits = {hd8AdatAbove96k()},
       // Speaker switching on (5 isn't 0): the main encoder (4) is greyed out and keeps its value.
       .settingRules = {{.setting = 4, .when = 5, .whenOff = 0, .why = "Off while speaker switching is on"}},
   };
   return productId == hd8.productId ? &hd8 : nullptr;
+}
+
+std::vector<std::size_t> mixerModesFromMeters(const StatusLayout& l, const Status& s) {
+  std::vector<bool> playing(l.mixes.size(), false);
+  for (std::size_t p = 0; p < l.outputMeterPairs.size() && 2 * p + 1 < s.outputMeters.size(); ++p) {
+    const auto& pair = l.outputMeterPairs[p];
+    if (pair.spdif || pair.mix >= playing.size()) continue;
+    if (s.outputMeters[2 * p] > 0.0f || s.outputMeters[2 * p + 1] > 0.0f) playing[pair.mix] = true;
+  }
+  const bool any = std::ranges::find(playing, true) != playing.end();
+  std::vector<std::size_t> out;
+  for (std::size_t i = 0; i < l.mixerModes.size(); ++i) {
+    const auto& mode = l.mixerModes[i];
+    if (mode.bypass != !any) continue;
+    if (std::ranges::all_of(mode.silentMixes, [&](std::uint8_t m) { return m >= playing.size() || !playing[m]; }))
+      out.push_back(i);
+  }
+  std::ranges::stable_sort(out, std::greater{}, [&](std::size_t i) { return l.mixerModes[i].silentMixes.size(); });
+  return out;
 }
 
 std::expected<Status, std::string> parseStatus(std::span<const std::uint8_t> b, const StatusLayout& l) {

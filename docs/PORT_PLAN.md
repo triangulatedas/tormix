@@ -414,8 +414,15 @@ Writes, one kind at a time with the user's go-ahead, each read back on the devic
   refuses what the device wouldn't take (greyed out, A off in "A - A + B", speakers with switching
   off, auto gain off). Tried on the HD 8, each changed and put back (QUANTUM_USB_PROTOCOL.md,
   "Writes from Tormix"); 48V, auto gain and the link not tried on the device.
-- Next: what can't be read (mixer mode, names, the mix), which Tormix keeps and writes at
-  connect; the mix last.
+- Mixer mode (2026-12-19): `device.mixerMode` (Mixer Bypass / Analog + ADAT / Analog Out, global
+  14). Not in the status, but the output meters show it (QUANTUM_USB_PROTOCOL.md, "Global
+  settings"): read on every status read, followed once another mode has held for a second;
+  where the meters fit two modes the value the model has stays. Nothing is kept between
+  connects, nothing written at connect: the user drives the interface from more than one
+  computer, so only the device knows its state.
+  Turning the mixer on sends the mode alone; Universal Control also sends the whole gain matrix
+  then, which waits for the mix writes.
+- Next: the input names and the mix, which Tormix keeps and writes; the mix last.
 
 ## The Notepad-8FX on Windows (looked at 2026-12-06; to test again)
 

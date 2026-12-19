@@ -137,6 +137,16 @@ struct StatusLayout {
     std::uint8_t mix = 0;
   };
   std::vector<MeterPair> outputMeterPairs;
+  // The mixer modes (global 14) in the order Universal Control lists them. The device doesn't
+  // report its mode, but its output meters show it: all read 0 in the bypass mode, and in a mode
+  // with `silentMixes` those mixes' meters read 0 while the others play.
+  struct MixerMode {
+    std::int32_t value = 0;
+    std::string label;
+    bool bypass = false;
+    std::vector<std::uint8_t> silentMixes;
+  };
+  std::vector<MixerMode> mixerModes;
   // Channels the device turns off above a sample rate (seen in Universal Control).
   struct RateLimit {
     unsigned aboveHz = 0;
@@ -179,6 +189,10 @@ struct Status {
   std::vector<InputState> inputs;
 };
 [[nodiscard]] std::expected<Status, std::string> parseStatus(std::span<const std::uint8_t> body, const StatusLayout& layout);
+// The mixer modes (indexes into layout.mixerModes) the status's output meters fit, the most
+// specific first: the bypass mode when no mix plays, else the modes whose silent mixes are all
+// silent. A mix with every source off reads 0 too, so more than one can fit.
+[[nodiscard]] std::vector<std::size_t> mixerModesFromMeters(const StatusLayout& layout, const Status& status);
 
 // A channel pair's name from its two channel names: "Main Left" + "Main Right" -> "Main",
 // "Output 3" + "Output 4" -> "Output 3/4"; otherwise "a + b".
