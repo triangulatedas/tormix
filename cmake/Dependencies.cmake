@@ -39,6 +39,14 @@ if(APPLE)
   endforeach()
 endif()
 FetchContent_MakeAvailable(libremidi)
+# The patch again on every configure (it skips what is done): PATCH_COMMAND runs only when the
+# source is downloaded, so a build folder from before a new part of the patch would miss it.
+execute_process(COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_LIST_DIR}/patch_libremidi.cmake
+                WORKING_DIRECTORY ${libremidi_SOURCE_DIR} RESULT_VARIABLE patch_result)
+if(NOT patch_result EQUAL 0)
+  message(FATAL_ERROR "cmake/patch_libremidi.cmake failed on ${libremidi_SOURCE_DIR}")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/patch_libremidi.cmake)
 
 # --- RtAudio: audio out for software instruments (CoreAudio on macOS; WASAPI/ASIO, ALSA/JACK later) ---
 FetchContent_Declare(rtaudio
