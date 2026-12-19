@@ -35,6 +35,9 @@ Seen from the service, in order:
    (2048: **(guess)** the largest message per direction).
 3. Then messages on the bulk pair, below. The service starts polling the status at once.
 
+- **Sequence numbers start at 1** after opening, and go up by one. A message with sequence 1001 as
+  the first got no answer; the same message with 1 did (2026-12-19).
+
 ## Messages
 Little endian. Every message gets an answer on 0x81 with the same sequence number.
 ```
@@ -164,7 +167,9 @@ the mix and write it all at connect (as the service does).
 
 ## Status (`QUSt`)
 `GetP Appl QUSt` → a 724-byte body. The service polls it every ~6 ms (about 170/s).
-- Bytes 0–143: input meters, f32 linear, 36 **(guess: in section 1's order)**.
+- Bytes 0–143: input meters, f32 linear, 36, in section 1's order (In 1–8, S/PDIF 1–2, ADAT 1–16,
+  USB 1–10). Confirmed 2026-12-19 by a microphone on ADAT 1: the 11th meter shows its signal (around
+  −76 dBFS at rest), the In 1–8 meters only their noise floor (−90 to −110), S/PDIF and USB 0.
 - Bytes 144–271: output / mix meters, f32; all 0 while the mixer is off.
 - From byte 280, the settings:
 
@@ -194,6 +199,13 @@ Per input (from 348 + 19 × ch, packed, so the floats are unaligned):
 Every time the Quantum arrives it reads the status, then writes **its own state** back: all globals, every
 input's name and settings, the mixer configuration and the whole gain matrix (some parts twice), within
 about 0.3 s. The first time on a fresh Windows (the mixer off) it wrote back the values it had just read.
+
+## What can't be read
+`GetP` works for the status only. Asked for one setting (`GetP Appl` with `Pari`, `Para` or `St32`
+and a body `ch | id | zeros`), the device answers `Rply` with the zeros it was sent: tried for the
+mixer mode (global 14), LED brightness (15; the status says 60), main volume (2), In 1's name and
+gain (2026-12-19). So what isn't in the status can't be read back: **the mixer mode, the input
+names, and the mixer gains**. Whoever drives the device keeps them, and writes them at connect.
 
 ## Not seen yet
 - The speaker A/B bits' meaning in each switching mode.

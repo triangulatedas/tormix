@@ -15,6 +15,7 @@ add_library(tormix_backend_quantum STATIC
   quantum/src/quantum_backend.cpp
   quantum/src/usb_protocol.cpp
   quantum/src/usb_client.cpp
+  quantum/src/usb_backend.cpp
   ${TORMIX_QUANTUM_USB})
 target_include_directories(tormix_backend_quantum PUBLIC quantum/include)
 target_link_libraries(tormix_backend_quantum

@@ -184,6 +184,21 @@ std::expected<Setting, std::string> parseSetting(const Message& m) {
 
 // ---- status ----
 
+namespace {
+std::vector<StatusLayout::Input> hd8Inputs() {
+  using S = StatusLayout::Source;
+  std::vector<StatusLayout::Input> in;
+  auto add = [&](bool capture, int first, int count, S kind) {
+    for (int i = 0; i < count; ++i) in.push_back({{capture, static_cast<std::uint8_t>(first + i)}, kind});
+  };
+  add(true, 0, 8, S::Analog);
+  add(true, 12, 2, S::Digital);
+  add(true, 14, 16, S::Digital);
+  add(false, 0, 10, S::Computer);
+  return in;
+}
+}  // namespace
+
 const StatusLayout* findLayout(std::uint16_t productId) {
   // Quantum HD 8, firmware 3.03 (captured 2026-12-19).
   static const StatusLayout hd8{
@@ -204,6 +219,9 @@ const StatusLayout* findLayout(std::uint16_t productId) {
       // Loopback 1, 2 (capture 8..11).
       .mixes = {{false, 0}, {false, 2}, {false, 4}, {false, 6}, {false, 8}, {false, 14}, {false, 16}, {false, 18},
                 {false, 20}, {false, 22}, {false, 24}, {false, 26}, {false, 28}, {true, 8}, {true, 10}},
+      // In 1-8 (capture 0..7), S/PDIF 1-2 (capture 12, 13), ADAT 1-16 (capture 14..29), the
+      // computer's 1-10 (playback 0..9).
+      .inputs = hd8Inputs(),
   };
   return productId == hd8.productId ? &hd8 : nullptr;
 }
@@ -250,13 +268,19 @@ std::string pairName(std::string_view left, std::string_view right) {
   return std::format("{} + {}", left, right);
 }
 
+std::string channelName(const StatusLayout::ChannelRef& c, const std::vector<std::string>& capture,
+                        const std::vector<std::string>& playback) {
+  const auto& names = c.capture ? capture : playback;
+  return c.index < names.size() ? names[c.index] : std::string();
+}
+
 std::vector<std::string> mixNames(const StatusLayout& layout, const std::vector<std::string>& capture,
                                   const std::vector<std::string>& playback) {
   std::vector<std::string> out;
   for (std::size_t k = 0; k < layout.mixes.size(); ++k) {
     const auto& pair = layout.mixes[k];
     const auto& names = pair.capture ? capture : playback;
-    const std::size_t i = pair.first;
+    const std::size_t i = pair.index;
     out.push_back(i + 1 < names.size() ? pairName(names[i], names[i + 1]) : std::format("Mix {}", k));
   }
   return out;

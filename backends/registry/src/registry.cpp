@@ -4,6 +4,7 @@
 
 #include "tormix/mock/mock_backend.hpp"
 #include "tormix/quantum/quantum_backend.hpp"
+#include "tormix/quantum/usb_backend.hpp"
 #include "tormix/scarlett2/scarlett2_backend.hpp"
 #include "tormix/system/system_backend.hpp"
 
@@ -32,6 +33,16 @@ std::vector<ProcessRule> focusriteRules() {
 
 const std::vector<BackendDescriptor>& builtinBackends() {
   static const std::vector<BackendDescriptor> list{
+#ifdef __linux__
+      // No Universal Control on Linux: Tormix talks to the Quantum's USB control interface itself.
+      {
+          .id = "quantum",
+          .displayName = "PreSonus/Fender Quantum (direct USB)",
+          .shortName = "Quantum",
+          .processRules = {},
+          .create = [](BackendOptions o) { return quantum::createQuantumUsbBackend(std::move(o)); },
+      },
+#else
       {
           .id = "quantum",
           .displayName = "PreSonus/Fender Quantum (via Universal Control)",
@@ -50,6 +61,7 @@ const std::vector<BackendDescriptor>& builtinBackends() {
               },
           .create = [](BackendOptions o) { return quantum::createQuantumBackend(std::move(o)); },
       },
+#endif
       {
           .id = "scarlett2",
           .displayName = "Focusrite Scarlett 2nd gen (direct USB)",

@@ -113,14 +113,23 @@ struct StatusLayout {
   std::size_t inputOffset = 0;  // packed blocks, one per input with preamp settings
   std::size_t inputStride = 0;
   std::size_t inputCount = 0;
-  // The mixes by number (mprm's mix byte, the phones' and S/PDIF's source): the channel pair
-  // each one feeds. The names are the device's own channel names (Device::captureChannels and
-  // playbackChannels), so only the order is kept here.
-  struct ChannelPair {
-    bool capture = false;  // a capture channel (Loopback), or else a playback channel
-    std::uint8_t first = 0;
+  // A channel of the device, by its place in Device::captureChannels (to the computer) or
+  // playbackChannels (from it); its name is the device's own.
+  struct ChannelRef {
+    bool capture = false;
+    std::uint8_t index = 0;
   };
-  std::vector<ChannelPair> mixes;
+  // The mixes by number (mprm's mix byte, the phones' and S/PDIF's source): the first of the
+  // channel pair each one feeds.
+  std::vector<ChannelRef> mixes;
+  // The mixer's inputs in section 1's order, which is also the input meters' order: the
+  // channel each one is. Only the order is kept here, not names or counts of the device's own.
+  enum class Source : std::uint8_t { Analog, Digital, Computer };
+  struct Input {
+    ChannelRef channel;
+    Source kind = Source::Analog;
+  };
+  std::vector<Input> inputs;
 };
 [[nodiscard]] const StatusLayout* findLayout(std::uint16_t productId);
 
@@ -153,6 +162,9 @@ struct Status {
 // "Output 3" + "Output 4" -> "Output 3/4"; otherwise "a + b".
 [[nodiscard]] std::string pairName(std::string_view left, std::string_view right);
 // The mixes' names, in mix-number order, from the device's channel names.
+// A channel's name ("" when the device has fewer).
+[[nodiscard]] std::string channelName(const StatusLayout::ChannelRef& c, const std::vector<std::string>& capture,
+                                      const std::vector<std::string>& playback);
 [[nodiscard]] std::vector<std::string> mixNames(const StatusLayout& layout, const std::vector<std::string>& capture,
                                                 const std::vector<std::string>& playback);
 

@@ -369,8 +369,19 @@ channel pairs so their names are the device's too (`usb::findLayout`).
 
 `tormix-cli quantum probe [--meters]` reads it all (tested on the HD 8: names, settings and the
 eight preamps as Universal Control last left them, meters live, the audio card untouched).
-Next: the backend on this transport (reads: the model from names + status, meters); then writes,
-one kind at a time with the user's go-ahead, the mix last (it overwrites the calibrated matrix).
+The backend on it (`usb_backend`, the registry's "quantum" on Linux; elsewhere it stays UCNET):
+the same parameter ids as the UCNET backend (`device.mainOutVolume`, `input.N.gain`, …), the 36
+inputs and 15 mixes named from the device, the settings and preamps from the status, read about 30
+times a second (front-panel changes come as ValueChangedEvent), meters as `input.N` (section 1's
+order, confirmed by the mic on ADAT 1 at `input.11`; the 32 output meters as `x.meter.N` until their order is known). Everything read-only: set()
+refuses. `tormix-cli list` / `meters` work with it on the HD 8.
+
+Can't be read (QUANTUM_USB_PROTOCOL.md, "What can't be read"): the mixer mode, the input names and
+the mix. Tormix keeps them (in `stateDir`) and writes them at connect, which comes with the writes.
+Also still to do: the sample rate and clock (ALSA has a "Clock Source" control and per-clock
+validity; the rate shows only while audio runs) for the >96 kHz rule; the rules between settings
+as `enumBlocked`/read-only. Then writes, one kind at a time with the user's go-ahead, the mix last
+(it overwrites the calibrated matrix).
 
 ## The Notepad-8FX on Windows (looked at 2026-12-06; to test again)
 

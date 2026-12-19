@@ -2,10 +2,15 @@
 
 #include <bit>
 #include <deque>
+#include <format>
+#include <mutex>
 
 #include "tormix/mixer/bytes.hpp"
+#include "tormix/mixer/taper.hpp"
+#include "tormix/quantum/usb_backend.hpp"
 #include "tormix/quantum/usb.hpp"
 #include "tormix/quantum/usb_protocol.hpp"
+#include "wait_event.hpp"
 
 using namespace tormix::quantum::usb;
 
@@ -333,4 +338,226 @@ TEST_CASE("quantum usb client: an answer to an earlier message is skipped") {
   link.answers.push_back(encode(right));
   CHECK(client.readStatus(*l));
   CHECK(link.answers.empty());
+}
+
+// ---- the backend ----
+
+namespace {
+
+// The HD 8's channel names, as its descriptors give them.
+std::vector<std::string> hd8Capture() {
+  std::vector<std::string> v = {"Instrument / Mic / Line 1", "Instrument / Mic / Line 2"};
+  for (int i = 3; i <= 8; ++i) v.push_back(std::format("Mic / Line {}", i));
+  for (const char* s : {"Loopback 1 Left", "Loopback 1 Right", "Loopback 2 Left", "Loopback 2 Right", "SPDIF In Left",
+                        "SPDIF In Right"})
+    v.emplace_back(s);
+  for (int i = 1; i <= 16; ++i) v.push_back(std::format("ADAT In {}", i));
+  return v;
+}
+std::vector<std::string> hd8Playback() {
+  std::vector<std::string> v = {"Main Left", "Main Right"};
+  for (int i = 3; i <= 10; ++i) v.push_back(std::format("Output {}", i));
+  for (const char* s : {"Reamp 1", "Reamp 2", "SPDIF Out Left", "SPDIF Out Right"}) v.emplace_back(s);
+  for (int i = 1; i <= 16; ++i) v.push_back(std::format("ADAT Out {}", i));
+  return v;
+}
+
+void putFloat(std::vector<std::uint8_t>& b, std::size_t at, float v) {
+  const auto u = std::bit_cast<std::uint32_t>(v);
+  for (int i = 0; i < 4; ++i) b[at + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(u >> (8 * i));
+}
+
+// The device's side: its status, which a test changes, and whether it is plugged in.
+struct FakeQuantum {
+  std::mutex m;
+  std::vector<std::uint8_t> status = std::vector<std::uint8_t>(724, 0);
+  bool plugged = true;
+  int opened = 0;
+  int writes = 0;  // messages other than GetP
+
+  FakeQuantum() {
+    putFloat(status, 284, -16.85f);  // main
+    putFloat(status, 288, -10.0f);   // dim amount
+    status[292] = 1;                 // mute button: Dim
+    putFloat(status, 296, -27.85f);  // phones 1
+    putFloat(status, 300, -96.0f);   // phones 2
+    status[304] = 5;                 // main encoder 1-8
+    status[308] = 26;                // speaker switching A - B
+    status[312] = 1;                 // speaker A
+    status[316] = 60;                // LED
+    for (std::size_t i = 0; i < 10; ++i) status[320 + i] = static_cast<std::uint8_t>("v3.03.1122"[i]);
+    status[344] = 15;                // S/PDIF source: S/PDIF Out
+    putFloat(status, 348, 2.0f);     // In 1 gain
+    putFloat(status, 352, 6.0f);     // In 1 trim
+    status[348 + 13] = 1;            // In 1 linked
+    status[348 + 19 + 13] = 1;       // In 2 linked
+    putFloat(status, 0, 0.5f);       // In 1 level
+  }
+};
+
+struct FakeQuantumLink final : Link {
+  std::shared_ptr<FakeQuantum> q;
+  std::optional<std::vector<std::uint8_t>> answer;
+  explicit FakeQuantumLink(std::shared_ptr<FakeQuantum> quantum) : q(std::move(quantum)) {}
+
+  std::expected<std::vector<std::uint8_t>, std::string> vendorIn(std::uint8_t request, std::uint16_t, std::uint16_t) override {
+    std::lock_guard lock(q->m);
+    if (!q->plugged) return std::unexpected("No such device");
+    return request == 0 ? hex("0100") : hex("00080000");
+  }
+  std::expected<void, std::string> send(std::span<const std::uint8_t> data) override {
+    std::lock_guard lock(q->m);
+    if (!q->plugged) return std::unexpected("No such device");
+    auto m = decode(data);
+    REQUIRE(m);
+    if (m->op != kGet) ++q->writes;
+    Message reply = *m;
+    reply.fromDevice = true;
+    reply.op = kReply;
+    if (m->kind == kStatus) reply.body = q->status;
+    answer = encode(reply);
+    return {};
+  }
+  std::expected<std::vector<std::uint8_t>, std::string> receive(std::size_t, std::chrono::milliseconds) override {
+    std::lock_guard lock(q->m);
+    if (!q->plugged || !answer) return std::unexpected("the device didn't answer");
+    auto a = std::move(*answer);
+    answer.reset();
+    return a;
+  }
+};
+
+Device fakeDevice(std::shared_ptr<FakeQuantum> q) {
+  Device d;
+  d.link = std::make_unique<FakeQuantumLink>(std::move(q));
+  d.vendorId = kVendorFender;
+  d.productId = 0x0210;
+  d.product = "Quantum HD 8";
+  d.serial = "QT1";
+  d.captureChannels = hd8Capture();
+  d.playbackChannels = hd8Playback();
+  return d;
+}
+
+tormix::quantum::UsbOpener opener(std::shared_ptr<FakeQuantum> q) {
+  return [q]() -> std::expected<Device, std::string> {
+    {
+      std::lock_guard lock(q->m);
+      if (!q->plugged) return std::unexpected("no Quantum is connected");
+      ++q->opened;
+    }
+    return fakeDevice(q);
+  };
+}
+
+float value(const tormix::DeviceModel& m, std::string_view id) {
+  const auto* p = m.find(id);
+  REQUIRE_MESSAGE(p != nullptr, id);
+  return std::get<float>(p->value);
+}
+
+}  // namespace
+
+TEST_CASE("quantum usb model: names from the device, settings from the status") {
+  auto q = std::make_shared<FakeQuantum>();
+  const auto d = fakeDevice(q);
+  const auto* l = findLayout(0x0210);
+  REQUIRE(l != nullptr);
+  auto s = parseStatus(q->status, *l);
+  REQUIRE(s);
+  const auto m = tormix::quantum::usbDeviceModel(d, *l, *s);
+
+  CHECK(m.info.id == "quantum-QT1");
+  CHECK(m.info.name == "Quantum HD 8");
+  CHECK(m.info.firmware == "v3.03.1122");
+  CHECK(m.info.backend == "quantum");
+  REQUIRE(m.inputs.size() == 36);
+  CHECK(m.inputs[0].hardwareLabel == "Instrument / Mic / Line 1");
+  CHECK(m.inputs[0].kind == tormix::ChannelKind::Analog);
+  CHECK(m.inputs[8].hardwareLabel == "SPDIF In Left");
+  CHECK(m.inputs[10].hardwareLabel == "ADAT In 1");
+  CHECK(m.inputs[10].kind == tormix::ChannelKind::Digital);
+  CHECK(m.inputs[26].hardwareLabel == "USB Main Left");
+  CHECK(m.inputs[26].kind == tormix::ChannelKind::Playback);
+  CHECK(m.inputs[0].stereoPartner == 2);
+  CHECK_FALSE(m.inputs[2].stereoPartner);
+  REQUIRE(m.mixes.size() == 15);
+  CHECK(m.mixes[0].id == "main");
+  CHECK(m.mixes[0].label == "Main");
+  CHECK(m.mixes[14].id == "aux14");
+  CHECK(m.mixes[14].label == "Loopback 2");
+
+  CHECK(tormix::volumeToDb(value(m, "device.mainOutVolume")) == doctest::Approx(-16.85).epsilon(0.01));
+  CHECK(tormix::formatValue(*m.find("device.dimLevel")) == "-10.0 dB");
+  CHECK(tormix::formatValue(*m.find("device.muteButtonMode")) == "Dim");
+  CHECK(tormix::formatValue(*m.find("device.mainOutVolumeLink")) == "1-8");
+  CHECK(tormix::formatValue(*m.find("device.speakerSelectMode")) == "A - B");
+  CHECK(value(m, "device.speakerA") == 1.0f);
+  CHECK(value(m, "device.speakerB") == 0.0f);
+  CHECK(value(m, "device.mute") == 0.0f);
+  CHECK(tormix::formatValue(*m.find("device.phones1_src")) == "Main");
+  CHECK(tormix::formatValue(*m.find("device.spdifSource")) == "S/PDIF Out");
+  CHECK(tormix::formatValue(*m.find("device.ledBrightness")) == "60%");
+  CHECK(tormix::formatValue(*m.find("device.phones2_volume")) == "-inf dB");
+  CHECK(tormix::formatValue(*m.find("input.1.gain")) == "2.0 dB");
+  CHECK(tormix::formatValue(*m.find("input.1.trim")) == "6.0 dB");
+  CHECK(value(m, "input.1.link") == 1.0f);
+  CHECK(m.find("input.9.gain") == nullptr);  // no preamp
+  CHECK(m.find("device.mixerMode") == nullptr);  // not in the status
+  for (const auto& [pid, p] : m.params) CHECK_MESSAGE(p.info.readOnly, pid);
+
+  const auto meters = tormix::quantum::usbMeters(*s);
+  REQUIRE(meters.size() == 36 + 32);
+  CHECK(meters[0].id == "input.1");
+  CHECK(meters[0].level == 0.5f);
+  CHECK(meters[36].id == "x.meter.36");
+}
+
+TEST_CASE("quantum usb backend: connects, follows the front panel, refuses changes, reconnects") {
+  using namespace tormix;
+  auto q = std::make_shared<FakeQuantum>();
+  auto b = quantum::createQuantumUsbBackend({}, opener(q));
+  std::vector<BackendEvent> seen;
+  CHECK(b->set("", "device.mute", 1.0f).error().code == Error::Code::NotConnected);
+  REQUIRE(b->start());
+
+  auto connected = test::waitEvent<ConnectedEvent>(*b, seen);
+  REQUIRE(connected);
+  CHECK(connected->model.info.id == "quantum-QT1");
+  CHECK(test::waitEvent<MetersEvent>(*b, seen));
+
+  // Mute pressed on the device.
+  {
+    std::lock_guard lock(q->m);
+    q->status[280] = 2;
+  }
+  auto changed = test::waitEvent<ValueChangedEvent>(*b, seen);
+  REQUIRE(changed);
+  CHECK(changed->deviceId == "quantum-QT1");
+  CHECK(changed->paramId == "device.mute");
+  CHECK(std::get<float>(changed->value) == 1.0f);
+
+  auto refused = b->set("", "device.mute", 0.0f);
+  REQUIRE_FALSE(refused);
+  CHECK(refused.error().code == Error::Code::InvalidArgument);
+  CHECK(b->set("", "device.nothing", 0.0f).error().code == Error::Code::NotFound);
+  CHECK(b->set("quantum-other", "device.mute", 0.0f).error().code == Error::Code::NotFound);
+
+  // Unplugged, then back.
+  {
+    std::lock_guard lock(q->m);
+    q->plugged = false;
+  }
+  CHECK(test::waitEvent<DisconnectedEvent>(*b, seen));
+  CHECK(b->set("", "device.mute", 0.0f).error().code == Error::Code::NotConnected);
+  {
+    std::lock_guard lock(q->m);
+    q->plugged = true;
+  }
+  CHECK(test::waitEvent<ConnectedEvent>(*b, seen, std::chrono::seconds(5)));
+
+  b->stop();
+  std::lock_guard lock(q->m);
+  CHECK(q->opened == 2);
+  CHECK(q->writes == 0);  // nothing but reads went to the device
 }
