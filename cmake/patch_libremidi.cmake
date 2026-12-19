@@ -40,3 +40,39 @@ else()
   string(REPLACE "${from}" "${to}" src "${src}")
   file(WRITE ${file} "${src}")
 endif()
+
+# libremidi 5.4.3's ALSA observer deletes its port only when the port's number isn't 0. In a
+# client of its own its port is the only one, closed with the client; in Tormix's shared client
+# (libmidi/src/ports.cpp) it is often port 0 and would stay behind when the observer goes.
+set(file include/libremidi/backends/alsa_seq/observer.hpp)
+file(READ ${file} src)
+set(from "      if (vport)\n        snd.seq.delete_port(seq, vport);\n")
+set(to "      if (vport >= 0) // Tormix: port 0 too (cmake/patch_libremidi.cmake)\n        snd.seq.delete_port(seq, vport);\n")
+string(FIND "${src}" "${from}" at)
+if(at EQUAL -1)
+  string(FIND "${src}" "${to}" done)
+  if(done EQUAL -1)
+    message(FATAL_ERROR "patch_libremidi.cmake: alsa_seq/observer.hpp's destructor isn't as expected; check the patch")
+  endif()
+else()
+  string(REPLACE "${from}" "${to}" src "${src}")
+  file(WRITE ${file} "${src}")
+endif()
+
+# libremidi 5.4.3's ALSA input on an outside client (`context` + `manual_poll`) never marks its
+# client open, so open_port() always says "not connected". Open when it has the client, as the
+# threaded input is (Tormix's shared client, libmidi/src/ports.cpp).
+set(file include/libremidi/backends/alsa_seq/midi_in.hpp)
+file(READ ${file} src)
+set(from "    assert(this->configuration.manual_poll);\n    assert(this->configuration.stop_poll);\n  }\n")
+set(to "    assert(this->configuration.manual_poll);\n    assert(this->configuration.stop_poll);\n    // Tormix: open with the outside client (cmake/patch_libremidi.cmake)\n    if (this->seq)\n      this->client_open_ = stdx::error{};\n  }\n")
+string(FIND "${src}" "${from}" at)
+if(at EQUAL -1)
+  string(FIND "${src}" "${to}" done)
+  if(done EQUAL -1)
+    message(FATAL_ERROR "patch_libremidi.cmake: alsa_seq/midi_in.hpp's manual input isn't as expected; check the patch")
+  endif()
+else()
+  string(REPLACE "${from}" "${to}" src "${src}")
+  file(WRITE ${file} "${src}")
+endif()

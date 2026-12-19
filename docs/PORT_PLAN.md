@@ -446,6 +446,15 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
 4b. **One ALSA client for Tormix's MIDI** (before or with step 4 on the rig box): libremidi
    makes a sequencer client per opened port (6 "Tormix" clients here); programs share about
    64, so a rig of 20 ports takes 20. libremidi's shared context: one client, its ports under it.
+   **Done (2026-12-19):** `AlsaClient` in `libmidi/src/ports.cpp`, one client "Tormix" for all
+   inputs, outputs and observers, one thread handing each event to its port's handler
+   (libremidi's `context`/`manual_poll`/`stop_poll`; its own shared handler needs Boost and
+   takes ports from one thread only). Kernel pools of 2000 events each way (a burst through
+   Midi Through overran 200 in), sends one at a time. Two fixes to libremidi
+   (`patch_libremidi.cmake`): an input on an outside client never opened ("not connected"),
+   and the observer left its port behind when it was port 0. Tested through Midi Through
+   (`test_midi_ports.cpp`): two inputs on one client, closing one while MIDI flows, the client
+   coming back, four threads sending at once. Tormix here: client 128 with its 6 ports.
 6. **VST3:** load `.so` plug-ins from `~/.vst3`, `/usr/lib/vst3`, `/usr/local/lib/vst3`;
    X11 plug-in windows (XWayland) and the run loop; rack pictures later. HALion, The Grand
    and Arturia have no Linux versions: try them through yabridge (Wine), and native ones
