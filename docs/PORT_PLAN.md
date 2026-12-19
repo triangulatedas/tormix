@@ -487,8 +487,12 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    on DXGI's WaitForVBlank, a stub in Wine) or show nothing. Not helped by Wine 9.21, DXVK
    (black), `d2d1` or `dcomp` off; Wine's Wayland driver quits at start. For those: a JUCE 7
    build of the plug-in. Next: the user's own (HALion Sonic, The Grand: VSTGUI; Arturia).
-   Still open: the scale on a scaled screen (X11 plug-ins
-   under XWayland draw at 100 % unless KDE scales them); Pianoteq.
+   **The scale on a scaled screen, done (2026-12-19):** plug-ins are told the desktop's scale
+   for X11 programs (`Xft.dpi` / 96, read from the root window when a window opens: 139 at
+   KDE's 145 %) through VST3's content scale, before their size is asked (`pluginWindowScale`,
+   `Instrument::openEditor`'s `scale`). Dexed 866x674 opens at 1254x976, sharp; Surge XT and
+   Odin 2 the same. Not followed while open (X11 tells no change).
+   Still open: Pianoteq.
 7. **Scarlett** (see above). On Windows: through Focusrite's driver (`usb_win.cpp`, see
    "The Scarlett on Windows"); reads and writes work (settings, mixes, routing).
 8. **Quantum** (see above; investigation first, with the user).

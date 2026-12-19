@@ -45,5 +45,13 @@ void pumpPluginWindows();
 #else
 inline void pumpPluginWindows() {}
 #endif
+// The scale a plug-in should draw at in its window, for Instrument::openEditor(). Linux: the
+// desktop's for X11 programs (Xft.dpi / 96: KDE on Wayland sets 139 at 145 % when they scale
+// themselves, 96 when it scales them), read again each time. Elsewhere 0: the system's own.
+#if defined(__linux__)
+double pluginWindowScale();
+#else
+inline double pluginWindowScale() { return 0.0; }
+#endif
 
 }  // namespace tormix::desktop

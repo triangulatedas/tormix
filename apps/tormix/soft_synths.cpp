@@ -923,9 +923,12 @@ void SoftSynths::openEditor(const midi::SoftInstrument& si) {
   onPluginWindowScale(w, [this, id](double scale) {
     if (auto* i = rack_.instrument(id)) i->setEditorScale(scale);
   });
-  auto size = inst->openEditor(pluginWindowView(w), [this, id](audio::Instrument::Size s) {
-    if (auto e = editors_.find(id); e != editors_.end()) resizePluginWindow(e->second, s.width, s.height);
-  });
+  auto size = inst->openEditor(
+      pluginWindowView(w),
+      [this, id](audio::Instrument::Size s) {
+        if (auto e = editors_.find(id); e != editors_.end()) resizePluginWindow(e->second, s.width, s.height);
+      },
+      pluginWindowScale());
   if (!size) {
     status_ = size.error();
     closePluginWindow(w);

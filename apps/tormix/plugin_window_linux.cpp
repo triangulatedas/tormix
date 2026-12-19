@@ -11,7 +11,9 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cstring>
+#include <string_view>
 #include <vector>
 
 namespace tormix::desktop {
@@ -91,6 +93,34 @@ void* pluginWindowView(PluginWindow* w) {
 }
 
 void onPluginWindowScale(PluginWindow*, std::function<void(double)>) {}  // X11 tells no scale changes
+
+double pluginWindowScale() {
+  Display* d = display();
+  if (!d) return 1.0;
+  // The root window's RESOURCE_MANAGER as it is now (XResourceManagerString() keeps the one
+  // from when the connection opened): "Xft.dpi:\t139" among the lines.
+  Atom type = 0;
+  int format = 0;
+  unsigned long count = 0, after = 0;
+  unsigned char* data = nullptr;
+  double scale = 1.0;
+  if (XGetWindowProperty(d, DefaultRootWindow(d), XA_RESOURCE_MANAGER, 0, 1 << 16, False, XA_STRING, &type, &format,
+                         &count, &after, &data) == Success && data) {
+    const std::string_view all(reinterpret_cast<const char*>(data), count);
+    if (const auto at = all.find("Xft.dpi:"); at != std::string_view::npos && (at == 0 || all[at - 1] == '\n')) {
+      const auto value = all.substr(at + 8);
+      const auto start = value.find_first_not_of(" \t");
+      double dpi = 0;
+      if (start != std::string_view::npos) {
+        const auto rest = value.substr(start);
+        std::from_chars(rest.data(), rest.data() + rest.size(), dpi);
+      }
+      if (dpi >= 48 && dpi <= 960) scale = dpi / 96.0;
+    }
+    XFree(data);
+  }
+  return scale;
+}
 
 void resizePluginWindow(PluginWindow* w, int width, int height) {
   if (!w || !w->window || width <= 0 || height <= 0) return;

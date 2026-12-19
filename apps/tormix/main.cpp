@@ -271,9 +271,10 @@ int capturePlugin(const std::string& name, const std::filesystem::path& out) {
   }
   if (const auto presets = (*inst)->presets(); !presets.empty()) (void)(*inst)->loadPreset(presets.front());
   auto* w = tormix::desktop::openPluginWindow(plugin->name, 800, 500, false, [] {}, [](int, int) {});
-  auto size = (*inst)->openEditor(tormix::desktop::pluginWindowView(w), [w](tormix::audio::Instrument::Size s) {
-    tormix::desktop::resizePluginWindow(w, s.width, s.height);
-  });
+  auto size = (*inst)->openEditor(
+      tormix::desktop::pluginWindowView(w),
+      [w](tormix::audio::Instrument::Size s) { tormix::desktop::resizePluginWindow(w, s.width, s.height); },
+      tormix::desktop::pluginWindowScale());
   if (!size) {
     std::println(stderr, "{}", size.error());
     return 1;

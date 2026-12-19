@@ -812,7 +812,8 @@ bool Instrument::send(std::span<const std::uint8_t> bytes) {
   return false;
 }
 
-std::expected<Instrument::Size, std::string> Instrument::openEditor(void* parent, std::function<void(Size)> resize) {
+std::expected<Instrument::Size, std::string> Instrument::openEditor(void* parent, std::function<void(Size)> resize,
+                                                                  double scale) {
   auto& d = *impl_;
   closeEditor();
   if (!d.controller) return std::unexpected(std::format("{} has no editor", d.name));
@@ -828,11 +829,13 @@ std::expected<Instrument::Size, std::string> Instrument::openEditor(void* parent
     d.view = nullptr;
     return std::unexpected(std::format("{}'s editor didn't open", d.name));
   }
+  // Sizes are pixels (Windows, Linux): at 150 % the editor draws half as large again, if it can.
 #if defined(_WIN32)
-  // Windows sizes are pixels: at 150 % the editor draws half as large again, if it can.
-  if (FUnknownPtr<IPlugViewContentScaleSupport> scale(d.view); scale)
-    scale->setContentScaleFactor(static_cast<IPlugViewContentScaleSupport::ScaleFactor>(GetDpiForWindow(static_cast<HWND>(parent))) / 96.0f);
+  if (scale <= 0) scale = GetDpiForWindow(static_cast<HWND>(parent)) / 96.0;
 #endif
+  if (scale > 0)
+    if (FUnknownPtr<IPlugViewContentScaleSupport> s(d.view); s)
+      s->setContentScaleFactor(static_cast<IPlugViewContentScaleSupport::ScaleFactor>(scale));
   ViewRect r;
   d.view->getSize(&r);
   return Size{r.getWidth(), r.getHeight()};
