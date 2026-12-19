@@ -463,12 +463,17 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    the class ID of its Windows plug-in, the same as a native Linux version's: the instrument
    list says "(Windows)" (`plugins::windowsBridge`: `Contents/x86_64-win` points to the
    Windows plug-in) and tells two rows with one ID apart (Dear ImGui reported their IDs as
-   one). Not working: Surge XT's window (JUCE 8) doesn't redraw, resize or follow the mouse,
-   in Tormix and just the same as a standalone in Wine without Tormix or yabridge; Wine's
-   Notepad works. Not Direct2D (`d2d1` off) nor DirectComposition (`dcomp` off); Wine's
-   Wayland driver quits at start. To try: a plug-in not built with JUCE 8 (Dexed 1.1.1 is
-   JUCE 8.0.17 too), and the user's own (HALion Sonic, The Grand: VSTGUI; Arturia).
-   Still open: yabridge windows (above); the scale on a scaled screen (X11 plug-ins
+   one).
+   **Windows work (2026-12-19)** with yabridge from its main branch: 5.1.1 doesn't take
+   clicks in plug-in windows with Wine 9.22 and newer (Wine 11 here; the fix is unreleased).
+   `installer/linux/yabridge-git/PKGBUILD` builds it with yabridgectl (64-bit only, no LTO:
+   Wine programs don't link with it). Surge XT 1.2.3's window in Tormix: draws, resizes,
+   knobs and buttons answer wherever the window is. JUCE 8 plug-ins (Surge XT 1.3.4, Dexed
+   1.1.1) don't work in Wine at all, Tormix or not: their windows don't redraw (JUCE 8 waits
+   on DXGI's WaitForVBlank, a stub in Wine) or show nothing. Not helped by Wine 9.21, DXVK
+   (black), `d2d1` or `dcomp` off; Wine's Wayland driver quits at start. For those: a JUCE 7
+   build of the plug-in. Next: the user's own (HALion Sonic, The Grand: VSTGUI; Arturia).
+   Still open: the scale on a scaled screen (X11 plug-ins
    under XWayland draw at 100 % unless KDE scales them); Pianoteq.
 7. **Scarlett** (see above). On Windows: through Focusrite's driver (`usb_win.cpp`, see
    "The Scarlett on Windows"); reads and writes work (settings, mixes, routing).

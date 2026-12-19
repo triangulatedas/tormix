@@ -4,3 +4,8 @@
 /tormix/
 *.pkg.tar.*
 *.log
+
+# makepkg's work (yabridge-git)
+/yabridge-git/src/
+/yabridge-git/pkg/
+/yabridge-git/yabridge/
