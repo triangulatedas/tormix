@@ -150,6 +150,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # USB access to the interfaces' control interfaces (the Quantum's), for the logged-in user.
   install(FILES "${PROJECT_SOURCE_DIR}/installer/linux/70-tormix.rules"
           DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/udev/rules.d COMPONENT tormix)
+  # The Quantum in PipeWire: its Pro Audio profile by default (WirePlumber), and its channels as
+  # stereo pairs while it is plugged in (a user service the udev rule starts).
+  install(FILES "${PROJECT_SOURCE_DIR}/installer/linux/70-tormix-quantum.conf"
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/wireplumber/wireplumber.conf.d COMPONENT tormix)
+  configure_file("${PROJECT_SOURCE_DIR}/installer/linux/tormix-quantum-pairs@.service.in"
+                 "${CMAKE_CURRENT_BINARY_DIR}/tormix-quantum-pairs@.service" @ONLY)
+  install(FILES "${CMAKE_CURRENT_BINARY_DIR}/tormix-quantum-pairs@.service"
+          DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/user COMPONENT tormix)
   install(FILES "${PROJECT_SOURCE_DIR}/design/logo/tormix-icon.svg"
           DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
           RENAME io.github.triangulatedas.Tormix.svg COMPONENT tormix)

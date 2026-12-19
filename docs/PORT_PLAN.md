@@ -384,8 +384,19 @@ off), `device.sampleRate` (the last rate seen while audio ran), and `input.N.blo
 In 9–16 above 96 kHz. Checked live: 48 kHz, Internal, locked. PipeWire offers the Quantum only
 "Off" and "Pro Audio" (its stereo profiles fail: the device takes 30, 22 or 14 channels, nothing
 else); it picked Off, so the HD 8 was missing from Linux's outputs until the user chose Pro Audio.
-To do: a WirePlumber rule in the package making Pro Audio the preferred profile (by vendor, like
-the udev rule), then stereo pairs named from the device, like the Scarlett's UCM split. Still to do: the rules between settings as `enumBlocked`/read-only. Then writes, one kind at a time with the user's go-ahead, the mix last
+In the package now (2026-12-19):
+- `installer/linux/70-tormix-quantum.conf` (WirePlumber 0.5, `device.profile.priority.rules`): Pro
+  Audio preferred for Fender/PreSonus cards whose product name starts with "Quantum". A profile the
+  user picked is stored and still wins.
+- Stereo pairs like the Scarlett's UCM split: `tormix-cli quantum pairs` writes a PipeWire config
+  with a loopback per pair, named from the device's channel names ("Quantum HD 8 Main", "… Output
+  3/4", "… ADAT In 1/2", "… Loopback 1"; 15 each way on the HD 8), aimed at the Pro Audio nodes
+  (`alsa_output.<udev ID_ID>.pro-output-0`). The device side is passive. It runs in a PipeWire
+  process of its own (`pipewire -c`, like filter-chain), so the main daemon needs no restart.
+  `tormix-quantum-pairs@.service` (user unit) runs it; the udev rule starts it when a Quantum
+  appears (`SYSTEMD_USER_WANTS`) and it stops with the device (`BindsTo`). Reads descriptors only,
+  so a running Tormix keeps the control interface. Tried live: 30 nodes, 60 links, the default
+  output untouched. Still to do: the rules between settings as `enumBlocked`/read-only. Then writes, one kind at a time with the user's go-ahead, the mix last
 (it overwrites the calibrated matrix).
 
 ## The Notepad-8FX on Windows (looked at 2026-12-06; to test again)

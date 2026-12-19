@@ -2,6 +2,10 @@
 // and the Scarlett. `tormix-cli --help` lists the commands and options (usage() below is the
 // one list, so it can't drift from a copy here).
 
+#ifdef __linux__
+#include <unistd.h>
+#endif
+
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -11,6 +15,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -54,6 +59,7 @@
 #include "tormix/platform/paths.hpp"
 #include "tormix/platform/processes.hpp"
 #include "tormix/platform/text.hpp"
+#include "tormix/quantum/pipewire_pairs.hpp"
 #include "tormix/quantum/usb.hpp"
 #include "tormix/scarlett2/client.hpp"
 #include "tormix/version.hpp"
@@ -75,6 +81,7 @@ struct Options {
   std::string midiIn;  // midi monitor --in
   bool clock = false;  // midi monitor --clock
   bool meters = false; // scarlett probe --meters
+  bool run = false;     // quantum pairs --run
   std::string midiOut;  // midi route/panic --out
   int outChannel = 0;   // midi route --ch
   int transpose = 0;    // midi route --transpose
@@ -147,7 +154,11 @@ void usage() {
                "                                  USB (read-only: sends no command that changes the device);\n"
                "                                  --meters also shows levels for 5 s (or --seconds N)\n"
                "       quantum probe [--meters]     the Quantum's settings and names, read over USB on Linux (read-only:\n"
-               "                                  sends no message that changes the device); --meters as above");
+               "                                  sends no message that changes the device); --meters as above\n"
+               "       quantum pairs [--device /sys/...] [--save FILE | --run]\n"
+               "                                  a PipeWire config splitting the Quantum's channels into stereo pairs\n"
+               "                                  named from the device (needs its Pro Audio profile); --run writes it\n"
+               "                                  under $XDG_RUNTIME_DIR/tormix and runs `pipewire -c` on it");
 }
 
 // A whole option value as a number within [lo, hi], or nothing ("12x", "", out of range).
@@ -244,6 +255,8 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       o.clock = true;
     } else if (a == "--meters") {
       o.meters = true;
+    } else if (a == "--run") {
+      o.run = true;
     } else if (a == "-h" || a == "--help") {
       return std::nullopt;
     } else if (a == "--version") {
@@ -1538,9 +1551,60 @@ int cmdQuantumProbe(const Options& o) {
   return 0;
 }
 
+// tormix-cli quantum pairs: the Quantum's channels as stereo pairs in PipeWire. Reads the device's
+// descriptors only (its control interface stays with a running Tormix). Run by
+// tormix-quantum-pairs@.service while the device is plugged in.
+int cmdQuantumPairs(const Options& o) {
+  namespace qu = tormix::quantum::usb;
+  auto dev = qu::describeUsb(o.device);
+  if (!dev) {
+    std::println(stderr, "{}", dev.error());
+    return 1;
+  }
+  if (dev->control.number < 0) {  // a PreSonus interface of another series: PipeWire's own profiles fit it
+    std::println(stderr, "{} isn't a Quantum: nothing to split", dev->product.empty() ? dev->path : dev->product);
+    return 0;
+  }
+  auto config = tormix::quantum::pipewirePairsConfig(*dev);
+  if (!config) {
+    std::println(stderr, "{}", config.error());
+    return 1;
+  }
+  if (!o.run && o.saveFile.empty()) {
+    std::print("{}", *config);
+    return 0;
+  }
+  std::filesystem::path file = o.saveFile;
+  if (o.run) {
+    const char* runtime = std::getenv("XDG_RUNTIME_DIR");
+    if (!runtime || !*runtime) {
+      std::println(stderr, "XDG_RUNTIME_DIR isn't set: run it as the logged-in user");
+      return 1;
+    }
+    file = std::filesystem::path(runtime) / "tormix" / std::format("quantum-pairs-{}.conf", dev->serial.empty() ? "0" : dev->serial);
+  }
+  std::error_code ec;
+  if (file.has_parent_path()) std::filesystem::create_directories(file.parent_path(), ec);
+  if (auto w = tormix::platform::writeFileAtomic(file, *config); !w) {
+    std::println(stderr, "{}", w.error());
+    return 1;
+  }
+  if (!o.run) return 0;
+#ifdef __linux__
+  std::println("{}: {} pairs out, {} in, from {}", dev->product, tormix::quantum::channelGroups(dev->playbackChannels).size(),
+               tormix::quantum::channelGroups(dev->captureChannels).size(), file.string());
+  std::fflush(stdout);
+  const std::string path = file.string();
+  ::execlp("pipewire", "pipewire", "-c", path.c_str(), static_cast<char*>(nullptr));
+  std::println(stderr, "can't run pipewire: {}", std::strerror(errno));
+#endif
+  return 1;
+}
+
 int cmdQuantum(const Options& o) {
   const std::string sub = o.args.empty() ? "" : o.args[0];
   if (sub == "probe") return cmdQuantumProbe(o);
+  if (sub == "pairs") return cmdQuantumPairs(o);
   return usage(), 2;
 }
 

@@ -7,3 +7,8 @@
 # Quantum interfaces: Fender (since the Quantum HD), PreSonus (earlier Quantums)
 SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1ed8", TAG+="uaccess"
 SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="194f", TAG+="uaccess"
+
+# While a Quantum is plugged in: its channels as stereo pairs in PipeWire, in the logged-in user's
+# session (tormix-quantum-pairs@.service). By the product name the device gives, so only Quantums.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1ed8", ATTR{product}=="Quantum*", TAG+="systemd", ENV{SYSTEMD_USER_WANTS}+="tormix-quantum-pairs@.service"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="194f", ATTR{product}=="Quantum*", TAG+="systemd", ENV{SYSTEMD_USER_WANTS}+="tormix-quantum-pairs@.service"

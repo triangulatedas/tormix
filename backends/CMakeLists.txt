@@ -16,11 +16,18 @@ add_library(tormix_backend_quantum STATIC
   quantum/src/usb_protocol.cpp
   quantum/src/usb_client.cpp
   quantum/src/usb_backend.cpp
+  quantum/src/pipewire_pairs.cpp
   ${TORMIX_QUANTUM_USB})
 target_include_directories(tormix_backend_quantum PUBLIC quantum/include)
 target_link_libraries(tormix_backend_quantum
   PUBLIC tormix_mixer nlohmann_json::nlohmann_json
   PRIVATE ZLIB::ZLIB tormix_audio tormix_warnings)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # udev's properties of the Quantum's sound card (sd-device), which PipeWire names its nodes after.
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(TORMIX_QUANTUM_SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
+  target_link_libraries(tormix_backend_quantum PRIVATE PkgConfig::TORMIX_QUANTUM_SYSTEMD)
+endif()
 
 # Focusrite Scarlett 2nd gen (and later Scarlett 2 protocol devices): direct USB control.
 if(APPLE)

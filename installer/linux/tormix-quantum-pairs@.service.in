@@ -1,0 +1,14 @@
+# Tormix: a Quantum's channels as stereo pairs in PipeWire ("Quantum HD 8 Main", "... ADAT In 1/2"),
+# named from the device's own channel names, while it is plugged in. Started by Tormix's udev rule
+# (70-tormix.rules) in the session of the logged-in user; the instance is the device's sysfs path.
+# Reads the device's descriptors only: a running Tormix keeps its control interface.
+[Unit]
+Description=Tormix: the Quantum's channels as stereo pairs in PipeWire
+BindsTo=%i.device
+After=%i.device pipewire.service
+Wants=pipewire.service
+
+[Service]
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/tormix-cli quantum pairs --device /%I --run
+Restart=on-failure
+RestartSec=2

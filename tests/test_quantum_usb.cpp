@@ -7,6 +7,7 @@
 
 #include "tormix/mixer/bytes.hpp"
 #include "tormix/mixer/taper.hpp"
+#include "tormix/quantum/pipewire_pairs.hpp"
 #include "tormix/quantum/usb_backend.hpp"
 #include "tormix/quantum/usb.hpp"
 #include "tormix/quantum/usb_protocol.hpp"
@@ -645,4 +646,53 @@ TEST_CASE("quantum usb backend: the rate follows the audio side, and stays when 
   rate->store(0);  // audio stopped: the device keeps 192 kHz
   CHECK_FALSE(test::waitEvent<ValueChangedEvent>(*b, seen, isRate, std::chrono::milliseconds(2500)));
   b->stop();
+}
+
+TEST_CASE("quantum pairs: channels grouped by their names") {
+  using tormix::quantum::channelGroups;
+  const auto out = channelGroups(hd8Playback());
+  REQUIRE(out.size() == 15);
+  CHECK(out[0].name == "Main");
+  CHECK(out[0].channels == std::vector<int>{0, 1});
+  CHECK(out[4].name == "Output 9/10");
+  CHECK(out[5].name == "Reamp 1/2");
+  CHECK(out[6].name == "SPDIF Out");
+  CHECK(out[14].name == "ADAT Out 15/16");
+  CHECK(out[14].channels == std::vector<int>{28, 29});
+  const auto in = channelGroups(hd8Capture());
+  REQUIRE(in.size() == 15);
+  CHECK(in[0].name == "Instrument / Mic / Line 1/2");
+  CHECK(in[4].name == "Loopback 1");
+
+  // Names that don't pair stay alone; an odd one out at the end too.
+  const auto odd = channelGroups({"Main Left", "Main Right", "Talkback", "Output 3", "Output 4", "Click"});
+  REQUIRE(odd.size() == 4);
+  CHECK(odd[1].name == "Talkback");
+  CHECK(odd[1].channels == std::vector<int>{2});
+  CHECK(odd[2].name == "Output 3/4");
+  CHECK(odd[3].name == "Click");
+}
+
+TEST_CASE("quantum pairs: the PipeWire config") {
+  auto q = std::make_shared<FakeQuantum>();
+  auto d = fakeDevice(q);
+  CHECK_FALSE(tormix::quantum::pipewirePairsConfig(d));  // no sound card id
+  d.audioId = "usb-Fender_Quantum_HD_8_QT1-00";
+  d.product = "Quantum \"HD\" 8";
+  auto c = tormix::quantum::pipewirePairsConfig(d);
+  REQUIRE(c);
+  auto count = [&](std::string_view what) {
+    std::size_t n = 0;
+    for (auto at = c->find(what); at != std::string::npos; at = c->find(what, at + 1)) ++n;
+    return n;
+  };
+  CHECK(count("libpipewire-module-loopback") == 30);
+  CHECK(count("target.object = \"alsa_output.usb-Fender_Quantum_HD_8_QT1-00.pro-output-0\"") == 15);
+  CHECK(count("target.object = \"alsa_input.usb-Fender_Quantum_HD_8_QT1-00.pro-input-0\"") == 15);
+  CHECK(count("media.class = \"Audio/Sink\"") == 15);
+  CHECK(count("media.class = \"Audio/Source\"") == 15);
+  CHECK(c->contains("audio.position = [ AUX28 AUX29 ]"));
+  CHECK(c->contains("node.name = \"tormix.quantum.QT1.out.1\""));
+  CHECK(c->contains("node.description = \"Quantum \\\"HD\\\" 8 Main\""));  // quotes escaped
+  CHECK(count("node.passive = true") == 30);
 }

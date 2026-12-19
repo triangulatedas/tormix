@@ -15,6 +15,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "tormix/quantum/usb_protocol.hpp"
@@ -62,8 +63,11 @@ struct Device {
   std::uint16_t productId = 0;
   std::string product;  // as the device names itself ("Quantum HD 8")
   std::string serial;
-  std::string path;     // the device node
-  Interface control;
+  std::string path;       // the device node
+  std::string sysfsPath;  // the device in sysfs (/sys/devices/...)
+  std::string audioId;    // udev's ID_ID of its sound card ("usb-<maker>_<product>_<serial>-00"); PipeWire
+                          // names the card's nodes after it. "" where not known.
+  Interface control;      // number -1 when it has none (describeUsb only)
   std::vector<std::string> captureChannels;   // what the device sends to the computer, by name
   std::vector<std::string> playbackChannels;  // what it takes from the computer
   std::vector<ClockInfo> clocks;
@@ -75,6 +79,10 @@ struct Device {
 // and MIDI interfaces stay with the system's driver. Fails with a readable reason (not
 // connected, no permission, unsupported system).
 [[nodiscard]] std::expected<Device, std::string> openUsb();
+// What a connected device tells about itself (names, clocks, its sound card), read from its
+// descriptors without opening its control interface, so a running Tormix keeps it: the first
+// Fender or PreSonus device, or the one at `sysfsPath`. No link.
+[[nodiscard]] std::expected<Device, std::string> describeUsb(std::string_view sysfsPath = {});
 
 class Client {
  public:

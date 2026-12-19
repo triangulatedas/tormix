@@ -12,6 +12,7 @@
 #include <linux/usbdevice_fs.h>
 #include <sound/asound.h>
 #include <sys/ioctl.h>
+#include <systemd/sd-device.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -236,7 +237,7 @@ class AlsaSide final : public AudioSide {
 };
 
 // The ALSA card of the device's audio control interface: <device>/<device>:<config>.<if>/sound/cardN.
-std::optional<int> alsaCard(const fs::path& sysfs, int audioInterface) {
+std::optional<std::pair<int, fs::path>> alsaCard(const fs::path& sysfs, int audioInterface) {
   std::error_code ec;
   const auto suffix = std::format(".{}", audioInterface);
   for (const auto& intf : fs::directory_iterator(sysfs, ec)) {
@@ -248,7 +249,7 @@ std::optional<int> alsaCard(const fs::path& sysfs, int audioInterface) {
       if (card.starts_with("card")) {
         int n = -1;
         std::istringstream(card.substr(4)) >> n;
-        if (n >= 0) return n;
+        if (n >= 0) return std::pair{n, snd.path()};
       }
     }
   }
@@ -279,6 +280,67 @@ std::vector<Candidate> candidates() {
   return out;
 }
 
+// A udev property of a device ("" when it has none): what udev's rules worked out, which
+// PipeWire names things after.
+std::string udevProperty(const fs::path& syspath, const char* key) {
+  sd_device* d = nullptr;
+  if (sd_device_new_from_syspath(&d, syspath.c_str()) < 0) return {};
+  const char* v = nullptr;
+  std::string out;
+  if (sd_device_get_property_value(d, key, &v) >= 0 && v) out = v;
+  sd_device_unref(d);
+  return out;
+}
+
+int openNode(const Candidate& c, std::string& why) {
+  const int fd = ::open(c.node.c_str(), O_RDWR | O_CLOEXEC);
+  if (fd < 0)
+    why = errno == EACCES ? std::format("no permission to open {} (Tormix's udev rule, 70-tormix.rules, gives it)", c.node.string())
+                          : std::format("can't open {}: {}", c.node.string(), errnoText(errno));
+  return fd;
+}
+
+// What the device tells about itself, from its open node: its descriptors and their strings
+// (names, clocks, the control interface; Device::control.number is -1 without one) and its
+// ALSA card. Sends only standard GET_DESCRIPTOR requests; claims nothing.
+std::expected<Device, std::string> readDevice(const Candidate& c, int fd) {
+  // read() gives the device descriptor, then each configuration with everything in it.
+  std::vector<std::uint8_t> desc(65536);
+  const auto n = ::read(fd, desc.data(), desc.size());
+  if (n < 18 + 9) return std::unexpected(std::format("{}: can't read its descriptors", c.node.string()));
+  desc.resize(static_cast<std::size_t>(n));
+  auto config = parseConfiguration(std::span(desc).subspan(desc[0]));
+  if (!config) return std::unexpected(std::format("{}: {}", c.node.string(), config.error()));
+
+  Device d;
+  d.vendorId = c.vendor;
+  d.productId = c.product;
+  d.path = c.node.string();
+  d.sysfsPath = c.sysfs.string();
+  if (const auto control = findControlInterface(*config)) d.control = *control;
+  const auto lang = firstLanguage(fd);
+  d.product = readString(fd, desc[15], lang);
+  d.serial = readString(fd, desc[16], lang);
+  d.captureChannels = channelNames(fd, lang, captureTerminal(config->audio));
+  d.playbackChannels = channelNames(fd, lang, playbackTerminal(config->audio));
+  const auto& a = config->audio;
+  for (const auto& clock : a.clocks) {
+    const auto pin = std::ranges::find(a.clockSelectorInputs, clock.id);
+    d.clocks.push_back({.selectorValue = pin == a.clockSelectorInputs.end()
+                                             ? 0
+                                             : static_cast<int>(pin - a.clockSelectorInputs.begin()) + 1,
+                        .id = clock.id,
+                        .internal = clock.internal,
+                        .name = readString(fd, clock.nameIndex, lang)});
+  }
+  if (a.interfaceNumber >= 0)
+    if (const auto card = alsaCard(c.sysfs, a.interfaceNumber)) {
+      d.audio = std::make_unique<AlsaSide>(card->first);
+      d.audioId = udevProperty(card->second, "ID_ID");
+    }
+  return d;
+}
+
 }  // namespace
 
 std::expected<Device, std::string> openUsb() {
@@ -286,35 +348,15 @@ std::expected<Device, std::string> openUsb() {
   if (found.empty()) return std::unexpected("no Quantum (Fender or PreSonus USB device) is connected");
   std::string why;
   for (const auto& c : found) {
-    const int fd = ::open(c.node.c_str(), O_RDWR | O_CLOEXEC);
-    if (fd < 0) {
-      why = errno == EACCES ? std::format("no permission to open {} (Tormix's udev rule, 70-tormix.rules, gives it)", c.node.string())
-                            : std::format("can't open {}: {}", c.node.string(), errnoText(errno));
-      continue;
-    }
-    // read() gives the device descriptor, then each configuration with everything in it.
-    std::vector<std::uint8_t> desc(65536);
-    const auto n = ::read(fd, desc.data(), desc.size());
-    if (n < 18 + 9) {
+    const int fd = openNode(c, why);
+    if (fd < 0) continue;
+    auto d = readDevice(c, fd);
+    if (!d || d->control.number < 0) {
       ::close(fd);
-      why = std::format("{}: can't read its descriptors", c.node.string());
+      why = d ? std::format("{} has no control interface", c.node.string()) : d.error();
       continue;
     }
-    desc.resize(static_cast<std::size_t>(n));
-    auto config = parseConfiguration(std::span(desc).subspan(desc[0]));
-    if (!config) {
-      ::close(fd);
-      why = std::format("{}: {}", c.node.string(), config.error());
-      continue;
-    }
-    const auto control = findControlInterface(*config);
-    if (!control) {
-      ::close(fd);
-      why = std::format("{} has no control interface", c.node.string());
-      continue;
-    }
-
-    unsigned number = static_cast<unsigned>(control->number);
+    unsigned number = static_cast<unsigned>(d->control.number);
     if (ioctl(fd, USBDEVFS_CLAIMINTERFACE, &number) < 0) {
       const int e = errno;
       ::close(fd);
@@ -322,7 +364,7 @@ std::expected<Device, std::string> openUsb() {
                        : std::format("can't claim the control interface of {}: {}", c.node.string(), errnoText(e));
       continue;
     }
-    usbdevfs_setinterface alt{number, static_cast<unsigned>(control->altSetting)};
+    usbdevfs_setinterface alt{number, static_cast<unsigned>(d->control.altSetting)};
     if (ioctl(fd, USBDEVFS_SETINTERFACE, &alt) < 0) {
       const int e = errno;
       (void)ioctl(fd, USBDEVFS_RELEASEINTERFACE, &number);  // giving up on this device anyway
@@ -330,31 +372,24 @@ std::expected<Device, std::string> openUsb() {
       why = std::format("can't select the control interface's altsetting: {}", errnoText(e));
       continue;
     }
+    d->link = std::make_unique<UsbfsLink>(fd, d->control);
+    return std::move(*d);
+  }
+  return std::unexpected(why);
+}
 
-    Device d;
-    d.vendorId = c.vendor;
-    d.productId = c.product;
-    d.path = c.node.string();
-    d.control = *control;
-    const auto lang = firstLanguage(fd);
-    d.product = readString(fd, desc[15], lang);
-    d.serial = readString(fd, desc[16], lang);
-    d.captureChannels = channelNames(fd, lang, captureTerminal(config->audio));
-    d.playbackChannels = channelNames(fd, lang, playbackTerminal(config->audio));
-    const auto& a = config->audio;
-    for (const auto& clock : a.clocks) {
-      const auto pin = std::ranges::find(a.clockSelectorInputs, clock.id);
-      d.clocks.push_back({.selectorValue = pin == a.clockSelectorInputs.end()
-                                               ? 0
-                                               : static_cast<int>(pin - a.clockSelectorInputs.begin()) + 1,
-                          .id = clock.id,
-                          .internal = clock.internal,
-                          .name = readString(fd, clock.nameIndex, lang)});
-    }
-    if (a.interfaceNumber >= 0)
-      if (const auto card = alsaCard(c.sysfs, a.interfaceNumber)) d.audio = std::make_unique<AlsaSide>(*card);
-    d.link = std::make_unique<UsbfsLink>(fd, *control);
-    return d;
+std::expected<Device, std::string> describeUsb(std::string_view sysfsPath) {
+  std::string why = sysfsPath.empty() ? "no Quantum (Fender or PreSonus USB device) is connected"
+                                      : std::format("no Fender or PreSonus USB device at {}", sysfsPath);
+  for (const auto& c : candidates()) {
+    std::error_code ec;
+    if (!sysfsPath.empty() && !fs::equivalent(c.sysfs, fs::path(sysfsPath), ec)) continue;
+    const int fd = openNode(c, why);
+    if (fd < 0) continue;
+    auto d = readDevice(c, fd);
+    ::close(fd);
+    if (d) return d;
+    why = d.error();
   }
   return std::unexpected(why);
 }
