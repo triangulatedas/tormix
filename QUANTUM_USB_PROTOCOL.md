@@ -87,13 +87,14 @@ clock entities (the descriptors' clock source 7, internal, and selector 11):
   source 7 (`wIndex 0x0700`), u32 Hz: 44100, 48000, 88200, 96000, 176400, 192000 (its `RANGE` lists
   these six).
 - **Clock source:** `SET_CUR` `CLOCK_SELECTOR` (`wValue 0x0100`) to selector 11 (`wIndex 0x0b00`), u8:
-  1 = source 7 (internal), 2, 3, 4 = the external sources 8, 9, 10. The host then reads each source's
-  `CLOCK_VALID` (`wValue 0x0200`) and frequency; with nothing connected the external ones read invalid, 0 Hz.
+  **1 Internal** (source 7), **2 S/PDIF** (8), **3 ADAT** (9), **4 Wordclock** (10). The host then reads each
+  source's `CLOCK_VALID` (`wValue 0x0200`) and frequency; Universal Control shows them as "Sync 48.0 kHz" /
+  "No Lock". With nothing connected the external ones read invalid, 0 Hz.
 - Buffer size sends nothing to the device (only the Windows driver).
 
 On Linux `snd-usb-audio` sets the rate when a stream opens and picks a valid clock itself (at plug-in:
 "clock source 8 is not valid, cannot use; found and selected valid clock source 7"). The names of
-sources 8–10 are in string descriptors 26–28.
+sources 8–10 are also in string descriptors 26–28.
 
 ## Input settings (section 1)
 | id | kind | setting |
@@ -188,6 +189,6 @@ input's name and settings, the mixer configuration and the whole gain matrix (so
 about 0.3 s. The first time on a fresh Windows (the mixer off) it wrote back the values it had just read.
 
 ## Not seen yet
-- The names of the external clock sources, and the speaker A/B bits' meaning in each switching mode.
+- The speaker A/B bits' meaning in each switching mode; Universal Control's "Device Mode" setting.
 - Polarity (if the Quantum has it), scenes (probably the service's own, like the mix).
 - What the device does with the mix when it powers up without a host (does it keep the last one?).
