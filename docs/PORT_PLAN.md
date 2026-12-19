@@ -373,7 +373,7 @@ The backend on it (`usb_backend`, the registry's "quantum" on Linux; elsewhere i
 the same parameter ids as the UCNET backend (`device.mainOutVolume`, `input.N.gain`, …), the 36
 inputs and 15 mixes named from the device, the settings and preamps from the status, read about 30
 times a second (front-panel changes come as ValueChangedEvent), meters as `input.N` (section 1's
-order, confirmed by the mic on ADAT 1 at `input.11`; the 32 output meters as `x.meter.N` until their order is known). Everything read-only: set()
+order, confirmed by the mic on ADAT 1 at `input.11`; the 32 output meters as `mix.<id>.l/r` and `output.spdif.l/r`, order found in the captures 2026-12-19). Everything read-only: set()
 refuses. `tormix-cli list` / `meters` work with it on the HD 8.
 
 Can't be read (QUANTUM_USB_PROTOCOL.md, "What can't be read"): the mixer mode, the input names and

@@ -130,6 +130,13 @@ struct StatusLayout {
     Source kind = Source::Analog;
   };
   std::vector<Input> inputs;
+  // The output meters, a left/right pair each, in the status's order: a mix's output (by number)
+  // or the S/PDIF output (0 while it plays its own channels, not a mix).
+  struct MeterPair {
+    bool spdif = false;
+    std::uint8_t mix = 0;
+  };
+  std::vector<MeterPair> outputMeterPairs;
   // Channels the device turns off above a sample rate (seen in Universal Control).
   struct RateLimit {
     unsigned aboveHz = 0;

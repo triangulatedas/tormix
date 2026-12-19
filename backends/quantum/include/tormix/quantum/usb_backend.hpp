@@ -44,8 +44,9 @@ using UsbOpener = std::function<std::expected<usb::Device, std::string>()>;
                                                                         const std::optional<usb::AudioState>& audio);
 // "48 kHz", "44.1 kHz"; for 0, that it isn't known yet.
 [[nodiscard]] std::string rateText(unsigned hz);
-// "input.N" in the layout's input order; the output meters as "x.meter.<index>" until their
-// order is known.
-[[nodiscard]] std::vector<MeterLevel> usbMeters(const usb::Status& status);
+// "input.N" in the layout's input order; the output meters as the layout names them:
+// "mix.main.l"/".r", "mix.auxK.l"/".r", the S/PDIF output "output.spdif.l"/".r" (all 0 while the
+// mixer is off), any the layout doesn't name "x.meter.<index>".
+[[nodiscard]] std::vector<MeterLevel> usbMeters(const usb::StatusLayout& layout, const usb::Status& status);
 
 }  // namespace tormix::quantum

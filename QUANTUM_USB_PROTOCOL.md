@@ -187,7 +187,12 @@ the mix and write it all at connect (as the service does).
 - Bytes 0–143: input meters, f32 linear, 36, in section 1's order (In 1–8, S/PDIF 1–2, ADAT 1–16,
   USB 1–10). Confirmed 2026-12-19 by a microphone on ADAT 1: the 11th meter shows its signal (around
   −76 dBFS at rest), the In 1–8 meters only their noise floor (−90 to −110), S/PDIF and USB 0.
-- Bytes 144–271: output / mix meters, f32; all 0 while the mixer is off.
+- Bytes 144–271: output meters, f32 linear, 32, all 0 while the mixer is off: a left/right pair per
+  mix in mix order (Main, Output 3/4–9/10, ADAT Out 1/2–15/16, Loopback 1, 2: meters 0–29), then the
+  S/PDIF output (30, 31), which follows its source and reads 0 when that is "S/PDIF Out" (its own
+  channels, no mix). From the captures: a send from In 7/8 to mix k moved meters 2k and 2k+1
+  (capture 12, mixes 1–7; Main in capture 05); 30, 31 dropped to 0 the moment the S/PDIF source
+  went to S/PDIF Out (capture 09). Whether they are before or after a mix's master isn't known.
 - From byte 280, the settings:
 
 | byte | setting (global id) | | byte | setting |

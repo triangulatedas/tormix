@@ -509,11 +509,20 @@ TEST_CASE("quantum usb model: names from the device, settings from the status") 
   CHECK(m.find("device.mixerMode") == nullptr);  // not in the status
   for (const auto& [pid, p] : m.params) CHECK_MESSAGE(p.info.readOnly, pid);
 
-  const auto meters = tormix::quantum::usbMeters(*s);
+  const auto meters = tormix::quantum::usbMeters(*l, *s);
   REQUIRE(meters.size() == 36 + 32);
   CHECK(meters[0].id == "input.1");
   CHECK(meters[0].level == 0.5f);
-  CHECK(meters[36].id == "x.meter.36");
+  CHECK(meters[36].id == "mix.main.l");
+  CHECK(meters[37].id == "mix.main.r");
+  CHECK(meters[38].id == "mix.aux1.l");     // Output 3/4
+  CHECK(meters[36 + 2 * 5].id == "mix.aux5.l");  // ADAT Out 1/2
+  CHECK(meters[36 + 2 * 14 + 1].id == "mix.aux14.r");  // Loopback 2
+  CHECK(meters[66].id == "output.spdif.l");
+  CHECK(meters[67].id == "output.spdif.r");
+  for (std::size_t i = 0; i < meters.size(); ++i) CHECK_MESSAGE(!meters[i].id.starts_with("x.meter"), meters[i].id);
+  // The pairs' mixes are the model's mixes.
+  for (std::size_t k = 0; k < m.mixes.size(); ++k) CHECK(meters[36 + 2 * k].id == std::format("mix.{}.l", m.mixes[k].id));
 }
 
 TEST_CASE("quantum usb model: the main encoder is off while speaker switching is on") {

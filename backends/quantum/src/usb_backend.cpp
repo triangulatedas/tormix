@@ -238,13 +238,21 @@ std::vector<std::pair<std::string, ParamValue>> usbValues(const usb::Device& d, 
   return out;
 }
 
-std::vector<MeterLevel> usbMeters(const usb::Status& s) {
+std::vector<MeterLevel> usbMeters(const usb::StatusLayout& l, const usb::Status& s) {
   std::vector<MeterLevel> out;
   out.reserve(s.inputMeters.size() + s.outputMeters.size());
   for (std::size_t i = 0; i < s.inputMeters.size(); ++i)
     out.push_back({std::format("input.{}", i + 1), std::clamp(s.inputMeters[i], 0.0f, 1.0f)});
-  for (std::size_t i = 0; i < s.outputMeters.size(); ++i)
-    out.push_back({std::format("x.meter.{}", s.inputMeters.size() + i), std::clamp(s.outputMeters[i], 0.0f, 1.0f)});
+  for (std::size_t i = 0; i < s.outputMeters.size(); ++i) {
+    const auto pair = i / 2;
+    std::string base;
+    if (pair < l.outputMeterPairs.size()) {
+      const auto& p = l.outputMeterPairs[pair];
+      base = p.spdif ? std::string("output.spdif") : p.mix == 0 ? std::string("mix.main") : std::format("mix.aux{}", p.mix);
+    }
+    out.push_back({base.empty() ? std::format("x.meter.{}", s.inputMeters.size() + i) : base + (i % 2 ? ".r" : ".l"),
+                   std::clamp(s.outputMeters[i], 0.0f, 1.0f)});
+  }
   return out;
 }
 
@@ -395,7 +403,7 @@ void QuantumUsbBackend::run(std::stop_token stop) {
       log(LogEvent::Level::Info, std::format("connected to {} over USB (firmware {}, read-only)", model.info.name,
                                              model.info.firmware));
       events_.push(ConnectedEvent{std::move(model)});
-      events_.push(MetersEvent{id, usbMeters(*status)});
+      events_.push(MetersEvent{id, usbMeters(*layout, *status)});
       if (!sleepFor(stop, kPollInterval)) break;
       continue;
     }
@@ -415,7 +423,7 @@ void QuantumUsbBackend::run(std::stop_token stop) {
       it->second = v;
       events_.push(ValueChangedEvent{id, pid, std::move(v)});
     }
-    events_.push(MetersEvent{id, usbMeters(*status)});
+    events_.push(MetersEvent{id, usbMeters(*layout, *status)});
     if (!sleepFor(stop, kPollInterval)) break;
   }
   if (client) close("stopped");

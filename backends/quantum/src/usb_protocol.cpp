@@ -197,6 +197,12 @@ std::vector<StatusLayout::Input> hd8Inputs() {
   add(false, 0, 10, S::Computer);
   return in;
 }
+std::vector<StatusLayout::MeterPair> hd8OutputMeters() {
+  std::vector<StatusLayout::MeterPair> out;
+  for (std::uint8_t k = 0; k < 15; ++k) out.push_back({.spdif = false, .mix = k});
+  out.push_back({.spdif = true, .mix = 0});
+  return out;
+}
 StatusLayout::RateLimit hd8AdatAbove96k() {
   StatusLayout::RateLimit r{.aboveHz = 96000};
   for (std::uint8_t i = 22; i < 30; ++i) {
@@ -230,6 +236,10 @@ const StatusLayout* findLayout(std::uint16_t productId) {
       // In 1-8 (capture 0..7), S/PDIF 1-2 (capture 12, 13), ADAT 1-16 (capture 14..29), the
       // computer's 1-10 (playback 0..9).
       .inputs = hd8Inputs(),
+      // Output meters: the 15 mixes in order (Main .. Loopback 2), then the S/PDIF output. Found in
+      // captures 05, 09 and 12: a send to mix k moved meters 2k, 2k+1; 30, 31 follow the S/PDIF
+      // source and read 0 when it is "S/PDIF Out".
+      .outputMeterPairs = hd8OutputMeters(),
       // Above 96 kHz, ADAT In and Out 9-16 (capture and playback 22..29) are off.
       .rateLimits = {hd8AdatAbove96k()},
       // Speaker switching on (5 isn't 0): the main encoder (4) is greyed out and keeps its value.
