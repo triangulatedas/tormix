@@ -413,7 +413,14 @@ struct FakeQuantumLink final : Link {
     if (!q->plugged) return std::unexpected("No such device");
     auto m = decode(data);
     REQUIRE(m);
-    if (m->op != kGet) ++q->writes;
+    if (m->op != kGet) {
+      ++q->writes;
+      // A global int setting lands in the status where the device reports it (the LED here).
+      if (m->op == kSet && m->kind == kInt && m->section == kSectionGlobal && m->body.size() >= 12 && m->body[4] == 15)
+        std::copy_n(m->body.begin() + 8, 4, q->status.begin() + 316);
+      answer = encode(Message{.fromDevice = true, .seq = m->seq});  // the ack: the header alone
+      return {};
+    }
     Message reply = *m;
     reply.fromDevice = true;
     reply.op = kReply;
@@ -507,7 +514,7 @@ TEST_CASE("quantum usb model: names from the device, settings from the status") 
   CHECK(value(m, "input.1.link") == 1.0f);
   CHECK(m.find("input.9.gain") == nullptr);  // no preamp
   CHECK(m.find("device.mixerMode") == nullptr);  // not in the status
-  for (const auto& [pid, p] : m.params) CHECK_MESSAGE(p.info.readOnly, pid);
+  for (const auto& [pid, p] : m.params) CHECK_MESSAGE(p.info.readOnly == (pid != "device.ledBrightness"), pid);
 
   const auto meters = tormix::quantum::usbMeters(*l, *s);
   REQUIRE(meters.size() == 36 + 32);
@@ -606,6 +613,35 @@ TEST_CASE("quantum usb backend: connects, follows the front panel, refuses chang
   std::lock_guard lock(q->m);
   CHECK(q->opened == 2);
   CHECK(q->writes == 0);  // nothing but reads went to the device
+}
+
+TEST_CASE("quantum usb backend: writes the LED brightness, and the status confirms it") {
+  using namespace tormix;
+  auto q = std::make_shared<FakeQuantum>();
+  auto b = quantum::createQuantumUsbBackend({}, opener(q));
+  std::vector<BackendEvent> seen;
+  REQUIRE(b->start());
+  REQUIRE(test::waitEvent<ConnectedEvent>(*b, seen));
+
+  CHECK(b->set("", "device.ledBrightness", std::string("bright")).error().code == Error::Code::InvalidArgument);
+  CHECK(b->set("", "device.mute", 1.0f).error().code == Error::Code::InvalidArgument);  // not written yet
+  REQUIRE(b->set("", "device.ledBrightness", 0.4f));
+  auto led = test::waitEvent<ValueChangedEvent>(*b, seen, [](const ValueChangedEvent& e) { return e.paramId == "device.ledBrightness"; });
+  REQUIRE(led);
+  CHECK(std::get<float>(led->value) == doctest::Approx(0.4f));
+  {
+    std::lock_guard lock(q->m);
+    CHECK(q->status[316] == 40);
+    CHECK(q->writes == 1);
+  }
+
+  // The same value again: written, and confirmed although nothing changed.
+  REQUIRE(b->set("", "device.ledBrightness", 0.4f));
+  CHECK(test::waitEvent<ValueChangedEvent>(*b, seen, [](const ValueChangedEvent& e) { return e.paramId == "device.ledBrightness"; }));
+
+  b->stop();
+  std::lock_guard lock(q->m);
+  CHECK(q->writes == 2);
 }
 
 TEST_CASE("quantum usb model: clock, rate, and the channels off above 96 kHz") {

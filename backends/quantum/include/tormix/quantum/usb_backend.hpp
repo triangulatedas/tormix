@@ -11,7 +11,10 @@
 // keeps its rate while no audio runs, so the last rate seen stays. Unplugged or lost ->
 // DisconnectedEvent, and it keeps looking every 2 s.
 //
-// Read-only for now: every parameter is readOnly and set() refuses. What the device can't be
+// Writes come one kind at a time, each read back on the device before the next: the LED
+// brightness so far. set() queues the change and the I/O thread sends it before its next status
+// read, which confirms the value (a ValueChangedEvent, also when it didn't change). Every other
+// parameter is readOnly and set() refuses it. What the device can't be
 // asked for (the mixer mode, input names, the mix) isn't in the model: Tormix is to keep those
 // itself, with the writes.
 

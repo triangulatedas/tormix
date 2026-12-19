@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <format>
 #include <map>
@@ -66,6 +67,18 @@ Param text(std::string id, std::string value, std::string label = {}) {
   return p;
 }
 
+// The message that sets a parameter to `value` (normalised, as the model holds it), for the
+// parameters Tormix writes; nullopt for the rest. Its seq is set when it is sent. One kind at a
+// time, each read back on the device first (PORT_PLAN.md): the LED brightness so far.
+std::optional<usb::Message> writeFor(std::string_view paramId, const ParamValue& value) {
+  const auto* v = std::get_if<float>(&value);
+  if (!v || !std::isfinite(*v)) return std::nullopt;
+  const auto n = std::clamp(*v, 0.0f, 1.0f);
+  if (paramId == "device.ledBrightness")
+    return usb::makeSetInt(0, usb::kSectionGlobal, 0, 15, static_cast<std::int32_t>(std::lround(n * 100.0f)));
+  return std::nullopt;
+}
+
 // The parameter a global setting is, for the globals that are one parameter ("" for the rest).
 std::string_view globalParamId(std::uint32_t id) {
   switch (id) {
@@ -124,7 +137,12 @@ std::vector<Param> statusParams(const usb::Device& d, const usb::StatusLayout& l
         add(choice("device.spdifSource", std::move(labels), g.i == kSpdifOut ? static_cast<std::int32_t>(mixes.size()) : g.i));
         break;
       }
-      case 15: add(level("device.ledBrightness", 0.0, 100.0, "%", Curve::Linear, linear(g.i, 0.0, 100.0))); break;
+      case 15: {
+        auto p = level("device.ledBrightness", 0.0, 100.0, "%", Curve::Linear, linear(g.i, 0.0, 100.0));
+        p.info.readOnly = !writeFor(p.info.id, 0.0f);
+        add(std::move(p));
+        break;
+      }
       default: break;
     }
   }
@@ -285,15 +303,20 @@ class QuantumUsbBackend final : public IMixerBackend {
     t.join();
   }
 
-  std::expected<void, Error> set(std::string_view deviceId, std::string_view paramId, ParamValue /*value*/) override {
+  std::expected<void, Error> set(std::string_view deviceId, std::string_view paramId, ParamValue value) override {
     std::lock_guard lock(m_);
     if (deviceId_.empty()) return std::unexpected(Error{Error::Code::NotConnected, "the Quantum isn't connected"});
     if (!deviceId.empty() && deviceId != deviceId_)
       return std::unexpected(Error{Error::Code::NotFound, std::format("unknown device '{}'", deviceId)});
-    if (!params_.contains(std::string(paramId)))
+    if (!params_.contains(paramId))
       return std::unexpected(Error{Error::Code::NotFound, std::format("unknown parameter '{}'", paramId)});
-    return std::unexpected(Error{Error::Code::InvalidArgument,
-                                 std::format("'{}' is read-only: Tormix only reads the Quantum over USB so far", paramId)});
+    if (!writeFor(paramId, 0.0f))
+      return std::unexpected(Error{Error::Code::InvalidArgument,
+                                   std::format("'{}' is read-only: Tormix doesn't write it to the Quantum yet", paramId)});
+    if (!writeFor(paramId, value))
+      return std::unexpected(Error{Error::Code::InvalidArgument, std::format("'{}' takes a number from 0 to 1", paramId)});
+    pending_.insert_or_assign(std::string(paramId), std::move(value));  // a newer value replaces one not sent yet
+    return {};
   }
 
   void poll(std::vector<BackendEvent>& out) override { events_.drainInto(out); }
@@ -314,9 +337,10 @@ class QuantumUsbBackend final : public IMixerBackend {
   std::mutex m_;
   std::condition_variable_any cv_;
   std::jthread thread_;
-  // Shared with set(): the connected device's id and its parameters.
+  // Shared with set(): the connected device's id, its parameters, and the changes to send.
   std::string deviceId_;
   std::set<std::string, std::less<>> params_;
+  std::map<std::string, ParamValue, std::less<>> pending_;
 };
 
 void QuantumUsbBackend::run(std::stop_token stop) {
@@ -341,6 +365,7 @@ void QuantumUsbBackend::run(std::stop_token stop) {
       std::lock_guard lock(m_);
       deviceId_.clear();
       params_.clear();
+      pending_.clear();
     }
     if (!id.empty()) events_.push(DisconnectedEvent{id, std::move(reason)});
     id.clear();
@@ -400,12 +425,31 @@ void QuantumUsbBackend::run(std::stop_token stop) {
         for (const auto& [pid, p] : model.params) params_.insert(pid);
       }
       lastProblem.clear();
-      log(LogEvent::Level::Info, std::format("connected to {} over USB (firmware {}, read-only)", model.info.name,
+      log(LogEvent::Level::Info, std::format("connected to {} over USB (firmware {})", model.info.name,
                                              model.info.firmware));
       events_.push(ConnectedEvent{std::move(model)});
       events_.push(MetersEvent{id, usbMeters(*layout, *status)});
       if (!sleepFor(stop, kPollInterval)) break;
       continue;
+    }
+
+    // The changes asked for since the last read, each its own message with writes on for it
+    // alone; the status read after them confirms the values (sent even when unchanged).
+    std::map<std::string, ParamValue, std::less<>> writes;
+    {
+      std::lock_guard lock(m_);
+      writes.swap(pending_);
+    }
+    std::set<std::string, std::less<>> confirm;
+    for (const auto& [pid, v] : writes) {
+      auto message = writeFor(pid, v);
+      if (!message) continue;
+      client->allowWrites(true);
+      auto answer = client->exchange(std::move(*message));
+      client->allowWrites(false);
+      if (!answer) log(LogEvent::Level::Warn, std::format("Quantum: setting {}: {}", pid, answer.error()));
+      else if (answer->op != 0) log(LogEvent::Level::Warn, std::format("Quantum: setting {}: no ack", pid));
+      confirm.insert(pid);
     }
 
     auto status = client->readStatus(*layout);
@@ -419,7 +463,7 @@ void QuantumUsbBackend::run(std::stop_token stop) {
     if (std::chrono::steady_clock::now() - lastAudioRead >= kAudioInterval) readAudio();
     for (auto& [pid, v] : usbValues(*dev, *layout, *status, audio)) {
       auto it = values.find(pid);
-      if (it == values.end() || it->second == v) continue;  // only parameters in the snapshot
+      if (it == values.end() || (it->second == v && !confirm.contains(pid))) continue;  // only parameters in the snapshot
       it->second = v;
       events_.push(ValueChangedEvent{id, pid, std::move(v)});
     }

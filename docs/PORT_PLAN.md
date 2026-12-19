@@ -402,8 +402,15 @@ Rules between settings (done 2026-12-19): a setting the device ignores right now
 shows why. From the layout's `settingRules`: on the HD 8 `device.mainOutVolumeLink.blocked` while
 speaker switching is on (checked live). ADAT 9–16 above 96 kHz: the inputs via `input.N.blocked`;
 the ADAT Out 9/10..15/16 choices of the phones and S/PDIF sources come with the writes (a
-choice blocked by the rate needs the value, not the static `enumBlocked`). Then writes, one kind at a time with the user's go-ahead, the mix last
-(it overwrites the calibrated matrix).
+choice blocked by the rate needs the value, not the static `enumBlocked`).
+Writes, one kind at a time with the user's go-ahead, each read back on the device, the mix last
+(it overwrites the calibrated matrix):
+- LED brightness (done 2026-12-19): `device.ledBrightness` is writable; `SetP Appl` section 0
+  `Pari` id 15, 0–100, as Universal Control sends it. set() queues it, the I/O thread sends it with
+  writes on for that message alone, the device acks, the next status confirms. Tried on the HD 8:
+  60 → 20 (confirmed by the status and a separate probe) → 60.
+- Next, by the same path: the other globals in the status (read back from it), then the input
+  settings, then what can't be read (mixer mode, names, the mix), which Tormix keeps.
 
 ## The Notepad-8FX on Windows (looked at 2026-12-06; to test again)
 

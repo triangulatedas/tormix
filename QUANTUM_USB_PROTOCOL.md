@@ -222,6 +222,11 @@ Every time the Quantum arrives it reads the status, then writes **its own state*
 input's name and settings, the mixer configuration and the whole gain matrix (some parts twice), within
 about 0.3 s. The first time on a fresh Windows (the mixer off) it wrote back the values it had just read.
 
+## Writes from Tormix (Linux)
+Sent as Universal Control sends them, one message per change, each answered by an ack; the next
+status read shows the value. Tried on the HD 8 (2026-12-19): LED brightness (global 15) 60 → 20 → 60,
+read back from the status each time.
+
 ## What can't be read
 `GetP` works for the status only. Asked for one setting (`GetP Appl` with `Pari`, `Para` or `St32`
 and a body `ch | id | zeros`), the device answers `Rply` with the zeros it was sent: tried for the
