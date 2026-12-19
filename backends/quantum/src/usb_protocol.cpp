@@ -232,6 +232,8 @@ const StatusLayout* findLayout(std::uint16_t productId) {
       .inputs = hd8Inputs(),
       // Above 96 kHz, ADAT In and Out 9-16 (capture and playback 22..29) are off.
       .rateLimits = {hd8AdatAbove96k()},
+      // Speaker switching on (5 isn't 0): the main encoder (4) is greyed out and keeps its value.
+      .settingRules = {{.setting = 4, .when = 5, .whenOff = 0, .why = "Off while speaker switching is on"}},
   };
   return productId == hd8.productId ? &hd8 : nullptr;
 }

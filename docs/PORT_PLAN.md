@@ -396,7 +396,13 @@ In the package now (2026-12-19):
   `tormix-quantum-pairs@.service` (user unit) runs it; the udev rule starts it when a Quantum
   appears (`SYSTEMD_USER_WANTS`) and it stops with the device (`BindsTo`). Reads descriptors only,
   so a running Tormix keeps the control interface. Tried live: 30 nodes, 60 links, the default
-  output untouched. Still to do: the rules between settings as `enumBlocked`/read-only. Then writes, one kind at a time with the user's go-ahead, the mix last
+  output untouched. Installed on the dev laptop and running from udev: 15 pairs each way.
+Rules between settings (done 2026-12-19): a setting the device ignores right now has a read-only
+`<id>.blocked` text, the reason or "" (as `input.N.blocked`); the settings page greys it out and
+shows why. From the layout's `settingRules`: on the HD 8 `device.mainOutVolumeLink.blocked` while
+speaker switching is on (checked live). ADAT 9–16 above 96 kHz: the inputs via `input.N.blocked`;
+the ADAT Out 9/10..15/16 choices of the phones and S/PDIF sources come with the writes (a
+choice blocked by the rate needs the value, not the static `enumBlocked`). Then writes, one kind at a time with the user's go-ahead, the mix last
 (it overwrites the calibrated matrix).
 
 ## The Notepad-8FX on Windows (looked at 2026-12-06; to test again)

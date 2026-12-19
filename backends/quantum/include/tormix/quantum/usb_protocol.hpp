@@ -136,6 +136,15 @@ struct StatusLayout {
     std::vector<ChannelRef> off;
   };
   std::vector<RateLimit> rateLimits;
+  // Settings the device ignores while another one is on (seen in Universal Control, which greys
+  // them out): global `setting` while global `when` isn't `whenOff`.
+  struct SettingRule {
+    std::uint32_t setting = 0;
+    std::uint32_t when = 0;
+    std::int32_t whenOff = 0;
+    std::string why;
+  };
+  std::vector<SettingRule> settingRules;
 };
 [[nodiscard]] const StatusLayout* findLayout(std::uint16_t productId);
 

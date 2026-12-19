@@ -129,6 +129,11 @@ void App::drawHardwarePrefs(std::size_t device) {
       ImGui::AlignTextToFramePadding();
       ImGui::TextUnformatted(label.c_str());
       ImGui::TableNextColumn();
+      // Why the device ignores this setting now (its read-only <id>.blocked), "" when it doesn't.
+      const auto* blockedParam = session().param(id + ".blocked");
+      const auto* why = blockedParam ? std::get_if<std::string>(&blockedParam->value) : nullptr;
+      const bool blocked = why && !why->empty();
+      ImGui::BeginDisabled(blocked);
       if (p->info.readOnly) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(formatValue(*p).c_str());
@@ -144,6 +149,15 @@ void App::drawHardwarePrefs(std::size_t device) {
         ImGui::SetNextItemWidth(-1);
         const bool changed = ImGui::SliderFloat("##v", &v, 0.0f, 1.0f, text.c_str());
         floatControl(id, changed, v);
+      }
+      ImGui::EndDisabled();
+      if (blocked) {
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", why->c_str());
+        if (p->info.readOnly || p->info.kind != ParamKind::Continuous) {  // a slider fills the row
+          ImGui::SameLine();
+          ImGui::AlignTextToFramePadding();
+          ImGui::TextDisabled("%s", why->c_str());
+        }
       }
       ImGui::PopID();
     }

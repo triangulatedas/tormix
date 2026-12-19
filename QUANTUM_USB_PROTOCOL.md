@@ -90,6 +90,9 @@ changed the main encoder from 6 (All + ADAT) to 5 (1-8) and left it there.
 - **Above 96 kHz, ADAT 9–16 are disabled** (the user, from Universal Control). Going to 192 kHz the
   service also moved the main encoder from 6 (All + ADAT) to 5 (1-8), and didn't move it back at 48 kHz.
 
+Tormix keeps these in the model's table (`StatusLayout::settingRules`, `rateLimits`) and says so with
+a read-only `<id>.blocked` text: the reason, or "" when the setting is free.
+
 ## Sample rate and clock (standard USB audio, not this protocol)
 Universal Control's sample rate and clock source are plain UAC2 requests on EP0, to interface 0's
 clock entities (the descriptors' clock source 7, internal, and selector 11):

@@ -55,6 +55,35 @@ std::optional<Param> choice(std::string id, std::vector<std::string> labels, std
 
 float linear(double v, double min, double max) { return static_cast<float>(std::clamp((v - min) / (max - min), 0.0, 1.0)); }
 
+Param text(std::string id, std::string value, std::string label = {}) {
+  Param p;
+  p.info.id = std::move(id);
+  p.info.kind = ParamKind::Text;
+  p.info.readOnly = true;
+  p.info.label = std::move(label);
+  if (!p.info.label.empty()) p.info.group = "Device";
+  p.value = std::move(value);
+  return p;
+}
+
+// The parameter a global setting is, for the globals that are one parameter ("" for the rest).
+std::string_view globalParamId(std::uint32_t id) {
+  switch (id) {
+    case 1: return "device.muteButtonMode";
+    case 2: return "device.mainOutVolume";
+    case 3: return "device.dimLevel";
+    case 4: return "device.mainOutVolumeLink";
+    case 5: return "device.speakerSelectMode";
+    case 7: return "device.phones1_volume";
+    case 8: return "device.phones1_src";
+    case 9: return "device.phones2_volume";
+    case 10: return "device.phones2_src";
+    case 11: return "device.spdifSource";
+    case 15: return "device.ledBrightness";
+    default: return "";
+  }
+}
+
 // The parameters the status holds, with their values; ids as the UCNET backend's (PROTOCOL.md).
 std::vector<Param> statusParams(const usb::Device& d, const usb::StatusLayout& l, const usb::Status& s) {
   const auto mixes = usb::mixNames(l, d.captureChannels, d.playbackChannels);
@@ -99,6 +128,14 @@ std::vector<Param> statusParams(const usb::Device& d, const usb::StatusLayout& l
       default: break;
     }
   }
+  // <id>.blocked: why the device ignores a setting now, or "" when it doesn't.
+  for (const auto& rule : l.settingRules) {
+    const auto setting = std::ranges::find(s.globals, rule.setting, &usb::GlobalValue::id);
+    const auto when = std::ranges::find(s.globals, rule.when, &usb::GlobalValue::id);
+    const auto id = globalParamId(rule.setting);
+    if (setting == s.globals.end() || when == s.globals.end() || id.empty()) continue;
+    out.push_back(text(std::format("{}.blocked", id), when->i != rule.whenOff ? rule.why : std::string{}));
+  }
   for (std::size_t i = 0; i < s.inputs.size(); ++i) {
     const auto& in = s.inputs[i];
     const auto n = i + 1;
@@ -111,17 +148,6 @@ std::vector<Param> statusParams(const usb::Device& d, const usb::StatusLayout& l
     add(makeParam(std::format("input.{}.autogain", n), ParamKind::Toggle, in.autoGain ? 1.0f : 0.0f));
   }
   return out;
-}
-
-Param text(std::string id, std::string value, std::string label = {}) {
-  Param p;
-  p.info.id = std::move(id);
-  p.info.kind = ParamKind::Text;
-  p.info.readOnly = true;
-  p.info.label = std::move(label);
-  if (!p.info.label.empty()) p.info.group = "Device";
-  p.value = std::move(value);
-  return p;
 }
 
 // The clock and rate, and the channels off at that rate.

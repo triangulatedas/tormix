@@ -516,6 +516,40 @@ TEST_CASE("quantum usb model: names from the device, settings from the status") 
   CHECK(meters[36].id == "x.meter.36");
 }
 
+TEST_CASE("quantum usb model: the main encoder is off while speaker switching is on") {
+  auto q = std::make_shared<FakeQuantum>();
+  const auto d = fakeDevice(q);
+  const auto* l = findLayout(0x0210);
+  REQUIRE(l != nullptr);
+  auto blockedIn = [&](const std::vector<std::pair<std::string, tormix::ParamValue>>& values) {
+    const auto it = std::ranges::find(values, std::string("device.mainOutVolumeLink.blocked"),
+                                      &std::pair<std::string, tormix::ParamValue>::first);
+    REQUIRE(it != values.end());
+    return std::get<std::string>(it->second);
+  };
+
+  auto s = parseStatus(q->status, *l);  // speaker switching A - B
+  REQUIRE(s);
+  const auto m = tormix::quantum::usbDeviceModel(d, *l, *s, std::nullopt);
+  const auto* p = m.find("device.mainOutVolumeLink.blocked");
+  REQUIRE(p != nullptr);
+  CHECK(p->info.readOnly);
+  CHECK(p->info.label.empty());  // not a row of its own in the settings
+  CHECK(std::get<std::string>(p->value) == "Off while speaker switching is on");
+  CHECK(tormix::formatValue(*m.find("device.mainOutVolumeLink")) == "1-8");  // its value is kept
+  CHECK(m.find("device.speakerSelectMode.blocked") == nullptr);  // no rule for the others
+
+  q->status[308] = 30;  // A - A + B
+  s = parseStatus(q->status, *l);
+  REQUIRE(s);
+  CHECK(blockedIn(tormix::quantum::usbValues(d, *l, *s, std::nullopt)) == "Off while speaker switching is on");
+
+  q->status[308] = 0;  // off
+  s = parseStatus(q->status, *l);
+  REQUIRE(s);
+  CHECK(blockedIn(tormix::quantum::usbValues(d, *l, *s, std::nullopt)).empty());
+}
+
 TEST_CASE("quantum usb backend: connects, follows the front panel, refuses changes, reconnects") {
   using namespace tormix;
   auto q = std::make_shared<FakeQuantum>();
