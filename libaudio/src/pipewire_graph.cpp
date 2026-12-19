@@ -42,6 +42,8 @@ struct Look {
 int onProperty(void* data, std::uint32_t subject, const char* key, const char*, const char* value) {
   auto& look = *static_cast<Look*>(data);
   if (subject == PW_ID_CORE && key && value && std::strcmp(key, "default.audio.sink") == 0) look.graph.defaultSink = nameInJson(value);
+  if (subject == PW_ID_CORE && key && value && std::strcmp(key, "tormix.replaced.audio.sink") == 0)
+    look.graph.replacedSink = nameInJson(value);
   return 0;
 }
 

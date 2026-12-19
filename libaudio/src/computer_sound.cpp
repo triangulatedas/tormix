@@ -24,6 +24,9 @@ namespace tormix::audio::computer {
 namespace {
 
 constexpr const char* kDefaultKey = "default.configured.audio.sink";
+// Beside it while Tormix's output is the default: the one it replaced, for other programs of
+// Tormix's (tormix-cli, the tests), which ask PipeWire for the default output (pipewire_graph).
+constexpr const char* kReplacedKey = "tormix.replaced.audio.sink";
 
 // The output and the connection to PipeWire that keeps it (PipeWire takes a node away with the
 // connection that made it: should Tormix crash, its output goes too).
@@ -172,6 +175,7 @@ void destroy(Sink* s) {
       // The user's choice back; when it was Tormix's already (left from a crash), none: PipeWire picks.
       const bool mine = pw::nameInJson(s->configured) == kNodeName;
       setDefault(*s, mine ? std::string{} : s->configured);
+      if (s->metadata) pw_metadata_set_property(s->metadata, PW_ID_CORE, kReplacedKey, nullptr, nullptr);
       s->replaced = false;
     }
     if (s->interface) {
@@ -243,6 +247,9 @@ bool openSink(const std::string& device, const std::string& interfaceNode) {
         if (s->before.empty() || s->before == kNodeName) s->before = pw::nameInJson(s->current);
         if (s->before == kNodeName) s->before.clear();
         setDefault(*s, std::string("{\"name\":\"") + kNodeName + "\"}");
+        const std::string before = s->before.empty() ? std::string{} : "{\"name\":\"" + s->before + "\"}";
+        pw_metadata_set_property(s->metadata, PW_ID_CORE, kReplacedKey, before.empty() ? nullptr : "Spa:String:JSON",
+                                 before.empty() ? nullptr : before.c_str());
         s->replaced = true;
         roundTrip(*s);
       }

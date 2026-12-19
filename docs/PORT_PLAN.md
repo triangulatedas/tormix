@@ -185,6 +185,10 @@ through its own: no sound from a browser). ALSA through RtAudio when no PipeWire
   into it and come in on the interface's Play 1/2 (its fader sets their level), in the same
   cycle (no added latency). When Tormix lets go, the default goes back to what it was. Tormix's
   own stream is the JACK client "Tormix audio", so the two don't share a name.
+- **The default output for other Tormix programs:** while Tormix's output is the system's
+  default, Tormix puts the one it replaced in PipeWire's default metadata
+  (`tormix.replaced.audio.sink`, gone when it lets go), so tormix-cli and the tests (the rack
+  test found "no audio output" while Tormix ran) open the real default, as Tormix does.
 - **One volume per source:** the "Tormix" output's volume in the system (the volume keys, the
   desktop's slider) is the Play 1/2 fader, both ways; the output itself applies none. The
   interface's own volume isn't offered as a control on Linux (it would be a third stage for
@@ -455,6 +459,9 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    and the observer left its port behind when it was port 0. Tested through Midi Through
    (`test_midi_ports.cpp`): two inputs on one client, closing one while MIDI flows, the client
    coming back, four threads sending at once. Tormix here: client 128 with its 6 ports.
+   Its ports are named for what they connect to ("from X-Touch INT", "to X-Touch INT"), and
+   libremidi's observer port ("libremidi-observe", which DAWs listed as a MIDI port) is now
+   "port watch", private to Tormix (`patch_libremidi.cmake`).
 6. **VST3:** load `.so` plug-ins from `~/.vst3`, `/usr/lib/vst3`, `/usr/local/lib/vst3`;
    X11 plug-in windows (XWayland) and the run loop; rack pictures later. HALion, The Grand
    and Arturia have no Linux versions: try them through yabridge (Wine), and native ones

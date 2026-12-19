@@ -42,6 +42,16 @@ namespace {
 
 constexpr std::string_view kClientName = "Tormix";
 
+// The name of Tormix's own port for one it opens. ALSA: other programs list it under the
+// client "Tormix" ("from X-Touch INT", "to X-Touch INT"). Elsewhere it isn't shown: "Tormix".
+std::string localPortName([[maybe_unused]] const PortRef& ref, [[maybe_unused]] Direction dir) {
+#if defined(__linux__)
+  return std::format("{} {}", dir == Direction::In ? "from" : "to", ref.label());
+#else
+  return std::string(kClientName);
+#endif
+}
+
 #if defined(__linux__)
 // ALSA: one sequencer client for all of Tormix, named "Tormix", with a port for each input,
 // output and the observer under it. Programs share about 64 clients (libremidi's default, a
@@ -288,7 +298,7 @@ class InputImpl final : public Input {
         ) {}
 
   std::string open(const libremidi::input_port& p) {
-    if (auto err = in_.open_port(p, kClientName); err.is_set()) { const auto msg = err.message(); return std::string(msg.data(), msg.size()); }
+    if (auto err = in_.open_port(p, localPortName(ref_, Direction::In)); err.is_set()) { const auto msg = err.message(); return std::string(msg.data(), msg.size()); }
     return {};
   }
   const PortRef& port() const override { return ref_; }
@@ -312,7 +322,7 @@ class OutputImpl final : public Output {
 #endif
 
   std::string open(const libremidi::output_port& p) {
-    if (auto err = out_.open_port(p, kClientName); err.is_set()) { const auto msg = err.message(); return std::string(msg.data(), msg.size()); }
+    if (auto err = out_.open_port(p, localPortName(ref_, Direction::Out)); err.is_set()) { const auto msg = err.message(); return std::string(msg.data(), msg.size()); }
     return {};
   }
   const PortRef& port() const override { return ref_; }

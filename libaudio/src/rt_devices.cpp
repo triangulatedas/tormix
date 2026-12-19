@@ -195,7 +195,12 @@ std::optional<JackLook> lookJack() {
   // While Tormix's own output (computer_sound.hpp) is the default, the system output is still
   // the device it replaced: Tormix plays there.
   std::string defaultSink = graph ? graph->defaultSink : std::string{};
-  if (defaultSink == computer::kNodeName) defaultSink = computer::replacedDefault();
+  // Tormix's own output for other programs: the one it replaced (this process's Tormix, else
+  // the one another Tormix published).
+  if (defaultSink == computer::kNodeName) {
+    defaultSink = computer::replacedDefault();
+    if (defaultSink.empty() && graph) defaultSink = graph->replacedSink;
+  }
   struct Card {
     std::string key, name;
     const Client* play = nullptr;

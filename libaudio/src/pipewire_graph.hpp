@@ -25,6 +25,7 @@ struct Graph {
   std::vector<Node> nodes;
   std::map<std::uint32_t, std::string> devices;  // id: device.description ("Steinberg UR22mkII")
   std::string defaultSink;                       // node.name of the default output
+  std::string replacedSink;                      // while Tormix's output is the default: the one it replaced
 };
 
 // Asked anew each time (a few milliseconds); nothing when PipeWire isn't running or doesn't answer.

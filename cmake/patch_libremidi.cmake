@@ -79,3 +79,22 @@ else()
   string(REPLACE "${from}" "${to}" src "${src}")
   file(WRITE ${file} "${src}")
 endif()
+
+# libremidi 5.4.3's ALSA observer listens on a port named "libremidi-observe" that anyone may
+# connect to, so other programs (DAWs, aconnect) list it as a MIDI port of Tormix's. Only the
+# owner needs it (to hear the system's announcements): writable for its owner, offered to no one,
+# named for what it is.
+set(file include/libremidi/backends/alsa_seq/observer.hpp)
+file(READ ${file} src)
+set(from "      constexpr int caps = SND_SEQ_PORT_CAP_READ | SND_SEQ_PORT_CAP_WRITE\n                           | SND_SEQ_PORT_CAP_SUBS_READ | SND_SEQ_PORT_CAP_SUBS_WRITE | midi2_cap;\n      int err = alsa_data::create_port(\n          *this, \"libremidi-observe\", caps, SND_SEQ_PORT_TYPE_APPLICATION, false);\n")
+set(to "      // Tormix: private, named for what it does (cmake/patch_libremidi.cmake)\n      constexpr int caps = SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_NO_EXPORT | midi2_cap;\n      int err = alsa_data::create_port(\n          *this, \"port watch\", caps, SND_SEQ_PORT_TYPE_APPLICATION, false);\n")
+string(FIND "${src}" "${from}" at)
+if(at EQUAL -1)
+  string(FIND "${src}" "${to}" done)
+  if(done EQUAL -1)
+    message(FATAL_ERROR "patch_libremidi.cmake: alsa_seq/observer.hpp's port isn't as expected; check the patch")
+  endif()
+else()
+  string(REPLACE "${from}" "${to}" src "${src}")
+  file(WRITE ${file} "${src}")
+endif()
