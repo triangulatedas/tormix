@@ -5,6 +5,7 @@
 # specifications changes nothing. Run in the downloaded source folder (FetchContent's PATCH_COMMAND).
 set(file include/libremidi/system_error2.hpp)
 file(READ ${file} src)
+set(before "${src}")
 set(note "  // Tormix: no noexcept(...) here, MSVC 14.5x can't evaluate it (cmake/patch_libremidi.cmake)\n")
 set(copy_from "  static error_value<> copy_constructor(const error& e) noexcept(\n      std::is_nothrow_copy_constructible<T>::value\n      && std::is_nothrow_move_constructible<T>::value\n      )\n")
 set(copy_to "${note}  static error_value<> copy_constructor(const error& e)\n")
@@ -21,7 +22,9 @@ foreach(part copy move)
     string(REPLACE "${${part}_from}" "${${part}_to}" src "${src}")
   endif()
 endforeach()
-file(WRITE ${file} "${src}")
+if(NOT src STREQUAL before)  # untouched when done: it runs on every configure
+  file(WRITE ${file} "${src}")
+endif()
 
 # libremidi 5.4.3's threaded ALSA input marks its client open even when the sequencer couldn't be
 # opened (the kernel's client slots full, no /dev/snd/seq), and open_port() then crashes on the
