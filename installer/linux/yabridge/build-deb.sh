@@ -15,8 +15,8 @@
 # release of yabridge (5.1.2, 5.2) is a higher version and replaces it.
 # ./publish-deb.sh puts the packages in the APT repo at repo.trisec.no.
 #
-# Settings, in .env here or at the top of the Tormix repository (not in git; copy
-# .env.example), or the environment:
+# Settings, in .env here or at the top of the Tormix repository (not in git; copy the
+# repository's .env.example), or the environment:
 #   DEB_MAINTAINER   the packages' Maintainer field (default: Triangulated <apt@trisec.no>)
 #   DEB_REVISION     the Debian revision, for a new build of the same commit (default 1)
 #   UBUNTU_IMAGE     the container image (default ubuntu:26.04)

@@ -8,7 +8,7 @@ and newer, in the APT repo at repo.trisec.no.
 
 ```sh
 ./build-deb.sh            # master as it is now (or: ./build-deb.sh <commit or tag>), in an ubuntu:26.04 container
-./publish-deb.sh          # out/latest to https://repo.trisec.no (needs .env, here or at the top of the repository: copy .env.example)
+./publish-deb.sh          # out/latest to https://repo.trisec.no (../publish-deb.sh; needs .env at the top of the repository: copy .env.example)
 ```
 
 `build-deb.sh` writes `yabridge` and `yabridgectl` `.deb`s and the complete source
@@ -17,8 +17,8 @@ commit: `5.1.1+git72.g7529c2d6-1` is 72 commits after 5.1.1. A real release (5.1
 higher version and replaces it, so this goes away once yabridge releases the fix. A new
 build of the same commit needs `DEB_REVISION=2`.
 
-`publish-deb.sh` adds the packages with reprepro inside the repo's updater container (which
-holds the signing key) and puts the source at `https://repo.trisec.no/sources/yabridge/`.
+`publish-deb.sh` hands them to `../publish-deb.sh`, which adds them with reprepro inside the
+repo's updater container (which holds the signing key) and puts the source at `https://repo.trisec.no/sources/yabridge/`.
 It won't replace a newer version, and sources stay there.
 
 On Ubuntu, with the repo added (as for ironkey):

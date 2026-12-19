@@ -147,7 +147,17 @@ build-linux/apps/tormix/tormix --backend mock
 
 To install Tormix on TriOS or Arch (in the app menu, with its icon), build the package from the
 last commit: `cd installer/linux && makepkg -si`. Run it again after new commits to update.
-On Ubuntu, make the .deb and install it (it brings `pipewire-jack`, and only suggests yabridge):
+On Ubuntu, install it from the package repository at repo.trisec.no (builds of this port, and
+each release's .deb from now on):
+
+```sh
+curl -fsSL https://repo.trisec.no/ironkey-archive-keyring.gpg | sudo tee /usr/share/keyrings/ironkey.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/ironkey.gpg] https://repo.trisec.no stable main" \
+  | sudo tee /etc/apt/sources.list.d/trisec.list
+sudo apt update && sudo apt install tormix
+```
+
+Or make the .deb yourself and install it (it brings `pipewire-jack`, and only suggests yabridge):
 
 ```sh
 cmake -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr

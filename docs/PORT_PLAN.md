@@ -535,7 +535,14 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    extensions, libdecor, EGL); Suggests: yabridge. cpack stops unless the build installs into
    /usr (the app knows its installed path). Checked in a clean ubuntu:26.04: `apt install
    ./tormix_*.deb` brings pipewire-jack and no Wine, yabridge only suggested; Tormix loads
-   PipeWire's libjack and sees the computer's PipeWire device. Not yet on repo.trisec.no.
+   PipeWire's libjack and sees the computer's PipeWire device.
+   **On repo.trisec.no (2026-12-19):** `.github/workflows/linux-packages.yml` builds the .deb in
+   ubuntu:26.04 (tests as a user: one checks a read-only folder, which root can write) and, on a
+   tag vX.Y.Z, attaches it to that Release, beside the Mac app; the repo's updater now watches
+   `triangulatedas/tormix` too (infra_config) and adds it. Tags are on main, so this starts with
+   the first release after port/linux is merged. Between releases, `installer/linux/publish-deb.sh`
+   adds a build over SSH (as yabridge's: one script for both). Published: 0.7.2-329 (e02611a);
+   installed from the repo in a clean ubuntu:26.04 with apt.
    **yabridge stays optional (decided 2026-12-19):** not everyone goes the Windows plug-in way
    (Wine). Tormix runs without it: it only lists the bridges `yabridgectl sync` makes in
    `~/.vst3/yabridge`. The PKGBUILD names it in `optdepends`; Ubuntu's .deb names it

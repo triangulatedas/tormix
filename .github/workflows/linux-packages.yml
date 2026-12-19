@@ -1,0 +1,69 @@
+name: Linux packages
+
+# Builds Tormix's .deb for Ubuntu 26.04 and newer (amd64) and, on a version tag, attaches it to
+# that tag's GitHub Release, beside the Mac app (which is uploaded by hand). The updater at
+# repo.trisec.no adds the .debs of the latest release to its APT repo, as for ironkey
+# (infra_config/repo.trisec.no). Trigger: push a tag like v0.7.3, or run it by hand
+# (workflow_dispatch) for a build only, as an artifact.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write   # attach to the Release
+
+jobs:
+  deb:
+    name: deb (amd64)
+    runs-on: ubuntu-latest
+    # Ubuntu 26.04's compiler and libraries, whatever ubuntu-latest is: the package depends on
+    # the versions it was built with.
+    container: ubuntu:26.04
+    env:
+      AS_BUILDER: runuser -u builder -- env HOME=/home/builder LANG=C.UTF-8
+    steps:
+      - name: Install build + packaging dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git build-essential cmake \
+            ninja-build pkg-config file libasound2-dev libx11-dev libxext-dev libxrandr-dev \
+            libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev libxkbcommon-dev \
+            libwayland-dev wayland-protocols libdecor-0-dev libgl-dev libegl-dev libdbus-1-dev \
+            libsystemd-dev libpipewire-0.3-dev libjack-jackd2-dev zlib1g-dev pipewire-jack
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # all of it, with the tags: the version is the tag and the commit count
+
+      # As a user, not root: a test checks that saving into a read-only folder fails, which
+      # root can always write to. With a home of its own and a UTF-8 locale (the container has
+      # none: CMake can't unpack FLAC's sources without one).
+      - name: Build user
+        run: |
+          useradd -m builder
+          chown -R builder: "$GITHUB_WORKSPACE"
+
+      - name: Configure
+        run: $AS_BUILDER cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+      - name: Build
+        run: $AS_BUILDER cmake --build build
+      - name: Test
+        run: $AS_BUILDER ctest --test-dir build --output-on-failure -j "$(nproc)"
+      - name: Package (.deb)
+        working-directory: build
+        run: $AS_BUILDER cpack -G DEB
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: deb-amd64
+          path: build/packages/*.deb
+
+      - name: Attach to Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/packages/*.deb
