@@ -458,7 +458,7 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
 6. **VST3:** load `.so` plug-ins from `~/.vst3`, `/usr/lib/vst3`, `/usr/local/lib/vst3`;
    X11 plug-in windows (XWayland) and the run loop; rack pictures later. HALion, The Grand
    and Arturia have no Linux versions: try them through yabridge (Wine), and native ones
-   (Surge XT, Pianoteq).
+   (Surge XT).
    **Done on the dev machine (2026-12-19)** with Surge XT, Dexed and Odin 2 (Arch's
    `surge-xt-vst3 dexed-vst3 odin2-synthesizer-vst3`): they load, play, open their windows,
    keep their settings when closed and opened again, and give the rack its pictures.
@@ -492,7 +492,7 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    KDE's 145 %) through VST3's content scale, before their size is asked (`pluginWindowScale`,
    `Instrument::openEditor`'s `scale`). Dexed 866x674 opens at 1254x976, sharp; Surge XT and
    Odin 2 the same. Not followed while open (X11 tells no change).
-   Still open: Pianoteq.
+   Pianoteq taken off the plan (2026-12-19): not part of the user's setup.
 7. **Scarlett** (see above). On Windows: through Focusrite's driver (`usb_win.cpp`, see
    "The Scarlett on Windows"); reads and writes work (settings, mixes, routing).
 8. **Quantum** (see above; investigation first, with the user).
