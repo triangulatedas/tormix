@@ -54,6 +54,7 @@
 #include "tormix/platform/paths.hpp"
 #include "tormix/platform/processes.hpp"
 #include "tormix/platform/text.hpp"
+#include "tormix/quantum/usb.hpp"
 #include "tormix/scarlett2/client.hpp"
 #include "tormix/version.hpp"
 
@@ -92,7 +93,7 @@ struct Options {
 
 void usage() {
   std::println(stderr,
-               "usage: tormix-cli [--version] <check|list|get|set|watch|meters|scenes|scene|midi|audio|plugins|scarlett|sysex> [args] [--backend quantum|scarlett2|mock|system:DEVICE] [--host H] [--port P]\n"
+               "usage: tormix-cli [--version] <check|list|get|set|watch|meters|scenes|scene|midi|audio|plugins|scarlett|quantum|sysex> [args] [--backend quantum|scarlett2|mock|system:DEVICE] [--host H] [--port P]\n"
                "       list  [--params] [--filter text]\n"
                "       get   <param>...\n"
                "       set   <param> <value>     value: 0..1, on/off, or dB (e.g. 30dB, -6dB)\n"
@@ -144,7 +145,9 @@ void usage() {
                "       plugins sounds STATE.vstpreset        the sounds a saved state names (D16, HALion Sonic slots)\n"
                "       scarlett probe [--meters]    the Focusrite Scarlett's settings, routing and mixes, read over\n"
                "                                  USB (read-only: sends no command that changes the device);\n"
-               "                                  --meters also shows levels for 5 s (or --seconds N)");
+               "                                  --meters also shows levels for 5 s (or --seconds N)\n"
+               "       quantum probe [--meters]     the Quantum's settings and names, read over USB on Linux (read-only:\n"
+               "                                  sends no message that changes the device); --meters as above");
 }
 
 // A whole option value as a number within [lo, hi], or nothing ("12x", "", out of range).
@@ -1442,6 +1445,94 @@ int cmdScarlett(const Options& o) {
 }
 
 
+// tormix-cli quantum probe: what the Quantum tells about itself over its USB control
+// interface, read-only. Names come from the device; only the status layout is per model.
+int cmdQuantumProbe(const Options& o) {
+  namespace qu = tormix::quantum::usb;
+  auto dev = qu::openUsb();
+  if (!dev) {
+    std::println(stderr, "{}", dev.error());
+    return 1;
+  }
+  qu::Client client(*dev->link);  // writes stay off
+  if (auto r = client.open(); !r) {
+    std::println(stderr, "{}: {}", dev->product, r.error());
+    return 1;
+  }
+  std::println("{}  (USB {:04x}:{:04x}, serial {}, {})", dev->product, dev->vendorId, dev->productId, dev->serial, dev->path);
+  std::println("Control interface {} altsetting {}, bulk out {:#04x} in {:#04x}; protocol {}, messages up to {} bytes",
+               dev->control.number, dev->control.altSetting, dev->control.bulkOut, dev->control.bulkIn, client.version(),
+               client.maxMessage());
+
+  std::println("\nClock sources");
+  for (const auto& c : dev->clocks)
+    std::println("  {:<12} (clock {}, selector {}){}", c.name, c.id, c.selectorValue, c.internal ? "  internal" : "");
+  auto list = [](std::string_view title, const std::vector<std::string>& names) {
+    std::println("\n{} ({})", title, names.size());
+    for (std::size_t i = 0; i < names.size(); ++i) std::println("  {:>2}  {}", i + 1, names[i]);
+  };
+  list("To the computer", dev->captureChannels);
+  list("From the computer", dev->playbackChannels);
+
+  const auto* layout = qu::findLayout(dev->productId);
+  if (!layout) {
+    std::println("\nNo status layout known for this model ({:04x}) yet: its settings aren't read.", dev->productId);
+    return 0;
+  }
+  const auto mixes = qu::mixNames(*layout, dev->captureChannels, dev->playbackChannels);
+  std::println("\nMixes");
+  for (std::size_t i = 0; i < mixes.size(); ++i) std::println("  {:>2}  {}", i, mixes[i]);
+
+  auto status = client.readStatus(*layout);
+  if (!status) {
+    std::println(stderr, "status: {}", status.error());
+    return 1;
+  }
+  std::println("\nFirmware {}", status->firmware);
+  std::println("\nSettings");
+  for (const auto& g : status->globals)
+    std::println("  {:<18} {}", qu::globalName(g.id), qu::globalValueText(g, mixes));
+
+  std::println("\nInputs");
+  for (std::size_t i = 0; i < status->inputs.size(); ++i) {
+    const auto& in = status->inputs[i];
+    const auto name = i < dev->captureChannels.size() ? dev->captureChannels[i] : std::format("In {}", i + 1);
+    std::string flags;
+    for (auto [on, label] : {std::pair{in.phantom, "48V"}, {in.pad, "pad"}, {in.hpf, "HPF"}, {in.link, "linked"},
+                             {in.autoGain, "auto gain"}})
+      if (on) flags += std::format("  {}", label);
+    std::println("  {:<26} gain {:>5.1f} dB  trim {:>5.1f} dB{}", name, in.gain, in.trim, flags);
+  }
+
+  if (o.meters) {
+    std::println("\nLevels (peak dBFS, inputs with signal)");
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(o.seconds > 0 ? o.seconds : 5);
+    while (std::chrono::steady_clock::now() < until) {
+      auto s = client.readStatus(*layout);
+      if (!s) {
+        std::println(stderr, "meters: {}", s.error());
+        return 1;
+      }
+      std::string line;
+      for (std::size_t i = 0; i < s->inputMeters.size(); ++i) {
+        const float v = s->inputMeters[i];
+        if (!(v > 0.0f)) continue;
+        line += std::format("  {} {:.0f}", i + 1, 20.0 * std::log10(static_cast<double>(v)));
+      }
+      std::println("{}", line.empty() ? "  (silence)" : line);
+      std::this_thread::sleep_for(500ms);
+    }
+  }
+  return 0;
+}
+
+int cmdQuantum(const Options& o) {
+  const std::string sub = o.args.empty() ? "" : o.args[0];
+  if (sub == "probe") return cmdQuantumProbe(o);
+  return usage(), 2;
+}
+
+
 // tormix-cli sysex <file.syx>: what a SysEx file holds, and the sounds Tormix can import from it.
 int cmdSysex(const Options& o) {
   if (o.args.size() != 1) {
@@ -1929,6 +2020,7 @@ int main(int argc, char** argv) {
   if (opts->command == "audio") return cmdAudio(*opts);
   if (opts->command == "plugins") return cmdPlugins(*opts);
   if (opts->command == "scarlett") return cmdScarlett(*opts);
+  if (opts->command == "quantum") return cmdQuantum(*opts);
   if (opts->command == "sysex") return cmdSysex(*opts);
   usage();
   return 2;

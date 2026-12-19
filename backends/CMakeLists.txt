@@ -2,10 +2,20 @@ add_library(tormix_backend_mock STATIC mock/src/mock_backend.cpp)
 target_include_directories(tormix_backend_mock PUBLIC mock/include)
 target_link_libraries(tormix_backend_mock PUBLIC tormix_mixer PRIVATE tormix_warnings)
 
+# Quantum: UCNET to Universal Control's service (macOS, Windows); its own USB protocol, driven
+# directly, where there is no such service (Linux).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(TORMIX_QUANTUM_USB quantum/src/usb_linux.cpp)
+else()
+  set(TORMIX_QUANTUM_USB quantum/src/usb_none.cpp)
+endif()
 add_library(tormix_backend_quantum STATIC
   quantum/src/ucnet.cpp
   quantum/src/model.cpp
-  quantum/src/quantum_backend.cpp)
+  quantum/src/quantum_backend.cpp
+  quantum/src/usb_protocol.cpp
+  quantum/src/usb_client.cpp
+  ${TORMIX_QUANTUM_USB})
 target_include_directories(tormix_backend_quantum PUBLIC quantum/include)
 target_link_libraries(tormix_backend_quantum
   PUBLIC tormix_mixer nlohmann_json::nlohmann_json

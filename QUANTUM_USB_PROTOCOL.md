@@ -20,6 +20,13 @@ to the Quantum as described here. On Linux Tormix has to be that daemon.
   compatible ID `WINUSB`, so Windows binds Microsoft's WinUSB to them: the service does plain bulk I/O.
   libusb does the same on Linux.
 
+- **Names come from the descriptors.** The audio control interface's input terminals carry
+  `iChannelNames`: the jacks' terminal names the 30 channels to the computer ("Instrument / Mic /
+  Line 1" … "Mic / Line 8", "Loopback 1 Left" … "Loopback 2 Right", "SPDIF In Left/Right", "ADAT In
+  1" … "16"), the USB stream's terminal the 30 from it ("Main Left/Right", "Output 3" … "10", "Reamp
+  1/2", "SPDIF Out Left/Right", "ADAT Out 1" … "16"). The clock sources carry `iClockSource`
+  (Internal, S/PDIF, ADAT, Wordclock). So these are read, not kept per model.
+
 ## Opening
 Seen from the service, in order:
 1. `SET_INTERFACE` interface 5, altsetting 1.

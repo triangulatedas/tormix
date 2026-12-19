@@ -352,8 +352,25 @@ connect, as PreSonus' service does. The user's calibrated matrix, as the service
 reconnect, is in `captures/quantum-usb/mix-matrix-2026-12-19.json`. Still to capture: 48V, auto
 gain, polarity, the menu labels of the choice settings.
 
-Step 4 next: a libusb transport (claim interface 5 altsetting 1; a udev rule for `1ed8:0210`),
-reading the status first.
+**Step 4, the Linux transport, reads (started 2026-12-19):** not libusb but usbfs directly
+(`/dev/bus/usb`, a few ioctls; nothing to link or package). `backends/quantum`: `usb_protocol`
+(the messages, the status block, the USB descriptors; pure, unit-tested in
+`tests/test_quantum_usb.cpp` with messages from the captures), `usb_client` (the opening requests,
+`exchange`, the status read; refuses any `SetP` unless writes are allowed), `usb_linux` (finds a
+Fender or PreSonus device with a vendor interface that has a bulk pair, claims it, selects its
+altsetting; snd-usb-audio keeps the rest). Access through `installer/linux/70-tormix.rules`
+(uaccess for vendors 1ed8 and 194f), installed with the package.
+
+What comes from the device itself: the control interface and its endpoints, the product and
+serial, the **channel names** (UAC2 `iChannelNames`: 30 each way, "Mic / Line 3", "ADAT Out 16",
+"Loopback 1 Left"), the **clock sources' names** and their selector values. Per model (product id)
+only what the device can't tell: the status block's offsets and the order of the mixes, given as
+channel pairs so their names are the device's too (`usb::findLayout`).
+
+`tormix-cli quantum probe [--meters]` reads it all (tested on the HD 8: names, settings and the
+eight preamps as Universal Control last left them, meters live, the audio card untouched).
+Next: the backend on this transport (reads: the model from names + status, meters); then writes,
+one kind at a time with the user's go-ahead, the mix last (it overwrites the calibrated matrix).
 
 ## The Notepad-8FX on Windows (looked at 2026-12-06; to test again)
 

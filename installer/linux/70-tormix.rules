@@ -1,0 +1,9 @@
+# Lets Tormix, run by the logged-in user, open the control interfaces of the audio interfaces it
+# drives (systemd-logind's uaccess; before 73-seat-late.rules). Audio and MIDI stay with the kernel's
+# snd-usb-audio: Tormix claims only the vendor interface, which no kernel driver uses.
+#
+# Matched by vendor, not by model, so every model of a maker works without a new rule.
+
+# Quantum interfaces: Fender (since the Quantum HD), PreSonus (earlier Quantums)
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1ed8", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="194f", TAG+="uaccess"

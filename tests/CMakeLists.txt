@@ -21,6 +21,7 @@ add_executable(tormix_tests
   test_scarlett2_backend.cpp
   test_system_backend.cpp
   test_quantum_backend.cpp
+  test_quantum_usb.cpp
   test_engine.cpp
   test_malformed_files.cpp
   test_vst3.cpp

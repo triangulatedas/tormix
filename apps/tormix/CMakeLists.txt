@@ -147,6 +147,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   install(TARGETS tormix RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT tormix)
   install(FILES "${PROJECT_SOURCE_DIR}/installer/linux/io.github.triangulatedas.Tormix.desktop"
           DESTINATION ${CMAKE_INSTALL_DATADIR}/applications COMPONENT tormix)
+  # USB access to the interfaces' control interfaces (the Quantum's), for the logged-in user.
+  install(FILES "${PROJECT_SOURCE_DIR}/installer/linux/70-tormix.rules"
+          DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/udev/rules.d COMPONENT tormix)
   install(FILES "${PROJECT_SOURCE_DIR}/design/logo/tormix-icon.svg"
           DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
           RENAME io.github.triangulatedas.Tormix.svg COMPONENT tormix)
