@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -33,6 +34,21 @@ class Link {
                                                                        std::chrono::milliseconds timeout) = 0;
 };
 
+// The device's class-compliant side, which the system's audio driver owns (snd-usb-audio on
+// Linux): its clock and rate as that driver shows them. Read only; nothing here goes to the USB
+// device from Tormix.
+struct AudioState {
+  std::vector<std::string> clocks;              // the clock selector's choices, in its order
+  int clock = -1;                               // the one selected; -1 = not known
+  std::vector<std::optional<bool>> clockValid;  // per choice: a valid signal there (nullopt = not shown)
+  unsigned rate = 0;                            // Hz while audio runs; 0 = nothing open, not known
+};
+class AudioSide {
+ public:
+  virtual ~AudioSide() = default;
+  virtual std::expected<AudioState, std::string> read() = 0;
+};
+
 struct ClockInfo {
   int selectorValue = 0;  // what the clock selector takes for it (1 = the first); 0 = no selector
   std::uint8_t id = 0;
@@ -51,6 +67,7 @@ struct Device {
   std::vector<std::string> captureChannels;   // what the device sends to the computer, by name
   std::vector<std::string> playbackChannels;  // what it takes from the computer
   std::vector<ClockInfo> clocks;
+  std::unique_ptr<AudioSide> audio;  // null when the system's audio side isn't found
 };
 
 // Opens the first connected Fender or PreSonus device that has a control interface (a vendor

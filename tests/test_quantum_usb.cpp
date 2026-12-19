@@ -225,6 +225,8 @@ TEST_CASE("quantum usb: the configuration names the control interface, the clock
   add("07058102000200");
   add("090401000001020000");
   add("0824020000000000");
+  add("090403000001010000");  // interface 3: MIDI's own audio control, after the real one
+  add("092401000109000104");
   c[2] = static_cast<std::uint8_t>(c.size());
   c[3] = static_cast<std::uint8_t>(c.size() >> 8);
 
@@ -465,7 +467,7 @@ TEST_CASE("quantum usb model: names from the device, settings from the status") 
   REQUIRE(l != nullptr);
   auto s = parseStatus(q->status, *l);
   REQUIRE(s);
-  const auto m = tormix::quantum::usbDeviceModel(d, *l, *s);
+  const auto m = tormix::quantum::usbDeviceModel(d, *l, *s, std::nullopt);
 
   CHECK(m.info.id == "quantum-QT1");
   CHECK(m.info.name == "Quantum HD 8");
@@ -560,4 +562,87 @@ TEST_CASE("quantum usb backend: connects, follows the front panel, refuses chang
   std::lock_guard lock(q->m);
   CHECK(q->opened == 2);
   CHECK(q->writes == 0);  // nothing but reads went to the device
+}
+
+TEST_CASE("quantum usb model: clock, rate, and the channels off above 96 kHz") {
+  auto q = std::make_shared<FakeQuantum>();
+  const auto d = fakeDevice(q);
+  const auto* l = findLayout(0x0210);
+  REQUIRE(l != nullptr);
+  auto s = parseStatus(q->status, *l);
+  REQUIRE(s);
+  AudioState a{.clocks = {"Internal", "S/PDIF", "ADAT", "Wordclock"},
+               .clock = 0,
+               .clockValid = {true, false, true, std::nullopt},
+               .rate = 48000};
+  auto m = tormix::quantum::usbDeviceModel(d, *l, *s, a);
+  CHECK(tormix::formatValue(*m.find("device.clockSource")) == "Internal");
+  CHECK(m.find("device.clockSource")->info.group == "Device");
+  CHECK(value(m, "device.clock.locked") == 1.0f);
+  CHECK(tormix::formatValue(*m.find("device.sampleRate")) == "48 kHz");
+  auto blocked = [&](int n) { return std::get<std::string>(m.find(std::format("input.{}.blocked", n))->value); };
+  // ADAT 9-16 are inputs 19-26; only they carry the rule.
+  CHECK(m.find("input.18.blocked") == nullptr);
+  CHECK(m.find("input.27.blocked") == nullptr);
+  CHECK(blocked(19).empty());
+  CHECK(blocked(26).empty());
+
+  a.rate = 192000;
+  a.clock = 1;  // S/PDIF, no signal
+  m = tormix::quantum::usbDeviceModel(d, *l, *s, a);
+  CHECK(tormix::formatValue(*m.find("device.sampleRate")) == "192 kHz");
+  CHECK(tormix::formatValue(*m.find("device.clockSource")) == "S/PDIF");
+  CHECK(value(m, "device.clock.locked") == 0.0f);
+  CHECK(blocked(19) == "ADAT In 9 is off above 96 kHz");
+  CHECK(blocked(26) == "ADAT In 16 is off above 96 kHz");
+
+  a.clock = 3;  // Wordclock: no validity shown, so no lock parameter
+  m = tormix::quantum::usbDeviceModel(d, *l, *s, a);
+  CHECK(m.find("device.clock.locked") == nullptr);
+
+  CHECK(tormix::quantum::rateText(44100) == "44.1 kHz");
+  CHECK(tormix::quantum::rateText(0).starts_with("not known"));
+  // Without an audio side: none of these.
+  m = tormix::quantum::usbDeviceModel(d, *l, *s, std::nullopt);
+  CHECK(m.find("device.sampleRate") == nullptr);
+  CHECK(m.find("input.19.blocked") == nullptr);
+}
+
+namespace {
+struct FakeAudio final : AudioSide {
+  std::shared_ptr<std::atomic<unsigned>> rate;
+  explicit FakeAudio(std::shared_ptr<std::atomic<unsigned>> r) : rate(std::move(r)) {}
+  std::expected<AudioState, std::string> read() override {
+    return AudioState{.clocks = {"Internal", "ADAT"}, .clock = 0, .clockValid = {true, true}, .rate = rate->load()};
+  }
+};
+}  // namespace
+
+TEST_CASE("quantum usb backend: the rate follows the audio side, and stays when audio stops") {
+  using namespace tormix;
+  auto q = std::make_shared<FakeQuantum>();
+  auto rate = std::make_shared<std::atomic<unsigned>>(96000);
+  auto b = quantum::createQuantumUsbBackend({}, [q, rate]() -> std::expected<Device, std::string> {
+    auto d = fakeDevice(q);
+    d.audio = std::make_unique<FakeAudio>(rate);
+    return d;
+  });
+  std::vector<BackendEvent> seen;
+  REQUIRE(b->start());
+  auto connected = test::waitEvent<ConnectedEvent>(*b, seen);
+  REQUIRE(connected);
+  CHECK(std::get<std::string>(connected->model.find("device.sampleRate")->value) == "96 kHz");
+
+  rate->store(192000);
+  auto isRate = [](const ValueChangedEvent& e) { return e.paramId == "device.sampleRate"; };
+  auto changed = test::waitEvent<ValueChangedEvent>(*b, seen, isRate);
+  REQUIRE(changed);
+  CHECK(std::get<std::string>(changed->value) == "192 kHz");
+  auto adat9 = test::waitEvent<ValueChangedEvent>(*b, seen, [](const ValueChangedEvent& e) { return e.paramId == "input.19.blocked"; });
+  REQUIRE(adat9);
+  CHECK(std::get<std::string>(adat9->value) == "ADAT In 9 is off above 96 kHz");
+
+  rate->store(0);  // audio stopped: the device keeps 192 kHz
+  CHECK_FALSE(test::waitEvent<ValueChangedEvent>(*b, seen, isRate, std::chrono::milliseconds(2500)));
+  b->stop();
 }

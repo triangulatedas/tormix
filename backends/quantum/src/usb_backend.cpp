@@ -22,6 +22,7 @@ using namespace std::chrono_literals;
 
 constexpr auto kPollInterval = 33ms;  // status (levels and settings) about 30 times a second
 constexpr auto kRetryInterval = 2s;   // looking for the device
+constexpr auto kAudioInterval = 1s;   // the clock and rate, from the system's audio side
 
 // Speaker switching as the device numbers it, in the order of its labels.
 constexpr std::array kSpeakerModes{0, 26, 30};
@@ -112,6 +113,51 @@ std::vector<Param> statusParams(const usb::Device& d, const usb::StatusLayout& l
   return out;
 }
 
+Param text(std::string id, std::string value, std::string label = {}) {
+  Param p;
+  p.info.id = std::move(id);
+  p.info.kind = ParamKind::Text;
+  p.info.readOnly = true;
+  p.info.label = std::move(label);
+  if (!p.info.label.empty()) p.info.group = "Device";
+  p.value = std::move(value);
+  return p;
+}
+
+// The clock and rate, and the channels off at that rate.
+std::vector<Param> audioParams(const usb::Device& d, const usb::StatusLayout& l, const usb::AudioState& a) {
+  std::vector<Param> out;
+  if (!a.clocks.empty() && a.clock >= 0 && static_cast<std::size_t>(a.clock) < a.clocks.size()) {
+    auto p = choice("device.clockSource", a.clocks, a.clock);
+    p->info.label = "Clock source";
+    p->info.group = "Device";
+    out.push_back(std::move(*p));
+    const auto valid = static_cast<std::size_t>(a.clock) < a.clockValid.size() ? a.clockValid[static_cast<std::size_t>(a.clock)]
+                                                                              : std::nullopt;
+    if (valid) {
+      Param locked = makeParam("device.clock.locked", ParamKind::Toggle, *valid ? 1.0f : 0.0f);
+      locked.info.label = "Clock locked";
+      locked.info.group = "Device";
+      out.push_back(std::move(locked));
+    }
+  }
+  out.push_back(text("device.sampleRate", rateText(a.rate), "Sample rate"));
+  for (std::size_t i = 0; i < l.inputs.size(); ++i) {
+    const auto& ch = l.inputs[i].channel;
+    std::optional<std::string> why;  // nullopt: no limit touches this input
+    for (const auto& limit : l.rateLimits) {
+      const bool touched = std::ranges::any_of(limit.off, [&](const auto& c) { return c.capture == ch.capture && c.index == ch.index; });
+      if (!touched) continue;
+      if (!why) why = "";
+      if (a.rate > limit.aboveHz && why->empty())
+        why = std::format("{} is off above {}", usb::channelName(ch, d.captureChannels, d.playbackChannels),
+                          rateText(limit.aboveHz));
+    }
+    if (why) out.push_back(text(std::format("input.{}.blocked", i + 1), *why));
+  }
+  return out;
+}
+
 ChannelKind channelKind(usb::StatusLayout::Source s) {
   switch (s) {
     case usb::StatusLayout::Source::Analog: return ChannelKind::Analog;
@@ -125,7 +171,14 @@ std::string deviceIdFor(const usb::Device& d) { return "quantum-" + (d.serial.em
 
 }  // namespace
 
-DeviceModel usbDeviceModel(const usb::Device& d, const usb::StatusLayout& l, const usb::Status& s) {
+std::string rateText(unsigned hz) {
+  if (hz == 0) return "not known yet (no audio has run)";
+  if (hz % 1000 == 0) return std::format("{} kHz", hz / 1000);
+  return std::format("{:.1f} kHz", hz / 1000.0);
+}
+
+DeviceModel usbDeviceModel(const usb::Device& d, const usb::StatusLayout& l, const usb::Status& s,
+                           const std::optional<usb::AudioState>& audio) {
   DeviceModel m;
   m.info = DeviceInfo{.id = deviceIdFor(d), .name = d.product.empty() ? "Quantum" : d.product, .serial = d.serial,
                       .firmware = s.firmware, .backend = "quantum"};
@@ -144,14 +197,18 @@ DeviceModel usbDeviceModel(const usb::Device& d, const usb::StatusLayout& l, con
     m.mixes.push_back(Mix{.id = k == 0 ? std::string("main") : std::format("aux{}", k), .label = mixes[k],
                           .hardwareLabel = mixes[k]});
   for (auto& p : statusParams(d, l, s)) m.params.insert_or_assign(p.info.id, std::move(p));
+  if (audio)
+    for (auto& p : audioParams(d, l, *audio)) m.params.insert_or_assign(p.info.id, std::move(p));
   m.refreshStereoPairs();
   return m;
 }
 
 std::vector<std::pair<std::string, ParamValue>> usbValues(const usb::Device& d, const usb::StatusLayout& l,
-                                                          const usb::Status& s) {
+                                                          const usb::Status& s, const std::optional<usb::AudioState>& audio) {
   std::vector<std::pair<std::string, ParamValue>> out;
   for (auto& p : statusParams(d, l, s)) out.emplace_back(std::move(p.info.id), std::move(p.value));
+  if (audio)
+    for (auto& p : audioParams(d, l, *audio)) out.emplace_back(std::move(p.info.id), std::move(p.value));
   return out;
 }
 
@@ -235,6 +292,9 @@ void QuantumUsbBackend::run(std::stop_token stop) {
   std::map<std::string, ParamValue, std::less<>> values;  // last values sent out
   std::string id;
   std::string lastProblem;  // logged once per problem, not every retry
+  std::optional<usb::AudioState> audio;  // the clock and rate, when the audio side could be read
+  unsigned lastRate = 0;                 // the device keeps its rate while no audio runs
+  auto lastAudioRead = std::chrono::steady_clock::time_point{};
 
   auto problem = [&](std::string text) {
     if (text != lastProblem) log(LogEvent::Level::Warn, text);
@@ -251,6 +311,21 @@ void QuantumUsbBackend::run(std::stop_token stop) {
     if (!id.empty()) events_.push(DisconnectedEvent{id, std::move(reason)});
     id.clear();
     values.clear();
+    audio.reset();
+    lastRate = 0;  // another device, or the same after a power cycle: its rate is read anew
+  };
+  // Reads the audio side into `audio`; a failed read keeps what was read before.
+  auto readAudio = [&] {
+    lastAudioRead = std::chrono::steady_clock::now();
+    if (!dev || !dev->audio) return;
+    auto a = dev->audio->read();
+    if (!a) {
+      problem("Quantum's audio side: " + a.error());
+      return;
+    }
+    if (a->rate) lastRate = a->rate;
+    else a->rate = lastRate;
+    audio = std::move(*a);
   };
 
   while (!stop.stop_requested()) {
@@ -280,7 +355,8 @@ void QuantumUsbBackend::run(std::stop_token stop) {
         if (!sleepFor(stop, kRetryInterval)) break;
         continue;
       }
-      auto model = usbDeviceModel(*dev, *layout, *status);
+      readAudio();
+      auto model = usbDeviceModel(*dev, *layout, *status, audio);
       id = model.info.id;
       for (const auto& [pid, p] : model.params) values[pid] = p.value;
       {
@@ -306,7 +382,8 @@ void QuantumUsbBackend::run(std::stop_token stop) {
       if (!sleepFor(stop, kRetryInterval)) break;
       continue;
     }
-    for (auto& [pid, v] : usbValues(*dev, *layout, *status)) {
+    if (std::chrono::steady_clock::now() - lastAudioRead >= kAudioInterval) readAudio();
+    for (auto& [pid, v] : usbValues(*dev, *layout, *status, audio)) {
       auto it = values.find(pid);
       if (it == values.end() || it->second == v) continue;  // only parameters in the snapshot
       it->second = v;

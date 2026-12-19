@@ -197,6 +197,14 @@ std::vector<StatusLayout::Input> hd8Inputs() {
   add(false, 0, 10, S::Computer);
   return in;
 }
+StatusLayout::RateLimit hd8AdatAbove96k() {
+  StatusLayout::RateLimit r{.aboveHz = 96000};
+  for (std::uint8_t i = 22; i < 30; ++i) {
+    r.off.push_back({true, i});
+    r.off.push_back({false, i});
+  }
+  return r;
+}
 }  // namespace
 
 const StatusLayout* findLayout(std::uint16_t productId) {
@@ -222,6 +230,8 @@ const StatusLayout* findLayout(std::uint16_t productId) {
       // In 1-8 (capture 0..7), S/PDIF 1-2 (capture 12, 13), ADAT 1-16 (capture 14..29), the
       // computer's 1-10 (playback 0..9).
       .inputs = hd8Inputs(),
+      // Above 96 kHz, ADAT In and Out 9-16 (capture and playback 22..29) are off.
+      .rateLimits = {hd8AdatAbove96k()},
   };
   return productId == hd8.productId ? &hd8 : nullptr;
 }
@@ -364,7 +374,9 @@ std::expected<Configuration, std::string> parseConfiguration(std::span<const std
     if (type == 4 && len >= 9) {  // interface
       c.interfaces.push_back({.number = x[2], .altSetting = x[3], .interfaceClass = x[5], .nameIndex = x[8]});
       current = &c.interfaces.back();
-      inAudioControl = x[5] == 1 && x[6] == 1;  // audio, audio control
+      // Audio control: the first one. USB MIDI has one of its own (before its MIDI streaming
+      // interface), without clocks or terminals.
+      inAudioControl = x[5] == 1 && x[6] == 1 && (c.audio.interfaceNumber < 0 || c.audio.interfaceNumber == x[2]);
       if (inAudioControl) c.audio.interfaceNumber = x[2];
     } else if (type == 5 && len >= 7 && current) {  // endpoint
       if ((x[3] & 0x03) == 2) {                     // bulk

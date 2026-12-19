@@ -1467,6 +1467,18 @@ int cmdQuantumProbe(const Options& o) {
   std::println("\nClock sources");
   for (const auto& c : dev->clocks)
     std::println("  {:<12} (clock {}, selector {}){}", c.name, c.id, c.selectorValue, c.internal ? "  internal" : "");
+  if (!dev->audio) {
+    std::println("  (the system's audio side wasn't found: no clock or rate)");
+  } else if (auto a = dev->audio->read(); !a) {
+    std::println("  (the system's audio side: {})", a.error());
+  } else {
+    for (std::size_t i = 0; i < a->clocks.size(); ++i) {
+      const auto valid = i < a->clockValid.size() ? a->clockValid[i] : std::nullopt;
+      std::println("  {} {:<12} {}", static_cast<int>(i) == a->clock ? '*' : ' ', a->clocks[i],
+                   !valid ? "" : *valid ? "signal" : "no signal");
+    }
+    std::println("Sample rate: {}", a->rate ? std::format("{} Hz", a->rate) : std::string("not known (no audio running)"));
+  }
   auto list = [](std::string_view title, const std::vector<std::string>& names) {
     std::println("\n{} ({})", title, names.size());
     for (std::size_t i = 0; i < names.size(); ++i) std::println("  {:>2}  {}", i + 1, names[i]);

@@ -106,6 +106,20 @@ On Linux `snd-usb-audio` sets the rate when a stream opens and picks a valid clo
 "clock source 8 is not valid, cannot use; found and selected valid clock source 7"). The names of
 sources 8–10 are also in string descriptors 26–28.
 
+The status (`QUSt`) has neither: in capture 14 (clock and rate changed, 13 802 status reads) no byte
+outside the meters changed but the main encoder. And interface 0 belongs to snd-usb-audio, so usbfs
+won't pass class requests to it. On Linux Tormix reads both from the ALSA card instead (sysfs:
+`<device>/<device>:1.0/sound/cardN`; card 6 "Q8" here):
+- **Clock source:** the mixer control "Quantum HD 8 Clock Source", an enum with the device's clock
+  names (Internal, S/PDIF, ADAT, Wordclock), in the selector's order.
+- **Lock:** a card control "<clock> Validity" per clock (boolean). On 2026-12-19: Internal and ADAT
+  valid (the ADAT device connected), S/PDIF and Wordclock not.
+- **Rate:** only while a stream is open: `/proc/asound/cardN/pcm*/sub0/hw_params` ("rate: 48000
+  (48000/1)"; "closed" otherwise). The device keeps its rate while closed, so the backend keeps the
+  last one it saw.
+- Above 96 kHz ADAT In and Out 9–16 are off (Universal Control greys them out); the descriptors
+  still list 30 channels for every rate, so this is kept per model.
+
 ## Input settings (section 1)
 | id | kind | setting |
 |---|---|---|

@@ -5,8 +5,11 @@
 //
 // Its I/O thread opens the first Quantum and reads its status about 30 times a second: the
 // levels (MetersEvent) and the settings in it (ValueChangedEvent when one changed, from the
-// front panel or another program). Unplugged or lost -> DisconnectedEvent, and it keeps
-// looking every 2 s.
+// front panel or another program). Once a second it reads the clock and the sample rate from
+// the system's audio side (usb::AudioSide): the clock source and whether it is locked, the
+// rate, and the channels the device turns off at that rate (input.N.blocked). The device
+// keeps its rate while no audio runs, so the last rate seen stays. Unplugged or lost ->
+// DisconnectedEvent, and it keeps looking every 2 s.
 //
 // Read-only for now: every parameter is readOnly and set() refuses. What the device can't be
 // asked for (the mixer mode, input names, the mix) isn't in the model: Tormix is to keep those
@@ -15,6 +18,7 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -28,14 +32,18 @@ using UsbOpener = std::function<std::expected<usb::Device, std::string>()>;
 
 [[nodiscard]] std::unique_ptr<IMixerBackend> createQuantumUsbBackend(BackendOptions options, UsbOpener open = {});
 
-// The model of a connected device: its names, and the parameters its status holds with their
-// values. Pure, for tests.
+// The model of a connected device: its names, the parameters its status holds, and the clock
+// and rate when its audio side was read (`audio`, with the last rate seen filled in). Pure, for
+// tests.
 [[nodiscard]] DeviceModel usbDeviceModel(const usb::Device& device, const usb::StatusLayout& layout,
-                                         const usb::Status& status);
-// Just the values (normalized, as in the model), to compare one status with the next.
+                                         const usb::Status& status, const std::optional<usb::AudioState>& audio);
+// Just the values (normalized, as in the model), to compare one read with the next.
 [[nodiscard]] std::vector<std::pair<std::string, ParamValue>> usbValues(const usb::Device& device,
                                                                         const usb::StatusLayout& layout,
-                                                                        const usb::Status& status);
+                                                                        const usb::Status& status,
+                                                                        const std::optional<usb::AudioState>& audio);
+// "48 kHz", "44.1 kHz"; for 0, that it isn't known yet.
+[[nodiscard]] std::string rateText(unsigned hz);
 // "input.N" in the layout's input order; the output meters as "x.meter.<index>" until their
 // order is known.
 [[nodiscard]] std::vector<MeterLevel> usbMeters(const usb::Status& status);

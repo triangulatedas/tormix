@@ -378,9 +378,14 @@ refuses. `tormix-cli list` / `meters` work with it on the HD 8.
 
 Can't be read (QUANTUM_USB_PROTOCOL.md, "What can't be read"): the mixer mode, the input names and
 the mix. Tormix keeps them (in `stateDir`) and writes them at connect, which comes with the writes.
-Also still to do: the sample rate and clock (ALSA has a "Clock Source" control and per-clock
-validity; the rate shows only while audio runs) for the >96 kHz rule; the rules between settings
-as `enumBlocked`/read-only. Then writes, one kind at a time with the user's go-ahead, the mix last
+Sample rate and clock (done 2026-12-19, read-only): from the ALSA card (QUANTUM_USB_PROTOCOL.md,
+"Sample rate and clock"): `device.clockSource`, `device.clock.locked` (the app warns when it's
+off), `device.sampleRate` (the last rate seen while audio ran), and `input.N.blocked` for ADAT
+In 9–16 above 96 kHz. Checked live: 48 kHz, Internal, locked. PipeWire offers the Quantum only
+"Off" and "Pro Audio" (its stereo profiles fail: the device takes 30, 22 or 14 channels, nothing
+else); it picked Off, so the HD 8 was missing from Linux's outputs until the user chose Pro Audio.
+To do: a WirePlumber rule in the package making Pro Audio the preferred profile (by vendor, like
+the udev rule), then stereo pairs named from the device, like the Scarlett's UCM split. Still to do: the rules between settings as `enumBlocked`/read-only. Then writes, one kind at a time with the user's go-ahead, the mix last
 (it overwrites the calibrated matrix).
 
 ## The Notepad-8FX on Windows (looked at 2026-12-06; to test again)

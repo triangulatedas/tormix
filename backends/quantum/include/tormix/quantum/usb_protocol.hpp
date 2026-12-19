@@ -130,6 +130,12 @@ struct StatusLayout {
     Source kind = Source::Analog;
   };
   std::vector<Input> inputs;
+  // Channels the device turns off above a sample rate (seen in Universal Control).
+  struct RateLimit {
+    unsigned aboveHz = 0;
+    std::vector<ChannelRef> off;
+  };
+  std::vector<RateLimit> rateLimits;
 };
 [[nodiscard]] const StatusLayout* findLayout(std::uint16_t productId);
 
