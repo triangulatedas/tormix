@@ -270,6 +270,49 @@ Decided (2026-12-05):
 4. **X-Touch / KeyLab / MPC SysEx:** must pass through ALSA seq unchanged; test the
    displays.
 
+## The Quantum HD 8 on Linux: the plan (agreed 2026-12-19)
+
+Universal Control (and its `ucdaemon`, which Tormix talks to on the Mac and Windows) doesn't
+exist for Linux, so Tormix needs the Quantum's own USB control protocol. Where: the Ubuntu
+26.04 dev machine (the laptop; KVM works, qemu and virt-manager are installed, 61 GB, 32
+cores). The result is a USB transport, the same on TriOS and Ubuntu; the rig box takes it
+over afterwards.
+
+The method: Universal Control in a **Windows 11 virtual machine** on that machine, with the
+Quantum handed to it over USB (virt-manager's USB redirection); Linux's `usbmon` sees every
+packet between Universal Control and the Quantum, without a USB analyser. What the packets
+mean comes from what Tormix already knows through `ucdaemon` (the same parameters by name:
+backends/quantum, PROTOCOL.md), not from nothing.
+
+Rules: reverse-engineering is OK when the user asks for it (as above: memory "Undocumented
+protocols OK"); this plan is that ask. Recording is passive. Tormix
+sends the Quantum only reads; **ask the user before any write**.
+
+Needed first (not there on 2026-12-19):
+1. The Quantum HD 8 plugged into the laptop (`lsusb` showed no PreSonus, vendor 0x194f).
+   Believed USB-C, which is what lets it be handed to the VM; a Thunderbolt-only device
+   couldn't be. The first look confirms it.
+2. Capture tools, which need the user's password (the user runs them with `!`):
+   `sudo modprobe usbmon && sudo apt install wireshark tshark` (and the user in the
+   `wireshark` group, or captures through sudo).
+3. A Windows 11 VM with Universal Control, and the Windows install image and licence for it.
+
+Steps:
+1. **First look, without Windows:** with the Quantum plugged in, its USB descriptors
+   (`lsusb -v -d 194f:`: interfaces, endpoints, which are audio class and which vendor), what
+   ALSA makes of it (`aplay -l`, `arecord -l`, `amidi -l`, `/proc/asound/cards`), whether it
+   plays class-compliant (and through PipeWire: `tormix-cli audio devices`), and what the
+   kernel log says on plugging in (`journalctl -k`). Read only.
+2. **Captures:** Universal Control in the VM, `usbmon` on the bus the Quantum is on (tshark),
+   one labelled capture per action: start-up and connect, meters at rest and with sound, then
+   one control at a time (a fader, mute, phantom power, a monitor/mix level, a routing
+   change, a scene), each moved from a known value to a known value. Keep the captures out
+   of git (they may hold personal data, like `captures/` and `*.pcapng` already).
+3. **Decoding:** packets matched to the `ucdaemon` parameters; the findings written up like
+   SCARLETT_PROTOCOL.md (a QUANTUM_USB_PROTOCOL.md).
+4. **A Linux transport** for backends/quantum (libusb, or whatever step 1 shows), reads
+   first; writes only after the user says so, one kind at a time, read back each time.
+
 ## The Notepad-8FX on Windows (looked at 2026-12-06; to test again)
 
 **These findings may be wrong**: they were made while the INTEGRA-7's Roland driver was
@@ -513,7 +556,9 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    Pianoteq taken off the plan (2026-12-19): not part of the user's setup.
 7. **Scarlett** (see above). On Windows: through Focusrite's driver (`usb_win.cpp`, see
    "The Scarlett on Windows"); reads and writes work (settings, mixes, routing).
-8. **Quantum** (see above; investigation first, with the user).
+8. **Quantum** (see above; investigation first, with the user). The plan, agreed 2026-12-19:
+   "The Quantum HD 8 on Linux" above (USB captures of Universal Control in a Windows VM on the
+   Ubuntu laptop).
 9. **Package:** for TriOS (a PKGBUILD, or part of the distribution) + a `.desktop` file and icon; "installed = latest build"
    like on the Mac.
    **Written (2026-12-19):** `installer/linux/PKGBUILD`, package `tormix-git`, built from the
