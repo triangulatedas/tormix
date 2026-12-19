@@ -81,7 +81,7 @@ class AlsaClient {
   ~AlsaClient() {
     if (thread_.joinable()) {
       const std::uint64_t one = 1;
-      (void)::write(stop_, &one, sizeof one);
+      (void)!::write(stop_, &one, sizeof one);  // `!`: GCC ignores a bare (void) with _FORTIFY_SOURCE (Ubuntu)
       thread_.join();
     }
     if (stop_ >= 0) ::close(stop_);

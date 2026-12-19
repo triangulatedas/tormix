@@ -87,7 +87,7 @@ Other gear may well work; device-specific features need someone to add them.
 
 ## Status
 
-Tormix is a personal project, built for one real studio and growing one device at a time. It's **early (0.7.x)**: it works every day on **macOS**; the Windows port compiles and seems to work but isn't finished, and the Linux port (on TriOS) has started. Things will change, and saved files may change with them until 1.0.
+Tormix is a personal project, built for one real studio and growing one device at a time. It's **early (0.7.x)**: it works every day on **macOS**; the Windows port compiles and seems to work but isn't finished, and the Linux port (TriOS and Ubuntu) has started. Things will change, and saved files may change with them until 1.0.
 
 ## Getting it
 
@@ -114,21 +114,45 @@ ctest --test-dir build-win -j 8
 build-win\apps\tormix\tormix.exe --backend mock
 ```
 
-**Linux (TriOS; not finished):** the libraries, `tormix-cli` and the tests build and pass, and the
+**Linux (TriOS and Ubuntu 26.04+; not finished):** the libraries, `tormix-cli` and the tests build and pass, and the
 app runs with the pretend mixer; the rest of the port is under way ([docs/PORT_PLAN.md](docs/PORT_PLAN.md)).
-You need GCC 15+ (or Clang), CMake and Ninja, and the development files SDL3 and Tormix use:
+You need GCC 15+ (or Clang), CMake and Ninja, and the development files SDL3 and Tormix use.
+Tormix's audio goes through PipeWire's JACK library (`pipewire-jack`); without it, it falls back to plain ALSA.
+
+TriOS and Arch:
 
 ```sh
 sudo pacman -S --needed base-devel cmake ninja git alsa-lib libx11 libxext libxrandr libxcursor \
   libxi libxss libxkbcommon wayland wayland-protocols libdecor mesa dbus systemd-libs pipewire pipewire-jack
+```
+
+Ubuntu (26.04 and newer):
+
+```sh
+sudo apt install build-essential cmake ninja-build git pkg-config libasound2-dev libx11-dev \
+  libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
+  libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libgl-dev libegl-dev \
+  libdbus-1-dev libsystemd-dev libpipewire-0.3-dev libjack-jackd2-dev zlib1g-dev pipewire-jack
+```
+
+Ubuntu keeps PipeWire's JACK library apart from JACK's own; Tormix looks for it there first, so
+nothing else needs changing. Then, on both:
+
+```sh
 cmake -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build-linux
 ctest --test-dir build-linux -j 8
 build-linux/apps/tormix/tormix --backend mock
 ```
 
-To install Tormix (in the app menu, with its icon), build the package from the last commit:
-`cd installer/linux && makepkg -si`. Run it again after new commits to update.
+To install Tormix on TriOS or Arch (in the app menu, with its icon), build the package from the
+last commit: `cd installer/linux && makepkg -si`. Run it again after new commits to update.
+Ubuntu has no Tormix package yet: run it from the build folder.
+
+Windows VST3 plug-ins work through [yabridge](https://github.com/robbert-vdh/yabridge) and Wine,
+which are optional: `sudo pacman -S yabridge` on TriOS, `sudo apt install yabridge` on Ubuntu
+from the repository at repo.trisec.no ([installer/linux/yabridge](installer/linux/yabridge/README.md)),
+then `yabridgectl add` the plug-ins' folder and `yabridgectl sync`.
 
 ## The name
 

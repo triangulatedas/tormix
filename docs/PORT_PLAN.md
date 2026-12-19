@@ -447,6 +447,15 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    lost/driver volume, latency limit, recording and export.
    Checked at the screen on the dev machine (2026-12-19): recording and export work, with
    the computer's own audio. The rig's interfaces are still to come.
+   **Ubuntu (2026-12-19):** Ubuntu's `pipewire-jack` puts PipeWire's libjack in
+   `/usr/lib/<arch>/pipewire-0.3/jack/`, beside the real JACK's libjack (`libjack-jackd2-0`),
+   which is the one that loads; Tormix found no JACK server and fell back to bare ALSA (the
+   cards, "default", "PulseAudio", at 0 Hz). Now Tormix's programs carry that folder as their
+   RUNPATH (top `CMakeLists.txt`, as `pw-jack` does), so PipeWire's loads when `pipewire-jack`
+   is installed, without changing the system. Checked in an ubuntu:26.04 container on the
+   Ubuntu dev machine's PipeWire: "Built-in Audio Analog Stereo", 48000 Hz, 2.7 ms. Ubuntu's
+   .deb (to come) must depend on `pipewire-jack`. Arch needs nothing: its pipewire-jack is the
+   system's libjack.
 4b. **One ALSA client for Tormix's MIDI** (before or with step 4 on the rig box): libremidi
    makes a sequencer client per opened port (6 "Tormix" clients here); programs share about
    64, so a rig of 20 ports takes 20. libremidi's shared context: one client, its ports under it.
@@ -522,6 +531,13 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    (Wine). Tormix runs without it: it only lists the bridges `yabridgectl sync` makes in
    `~/.vst3/yabridge`. The PKGBUILD names it in `optdepends`; Ubuntu's .deb (to come) names it
    in `Suggests`, not `Recommends`, which apt installs by default and would pull in Wine.
+
+Ubuntu smoke test (2026-12-19), in an ubuntu:26.04 container on the Ubuntu 26.04 dev machine
+(GNOME 50 on Wayland): builds with GCC 15.2, all 358 tests pass (ALSA and PipeWire reachable),
+and the app's mixer and recorder draw on GNOME (screenshot mode, own window buttons, ~110 fps).
+One warning only Ubuntu showed (its GCC turns on `_FORTIFY_SOURCE`: `(void)` doesn't silence
+`write()`'s unused result; `(void)!` does). Not yet tried on GNOME: the tray (Ubuntu's
+AppIndicator extension), dialogs, notifications, plug-in windows and their scale.
 
 Where the work happens (2026-12-18): steps 1–3, and what can be tried without the rig in 5
 and 6 (the computer's own audio, native plug-ins), on the Linux dev machine (TriOS, no rig).

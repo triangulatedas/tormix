@@ -27,6 +27,22 @@ option(TORMIX_BUILD_DESKTOP "Build the ImGui desktop app" ON)
 include(cmake/Warnings.cmake)
 include(cmake/Dependencies.cmake)
 
+# Linux: Tormix's audio goes through PipeWire's JACK library. On Arch (TriOS) pipewire-jack is
+# the system's libjack; Debian and Ubuntu put it in a folder of its own, beside the real JACK's
+# (libjack-jackd2-0), so the system's would load: no JACK server, and Tormix falls back to bare
+# ALSA. Tormix's programs look in that folder first (RUNPATH, as `pw-jack` does with
+# LD_LIBRARY_PATH): PipeWire's when pipewire-jack is installed, the system's otherwise. Only
+# our own targets (set after the dependencies'); the same in the build and when installed.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_LIBRARY_ARCHITECTURE)
+  set(TORMIX_PIPEWIRE_JACK_DIR "/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/pipewire-0.3/jack")
+  list(APPEND CMAKE_INSTALL_RPATH "${TORMIX_PIPEWIRE_JACK_DIR}")
+  # The install path in the build folder too: CMake otherwise pads the build's with ':' (room
+  # to rewrite it on install), an empty entry, which means the current folder. Nothing of ours
+  # is a shared library, so the build needs no path of its own.
+  set(CMAKE_BUILD_WITH_INSTALL_RPATH ON)
+  message(STATUS "Tormix: PipeWire's JACK library first, from ${TORMIX_PIPEWIRE_JACK_DIR}")
+endif()
+
 add_subdirectory(libversion)
 add_subdirectory(libplatform)
 add_subdirectory(libmixer)
