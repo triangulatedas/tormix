@@ -429,8 +429,16 @@ Writes, one kind at a time with the user's go-ahead, each read back on the devic
   `Devices` folder, shared with tormix-cli), made by the first name set; once there is one it is
   written at every connect (the last computer to connect wins, as with Universal Control). Tried
   on the HD 8: ADAT 1 named, written again at the next connect, named back.
-- Next: the mix, the same way; its starting copy is Universal Control's default (today's
-  captures), which is what the HD 8 holds.
+- The mix (2026-12-19): `mix.main.input.N.level/pan/mute/solo`, `mix.auxK.input.N.level`,
+  `mix.<main|auxK>.level`, as the UCNET backend's ids. Tormix turns them into gains as Universal
+  Control does (QUANTUM_USB_PROTOCOL.md "Mixer gains"): a change sends the gains it changed; the
+  first change, turning the mixer on, and every connect once Tormix holds the mix send all 1080.
+  None while bypassed. The copy is "mix" in the same file as the names (levels in dB); with none,
+  the model shows Universal Control's default (the layout's `defaultSends`, checked against all
+  1080 gains of capture 04). S/PDIF and USB are fixed pairs (read-only `input.N.link` on).
+  ADAT links aren't in the status and stay off. Tried on the HD 8: the copy seeded with Main's
+  master at +0.1168 dB (what it held), so the whole matrix written at connect was Universal
+  Control's of capture 10, bit for bit; USB 1/2 in Main to −6 dB (USB 2 followed) and back to 0.
 - Then: export and import of a device's settings (the user's idea, 2026-12-19), to carry the mix,
   names and settings between computers: a file per device with what Tormix keeps (names, mix)
   and the settings the status reports; import writes it to the device, with the user's say.

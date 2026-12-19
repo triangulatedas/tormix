@@ -191,16 +191,28 @@ namespace {
 std::vector<StatusLayout::Input> hd8Inputs() {
   using S = StatusLayout::Source;
   std::vector<StatusLayout::Input> in;
-  // The names as Universal Control writes them at connect (capture 01).
-  auto add = [&](bool capture, int first, int count, S kind, std::string_view name) {
+  // The names as Universal Control writes them at connect (capture 01). The gain matrix numbers
+  // its sources In, S/PDIF, USB, ADAT (captures 05, 07, 12); S/PDIF and USB are always pairs.
+  auto add = [&](bool capture, int first, int count, S kind, std::string_view name, int mixSource, bool pair) {
     for (int i = 0; i < count; ++i)
-      in.push_back({{capture, static_cast<std::uint8_t>(first + i)}, kind, std::format("{}  {}", name, i + 1)});
+      in.push_back({{capture, static_cast<std::uint8_t>(first + i)}, kind, std::format("{}  {}", name, i + 1),
+                    static_cast<std::uint8_t>(mixSource + i), pair});
   };
-  add(true, 0, 8, S::Analog, "In");
-  add(true, 12, 2, S::Digital, "S/PDIF");
-  add(true, 14, 16, S::Digital, "ADAT");
-  add(false, 0, 10, S::Computer, "USB");
+  add(true, 0, 8, S::Analog, "In", 0, false);
+  add(true, 12, 2, S::Digital, "S/PDIF", 8, true);
+  add(true, 14, 16, S::Digital, "ADAT", 20, false);
+  add(false, 0, 10, S::Computer, "USB", 10, true);
   return in;
+}
+// Universal Control's mix when the mixer is turned on (capture 04): USB 1/2 into Main, 3/4 into
+// Out 3/4, .. 9/10 into Out 9/10.
+std::vector<StatusLayout::DefaultSend> hd8DefaultSends() {
+  std::vector<StatusLayout::DefaultSend> out;
+  for (std::uint8_t k = 0; k < 5; ++k) {
+    out.push_back({.input = 26u + 2u * k, .mix = k});
+    out.push_back({.input = 27u + 2u * k, .mix = k});
+  }
+  return out;
 }
 std::vector<StatusLayout::MeterPair> hd8OutputMeters() {
   std::vector<StatusLayout::MeterPair> out;
@@ -241,6 +253,7 @@ const StatusLayout* findLayout(std::uint16_t productId) {
       // In 1-8 (capture 0..7), S/PDIF 1-2 (capture 12, 13), ADAT 1-16 (capture 14..29), the
       // computer's 1-10 (playback 0..9).
       .inputs = hd8Inputs(),
+      .defaultSends = hd8DefaultSends(),
       // Output meters: the 15 mixes in order (Main .. Loopback 2), then the S/PDIF output. Found in
       // captures 05, 09 and 12: a send to mix k moved meters 2k, 2k+1; 30, 31 follow the S/PDIF
       // source and read 0 when it is "S/PDIF Out".

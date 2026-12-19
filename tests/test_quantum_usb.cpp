@@ -7,6 +7,8 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <tuple>
+#include <utility>
 #include <mutex>
 
 #include "tormix/mixer/bytes.hpp"
@@ -384,6 +386,8 @@ struct FakeQuantum {
   int writes = 0;  // messages other than GetP
   bool ignoreMixerMode = false;  // acks a mixer mode but doesn't take it
   std::map<int, std::string> names;  // the names written, by channel
+  std::map<std::tuple<int, int, int>, float> gains;  // the matrix: (mix, source, side) -> dB
+  int gainsWritten = 0;                              // gains in the mprm messages
 
   FakeQuantum() {
     putFloat(status, 284, -16.85f);  // main
@@ -433,6 +437,12 @@ struct FakeQuantumLink final : Link {
       // A global int setting lands in the status where the device reports it (the LED here).
       if (m->op == kSet && m->kind == kInt && m->section == kSectionGlobal && m->body.size() >= 12 && m->body[4] == 15)
         std::copy_n(m->body.begin() + 8, 4, q->status.begin() + 316);
+      if (m->op == kSet && m->kind == tormix::quantum::usb::kGains)
+        if (auto g = tormix::quantum::usb::parseGains(*m))
+          for (const auto& x : *g) {
+            q->gains[{x.mix, x.source, x.side}] = x.db;
+            ++q->gainsWritten;
+          }
       if (m->op == kSet && m->kind == kName && m->body.size() >= 40)
         q->names[m->body[0]] = std::string(reinterpret_cast<const char*>(m->body.data() + 8));
       // The mixer mode isn't in the status; the output meters show it.
@@ -534,7 +544,16 @@ TEST_CASE("quantum usb model: names from the device, settings from the status") 
   CHECK(value(m, "input.1.link") == 1.0f);
   CHECK(m.find("input.9.gain") == nullptr);  // no preamp
   CHECK(tormix::formatValue(*m.find("device.mixerMode")) == "Mixer Bypass");  // from the meters: all 0
-  for (const auto& [pid, p] : m.params) CHECK_MESSAGE(p.info.readOnly == !tormix::quantum::usbWritable(pid), pid);
+  // Links can be written, but for the inputs that are always a pair.
+  auto fixedPair = [&](const std::string& pid) {
+    for (std::size_t i = 0; i < l->inputs.size(); ++i)
+      if (l->inputs[i].fixedPair && pid == std::format("input.{}.link", i + 1)) return true;
+    return false;
+  };
+  for (const auto& [pid, p] : m.params)
+    CHECK_MESSAGE(p.info.readOnly == (!tormix::quantum::usbWritable(pid) || fixedPair(pid)), pid);
+  CHECK(m.find("input.27.link")->info.readOnly);
+  CHECK(m.inputs[26].stereoPartner == 28);
   CHECK_FALSE(m.find("device.mainOutVolume")->info.readOnly);
   CHECK(m.find("device.mainOutVolumeLink.blocked")->info.readOnly);
 
@@ -914,6 +933,158 @@ TEST_CASE("quantum usb backend: names are kept, and written at connect once ther
   CHECK(q->writes == 36);
   CHECK(q->names[2] == "Synth L");
   CHECK(q->names[0] == "In  1");
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("quantum usb mix: Universal Control's default, and the gains it makes") {
+  using tormix::quantum::usb::kGainOff;
+  auto q = std::make_shared<FakeQuantum>();
+  const auto d = fakeDevice(q);
+  const auto* l = findLayout(0x0210);
+  REQUIRE(l != nullptr);
+  auto s = parseStatus(q->status, *l);
+  REQUIRE(s);
+  const auto m = tormix::quantum::usbDeviceModel(d, *l, *s, std::nullopt);
+  CHECK(m.caps.sends);
+  auto mix = tormix::quantum::usbFullMix(m, *l);
+  auto gain = [&](const tormix::quantum::UsbMix& x, int mixNo, int source, int side) {
+    for (const auto& g : tormix::quantum::usbMixGains(m, *l, x))
+      if (g.mix == mixNo && g.source == source && g.side == side) return g.db;
+    FAIL("no such gain");
+    return 0.0f;
+  };
+  REQUIRE(tormix::quantum::usbMixGains(m, *l, mix).size() == 15 * 36 * 2);
+  // As capture 04: the computer's pairs into Main and Out 3/4.., pairs apart, singles centred.
+  CHECK(gain(mix, 0, 10, 0) == 0.0f);       // USB 1 (input 27) -> Main L
+  CHECK(gain(mix, 0, 10, 1) == kGainOff);
+  CHECK(gain(mix, 0, 11, 1) == 0.0f);       // USB 2 -> Main R
+  CHECK(gain(mix, 1, 12, 0) == 0.0f);       // USB 3 -> Out 3/4
+  CHECK(gain(mix, 0, 12, 0) == -96.0f);     // .. and not Main
+  CHECK(gain(mix, 4, 18, 0) == 0.0f);       // USB 9 -> Out 9/10
+  CHECK(gain(mix, 0, 0, 0) == -96.0f);      // In 1 (linked) at the floor, hard left
+  CHECK(gain(mix, 0, 0, 1) == kGainOff);
+  CHECK(gain(mix, 0, 20, 0) == -99.0f);     // ADAT 1 (input 11), centred: -3 dB each side
+  CHECK(gain(mix, 13, 20, 1) == -99.0f);
+  CHECK(gain(mix, 0, 2, 0) == -99.0f);      // In 3: not linked here
+
+  // A master is added to its mix; the user's Main at +0.117 dB is today's HD 8.
+  mix["mix.main.level"] = 0.117f;
+  CHECK(gain(mix, 0, 10, 0) == doctest::Approx(0.117f));
+  CHECK(gain(mix, 0, 20, 0) == doctest::Approx(-98.883f));
+  CHECK(gain(mix, 1, 12, 0) == 0.0f);
+  // A pan: constant power, hard left is 0 dB and off.
+  mix["mix.main.input.11.pan"] = 0.0f;
+  mix["mix.main.input.11.level"] = 0.0f;
+  CHECK(gain(mix, 0, 20, 0) == doctest::Approx(0.117f));
+  CHECK(gain(mix, 0, 20, 1) == kGainOff);
+  CHECK(gain(mix, 2, 20, 1) == kGainOff);  // the pan holds in every mix
+  mix["mix.main.input.11.pan"] = 0.25f;
+  CHECK(gain(mix, 0, 20, 0) > gain(mix, 0, 20, 1));
+  CHECK(gain(mix, 0, 20, 0) < 0.117f);
+  // Mute: the input off in every mix. Solo: every other input off, in Main only.
+  mix["mix.main.input.27.mute"] = 1.0f;
+  CHECK(gain(mix, 0, 10, 0) == kGainOff);
+  CHECK(gain(mix, 3, 10, 0) == kGainOff);
+  mix["mix.main.input.27.mute"] = 0.0f;
+  mix["mix.main.input.11.solo"] = 1.0f;
+  CHECK(gain(mix, 0, 10, 0) == kGainOff);
+  CHECK(gain(mix, 1, 12, 0) == 0.0f);
+  CHECK(gain(mix, 0, 20, 0) > kGainOff);
+  // Never below off.
+  mix["mix.aux1.level"] = -96.0f;
+  CHECK(gain(mix, 1, 0, 0) == kGainOff);
+
+  // Tormix's copy in place of the default; ids it doesn't know are left out.
+  const auto copied = tormix::quantum::usbFullMix(m, *l, {{"mix.aux2.input.1.level", -10.0f}, {"mix.nothing", 1.0f}});
+  CHECK(copied.at("mix.aux2.input.1.level") == doctest::Approx(-10.0f).epsilon(0.001));
+  CHECK_FALSE(copied.contains("mix.nothing"));
+  CHECK(tormix::quantum::usbMixParam("mix.aux14.input.36.level"));
+  CHECK(tormix::quantum::usbMixParam("mix.main.input.3.solo"));
+  CHECK_FALSE(tormix::quantum::usbMixParam("mix.aux1.input.3.pan"));
+  CHECK_FALSE(tormix::quantum::usbMixParam("mix.main.x.level"));
+  // In the model: levels on the fader's taper, writable.
+  const auto* p = m.find("mix.main.input.27.level");
+  REQUIRE(p != nullptr);
+  CHECK_FALSE(p->info.readOnly);
+  CHECK(p->info.curve == tormix::Curve::Fader);
+  CHECK(tormix::faderToDb(std::get<float>(p->value)) == doctest::Approx(0.0).epsilon(0.001));
+  CHECK(m.find("mix.aux14.level") != nullptr);
+  CHECK(tormix::quantum::usbMixFromModel("mix.main.level", static_cast<float>(tormix::dbToFader(0.0))) == 0.0f);
+  CHECK(tormix::quantum::usbMixFromModel("mix.main.level", static_cast<float>(tormix::dbToFader(-6.0))) == -6.0f);
+}
+
+TEST_CASE("quantum usb backend: the mix is written whole once, then by change, and at every connect") {
+  using namespace tormix;
+  using namespace std::chrono_literals;
+  const auto dir = test::tempPath("quantum-mix");
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  auto q = std::make_shared<FakeQuantum>();
+  {
+    std::lock_guard lock(q->m);
+    q->mixerMeters(3);  // the mixer on
+  }
+  auto changed = [](IMixerBackend& b, std::vector<BackendEvent>& seen, std::string id) {
+    return test::waitEvent<ValueChangedEvent>(b, seen, [id](const ValueChangedEvent& e) { return e.paramId == id; }, 3s);
+  };
+  auto written = [&] {
+    std::lock_guard lock(q->m);
+    return std::exchange(q->gainsWritten, 0);
+  };
+  auto at = [&](int mix, int source, int side) {
+    std::lock_guard lock(q->m);
+    return q->gains.at({mix, source, side});
+  };
+  {
+    auto b = quantum::createQuantumUsbBackend({.stateDir = dir}, opener(q));
+    std::vector<BackendEvent> seen;
+    REQUIRE(b->start());
+    REQUIRE(test::waitEvent<ConnectedEvent>(*b, seen));
+    CHECK(written() == 0);  // no copy: nothing written at connect
+
+    // The first change writes the whole matrix; the next only what it changed.
+    REQUIRE(b->set("", "mix.main.input.11.level", static_cast<float>(dbToFader(-10.0))));
+    REQUIRE(changed(*b, seen, "mix.main.input.11.level"));
+    CHECK(written() == 1080);
+    CHECK(at(0, 20, 0) == doctest::Approx(-13.0f).epsilon(0.001));
+    REQUIRE(b->set("", "mix.main.input.11.pan", 0.0f));
+    REQUIRE(changed(*b, seen, "mix.main.input.11.pan"));
+    CHECK(written() == 30);  // ADAT 1 in 15 mixes, both sides
+    CHECK(at(0, 20, 1) == quantum::usb::kGainOff);
+    // A linked pair's other channel follows: 2 inputs x 2 sides.
+    REQUIRE(b->set("", "mix.aux1.input.1.level", static_cast<float>(dbToFader(0.0))));
+    REQUIRE(changed(*b, seen, "mix.aux1.input.2.level"));
+    CHECK(written() == 2);  // hard-panned: the far sides stay off
+    CHECK(at(1, 1, 1) == doctest::Approx(0.0f).epsilon(0.001));
+
+    // Bypassed: nothing sent, but kept; turning the mixer on sends the whole matrix.
+    REQUIRE(b->set("", "device.mixerMode", enumValue(0, 3)));
+    REQUIRE(changed(*b, seen, "device.mixerMode"));
+    REQUIRE(b->set("", "mix.main.level", static_cast<float>(dbToFader(-6.0))));
+    REQUIRE(changed(*b, seen, "mix.main.level"));
+    CHECK(written() == 0);
+    REQUIRE(b->set("", "device.mixerMode", enumValue(1, 3)));
+    REQUIRE(changed(*b, seen, "device.mixerMode"));
+    CHECK(written() == 1080);
+    CHECK(at(0, 10, 0) == doctest::Approx(-6.0f).epsilon(0.001));
+    b->stop();
+  }
+  {
+    std::lock_guard lock(q->m);
+    q->gains.clear();
+  }
+  // The copy is written whole at the next connect, and the model is it.
+  auto b = quantum::createQuantumUsbBackend({.stateDir = dir}, opener(q));
+  std::vector<BackendEvent> seen;
+  REQUIRE(b->start());
+  auto connected = test::waitEvent<ConnectedEvent>(*b, seen);
+  REQUIRE(connected);
+  CHECK(written() == 1080);
+  CHECK(at(0, 20, 0) == doctest::Approx(-10.0f - 6.0f).epsilon(0.001));
+  CHECK(faderToDb(std::get<float>(connected->model.find("mix.main.input.11.level")->value)) ==
+        doctest::Approx(-10.0).epsilon(0.001));
+  CHECK(std::get<float>(connected->model.find("mix.main.input.11.pan")->value) == 0.0f);
+  b->stop();
   std::filesystem::remove_all(dir);
 }
 

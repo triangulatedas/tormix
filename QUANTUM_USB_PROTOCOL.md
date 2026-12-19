@@ -181,14 +181,23 @@ faders drive).
 Everything Universal Control shows as mixer controls is turned into gains by the service; the device has
 no mute, solo, pan or master fader of its own:
 - **Fader / send:** the source's gain in that mix. A linked pair sends 4 gains (both sources, both sides).
-- **Pan:** the gains into the two sides. Constant power: centre is −3 dB on each side (fader −96 →
-  −99 into both). A linked pair hard-panned: left source only to L, right only to R (the other −145).
+- **Pan:** the gains into the two sides, the same in every mix. Centre is exactly −3 dB on each side
+  (fader −96 → −99 into both); hard is 0 dB and −145. A linked pair hard-panned: left source only to
+  L, right only to R. In between, Universal Control's law is close to constant power but not it
+  (capture 06, In 3/4: −0.21/−15.61, −0.82/−8.04, −1.99/−4.35, −3/−3); Tormix uses constant power
+  scaled to −3 dB in the centre, which agrees at the centre and the ends.
 - **Mute:** the source's gains in all 15 mixes go to −145; unmute sends the old values back.
 - **Solo:** in-place, in Main only: every other source's Main gains to −145.
 - **A mix's master fader** (Main L/R in Universal Control) is added to every gain of that mix.
 - Turning the mixer on, changing the mixer configuration, and connecting send the **whole matrix**
   (18 packets). One fader move sends one packet with 4 gains; a drag sends one every ~20 ms.
 - With the mixer off ("not enabled" in Universal Control), the service sends no gains at all.
+
+**Universal Control's default mix** (capture 04, when the mixer was turned on on a fresh Windows):
+USB 1/2 into Main, USB 3/4 into Out 3/4, 5/6 into 5/6, 7/8 into 7/8, 9/10 into 9/10, at 0 dB;
+every other level at the floor (−96); masters 0 dB; pairs (In 1–8 as linked, S/PDIF, USB) hard
+apart, ADAT centred. That rule gives all 1080 gains of capture 04 (but In 1/2, moved before), and
+those of the reconnect (capture 10) with Main's master at +0.117 dB.
 
 **The gains can't be read back:** the status has none of them. Whoever drives the Quantum has to keep
 the mix and write it all at connect (as the service does).
@@ -240,6 +249,9 @@ from the status each time: LED brightness, dim amount, mute button mode, main an
 phones 1/2 and S/PDIF sources, mute, dim, speaker switching (mode, then id 6 = 1 as the service
 does) and the speakers, In 5 trim, In 7 gain, In 3 HPF, In 5 pad. Not tried on the device: 48V,
 auto gain (it sets the gain itself), the link.
+- **The mix** (`mprm`): Tormix keeps faders, pans, mutes, solos, sends and masters, and sends the
+  gains a change makes (the whole matrix the first time, after the mixer is turned on, and at
+  every connect once it holds the mix; none while bypassed).
 - **Input names** (section 1, `St32` id 0): acked; they can't be read back. Universal Control's
   names are "In  1".."In  8", "S/PDIF  1/2", "ADAT  1".."ADAT  16", "USB  1".."USB  10" (two
   spaces), written at every connect.

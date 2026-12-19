@@ -20,12 +20,20 @@
 // Writes: the settings the status holds (usbWritable). set() builds the messages (usbWrite) and
 // queues them; the I/O thread sends them, with writes on for each message alone, before its next
 // status read, which confirms the values (a ValueChangedEvent, also when unchanged). The rest is
-// readOnly and set() refuses it. What the device can't be
-// asked for (the mixer mode, input names, the mix) isn't in the model: Tormix is to keep those
-// itself, with the writes.
+// readOnly and set() refuses it.
+//
+// The mix: the device is a matrix of gains that can be written, not read (QUANTUM_USB_PROTOCOL.md
+// "Mixer gains"). Tormix keeps the faders, pans, mutes, solos, sends and masters (UsbMix) and
+// turns them into gains as Universal Control does; a change sends the gains it changed. Its copy
+// is in the same file as the names ("mix"); with none, the model shows Universal Control's
+// default (usb::StatusLayout::defaultSends) and nothing is written until the mix is changed or
+// the mixer turned on, which write the whole matrix and make the copy. Once there is a copy, the
+// whole matrix is written at every connect. While the mixer is bypassed no gains are sent (as
+// Universal Control); turning it on sends the whole matrix.
 
 #include <expected>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -40,16 +48,21 @@ namespace tormix::quantum {
 // How the backend finds the device; usb::openUsb() unless a test passes its own.
 using UsbOpener = std::function<std::expected<usb::Device, std::string>()>;
 
+// The mix as Tormix keeps it, by parameter id: "mix.<main|auxK>.input.N.level" and
+// "mix.<main|auxK>.level" in dB, "mix.main.input.N.pan" 0 (left) .. 1 (right),
+// "mix.main.input.N.mute" / ".solo" 0 or 1.
+using UsbMix = std::map<std::string, float, std::less<>>;
+
 [[nodiscard]] std::unique_ptr<IMixerBackend> createQuantumUsbBackend(BackendOptions options, UsbOpener open = {});
 
 // The model of a connected device: its names, the parameters its status holds, the clock and
 // rate when its audio side was read (`audio`, with the last rate seen filled in), and the mixer
-// mode its output meters show (usb::mixerModesFromMeters; the most specific where two fit), and
-// the inputs' names from Tormix's copy (`names`, by input; "" or missing = the name Universal
-// Control gives it). Pure, for tests.
+// mode its output meters show (usb::mixerModesFromMeters; the most specific where two fit), the
+// inputs' names from Tormix's copy (`names`, by input; "" or missing = the name Universal
+// Control gives it), and the mix: usbFullMix with Tormix's copy (`mix`). Pure, for tests.
 [[nodiscard]] DeviceModel usbDeviceModel(const usb::Device& device, const usb::StatusLayout& layout,
                                          const usb::Status& status, const std::optional<usb::AudioState>& audio,
-                                         const std::vector<std::string>& names = {});
+                                         const std::vector<std::string>& names = {}, const UsbMix& mix = {});
 // Just the values (normalized, as in the model), to compare one read with the next.
 [[nodiscard]] std::vector<std::pair<std::string, ParamValue>> usbValues(const usb::Device& device,
                                                                         const usb::StatusLayout& layout,
@@ -65,6 +78,22 @@ using UsbOpener = std::function<std::expected<usb::Device, std::string>()>;
 [[nodiscard]] std::expected<std::vector<usb::Message>, std::string> usbWrite(const DeviceModel& model,
                                                                             const usb::StatusLayout& layout,
                                                                             std::string_view paramId, const ParamValue& value);
+// Whether `paramId` is part of the mix.
+[[nodiscard]] bool usbMixParam(std::string_view paramId);
+// The whole mix for a model (its inputs, mixes and links): Universal Control's default, with
+// what `copy` holds in place of it.
+[[nodiscard]] UsbMix usbFullMix(const DeviceModel& model, const usb::StatusLayout& layout, const UsbMix& copy = {});
+// The gains a mix makes, every mix x input x side, in that order. A fader's or send's level, the
+// input's pan (constant power, −3 dB each side in the centre, as Universal Control), and the
+// mix's master, added in dB; off (usb::kGainOff) for a muted input, for every input but the
+// soloed ones in Main while any is soloed, and for the far side of a hard pan.
+[[nodiscard]] std::vector<usb::Gain> usbMixGains(const DeviceModel& model, const usb::StatusLayout& layout,
+                                                 const UsbMix& mix);
+// A value of the mix as the model holds it (levels on the fader's taper) and back (levels to
+// 0.0001 dB, pans clamped, mutes and solos 0 or 1).
+[[nodiscard]] float usbMixToModel(std::string_view paramId, float value);
+[[nodiscard]] float usbMixFromModel(std::string_view paramId, float normalized);
+
 // "48 kHz", "44.1 kHz"; for 0, that it isn't known yet.
 [[nodiscard]] std::string rateText(unsigned hz);
 // "input.N" in the layout's input order; the output meters as the layout names them:

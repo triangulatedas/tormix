@@ -13,11 +13,13 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <thread>
 
 #include <nlohmann/json.hpp>
 
 #include "tormix/mixer/event_queue.hpp"
+#include "tormix/mixer/soft_model.hpp"
 #include "tormix/mixer/taper.hpp"
 #include "tormix/platform/files.hpp"
 
@@ -237,8 +239,107 @@ bool on(float v) { return v >= 0.5f; }
 
 }  // namespace
 
+namespace {
+
+// "main" -> 0, "aux3" -> 3.
+std::optional<std::size_t> mixNumber(std::string_view id) {
+  if (id == "main") return 0;
+  if (!id.starts_with("aux")) return std::nullopt;
+  std::size_t k = 0;
+  const auto* end = id.data() + id.size();
+  if (std::from_chars(id.data() + 3, end, k).ptr != end || k == 0) return std::nullopt;
+  return k;
+}
+std::string mixId(std::size_t k) { return k == 0 ? std::string("main") : std::format("aux{}", k); }
+std::string sendId(std::size_t k, std::size_t n) { return std::format("mix.{}.input.{}.level", mixId(k), n); }
+std::string masterId(std::size_t k) { return std::format("mix.{}.level", mixId(k)); }
+std::string mainId(std::size_t n, std::string_view what) { return std::format("mix.main.input.{}.{}", n, what); }
+
+bool isLevel(std::string_view id) { return id.ends_with(".level"); }
+
+// A pan's gain into one side, in dB: constant power, scaled so the centre is −3 dB exactly, as
+// Universal Control sends it; nullopt where it is off.
+std::optional<float> panDb(float pan, int side) {
+  constexpr double kHalfPi = 1.5707963267948966;
+  const double a = side == 0 ? std::cos(pan * kHalfPi) : std::sin(pan * kHalfPi);
+  if (a < 1e-6) return std::nullopt;
+  if (std::abs(pan - 0.5f) < 1e-6f) return -3.0f;
+  static const double scale = -3.0 / (20.0 * std::log10(std::cos(kHalfPi / 2)));
+  return static_cast<float>(20.0 * std::log10(a) * scale);
+}
+
+}  // namespace
+
+bool usbMixParam(std::string_view id) {
+  if (!id.starts_with("mix.")) return false;
+  auto rest = id.substr(4);
+  const auto dot = rest.find('.');
+  if (dot == std::string_view::npos || !mixNumber(rest.substr(0, dot))) return false;
+  const auto main = rest.starts_with("main.");
+  rest.remove_prefix(dot + 1);
+  if (rest == "level") return true;
+  const auto in = inputSetting(rest);
+  if (!in) return false;
+  return in->second == "level" || (main && (in->second == "pan" || in->second == "mute" || in->second == "solo"));
+}
+
+float usbMixToModel(std::string_view id, float v) { return isLevel(id) ? static_cast<float>(dbToFader(v)) : v; }
+float usbMixFromModel(std::string_view id, float v) {
+  // To 0.0001 dB: the taper's round trip leaves 0 dB at 5e-7.
+  if (isLevel(id)) return static_cast<float>(std::round(faderToDb(v) * 1e4) / 1e4);
+  return id.ends_with(".pan") ? std::clamp(v, 0.0f, 1.0f) : (v >= 0.5f ? 1.0f : 0.0f);
+}
+
+UsbMix usbFullMix(const DeviceModel& m, const usb::StatusLayout& l, const UsbMix& copy) {
+  UsbMix mix;
+  const auto floor = static_cast<float>(kFaderFloorDb);
+  for (std::size_t k = 0; k < m.mixes.size(); ++k) {
+    mix[masterId(k)] = 0.0f;
+    for (std::size_t n = 1; n <= m.inputs.size(); ++n) mix[sendId(k, n)] = floor;
+  }
+  for (const auto& s : l.defaultSends)
+    if (s.mix < m.mixes.size() && s.input < m.inputs.size()) mix[sendId(s.mix, s.input + 1)] = 0.0f;
+  for (const auto& ch : m.inputs) {
+    const auto n = static_cast<std::size_t>(ch.number);
+    mix[mainId(n, "pan")] = ch.stereoPartner ? (*ch.stereoPartner > ch.number ? 0.0f : 1.0f) : 0.5f;
+    mix[mainId(n, "mute")] = 0.0f;
+    mix[mainId(n, "solo")] = 0.0f;
+  }
+  for (const auto& [id, v] : copy)
+    if (auto it = mix.find(id); it != mix.end() && std::isfinite(v))
+      it->second = isLevel(id) ? std::clamp(v, static_cast<float>(kFaderFloorDb), 10.0f) : usbMixFromModel(id, v);
+  return mix;
+}
+
+std::vector<usb::Gain> usbMixGains(const DeviceModel& m, const usb::StatusLayout& l, const UsbMix& mix) {
+  auto get = [&](const std::string& id, float otherwise) {
+    const auto it = mix.find(id);
+    return it == mix.end() ? otherwise : it->second;
+  };
+  const auto inputs = std::min(m.inputs.size(), l.inputs.size());
+  bool anySolo = false;
+  for (std::size_t n = 1; n <= inputs; ++n) anySolo = anySolo || get(mainId(n, "solo"), 0) >= 0.5f;
+  std::vector<usb::Gain> out;
+  out.reserve(m.mixes.size() * inputs * 2);
+  for (std::size_t k = 0; k < m.mixes.size(); ++k) {
+    const float master = get(masterId(k), 0.0f);
+    for (std::size_t n = 1; n <= inputs; ++n) {
+      const bool off = get(mainId(n, "mute"), 0) >= 0.5f || (k == 0 && anySolo && get(mainId(n, "solo"), 0) < 0.5f);
+      const float level = get(sendId(k, n), static_cast<float>(kFaderFloorDb));
+      const float pan = get(mainId(n, "pan"), 0.5f);
+      for (std::uint8_t side = 0; side < 2; ++side) {
+        const auto p = panDb(pan, side);
+        const float db = off || !p ? usb::kGainOff : std::max(usb::kGainOff, level + *p + master);
+        out.push_back({.source = l.inputs[n - 1].mixSource, .mix = static_cast<std::uint8_t>(k), .side = side, .db = db});
+      }
+    }
+  }
+  return out;
+}
+
 bool usbWritable(std::string_view paramId) {
   if (std::ranges::find(kWritableGlobals, paramId) != kWritableGlobals.end()) return true;
+  if (usbMixParam(paramId)) return true;
   const auto in = inputSetting(paramId);
   return in && std::ranges::find(kWritableInput, in->second) != kWritableInput.end();
 }
@@ -348,11 +449,12 @@ std::expected<std::vector<usb::Message>, std::string> usbWrite(const DeviceModel
 }
 
 DeviceModel usbDeviceModel(const usb::Device& d, const usb::StatusLayout& l, const usb::Status& s,
-                           const std::optional<usb::AudioState>& audio, const std::vector<std::string>& names) {
+                           const std::optional<usb::AudioState>& audio, const std::vector<std::string>& names,
+                           const UsbMix& copy) {
   DeviceModel m;
   m.info = DeviceInfo{.id = deviceIdFor(d), .name = d.product.empty() ? "Quantum" : d.product, .serial = d.serial,
                       .firmware = s.firmware, .backend = "quantum"};
-  m.caps = Capabilities{.preamps = true, .sends = false, .routing = false, .stereoLink = true, .meters = true,
+  m.caps = Capabilities{.preamps = true, .sends = true, .routing = false, .stereoLink = true, .meters = true,
                         .scenes = false};
   for (std::size_t i = 0; i < l.inputs.size(); ++i) {
     const auto& in = l.inputs[i];
@@ -384,7 +486,20 @@ DeviceModel usbDeviceModel(const usb::Device& d, const usb::StatusLayout& l, con
     p->info.readOnly = false;
     m.params.insert_or_assign(p->info.id, std::move(*p));
   }
+  // Inputs that are always a pair (S/PDIF, the computer's): linked, and it can't be changed.
+  for (std::size_t i = 0; i < l.inputs.size(); ++i)
+    if (l.inputs[i].fixedPair) {
+      auto id = std::format("input.{}.link", i + 1);
+      m.params.insert_or_assign(id, makeParam(id, ParamKind::Toggle, 1.0f));
+    }
   m.refreshStereoPairs();
+  // The mix: Tormix's copy, or Universal Control's default where it has none.
+  for (const auto& [id, v] : usbFullMix(m, l, copy)) {
+    Param p = isLevel(id) ? level(id, kFaderFloorDb, 10.0, "gain", Curve::Fader, usbMixToModel(id, v))
+                          : makeParam(id, id.ends_with(".pan") ? ParamKind::Continuous : ParamKind::Toggle, v);
+    p.info.readOnly = false;
+    m.params.insert_or_assign(id, std::move(p));
+  }
   return m;
 }
 
@@ -452,6 +567,16 @@ class QuantumUsbBackend final : public IMixerBackend {
       return std::unexpected(Error{Error::Code::NotFound, std::format("unknown device '{}'", deviceId)});
     auto* p = model_.find(paramId);
     if (!p) return std::unexpected(Error{Error::Code::NotFound, std::format("unknown parameter '{}'", paramId)});
+    if (usbMixParam(paramId)) {
+      const auto* f = std::get_if<float>(&value);
+      if (!f || !std::isfinite(*f))
+        return std::unexpected(Error{Error::Code::InvalidArgument, std::format("'{}' takes a number from 0 to 1", paramId)});
+      // A linked pair's other channel follows (but for pan), as in Universal Control.
+      auto changes = pairedChanges(model_, paramId, std::clamp(*f, 0.0f, 1.0f)).writes;
+      changes.insert(changes.begin(), {std::string(paramId), std::clamp(*f, 0.0f, 1.0f)});
+      for (auto& [id, v] : changes) setMix(id, std::get<float>(v));
+      return {};
+    }
     auto messages = layout_ ? usbWrite(model_, *layout_, paramId, value)
                             : std::unexpected(std::string("the Quantum isn't connected"));
     if (!messages) return std::unexpected(Error{Error::Code::InvalidArgument, std::move(messages.error())});
@@ -461,6 +586,12 @@ class QuantumUsbBackend final : public IMixerBackend {
     if (it != pending_.end()) it->second = std::move(*messages);
     else pending_.emplace_back(std::string(paramId), std::move(*messages));
     p->value = std::move(value);
+    // Linking pans the pair apart, unlinking centres it (pairedChanges), as Universal Control.
+    if (const auto in = inputSetting(paramId); in && in->second == "link")
+      for (auto& [id, v] : pairedChanges(model_, paramId, p->value).writes)
+        if (id.ends_with(".pan") && model_.find(id)) setMix(id, std::get<float>(v));
+    // Turning the mixer on sends the whole matrix after it, as Universal Control does.
+    if (paramId == "device.mixerMode") mixWhole_ = true;
     return {};
   }
 
@@ -477,6 +608,15 @@ class QuantumUsbBackend final : public IMixerBackend {
 
   void run(std::stop_token stop);
 
+  // A value of the mix (normalised, as the model holds it), sent with the next round. m_ held.
+  void setMix(const std::string& id, float v) {
+    auto* p = model_.find(id);
+    if (!p) return;
+    p->value = v;
+    mix_[id] = usbMixFromModel(id, v);
+    if (std::ranges::find(mixConfirm_, id) == mixConfirm_.end()) mixConfirm_.push_back(id);
+  }
+
   // Whether the status holds a parameter's value (the mixer mode only shows in the meters; the
   // names are Tormix's copy).
   static bool statusHolds(std::string_view pid) { return pid != "device.mixerMode" && !pid.ends_with(".name"); }
@@ -487,37 +627,76 @@ class QuantumUsbBackend final : public IMixerBackend {
   [[nodiscard]] std::filesystem::path stateFile(const std::string& deviceId) const {
     return options_.stateDir.empty() ? std::filesystem::path{} : options_.stateDir / (deviceId + ".json");
   }
-  [[nodiscard]] std::optional<std::vector<std::string>> loadNames(const std::string& deviceId, std::size_t count) const {
+  struct Copy {
+    std::optional<std::vector<std::string>> names;  // by input, "" = Universal Control's
+    std::optional<UsbMix> mix;
+  };
+  [[nodiscard]] nlohmann::json loadJson(const std::string& deviceId) const {
     const auto file = stateFile(deviceId);
-    if (file.empty()) return std::nullopt;
     std::ifstream in(file);
-    if (!in) return std::nullopt;
-    const auto root = nlohmann::json::parse(in, nullptr, false);
-    const auto it = root.is_object() ? root.find("inputNames") : root.end();
-    if (!root.is_object() || it == root.end() || !it->is_object()) return std::nullopt;
-    std::vector<std::string> names(count);
-    for (const auto& [key, v] : it->items()) {
-      std::size_t n = 0;
-      if (std::from_chars(key.data(), key.data() + key.size(), n).ec == std::errc{} && n >= 1 && n <= count && v.is_string())
-        names[n - 1] = v.get<std::string>();
-    }
-    return names;
+    if (file.empty() || !in) return nlohmann::json::object();
+    auto root = nlohmann::json::parse(in, nullptr, false);
+    return root.is_object() ? root : nlohmann::json::object();
   }
-  void saveNames(const std::string& deviceId, const DeviceModel& m, std::size_t count) {
+  [[nodiscard]] Copy loadCopy(const std::string& deviceId, std::size_t inputs) const {
+    const auto root = loadJson(deviceId);
+    Copy copy;
+    if (const auto it = root.find("inputNames"); it != root.end() && it->is_object()) {
+      copy.names.emplace(inputs);
+      for (const auto& [key, v] : it->items()) {
+        std::size_t n = 0;
+        if (std::from_chars(key.data(), key.data() + key.size(), n).ec == std::errc{} && n >= 1 && n <= inputs && v.is_string())
+          (*copy.names)[n - 1] = v.get<std::string>();
+      }
+    }
+    if (const auto it = root.find("mix"); it != root.end() && it->is_object()) {
+      copy.mix.emplace();
+      for (const auto& [key, v] : it->items())
+        if (v.is_number() || v.is_boolean()) (*copy.mix)[key] = v.is_boolean() ? (v.get<bool>() ? 1.0f : 0.0f) : v.get<float>();
+    }
+    return copy;
+  }
+  void saveCopy(const std::string& deviceId, std::string_view key, nlohmann::json value) {
     const auto file = stateFile(deviceId);
     if (file.empty()) return;
-    nlohmann::json root = nlohmann::json::object();
-    if (std::ifstream in(file); in) {
-      auto old = nlohmann::json::parse(in, nullptr, false);
-      if (old.is_object()) root = std::move(old);
-    }
+    auto root = loadJson(deviceId);
+    root[key] = std::move(value);
+    if (auto r = platform::writeFileAtomic(file, root.dump(2) + "\n"); !r)
+      log(LogEvent::Level::Warn, std::format("Quantum: keeping the {} in {}: {}", key, file.string(), r.error()));
+  }
+  void saveNames(const std::string& deviceId, const DeviceModel& m, std::size_t count) {
     nlohmann::json names = nlohmann::json::object();
     for (std::size_t i = 1; i <= count; ++i)
       if (const auto* p = m.find(std::format("input.{}.name", i)))
         if (const auto* s = std::get_if<std::string>(&p->value); s && !s->empty()) names[std::to_string(i)] = *s;
-    root["inputNames"] = std::move(names);
-    if (auto r = platform::writeFileAtomic(file, root.dump(2) + "\n"); !r)
-      log(LogEvent::Level::Warn, std::format("Quantum: keeping the input names in {}: {}", file.string(), r.error()));
+    saveCopy(deviceId, "inputNames", std::move(names));
+  }
+  void saveMix(const std::string& deviceId, const UsbMix& mix) {
+    nlohmann::json out = nlohmann::json::object();
+    for (const auto& [id, v] : mix) {
+      if (id.ends_with(".mute") || id.ends_with(".solo")) out[id] = v >= 0.5f;
+      else out[id] = v;
+    }
+    saveCopy(deviceId, "mix", std::move(out));
+  }
+  [[nodiscard]] static bool bypassed(const DeviceModel& m, const usb::StatusLayout& l) {
+    const auto* p = m.find("device.mixerMode");
+    const auto i = p ? enumIndex(*p) : std::nullopt;
+    return i && *i < l.mixerModes.size() && l.mixerModes[*i].bypass;
+  }
+  // Sends gains, each message with writes on for it alone; false if one wasn't taken.
+  bool sendGains(usb::Client& client, std::span<const usb::Gain> gains) {
+    bool ok = true;
+    for (auto& message : usb::makeSetGains(0, gains)) {
+      client.allowWrites(true);
+      auto answer = client.exchange(std::move(message));
+      client.allowWrites(false);
+      if (!answer || answer->op != 0) {
+        log(LogEvent::Level::Warn, std::format("Quantum: the mix: {}", answer ? std::string("no ack") : answer.error()));
+        ok = false;
+      }
+    }
+    return ok;
   }
 
   BackendOptions options_;
@@ -533,6 +712,11 @@ class QuantumUsbBackend final : public IMixerBackend {
   DeviceModel model_;
   const usb::StatusLayout* layout_ = nullptr;
   std::vector<Pending> pending_;
+  // The mix as Tormix keeps it (usbFullMix), the values of it set since the last round, and
+  // whether the whole matrix goes next (the mixer mode was set).
+  UsbMix mix_;
+  std::vector<std::string> mixConfirm_;
+  bool mixWhole_ = false;
 };
 
 void QuantumUsbBackend::run(std::stop_token stop) {
@@ -548,6 +732,10 @@ void QuantumUsbBackend::run(std::stop_token stop) {
   // Another mixer mode the meters show, and since when (it must hold kMixerModeHold).
   std::optional<std::size_t> otherMode;
   auto otherModeSince = std::chrono::steady_clock::time_point{};
+  // The gains Tormix last wrote, while it knows the device holds them: nullopt before the first
+  // write, while the mixer is bypassed, after a write failed or another program turned the
+  // mixer on. Then the next write is the whole matrix.
+  std::optional<std::vector<usb::Gain>> sent;
 
   auto problem = [&](std::string text) {
     if (text != lastProblem) log(LogEvent::Level::Warn, text);
@@ -562,7 +750,11 @@ void QuantumUsbBackend::run(std::stop_token stop) {
       model_ = {};
       layout_ = nullptr;
       pending_.clear();
+      mix_.clear();
+      mixConfirm_.clear();
+      mixWhole_ = false;
     }
+    sent.reset();
     if (!id.empty()) events_.push(DisconnectedEvent{id, std::move(reason)});
     id.clear();
     values.clear();
@@ -612,9 +804,10 @@ void QuantumUsbBackend::run(std::stop_token stop) {
         continue;
       }
       readAudio();
-      // Tormix's copy of the names, written at connect as Universal Control writes its own: the
-      // computer that drives the device holds what the device can't tell.
-      const auto names = loadNames(deviceIdFor(*dev), layout->inputs.size());
+      // Tormix's copy of the names and the mix, written at connect as Universal Control writes
+      // its own: the computer that drives the device holds what the device can't tell.
+      const auto copy = loadCopy(deviceIdFor(*dev), layout->inputs.size());
+      const auto& names = copy.names;
       if (names) {
         int failed = 0;
         for (std::size_t i = 0; i < layout->inputs.size(); ++i) {
@@ -626,7 +819,13 @@ void QuantumUsbBackend::run(std::stop_token stop) {
         }
         if (failed) log(LogEvent::Level::Warn, std::format("Quantum: {} of the input names weren't taken", failed));
       }
-      auto model = usbDeviceModel(*dev, *layout, *status, audio, names.value_or(std::vector<std::string>{}));
+      auto model = usbDeviceModel(*dev, *layout, *status, audio, names.value_or(std::vector<std::string>{}),
+                                  copy.mix.value_or(UsbMix{}));
+      auto mix = usbFullMix(model, *layout, copy.mix.value_or(UsbMix{}));
+      if (copy.mix && !bypassed(model, *layout)) {
+        auto gains = usbMixGains(model, *layout, mix);
+        if (sendGains(*client, gains)) sent = std::move(gains);
+      }
       id = model.info.id;
       for (const auto& [pid, p] : model.params) values[pid] = p.value;
       {
@@ -634,6 +833,7 @@ void QuantumUsbBackend::run(std::stop_token stop) {
         deviceId_ = id;
         model_ = model;
         layout_ = layout;
+        mix_ = std::move(mix);
       }
       lastProblem.clear();
       log(LogEvent::Level::Info, std::format("connected to {} over USB (firmware {})", model.info.name,
@@ -663,6 +863,42 @@ void QuantumUsbBackend::run(std::stop_token stop) {
         }
       }
       confirm.insert(pid);
+    }
+    // The mix: the gains that changed (the whole matrix when the device's aren't known), none
+    // while the mixer is bypassed. Tormix holds the mix from its first change: it is kept.
+    {
+      std::vector<std::string> mixed;
+      std::optional<std::vector<usb::Gain>> gains;
+      bool whole = false;
+      UsbMix mix;
+      {
+        std::lock_guard lock(m_);
+        mixed.swap(mixConfirm_);
+        whole = std::exchange(mixWhole_, false);
+        if (!mixed.empty() || whole) {
+          mix = mix_;
+          if (bypassed(model_, *layout)) sent.reset();
+          else gains = usbMixGains(model_, *layout, mix_);
+        }
+      }
+      if (gains) {
+        std::vector<usb::Gain> changed;
+        if (!sent || whole || sent->size() != gains->size()) changed = *gains;
+        else
+          for (std::size_t i = 0; i < gains->size(); ++i)
+            if ((*gains)[i] != (*sent)[i]) changed.push_back((*gains)[i]);
+        if (changed.empty() || sendGains(*client, changed)) sent = std::move(gains);
+        else sent.reset();
+      }
+      if (!mixed.empty() || (whole && gains)) saveMix(id, mix);
+      if (!mixed.empty()) {
+        std::lock_guard lock(m_);
+        for (const auto& pid : mixed)
+          if (const auto* p = model_.find(pid)) {
+            values[pid] = p->value;
+            events_.push(ValueChangedEvent{id, pid, p->value});
+          }
+      }
     }
 
     auto status = client->readStatus(*layout);
@@ -714,6 +950,7 @@ void QuantumUsbBackend::run(std::stop_token stop) {
       } else if (now - otherModeSince >= kMixerModeHold) {
         p->value = enumValue(*otherMode, layout->mixerModes.size());
         values[p->info.id] = p->value;
+        sent.reset();  // turned on or changed elsewhere: whoever did may have written its own mix
         events_.push(ValueChangedEvent{id, p->info.id, p->value});
         otherMode.reset();
       }

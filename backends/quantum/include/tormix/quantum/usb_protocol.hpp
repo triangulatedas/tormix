@@ -128,9 +128,19 @@ struct StatusLayout {
   struct Input {
     ChannelRef channel;
     Source kind = Source::Analog;
-    std::string defaultName;  // the name Universal Control gives it ("In  1": its spacing)
+    std::string defaultName;    // the name Universal Control gives it ("In  1": its spacing)
+    std::uint8_t mixSource = 0;  // its number in the gain matrix (Gain::source), in another order
+    bool fixedPair = false;      // always a stereo pair with its neighbour (no link setting)
   };
   std::vector<Input> inputs;
+  // The mix Universal Control starts from: these inputs at 0 dB into these mixes (by number),
+  // every other level at the fader's floor, masters at 0 dB, pairs panned apart, the rest
+  // centred.
+  struct DefaultSend {
+    std::size_t input = 0;  // in `inputs`
+    std::uint8_t mix = 0;
+  };
+  std::vector<DefaultSend> defaultSends;
   // The output meters, a left/right pair each, in the status's order: a mix's output (by number)
   // or the S/PDIF output (0 while it plays its own channels, not a mix).
   struct MeterPair {
