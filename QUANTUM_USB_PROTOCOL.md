@@ -65,11 +65,35 @@ S/PDIF 1–2, ADAT 1–16, USB 1–10).
 | 9 | float | phones 2, dB | −96 |
 | 10 | int | phones 2 source | as phones 1 |
 | 11 | int | S/PDIF out source | a mix number as phones, or 15 "S/PDIF Out" (its own USB channels) |
-| 14 | int | mixer configuration ("Sends") | 3 Analog + ADAT, 5 Analog Out; with the mixer off ("Mixer Bypass") it isn't sent |
+| 14 | int | mixer mode | 1 Mixer Bypass, 3 Analog + ADAT, 5 Analog Out ("Sends" in Universal Control's settings) |
 | 15 | int | LED brightness | 55–60 |
 
 The labels are ucdaemon's (PROTOCOL.md, "Monitor section"), matched by their order; the values seen
-fit them. Not seen: what turns the mixer off on the wire.
+fit them. Turning the mixer on (to 3 or 5) makes the service send the whole gain matrix; to 1, none.
+After every sample-rate or clock change the service sends ids 8, 10, 4 and 11 again; at 192 kHz it
+changed the main encoder from 6 (All + ADAT) to 5 (1-8) and left it there.
+
+## Rules between settings (Universal Control's; Tormix follows them)
+- **Speaker switching on (id 5 ≠ 0) disables the main encoder (id 4).** Universal Control greys the
+  setting out; the service sends nothing for id 4, which keeps its value. Likely because the knob then
+  follows the active speakers (A/B) instead of a fixed set of outputs (not confirmed).
+- **Above 96 kHz, ADAT 9–16 are disabled** (the user, from Universal Control). Going to 192 kHz the
+  service also moved the main encoder from 6 (All + ADAT) to 5 (1-8), and didn't move it back at 48 kHz.
+
+## Sample rate and clock (standard USB audio, not this protocol)
+Universal Control's sample rate and clock source are plain UAC2 requests on EP0, to interface 0's
+clock entities (the descriptors' clock source 7, internal, and selector 11):
+- **Sample rate:** `SET_CUR` (`bmRequestType 0x21`, `bRequest 1`) `SAM_FREQ` (`wValue 0x0100`) to clock
+  source 7 (`wIndex 0x0700`), u32 Hz: 44100, 48000, 88200, 96000, 176400, 192000 (its `RANGE` lists
+  these six).
+- **Clock source:** `SET_CUR` `CLOCK_SELECTOR` (`wValue 0x0100`) to selector 11 (`wIndex 0x0b00`), u8:
+  1 = source 7 (internal), 2, 3, 4 = the external sources 8, 9, 10. The host then reads each source's
+  `CLOCK_VALID` (`wValue 0x0200`) and frequency; with nothing connected the external ones read invalid, 0 Hz.
+- Buffer size sends nothing to the device (only the Windows driver).
+
+On Linux `snd-usb-audio` sets the rate when a stream opens and picks a valid clock itself (at plug-in:
+"clock source 8 is not valid, cannot use; found and selected valid clock source 7"). The names of
+sources 8–10 are in string descriptors 26–28.
 
 ## Input settings (section 1)
 | id | kind | setting |
@@ -164,7 +188,6 @@ input's name and settings, the mixer configuration and the whole gain matrix (so
 about 0.3 s. The first time on a fresh Windows (the mixer off) it wrote back the values it had just read.
 
 ## Not seen yet
-- Turning the mixer off ("Mixer Bypass"), and the speaker A/B bits' meaning in each switching mode.
-- Polarity (if the Quantum has it), the clock source and sample rate (probably the audio class requests
-  on interface 0), scenes (probably the service's own, like the mix).
+- The names of the external clock sources, and the speaker A/B bits' meaning in each switching mode.
+- Polarity (if the Quantum has it), scenes (probably the service's own, like the mix).
 - What the device does with the mix when it powers up without a host (does it keep the last one?).
