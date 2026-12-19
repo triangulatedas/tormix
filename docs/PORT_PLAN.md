@@ -441,6 +441,11 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
 4. **MIDI:** port list, rig routing, virtual ports, SysEx on the real devices.
 5. **Audio:** RtAudio's JACK back end, served by PipeWire (`pipewire-jack`), ALSA as fallback, the system backend (`backends/system`), device
    lost/driver volume, latency limit, recording and export.
+   Checked at the screen on the dev machine (2026-12-19): recording and export work, with
+   the computer's own audio. The rig's interfaces are still to come.
+4b. **One ALSA client for Tormix's MIDI** (before or with step 4 on the rig box): libremidi
+   makes a sequencer client per opened port (6 "Tormix" clients here); programs share about
+   64, so a rig of 20 ports takes 20. libremidi's shared context: one client, its ports under it.
 6. **VST3:** load `.so` plug-ins from `~/.vst3`, `/usr/lib/vst3`, `/usr/local/lib/vst3`;
    X11 plug-in windows (XWayland) and the run loop; rack pictures later. HALion, The Grand
    and Arturia have no Linux versions: try them through yabridge (Wine), and native ones
