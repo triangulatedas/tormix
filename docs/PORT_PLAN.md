@@ -471,7 +471,8 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    leaves out what the dependencies would install. The installed Tormix takes over a login
    entry a build in `build-linux` made. Release build with makepkg's flags; the tests run in
    `check()`. makepkg writes the new version into the PKGBUILD each time (a changed file in git).
-   To try at the screen: the app menu entry and its icon, the window's icon, the login entry.
+   Checked at the screen (2026-12-19): installed with `makepkg -si`, Tormix is in the app menu
+   with its icon, the taskbar shows its icon, and the login entry now starts `/usr/bin/tormix`.
 
 Where the work happens (2026-12-18): steps 1–3, and what can be tried without the rig in 5
 and 6 (the computer's own audio, native plug-ins), on the Linux dev machine (TriOS, no rig).
