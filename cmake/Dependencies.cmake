@@ -46,7 +46,8 @@ execute_process(COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_LIST_DIR}/patch_libr
 if(NOT patch_result EQUAL 0)
   message(FATAL_ERROR "cmake/patch_libremidi.cmake failed on ${libremidi_SOURCE_DIR}")
 endif()
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/patch_libremidi.cmake)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/patch_libremidi.cmake
+                                                            ${CMAKE_CURRENT_LIST_DIR}/PatchText.cmake)
 
 # --- RtAudio: audio out for software instruments (CoreAudio on macOS; WASAPI/ASIO, ALSA/JACK later) ---
 FetchContent_Declare(rtaudio

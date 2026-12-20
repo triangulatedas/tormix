@@ -12,8 +12,9 @@
 # top edge or far to a side, out of reach. A window with a title bar now keeps all of the
 # bar's height inside, and at least 8 font sizes of its width (or all of a narrower window).
 # Run in the downloaded source folder (FetchContent's PATCH_COMMAND); a second run changes nothing.
-set(file imgui.cpp)
-file(READ ${file} src)
+include(${CMAKE_CURRENT_LIST_DIR}/PatchText.cmake)
+
+tormix_patch_read(imgui.cpp)
 set(note "Tormix (cmake/patch_imgui.cmake)")
 
 set(avoid_from "        //GetForegroundDrawList()->AddRect(r_avoid.Min, r_avoid.Max, IM_COL32(255, 0, 255, 255));\n\n        return FindBestWindowPosForPopupEx(tooltip_pos, window->Size, &window->AutoPosLastDirection, r_outer, r_avoid, ImGuiPopupPositionPolicy_Tooltip);")
@@ -25,15 +26,7 @@ set(order_to "    if (policy == ImGuiPopupPositionPolicy_Tooltip || policy == Im
 set(clamp_from "    window->Pos = ImClamp(window->Pos, visibility_rect.Min - size_for_clamping, visibility_rect.Max);\n}")
 set(clamp_to "    window->Pos = ImClamp(window->Pos, visibility_rect.Min - size_for_clamping, visibility_rect.Max);\n    // ${note}: the title bar stays within reach: all its height, a good part of its width.\n    if (!(window->Flags & ImGuiWindowFlags_NoTitleBar))\n    {\n        const ImVec2 pad = ImMax(g.Style.DisplayWindowPadding, g.Style.DisplaySafeAreaPadding);\n        const float keep = ImMin(window->Size.x, g.FontSize * 8.0f);\n        window->Pos.x = ImClamp(window->Pos.x, visibility_rect.Min.x - pad.x - window->Size.x + keep, visibility_rect.Max.x + pad.x - keep);\n        window->Pos.y = ImClamp(window->Pos.y, visibility_rect.Min.y - pad.y, ImMax(visibility_rect.Min.y - pad.y, visibility_rect.Max.y + pad.y - window->TitleBarHeight));\n    }\n}")
 
-foreach(part avoid order clamp)
-  string(FIND "${src}" "${${part}_from}" at)
-  if(at EQUAL -1)
-    string(FIND "${src}" "${${part}_to}" done)
-    if(done EQUAL -1)
-      message(FATAL_ERROR "patch_imgui.cmake: imgui.cpp's ${part} code isn't as expected; check the patch")
-    endif()
-  else()
-    string(REPLACE "${${part}_from}" "${${part}_to}" src "${src}")
-  endif()
-endforeach()
-file(WRITE ${file} "${src}")
+tormix_patch("imgui.cpp's tooltip placement" "${avoid_from}" "${avoid_to}")
+tormix_patch("imgui.cpp's popup directions" "${order_from}" "${order_to}")
+tormix_patch("imgui.cpp's window clamp" "${clamp_from}" "${clamp_to}")
+tormix_patch_write(imgui.cpp)
