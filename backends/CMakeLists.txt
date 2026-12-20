@@ -29,7 +29,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_libraries(tormix_backend_quantum PRIVATE PkgConfig::TORMIX_QUANTUM_SYSTEMD)
 endif()
 
-# Focusrite Scarlett 2nd gen (and later Scarlett 2 protocol devices): direct USB control.
+# Focusrite Scarlett 2nd gen (and later Scarlett 2 protocol devices): direct USB control on
+# macOS and Windows, the kernel driver's ALSA controls on Linux.
 if(APPLE)
   set(TORMIX_SCARLETT2_USB scarlett2/src/usb_mac.mm)
 elseif(WIN32)
@@ -37,9 +38,14 @@ elseif(WIN32)
 else()
   set(TORMIX_SCARLETT2_USB scarlett2/src/usb_none.cpp)
 endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  list(APPEND TORMIX_SCARLETT2_USB scarlett2/src/alsa_linux.cpp)
+endif()
 add_library(tormix_backend_scarlett2 STATIC
   scarlett2/src/protocol.cpp
   scarlett2/src/client.cpp
+  scarlett2/src/connection.cpp
+  scarlett2/src/alsa_connection.cpp
   scarlett2/src/device_model.cpp
   scarlett2/src/scarlett2_backend.cpp
   ${TORMIX_SCARLETT2_USB})
@@ -51,6 +57,9 @@ if(APPLE)
     "-framework Foundation" "-framework IOKit" "-framework IOUSBHost")
 elseif(WIN32)
   target_link_libraries(tormix_backend_scarlett2 PRIVATE cfgmgr32)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package(ALSA REQUIRED)
+  target_link_libraries(tormix_backend_scarlett2 PRIVATE ALSA::ALSA)
 endif()
 
 # Any audio interface through the system's audio (Core Audio), with Tormix's software mixer.

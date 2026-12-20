@@ -693,8 +693,37 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    `Instrument::openEditor`'s `scale`). Dexed 866x674 opens at 1254x976, sharp; Surge XT and
    Odin 2 the same. Not followed while open (X11 tells no change).
    Pianoteq taken off the plan (2026-12-19): not part of the user's setup.
+   **Steinberg Licensing in Wine (2026-12-20, Ubuntu's Wine 10.0, `~/.wine`):** the Activation
+   Manager's Setup.exe quits without a window; its parts install by hand
+   (`vc_redist.x64.exe /install /quiet`, then `msiexec /i SteinbergActivationManager.msi`). Its
+   sign-in opens the Linux browser, which hands back through `net-steinberg-activation-manager://`
+   links: Linux needs a handler for them, a desktop file in `~/.local/share/applications`
+   (`Exec=env WINEPREFIX=… wine ".../SteinbergActivationManager.exe" --redirect %u`,
+   `MimeType=x-scheme-handler/net-steinberg-activation-manager;`, then `xdg-mime default`).
+   With it, signing in works, and The Grand 3 activated on the laptop.
+   **But The Grand 3 (3.10) doesn't start in Wine 10:** its standalone asks for DirectComposition
+   (`DCompositionCreateDevice`), a stub in Wine (`fixme:dcomp`), gets E_NOTIMPL (0x80004001),
+   shows "serious graphic driver related issue" and shuts itself down. Reporting Windows 7
+   doesn't avoid it. Stock Wine has no DirectComposition yet; the community Cubase-under-Wine
+   build (Wine 11.17 Staging + its own fixes, a Flatpak; Steinberg forum, 2026-11-30) carries
+   it as an open change. To try next: the plug-in through yabridge (likely the same graphics
+   code), then that Wine build, or Steinberg's instruments stay on the Mac for now.
 7. **Scarlett** (see above). On Windows: through Focusrite's driver (`usb_win.cpp`, see
    "The Scarlett on Windows"); reads and writes work (settings, mixes, routing).
+   **Linux, begun (2026-12-20), on the Ubuntu laptop:** way (b), the kernel driver's ALSA
+   controls (Ubuntu's kernel 7.0 has them on for the 18i20 2nd gen: 278 controls, no option
+   needed). The backend now works through a `Connection` (`connection.hpp`): Tormix's own USB
+   protocol on macOS and Windows (the old code, moved), the driver's controls on Linux
+   (`alsa_connection.cpp`, the mapping, tested with simulated controls; `alsa_linux.cpp`,
+   alsa-lib). Routing by the driver's names for destinations and sources, mixes on its dB scale
+   (-80 .. +12 in 0.5 dB, the same grid), line outs, monitor mute/dim/knob, standalone, sync,
+   firmware ("Firmware Version", card control); the serial from sysfs. Its "Level Meter" comes
+   in destination order, each source's level already at every destination it feeds: turned
+   back into the device's meter order for the backend. The driver saves settings itself.
+   Read on the 18i20 (2026-12-20): firmware 1653, serial 02002675; routing, outputs, knob and
+   mix gains the same as `amixer` reads. Not yet: levels with a signal, and any write on the
+   device (built and tested with simulated controls; ask first). The driver also offers the
+   clock source ("Clock Source Clock Source"), which the backend doesn't show yet.
 8. **Quantum** (see above; investigation first, with the user). The plan, agreed 2026-12-19:
    "The Quantum HD 8 on Linux" above (USB captures of Universal Control in a Windows VM on the
    Ubuntu laptop).
@@ -742,6 +771,9 @@ AppIndicator extension), dialogs, notifications, plug-in windows and their scale
 Where the work happens (2026-12-18): steps 1–3, and what can be tried without the rig in 5
 and 6 (the computer's own audio, native plug-ins), on the Linux dev machine (TriOS, no rig).
 The rig parts (4, the rig side of 5, 7, 8) on a second TriOS machine connected to the rig.
+**Changed (2026-12-20):** the port goes on on the Ubuntu 26.04 laptop, rig parts included: the
+Quantum HD 8, the Scarlett 18i20, the X-Touch, the KeyLab mkII 88 and the MIDISPORT 2x2 are
+plugged in there.
 
 Then Windows 11, same order (build, shell, MIDI via Windows MIDI Services, ASIO/WASAPI,
 HWND plug-in windows, Quantum via Universal Control for Windows, Scarlett via the

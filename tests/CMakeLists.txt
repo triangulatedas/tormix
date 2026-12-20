@@ -19,6 +19,7 @@ add_executable(tormix_tests
   test_xtouch.cpp
   test_scarlett2.cpp
   test_scarlett2_backend.cpp
+  test_scarlett2_alsa.cpp
   test_system_backend.cpp
   test_quantum_backend.cpp
   test_quantum_usb.cpp
