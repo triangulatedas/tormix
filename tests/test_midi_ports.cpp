@@ -14,11 +14,11 @@
 
 #include "tormix/midi/ports.hpp"
 
-#include <unistd.h>
-
 using namespace tormix::midi;
 
 #if defined(__linux__)
+#include <unistd.h>
+
 namespace {
 
 std::optional<PortRef> through(const std::vector<PortInfo>& list) {
