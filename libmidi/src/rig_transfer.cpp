@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <format>
 #include <set>
 #include <sstream>
@@ -97,6 +98,18 @@ std::string_view systemName() {
 #else
   return "Linux";
 #endif
+}
+
+RigTransfer makeRigTransfer(Rig rig, const std::filesystem::path& rigFolder, std::vector<PortInfo> inputs,
+                            const std::vector<PortInfo>& outputs) {
+  RigTransfer t;
+  t.exported = std::format("{:%FT%TZ}", std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
+  t.system = systemName();
+  t.files = rigFiles(rig, rigFolder);
+  t.rig = std::move(rig);
+  t.ports = std::move(inputs);
+  t.ports.insert(t.ports.end(), outputs.begin(), outputs.end());
+  return t;
 }
 
 std::string rigTransferJson(const RigTransfer& t) {

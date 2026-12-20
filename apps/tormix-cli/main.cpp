@@ -1413,13 +1413,7 @@ int cmdMidiRigExport(const Options& o) {
     return 1;
   }
   Ports ports;
-  RigTransfer t;
-  t.exported = std::format("{:%FT%TZ}", std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
-  t.system = systemName();
-  t.rig = std::move(*rig);
-  t.files = rigFiles(t.rig, file.parent_path());
-  t.ports = ports.inputs();
-  for (auto& p : ports.outputs()) t.ports.push_back(std::move(p));
+  const auto t = makeRigTransfer(std::move(*rig), file.parent_path(), ports.inputs(), ports.outputs());
   if (auto w = tormix::platform::writeFileAtomic(o.args[2], rigTransferJson(t)); !w) {
     std::println(stderr, "{}: {}", o.args[2], w.error());
     return 1;

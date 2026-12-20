@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <string>
@@ -93,6 +94,25 @@ TEST_CASE("rig transfer: the file keeps the rig, its ports, files and devices") 
   CHECK(back->files == t.files);  // binary bytes too
   REQUIRE(back->devices.size() == 1);
   CHECK(back->devices[0].find("ledBrightness") != std::string::npos);
+}
+
+TEST_CASE("rig transfer: made here, stamped, with this system's name, its files and ports") {
+  const auto dir = std::filesystem::temp_directory_path() / std::format("tormix-rigmake-{}", std::rand());
+  std::filesystem::create_directories(dir);
+  auto rig = macRig().rig;
+  const auto t = makeRigTransfer(rig, dir, {port(Direction::In, "X-Touch INT", "X-Touch")},
+                                 {port(Direction::Out, "X-Touch INT", "X-Touch"), port(Direction::Out, "INTEGRA-7", "INTEGRA-7")});
+  CHECK(t.system == systemName());
+  REQUIRE(t.exported.size() == 20);  // "2026-12-20T14:02:23Z"
+  CHECK(t.exported[10] == 'T');
+  CHECK(t.exported.back() == 'Z');
+  CHECK(t.rig.tracks.size() == rig.tracks.size());
+  CHECK(t.files == rigFiles(rig, dir));
+  REQUIRE(t.ports.size() == 3);
+  CHECK(t.ports[0].direction == Direction::In);
+  CHECK(t.ports[2].ref.name == "INTEGRA-7");
+  CHECK(t.devices.empty());
+  std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("rig transfer: a bare rig.json, and files that aren't rigs") {

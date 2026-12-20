@@ -40,6 +40,12 @@ struct RigTransfer {
 // "macOS", "Linux" or "Windows": the system this runs on.
 [[nodiscard]] std::string_view systemName();
 
+// The rig as it is here, for a file: stamped now and with this system's name, its files from
+// `rigFolder` (rigFiles), the connected ports inputs first. The audio interfaces' settings are
+// the caller's to add (`devices`).
+[[nodiscard]] RigTransfer makeRigTransfer(Rig rig, const std::filesystem::path& rigFolder, std::vector<PortInfo> inputs,
+                                          const std::vector<PortInfo>& outputs);
+
 [[nodiscard]] std::string rigTransferJson(const RigTransfer& t);
 [[nodiscard]] std::expected<RigTransfer, std::string> parseRigTransfer(std::string_view text);
 

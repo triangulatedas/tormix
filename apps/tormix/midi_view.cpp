@@ -259,14 +259,7 @@ void MidiView::saveUiPrefs() {
 }
 
 midi::RigTransfer MidiView::exportRig() const {
-  midi::RigTransfer t;
-  t.exported = std::format("{:%FT%TZ}", std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
-  t.system = midi::systemName();
-  t.rig = rig_;
-  t.files = midi::rigFiles(rig_, settingsDir());
-  t.ports = engine_.inputs();
-  t.ports.insert(t.ports.end(), engine_.outputs().begin(), engine_.outputs().end());
-  return t;
+  return midi::makeRigTransfer(rig_, settingsDir(), engine_.inputs(), engine_.outputs());
 }
 
 std::expected<void, std::string> MidiView::importRig(midi::Rig rig, const std::map<std::string, std::string>& files) {
