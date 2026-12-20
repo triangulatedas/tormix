@@ -523,7 +523,7 @@ void App::drawSends(const DeviceModel& m, const surface::DeviceLayout& layout, i
         changed = true;
       }
       if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s send: %s  (double-click = off)", layout.mixLabelFor(mix).c_str(), formatValue(*p).c_str());
+        ImGui::SetTooltip("%s send: %s  (double-click = off)", layout.mixLabelFor(mix).c_str(), shownValue(*p).c_str());
       linkedFloat(m, layout, id, changed, v);
     } else {
       ImGui::Dummy(ImVec2(col, d + ImGui::GetTextLineHeight()));
@@ -605,7 +605,7 @@ void App::busFader(const char* id, const std::string& base, float w, ImU32 accen
   const std::array meterIds{base + ".l", base + ".r"};
   if (const auto f = stripFader(id, levelId, w, ImGui::GetTextLineHeightWithSpacing(), accent, meterIds)) {
     floatControl(levelId, f->changed, f->value);
-    centeredText(formatValue(*f->param), w);
+    centeredText(shownValue(*f->param), w);
   }
 }
 
@@ -636,7 +636,7 @@ void App::drawPreamp(const Channel& ch, float w, const Channel* partner) {
   ImGui::PushID(ch.number);
   if (hasPreamp(ch.number, ch.kind)) {
     float g = session().getFloat(in + ".gain").value_or(0.0f);
-    const auto text = formatValue(*session().param(in + ".gain"));
+    const auto text = shownValue(*session().param(in + ".gain"));
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (w - d) * 0.5f);
     const bool changed = ui::knob("gain", &g, d, text.c_str());
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Preamp gain, 0 to +75 dB");
@@ -649,7 +649,7 @@ void App::drawPreamp(const Channel& ch, float w, const Channel* partner) {
   } else if (const auto* tp = session().param(in + ".trim"); tp && hasTrim(ch.number, ch.kind)) {
     // Line inputs without a preamp: trim, -12..+12 dB around 0 dB.
     float t = session().getFloat(in + ".trim").value_or(0.5f);
-    const auto text = formatValue(*tp);
+    const auto text = shownValue(*tp);
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (w - d) * 0.5f);
     bool changed = ui::knob("trim", &t, d, text.c_str(), 0, true, 0.5f);
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
@@ -863,7 +863,7 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
     if (!blocked.empty()) {
       blockedValue(blocked, w);
     } else {
-      centeredText(outOfMixer ? std::string("not in mix") : formatValue(*f->param), w, outOfMixer ? theme::kTextMuted : 0u);
+      centeredText(outOfMixer ? std::string("not in mix") : shownValue(*f->param), w, outOfMixer ? theme::kTextMuted : 0u);
       if (outOfMixer && ImGui::IsItemHovered()) ImGui::SetTooltip("Not in the mixer: moving the fader adds it");
     }
   } else {
@@ -971,10 +971,10 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
     if (!blocked.empty()) {
       blockedValue(blocked, w);
     } else if (std::abs(vb - v) > 0.002f) {
-      centeredText(std::format("{} | {:.3f}", formatValue(*f->param), vb), w, theme::kValueMismatch);
+      centeredText(std::format("{} | {:.3f}", shownValue(*f->param), vb), w, theme::kValueMismatch);
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("L and R levels differ; moving the fader sets both");
     } else {
-      centeredText(formatValue(*f->param), w);
+      centeredText(shownValue(*f->param), w);
     }
   }
   faderPanel.end();
@@ -1035,7 +1035,7 @@ void App::volumeKnob(const std::string& id, const char* label, float w) {
   centeredText(label, w, theme::kMasterText);
   float v = session().getFloat(id).value_or(0.0f);
   const float d = std::min(w, 44.0f);
-  const auto text = formatValue(*p);
+  const auto text = shownValue(*p);
   ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (w - d) * 0.5f);
   const bool changed = ui::knob(id.c_str(), &v, d, text.c_str());
   floatControl(id, changed, v);
@@ -1303,7 +1303,7 @@ void App::drawLinkMeters(const Channel& ch, const Channel* partner, float w) {
     y += barH + gap;
     const std::string out = param && !param->info.label.empty() ? param->info.label : l.paramId;
     tip += off ? std::format("\n  {}: nothing routed to it", out)
-               : std::format("\n  {} -> {}: {}", formatValue(*param), out,
+               : std::format("\n  {} -> {}: {}", shownValue(*param), out,
                              v.db <= ui::kMeterFloorDb ? std::string("silent") : std::format("{:.0f} dBFS", v.db));
   }
   ImGui::InvisibleButton("##linkmeter", ImVec2(w + markW, h));

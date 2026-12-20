@@ -507,6 +507,15 @@ int main(int argc, char** argv) {
     cfg.OversampleH = 2;
     cfg.OversampleV = 1;
     cfg.PixelSnapH = true;
+    // Latin, plus the infinity sign of "-∞ dB" (a fader all the way down).
+    static ImVector<ImWchar> ranges;
+    if (ranges.empty()) {
+      ImFontGlyphRangesBuilder b;
+      b.AddRanges(io.Fonts->GetGlyphRangesDefault());
+      b.AddChar(0x221E);
+      b.BuildRanges(&ranges);
+    }
+    cfg.GlyphRanges = ranges.Data;
     const float px = tormix::theme::kTypeUiBody * density * uiScale;
     auto* data = const_cast<unsigned char*>(tormix_font_ui);
     if (!io.Fonts->AddFontFromMemoryTTF(data, static_cast<int>(tormix_font_ui_size), px, &cfg)) {

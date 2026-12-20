@@ -22,6 +22,14 @@
 namespace tormix::desktop {
 
 // A strip's colour by channel kind, when the device sets none.
+// A value as the screen shows it: formatValue's "-inf dB" with the infinity sign ("-∞ dB").
+// The controllers' displays keep formatValue's text, as they have only ASCII.
+inline std::string shownValue(const Param& p) {
+  auto text = formatValue(p);
+  if (text.starts_with("-inf")) text.replace(1, 3, "\xE2\x88\x9E");  // U+221E
+  return text;
+}
+
 inline ImU32 kindColor(ChannelKind kind) {
   switch (kind) {
     case ChannelKind::Analog: return theme::kKindAnalog;
