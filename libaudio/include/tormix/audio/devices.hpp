@@ -37,6 +37,11 @@ std::vector<SystemDevice> systemDevices();
 void setCardChannelNames(const std::string& card, std::vector<std::string> inputs, std::vector<std::string> outputs);
 // Goes up each time setCardChannelNames() changes something: names read before are stale.
 [[nodiscard]] unsigned cardChannelNamesVersion();
+// Whether the audio device called `device` is the interface a mixer backend calls `name` with
+// that serial: by name (matchDevice), or on Linux by the serial in its PipeWire node names
+// ("alsa_input.usb-Focusrite_Scarlett_18i20_USB_02002675-00..."), as the names differ there
+// ("Scarlett 18i20 USB Pro" for the mixer's "Scarlett 18i20 2nd Gen"). Asks the system.
+[[nodiscard]] bool isInterface(std::string_view device, std::string_view name, std::string_view serial);
 // Whether the device called `name` is the one a setting means: that name, or one containing
 // it (case ignored; a setting may hold part of it, "INTEGRA-7" for "Roland: INTEGRA-7 48kHz").
 // An ASIO driver (Windows) is named for a family: it matches a setting that holds its name

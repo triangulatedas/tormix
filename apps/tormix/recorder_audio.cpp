@@ -35,6 +35,14 @@ void RecorderAudio::start(const std::vector<std::string>& tracks, double at, std
   tape_.start(tracks, at, caughtFrom.value_or(NAN));
 }
 
+std::string RecorderAudio::inputOwner(std::string_view trackId) {
+  // "in:<device id>:<channel>"
+  if (!trackId.starts_with("in:")) return {};
+  const auto rest = trackId.substr(3);
+  const auto colon = rest.rfind(':');
+  return colon == std::string_view::npos ? std::string{} : std::string(rest.substr(0, colon));
+}
+
 void RecorderAudio::startCapture(double at) {
   std::vector<std::string> ids;
   for (const auto& c : capture_) ids.push_back(c.id);
@@ -87,6 +95,11 @@ audio::AudioTape::Source RecorderAudio::resolve(const Track& t, const Stream& st
   }
   if (stream.device.empty()) {
     why = "The audio stream isn't open";
+    return s;
+  }
+  // Another interface's input: the stream has a channel by that label too ("In 1"), but not this one.
+  if (const auto owner = inputOwner(t.id); !owner.empty() && !stream.mixer.empty() && owner != stream.mixer) {
+    why = std::format("{} is on another interface: Tormix's audio runs on {} (Settings > Audio)", t.source, stream.device);
     return s;
   }
   if (stream.inputs == 0) {

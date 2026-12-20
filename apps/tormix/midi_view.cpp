@@ -134,7 +134,7 @@ void MidiView::update() {
     const auto streamDevice = soft_.streamDevice();
     recAudio_.update(*deck_, reelFolder_,
                      {streamDevice, soft_.streamInputs(), instrumentsPair(), loopbacks_,
-                      !streamDevice.empty() && audio::computer::device() == streamDevice});
+                      !streamDevice.empty() && audio::computer::device() == streamDevice, streamMixer_});
     soft_.setRecorder(&recAudio_.tape(), recAudio_.wanted());
     soft_.update(rig_, engine_, audioTarget_, paused_);
     // A preset Tormix chose itself (the plug-in's first): remember which, so its name shows.

@@ -46,7 +46,12 @@ class RecorderAudio : public midi::TapeAudio {
     std::map<std::string, Loopback> loopbacks;
     // Linux: other programs play into Tormix (computer_sound.hpp) on Play 1/2 of this device.
     bool computerOnFirstPair = false;
+    // The mixer device (DeviceInfo::id) whose interface the stream is open on; "" = none known.
+    // A track of another one's input ("in:<device>:<n>") can't record from this stream.
+    std::string mixer;
   };
+  // The mixer device an input track belongs to ("in:quantum-QT9:11" -> "quantum-QT9"); "" for others.
+  [[nodiscard]] static std::string inputOwner(std::string_view trackId);
   // Every frame: follows the tape's audio tracks and the reel's folder.
   void update(midi::Deck& deck, const std::filesystem::path& reelFolder, const Stream& stream);
   // ---- the master export's real-time pass (docs/EXPORT.md, "Master"; main thread) ----

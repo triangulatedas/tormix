@@ -531,6 +531,24 @@ bool matchDevice(std::string_view name, std::string_view setting) {
          (platform::containsNoCase(setting, "Scarlett") || platform::containsNoCase(setting, "Clarett"));
 }
 
+bool isInterface(std::string_view device, std::string_view name, std::string_view serial) {
+  if (device.empty()) return false;
+  if (!name.empty() && matchDevice(device, name)) return true;
+#if defined(__linux__)
+  if (serial.size() < 4) return false;  // too short to tell one apart
+  const auto graph = pw::graph();
+  if (!graph) return false;
+  for (const auto& node : graph->nodes) {
+    const auto d = graph->devices.find(node.device);
+    if (node.description != device && (d == graph->devices.end() || d->second != device)) continue;
+    if (node.name.starts_with("alsa_") && node.name.contains(serial)) return true;
+  }
+#else
+  (void)serial;
+#endif
+  return false;
+}
+
 std::optional<SystemDevice> findSystemDevice(std::string_view setting) {
   auto all = systemDevices();
   if (auto it = std::ranges::find(all, setting, &SystemDevice::name); it != all.end()) return std::move(*it);

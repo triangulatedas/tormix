@@ -658,7 +658,16 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    them (the kernel driver doesn't give them): its In 1-8 are found by place only.
    **Not understood yet:** after the first take, playing it back in the loop left seven empty
    takes (about 1 ms each, at 0:00, within 3 s); the user pressed Record once. Not seen again
-   (a second take, played in the loop: one take). Still to come: a device lost while it plays.
+   (a second take, played in the loop: one take).
+   Recording from the Scarlett 18i20 USB Pro (2026-12-20): In 1, by place (its inputs have no
+   names on Linux), 7 s with the voice in it; heard in Headphones 1 once Line 7/8 took Playback
+   3/4 (Tormix's pair; the user's routing has 1/2 there, put back). Found on the way: with
+   Tormix's audio on the HD 8, the Scarlett's In 1 track recorded the HD 8's In 1 (same label).
+   Now a track of another interface's input says so instead (`RecorderAudio::Stream::mixer`,
+   `audio::isInterface`: by name, or on Linux by the serial in PipeWire's node names). Nothing
+   on screen says Tormix plays on 3/4, and the Scarlett 2nd gen meters destinations, so a pair
+   no output takes shows no level.
+   Still to come: a device lost while it plays.
    **Ubuntu (2026-12-19):** Ubuntu's `pipewire-jack` puts PipeWire's libjack in
    `/usr/lib/<arch>/pipewire-0.3/jack/`, beside the real JACK's libjack (`libjack-jackd2-0`),
    which is the one that loads; Tormix found no JACK server and fell back to bare ALSA (the

@@ -230,6 +230,20 @@ void App::update() {
   {
     const auto now = std::chrono::steady_clock::now();
     midi_->setReelFolder(recorder_.reelFolder());
+    {
+      // Which mixer device the audio stream's interface is: asked again when either changes.
+      const auto device = midi_->streamDevice();
+      std::string ids;
+      for (const auto& d : devices_)
+        if (const auto& m = d.session->model()) ids += m->info.id + ";";
+      if (device != streamMixerFor_.first || ids != streamMixerFor_.second) {
+        streamMixerFor_ = {device, ids};
+        std::string mixer;
+        for (const auto& d : devices_)
+          if (const auto& m = d.session->model(); m && audio::isInterface(device, m->info.name, m->info.serial)) mixer = m->info.id;
+        midi_->setStreamMixer(std::move(mixer));
+      }
+    }
     midi_->setLoopbacks(loopbacks_.connect(recorder_.surfaceTracks(), midi_->instrumentsPair(), devices_,
                                            [this](MixerSession& s, std::string_view id, ParamValue v) { return setParam(s, id, v); }));
     if (lastFrame_ != std::chrono::steady_clock::time_point{}) recorder_.update(std::chrono::duration<double>(now - lastFrame_).count());

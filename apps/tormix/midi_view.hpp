@@ -114,6 +114,9 @@ class MidiView {
   void setReelFolder(std::filesystem::path folder) { reelFolder_ = std::move(folder); }
   // The recorder's USB tracks of other apps: the loopback each records from (set by the app).
   void setLoopbacks(std::map<std::string, RecorderAudio::Stream::Loopback> l) { loopbacks_ = std::move(l); }
+  // The mixer device whose interface the audio stream is open on ("" = none known).
+  void setStreamMixer(std::string id) { streamMixer_ = std::move(id); }
+  [[nodiscard]] std::string streamDevice() const { return soft_.streamDevice(); }
   [[nodiscard]] double instrumentsLevelDb() const { return rig_.audio.levelDb; }  // Settings > Audio
   // The USB pair Tormix's instruments play into (0-based first channel: 2 = USB 3/4). Without
   // instruments: 3/4 (the click plays there), or 1/2 on an interface with only those.
@@ -327,6 +330,7 @@ class MidiView {
   RecorderAudio recAudio_;
   std::filesystem::path reelFolder_;
   std::map<std::string, RecorderAudio::Stream::Loopback> loopbacks_;
+  std::string streamMixer_;
   midi::Engine engine_;
   std::unique_ptr<midi::Deck> deck_ = std::make_unique<midi::Deck>(engine_);  // the recorder's tape; after the engine
   midi::Rig rig_;  // the UI's copy; the engine has its own

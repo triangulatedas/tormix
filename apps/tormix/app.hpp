@@ -168,6 +168,7 @@ class App {
   };
   std::optional<RigImport> rigImport_;
   bool askRigImport_ = false;
+  std::pair<std::string, std::string> streamMixerFor_;  // the stream device and device ids it was found for
   std::filesystem::path pendingRigImport_;
   // When status_ last changed (ImGui time): a new message shows in every view for a while,
   // since many come from actions that don't belong to the view shown (reel links, slots).

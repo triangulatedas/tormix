@@ -285,6 +285,13 @@ TEST_CASE("audio: inputs found by the mixer's label in the interface's channel n
   CHECK(inputsFor(ca, "Mic / Line 7") == std::vector<int>{6});
 }
 
+TEST_CASE("audio: an audio device and the mixer device it is") {
+  CHECK(tormix::audio::isInterface("Quantum HD 8 Pro", "Quantum HD 8", ""));  // by name
+  CHECK_FALSE(tormix::audio::isInterface("Quantum HD 8 Pro", "Scarlett 18i20 2nd Gen", ""));
+  CHECK_FALSE(tormix::audio::isInterface("", "Quantum HD 8", ""));            // no stream
+  CHECK_FALSE(tormix::audio::isInterface("No Such Device", "Other", "ZZZZ0000"));  // nothing by that name has the serial
+}
+
 TEST_CASE("audio: a sound card's channel names from its mixer backend") {
   const auto before = tormix::audio::cardChannelNamesVersion();
   tormix::audio::setCardChannelNames("usb-Test_Card-00", {"In 1", "ADAT In 1"}, {"Main Left", "Main Right"});
