@@ -67,6 +67,7 @@ class UsbConnection final : public Connection {
   std::expected<std::vector<std::uint32_t>, std::string> readMeters() override { return client_.getMeters(); }
 
   std::expected<void, std::string> apply(const Plan& plan) override {
+    if (plan.clockSource) return std::unexpected("the clock is set through the system's audio driver here");
     Writes on(client_);
     if (plan.routing)
       if (auto w = client_.setRouting(*plan.routing); !w) return w;

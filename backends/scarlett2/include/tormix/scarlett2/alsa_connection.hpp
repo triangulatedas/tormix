@@ -11,6 +11,8 @@
 //               Enum" ("SW", "HW": follows the knob)
 //   monitor     "Mute Playback Switch", "Dim Playback Switch", "Master HW Playback Volume"
 //   device      "Standalone Switch", "Sync Status" ("Unlocked", "Locked"), "Firmware Version"
+//   clock       the USB clock selector, "Clock Source Clock Source" on the 18i20 (its choices
+//               as the device names them: "Internal", "S/PDIF", "ADAT"); optional
 //   levels      "Level Meter": one per destination, in destination order
 // The driver keeps settings over power-off itself, a while after the last change.
 

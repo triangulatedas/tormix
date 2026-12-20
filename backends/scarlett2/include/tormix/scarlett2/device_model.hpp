@@ -48,6 +48,11 @@ struct DeviceState {
   std::vector<int> routing;  // source flat index per destination (decodeRouting)
   bool standalone = false;
   bool locked = false;
+  // The clock's choices as the connection names them ("Internal", "S/PDIF", "ADAT") and the
+  // one in use; none when the connection can't set the clock (direct USB: the driver of the
+  // system's audio does).
+  std::vector<std::string> clockSources;
+  int clockSource = -1;
   // Monitor section and line outputs, per line out in device order.
   std::vector<int> lineVolume;  // dB, -127..0
   std::vector<bool> lineMute;
@@ -88,6 +93,7 @@ struct DeviceState {
 struct Change {
   std::optional<std::pair<int, int>> route;  // destination, source (flat indexes)
   std::optional<bool> standalone;
+  std::optional<float> clockSource;  // the parameter's value: a choice of DeviceState::clockSources
   struct Output {
     enum class What : std::uint8_t { Volume, Mute, Knob };
     int pair = 1;
@@ -126,6 +132,7 @@ struct Plan {
   };
   std::vector<Config> configs;  // in order
   std::optional<bool> standalone;
+  std::optional<int> clockSource;   // index into DeviceState::clockSources
   bool save = false;                // settings changed: keep them over power-off (later)
   std::vector<std::string> errors;  // changes that can't be made, readable
 };

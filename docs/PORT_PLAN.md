@@ -733,8 +733,12 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    back, both lines, confirmed and read back (raw 113, 110, 113). Routing (2026-12-20): To
    computer 18 from ADAT 8 to Off and back (raw 18, 0, 18), only that destination written, the
    other outputs' routing the same afterwards. Not yet: mute, standalone and the knob switch
-   (built and tested with simulated controls; ask first). The driver also offers the
-   clock source ("Clock Source Clock Source"), which the backend doesn't show yet.
+   (built and tested with simulated controls; ask first). Clock source (2026-12-20):
+   the driver's USB clock selector ("Clock Source Clock Source", its choices as the device
+   names them) is the parameter `device.clockSource`, as the Quantum's, a setting that goes
+   into exports; read on the 18i20: ADAT, locked. Over direct USB (macOS, Windows) the system's
+   audio driver sets the clock, so it isn't shown there. Not yet written on the device: it
+   follows the HD 8 over ADAT, and switching would unlock it.
    **X-Touch on Linux (2026-12-20), at the rig:** found once ports were named as on the Mac
    ("X-Touch INT"); added in Settings > Controller, it drives the HD 8's mix: strip colours,
    button lights, motor faders following the mix, the encoders in all their modes, Select,

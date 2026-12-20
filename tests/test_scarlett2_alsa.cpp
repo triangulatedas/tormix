@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <map>
@@ -257,4 +258,47 @@ TEST_CASE("scarlett2 backend: through the driver's controls") {
   REQUIRE(changed);
   CHECK(f->at("Line 03 Playback Volume") == 127);
   backend->stop();
+}
+
+TEST_CASE("scarlett2 alsa: the clock source, with the driver's own choices") {
+  FakeControls* f = nullptr;
+  auto c = connect(f);
+  f->at("Clock Source Clock Source") = 2;  // ADAT
+  DeviceState s;
+  REQUIRE(c->readState(s));
+  CHECK(s.clockSources == std::vector<std::string>{"Internal", "S/PDIF", "ADAT"});
+  CHECK(s.clockSource == 2);
+
+  const auto model = makeDeviceModel(m18i20(), "02002675", 1653, s);
+  const auto* p = model.find("device.clockSource");
+  REQUIRE(p);
+  CHECK(p->info.kind == ParamKind::Enum);
+  CHECK(p->info.enumLabels == s.clockSources);
+  CHECK_FALSE(p->info.readOnly);
+  CHECK_FALSE(p->info.transient);  // a setting: it goes into an export
+  CHECK(enumIndex(*p) == 2u);
+
+  auto change = changeFor(m18i20(), "device.clockSource", enumValue(0, 3));
+  REQUIRE(change);
+  const std::array changes{*change};
+  const auto plan = planChanges(m18i20(), s, changes);
+  REQUIRE(plan.errors.empty());
+  REQUIRE(plan.clockSource == 0);
+  REQUIRE(c->apply(plan));
+  CHECK(f->at("Clock Source Clock Source") == 0);
+}
+
+TEST_CASE("scarlett2 alsa: no clock source shown when the driver has none") {
+  auto controls = std::make_unique<FakeControls>();
+  controls->controls.erase("Clock Source Clock Source");
+  auto c = connectAlsa(std::move(controls), m18i20(), "x");
+  REQUIRE(c);
+  DeviceState s;
+  REQUIRE((*c)->readState(s));
+  CHECK(s.clockSources.empty());
+  CHECK_FALSE(makeDeviceModel(m18i20(), "x", 1, s).find("device.clockSource"));
+  Change change;
+  change.clockSource = 0.0f;
+  const std::array changes{change};
+  CHECK_FALSE(planChanges(m18i20(), s, changes).errors.empty());
 }

@@ -82,6 +82,11 @@ class AlsaConnection final : public Connection {
                                            "controls on with the snd-usb-audio option device_setup=1)",
                                            n));
     if (auto fw = controls_->read(kFirmware); fw && !fw->empty()) firmware_ = static_cast<std::uint32_t>(fw->front());
+    // The clock: the USB audio clock selector, named by the device ("Clock Source Clock Source"
+    // on the 18i20). Not every model has one.
+    if (const auto it = std::ranges::find_if(names, [](const std::string& n) { return n.contains("Clock Source"); });
+        it != names.end() && !controls_->items(*it).empty())
+      clockControl_ = *it;
     // The sources by the driver's names: every routing choice lists the same.
     for (int s = 0; s < sourceCount(model_); ++s)
       if (const auto p = sourceAt(model_, s)) sourceByItem_[sourceItem(*p)] = s;
@@ -132,6 +137,12 @@ class AlsaConnection final : public Connection {
     s.mute = *mute != 0;
     s.dim = *dim != 0;
     s.knobDb = lineDb(*knob);
+    if (!clockControl_.empty()) {
+      auto clock = value(clockControl_);
+      if (!clock) return std::unexpected("clock: " + clock.error());
+      s.clockSources = controls_->items(clockControl_);
+      s.clockSource = *clock >= 0 && static_cast<std::size_t>(*clock) < s.clockSources.size() ? static_cast<int>(*clock) : -1;
+    }
     state = std::move(s);
     return {};
   }
@@ -222,6 +233,10 @@ class AlsaConnection final : public Connection {
     }
     if (plan.standalone)
       if (auto w = controls_->write(kStandalone, *plan.standalone ? 1 : 0); !w) return w;
+    if (plan.clockSource) {
+      if (clockControl_.empty()) return std::unexpected("the driver offers no clock source for this Scarlett");
+      if (auto w = controls_->write(clockControl_, *plan.clockSource); !w) return w;
+    }
     return {};
   }
 
@@ -271,6 +286,7 @@ class AlsaConnection final : public Connection {
   std::string serial_;
   std::uint32_t firmware_ = 0;
   std::vector<std::string> lineVolume_;  // per line out
+  std::string clockControl_;             // "" = none
   std::map<std::string, int, std::less<>> sourceByItem_;
 };
 

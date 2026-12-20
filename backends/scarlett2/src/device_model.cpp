@@ -112,6 +112,7 @@ int mixerInputOf(const Model& m, std::span<const int> routing, int source) {
 
 constexpr std::string_view kStandalone = "device.standalone";
 constexpr std::string_view kLocked = "device.clock.locked";
+constexpr std::string_view kClockSource = "device.clockSource";  // as the Quantum's
 constexpr std::string_view kMute = "device.mute";
 constexpr std::string_view kDim = "device.dim";
 constexpr std::string_view kKnob = "device.monitorKnob";
@@ -185,6 +186,9 @@ std::vector<std::pair<std::string, ParamValue>> stateValues(const Model& m, cons
   }
   out.emplace_back(std::string(kStandalone), state.standalone ? 1.0f : 0.0f);
   out.emplace_back(std::string(kLocked), state.locked ? 1.0f : 0.0f);
+  if (state.clockSource >= 0 && static_cast<std::size_t>(state.clockSource) < state.clockSources.size())
+    out.emplace_back(std::string(kClockSource),
+                     enumValue(static_cast<std::size_t>(state.clockSource), state.clockSources.size()));
 
   // Outputs (when read): per pair, from its left line.
   const auto lines = static_cast<std::size_t>(lineOutCount(m));
@@ -311,6 +315,14 @@ DeviceModel makeDeviceModel(const Model& m, std::string_view serial, std::uint32
   toggle(std::string(kStandalone), std::format("data/{:#x}", m.config.standalone), false,
          "Standalone (keeps routing without a computer)", "Device");
   toggle(std::string(kLocked), "sync", true, "Clock locked", "Device");
+  if (!state.clockSources.empty()) {
+    Param p;
+    p.info = ParamInfo{.id = std::string(kClockSource), .nativeId = "clock", .kind = ParamKind::Enum, .min = 0,
+                       .max = static_cast<double>(state.clockSources.size() - 1), .units = {}, .curve = Curve::Linear,
+                       .enumLabels = state.clockSources, .enumBlocked = {}, .readOnly = false, .label = "Clock source",
+                       .group = "Device", .transient = false};
+    add(std::move(p));
+  }
 
   for (auto& [id, v] : stateValues(m, state))
     if (auto* p = dm.find(id)) p->value = v;
@@ -348,6 +360,10 @@ std::expected<Change, std::string> changeFor(const Model& m, std::string_view pa
   Change c;
   if (paramId == kStandalone) {
     c.standalone = on;
+    return c;
+  }
+  if (paramId == kClockSource) {  // its choices are the device's: planChanges knows them
+    c.clockSource = *f;
     return c;
   }
   if (paramId == kMute) {
@@ -429,6 +445,12 @@ Plan planChanges(const Model& m, const DeviceState& state, std::span<const Chang
       routed = true;
     }
     if (ch.standalone) plan.standalone = ch.standalone;
+    if (ch.clockSource) {
+      if (const auto i = enumIndex(*ch.clockSource, state.clockSources.size()))
+        plan.clockSource = static_cast<int>(*i);
+      else
+        plan.errors.push_back("This Scarlett's clock source can't be set here");
+    }
     if (ch.monitorMute) config(c.dimMute, 1, *ch.monitorMute ? 1 : 0, activate::DimMute);
     if (ch.monitorDim) config(c.dimMute + 1, 1, *ch.monitorDim ? 1 : 0, activate::DimMute);
     if (ch.output) {
