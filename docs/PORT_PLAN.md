@@ -726,6 +726,11 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    yet: levels with a signal, and the other writes (built and tested with simulated controls;
    ask first, one kind at a time). The driver also offers the
    clock source ("Clock Source Clock Source"), which the backend doesn't show yet.
+   **X-Touch on Linux (2026-12-20), at the rig:** found once ports were named as on the Mac
+   ("X-Touch INT"); added in Settings > Controller, it drives the HD 8's mix: strip colours,
+   button lights, motor faders following the mix, the encoders in all their modes, Select,
+   Mute, Solo and Rec checked by the user. The KeyLab mkII 88's faders (its DAW port) move the
+   same channels, and the X-Touch's faders follow them.
    **Rig export and import (2026-12-20):** the user's rig is set up on the Mac, so the whole
    rig moves in one file (docs/RIG_TRANSFER.md): MIDI setup, its files, the connected ports
    and every audio interface's settings. Ports are matched across systems (same name, similar
@@ -773,8 +778,10 @@ Ubuntu smoke test (2026-12-19), in an ubuntu:26.04 container on the Ubuntu 26.04
 (GNOME 50 on Wayland): builds with GCC 15.2, all 358 tests pass (ALSA and PipeWire reachable),
 and the app's mixer and recorder draw on GNOME (screenshot mode, own window buttons, ~110 fps).
 One warning only Ubuntu showed (its GCC turns on `_FORTIFY_SOURCE`: `(void)` doesn't silence
-`write()`'s unused result; `(void)!` does). Not yet tried on GNOME: the tray (Ubuntu's
-AppIndicator extension), dialogs, notifications, plug-in windows and their scale.
+`write()`'s unused result; `(void)!` does). Not yet tried on GNOME: the open dialog,
+notifications, plug-in windows and their scale. Works on Ubuntu's GNOME (2026-12-20): the tray
+(the icon in the top bar, AppIndicator extension; its menu), and the save dialog (Export rig:
+the rig, 40 MIDI ports, the HD 8's 758 and the 18i20's 490 settings in one file).
 
 Where the work happens (2026-12-18): steps 1–3, and what can be tried without the rig in 5
 and 6 (the computer's own audio, native plug-ins), on the Linux dev machine (TriOS, no rig).
