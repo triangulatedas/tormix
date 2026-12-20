@@ -61,10 +61,10 @@ struct FakeControls final : tormix::mixer::AlsaControls {
     controls["Master HW Playback Volume"] = Control{{91}, {}, -127.0, 1.0};
     controls["Mute Playback Switch"] = Control{};
     controls["Dim Playback Switch"] = Control{};
-    controls["Standalone Switch"] = Control{{1}};
+    controls["Standalone Switch"] = Control{{1}, {}};
     controls["Sync Status"] = Control{{1}, {"Unlocked", "Locked"}};
-    controls["Firmware Version"] = Control{{1653}};
-    controls["Level Meter"] = Control{std::vector<long>(56, 0)};
+    controls["Firmware Version"] = Control{{1653}, {}};
+    controls["Level Meter"] = Control{std::vector<long>(56, 0), {}};
     controls["Clock Source Clock Source"] = Control{{0}, {"Internal", "S/PDIF", "ADAT"}};
   }
 
