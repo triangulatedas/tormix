@@ -37,6 +37,9 @@ Seen from the service, in order:
 
 - **Sequence numbers start at 1** after opening, and go up by one. A message with sequence 1001 as
   the first got no answer; the same message with 1 did (2026-12-19).
+- **After 255 comes 1 again** (never 0): Universal Control's sequence runs 1..255, 1..255 through
+  every capture. The device doesn't answer 256: Tormix lost it every 255 messages (about 9 s of
+  status at 30 a second) until it wrapped as Universal Control does (2026-12-20).
 
 ## Messages
 Little endian. Every message gets an answer on 0x81 with the same sequence number.

@@ -9,6 +9,8 @@ namespace {
 constexpr auto kTimeout = std::chrono::milliseconds(1000);
 // Answers to other messages (a late one after a timeout) are skipped; this many at most.
 constexpr int kMaxSkipped = 8;
+// The device answers sequence numbers 1 to 255 only; Universal Control goes from 255 back to 1.
+constexpr std::uint32_t kLastSeq = 255;
 }  // namespace
 
 std::expected<void, std::string> Client::open() {
@@ -31,7 +33,8 @@ std::expected<Message, std::string> Client::exchange(Message m) {
   if (m.op != kGet && !writes_)
     return std::unexpected(std::format("refused: {} {} would change the device, and writes are off",
                                        fourccText(m.op), fourccText(m.kind)));
-  m.seq = ++seq_;
+  seq_ = seq_ % kLastSeq + 1;
+  m.seq = seq_;
   m.fromDevice = false;
   const auto out = encode(m);
   if (out.size() > maxMessage_)

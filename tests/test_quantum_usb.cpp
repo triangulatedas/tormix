@@ -351,6 +351,26 @@ TEST_CASE("quantum usb client: an answer to an earlier message is skipped") {
   CHECK(link.answers.empty());
 }
 
+TEST_CASE("quantum usb client: the sequence goes from 255 back to 1, as Universal Control's") {
+  FakeLink link;
+  Client client(link);
+  REQUIRE(client.open());
+  const auto* l = findLayout(0x0210);
+  REQUIRE(l != nullptr);
+  Message reply = makeStatusRequest(0, l->size);
+  reply.op = kReply;
+  reply.fromDevice = true;
+  for (int i = 0; i < 300; ++i) {
+    link.answers.push_back(encode(reply));
+    REQUIRE(client.readStatus(*l));
+  }
+  REQUIRE(link.sent.size() == 300);
+  CHECK(decode(link.sent[0])->seq == 1);
+  CHECK(decode(link.sent[254])->seq == 255);
+  CHECK(decode(link.sent[255])->seq == 1);
+  CHECK(decode(link.sent[299])->seq == 45);
+}
+
 // ---- the backend ----
 
 namespace {

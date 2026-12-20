@@ -108,7 +108,7 @@ class Client {
  private:
   Link& link_;
   bool writes_ = false;
-  std::uint32_t seq_ = 0;
+  std::uint32_t seq_ = 0;  // the last message's: 1..255, then 1 again
   std::uint16_t version_ = 0;
   std::uint32_t maxMessage_ = 2048;
 };
