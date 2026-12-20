@@ -755,6 +755,15 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    into exports; read on the 18i20: ADAT, locked. Over direct USB (macOS, Windows) the system's
    audio driver sets the clock, so it isn't shown there. Not yet written on the device: it
    follows the HD 8 over ADAT, and switching would unlock it.
+   **The Scarlett's audio in PipeWire (2026-12-20):** Ubuntu's alsa-ucm-conf (1.2.15) gives the
+   18i20 2nd gen the 3rd gen's layout (20 capture channels, S24_3LE; the 2nd gen has 18, S32_LE):
+   PipeWire logged the errors, named the card "Scarlett 18i20 USB [ALSA UCM error]" and split it
+   into stereo devices joined by loopbacks, through which Tormix got 13.3 ms from key to sound at
+   128 samples. `installer/linux/70-tormix-scarlett.conf` (in the package, beside the Quantum's):
+   Pro Audio first for every Scarlett, and UCM off for the 18i20 2nd gen (1235:8201). Tried on
+   the laptop (in `~/.config/wireplumber/wireplumber.conf.d`, WirePlumber restarted): "Scarlett
+   18i20 USB Pro", 18 in, 20 out, 2.7 ms; no UCM errors; the kernel driver's controls (the
+   backend) unaffected.
    **X-Touch on Linux (2026-12-20), at the rig:** found once ports were named as on the Mac
    ("X-Touch INT"); added in Settings > Controller, it drives the HD 8's mix: strip colours,
    button lights, motor faders following the mix, the encoders in all their modes, Select,

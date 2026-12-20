@@ -154,6 +154,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # The Quantum in PipeWire: its Pro Audio profile by default (WirePlumber), and its channels as
   # stereo pairs while it is plugged in (a user service the udev rule starts).
   install(FILES "${PROJECT_SOURCE_DIR}/installer/linux/70-tormix-quantum.conf"
+                "${PROJECT_SOURCE_DIR}/installer/linux/70-tormix-scarlett.conf"
           DESTINATION ${CMAKE_INSTALL_DATADIR}/wireplumber/wireplumber.conf.d COMPONENT tormix)
   configure_file("${PROJECT_SOURCE_DIR}/installer/linux/tormix-quantum-pairs@.service.in"
                  "${CMAKE_CURRENT_BINARY_DIR}/tormix-quantum-pairs@.service" @ONLY)
