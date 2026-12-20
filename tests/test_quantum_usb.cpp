@@ -398,6 +398,27 @@ void putFloat(std::vector<std::uint8_t>& b, std::size_t at, float v) {
   for (int i = 0; i < 4; ++i) b[at + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(u >> (8 * i));
 }
 
+// Where the HD 8's status (firmware 3.03, as captured) holds what the tests set: written out
+// here, not taken from the backend's layout, so a wrong offset there shows.
+namespace at {
+constexpr std::size_t kOutputMeters = 144;  // a float per output channel
+constexpr std::size_t kMute = 280;          // 0 off, 2 on
+constexpr std::size_t kMain = 284;
+constexpr std::size_t kDim = 288;
+constexpr std::size_t kMuteButton = 292;
+constexpr std::size_t kPhones1 = 296;
+constexpr std::size_t kPhones2 = 300;
+constexpr std::size_t kMainEncoder = 304;
+constexpr std::size_t kSpeakerSwitching = 308;
+constexpr std::size_t kSpeaker = 312;
+constexpr std::size_t kLed = 316;
+constexpr std::size_t kFirmware = 320;
+constexpr std::size_t kSpdifSource = 344;
+// Input `ch` (0 = In 1): its gain, trim, whether it has trim instead of gain, and its link.
+constexpr std::size_t input(std::size_t ch) { return 348 + 19 * ch; }
+constexpr std::size_t kGain = 0, kTrim = 4, kTrimInput = 8, kLinked = 13;
+}  // namespace at
+
 // The device's side: its status, which a test changes, and whether it is plugged in.
 struct FakeQuantum {
   std::mutex m;
@@ -411,29 +432,29 @@ struct FakeQuantum {
   int gainsWritten = 0;                              // gains in the mprm messages
 
   FakeQuantum() {
-    putFloat(status, 284, -16.85f);  // main
-    putFloat(status, 288, -10.0f);   // dim amount
-    status[292] = 1;                 // mute button: Dim
-    putFloat(status, 296, -27.85f);  // phones 1
-    putFloat(status, 300, -96.0f);   // phones 2
-    status[304] = 5;                 // main encoder 1-8
-    status[308] = 26;                // speaker switching A - B
-    status[312] = 1;                 // speaker A
-    status[316] = 60;                // LED
-    for (std::size_t i = 0; i < 10; ++i) status[320 + i] = static_cast<std::uint8_t>("v3.03.1122"[i]);
-    status[344] = 15;                // S/PDIF source: S/PDIF Out
-    putFloat(status, 348, 2.0f);     // In 1 gain
-    putFloat(status, 352, 6.0f);     // In 1 trim
-    status[348 + 13] = 1;            // In 1 linked
-    status[348 + 19 + 13] = 1;       // In 2 linked
-    putFloat(status, 0, 0.5f);       // In 1 level
+    putFloat(status, at::kMain, -16.85f);
+    putFloat(status, at::kDim, -10.0f);
+    status[at::kMuteButton] = 1;        // Dim
+    putFloat(status, at::kPhones1, -27.85f);
+    putFloat(status, at::kPhones2, -96.0f);
+    status[at::kMainEncoder] = 5;       // 1-8
+    status[at::kSpeakerSwitching] = 26; // A - B
+    status[at::kSpeaker] = 1;           // A
+    status[at::kLed] = 60;
+    for (std::size_t i = 0; i < 10; ++i) status[at::kFirmware + i] = static_cast<std::uint8_t>("v3.03.1122"[i]);
+    status[at::kSpdifSource] = 15;      // S/PDIF Out
+    putFloat(status, at::input(0) + at::kGain, 2.0f);
+    putFloat(status, at::input(0) + at::kTrim, 6.0f);
+    status[at::input(0) + at::kLinked] = 1;
+    status[at::input(1) + at::kLinked] = 1;
+    putFloat(status, 0, 0.5f);          // In 1's level, the first input meter
   }
   // The output meters a mixer mode shows: none in bypass (1), every mix in Analog + ADAT (3), all
   // but the ADAT Out mixes (5..12, meters 10..25) in Analog Out (5). Called with q->m held.
   void mixerMeters(int mode) {
     for (std::size_t j = 0; j < 32; ++j) {
       const bool adat = j >= 10 && j < 26;
-      putFloat(status, 144 + 4 * j, mode == 1 || (mode == 5 && adat) ? 0.0f : 1e-8f);
+      putFloat(status, at::kOutputMeters + 4 * j, mode == 1 || (mode == 5 && adat) ? 0.0f : 1e-8f);
     }
   }
 };
@@ -457,7 +478,7 @@ struct FakeQuantumLink final : Link {
       ++q->writes;
       // A global int setting lands in the status where the device reports it (the LED here).
       if (m->op == kSet && m->kind == kInt && m->section == kSectionGlobal && m->body.size() >= 12 && m->body[4] == 15)
-        std::copy_n(m->body.begin() + 8, 4, q->status.begin() + 316);
+        std::copy_n(m->body.begin() + 8, 4, q->status.begin() + at::kLed);
       if (m->op == kSet && m->kind == tormix::quantum::usb::kGains)
         if (auto g = tormix::quantum::usb::parseGains(*m))
           for (const auto& x : *g) {
@@ -519,6 +540,14 @@ tormix::quantum::UsbOpener opener(std::shared_ptr<FakeQuantum> q) {
   };
 }
 
+// The HD 8 as the model tests start (TEST_CASE_FIXTURE): the fake device and its layout.
+struct Hd8 {
+  std::shared_ptr<FakeQuantum> q = std::make_shared<FakeQuantum>();
+  Device d = fakeDevice(q);
+  const StatusLayout* l = findLayout(0x0210);
+  Hd8() { REQUIRE(l != nullptr); }
+};
+
 float value(const tormix::DeviceModel& m, std::string_view id) {
   const auto* p = m.find(id);
   REQUIRE_MESSAGE(p != nullptr, id);
@@ -527,11 +556,7 @@ float value(const tormix::DeviceModel& m, std::string_view id) {
 
 }  // namespace
 
-TEST_CASE("quantum usb model: names from the device, settings from the status") {
-  auto q = std::make_shared<FakeQuantum>();
-  const auto d = fakeDevice(q);
-  const auto* l = findLayout(0x0210);
-  REQUIRE(l != nullptr);
+TEST_CASE_FIXTURE(Hd8, "quantum usb model: names from the device, settings from the status") {
   auto s = parseStatus(q->status, *l);
   REQUIRE(s);
   const auto m = tormix::quantum::usbDeviceModel(d, *l, *s, std::nullopt);
@@ -602,11 +627,7 @@ TEST_CASE("quantum usb model: names from the device, settings from the status") 
   for (std::size_t k = 0; k < m.mixes.size(); ++k) CHECK(meters[36 + 2 * k].id == std::format("mix.{}.l", m.mixes[k].id));
 }
 
-TEST_CASE("quantum usb model: the main encoder is off while speaker switching is on") {
-  auto q = std::make_shared<FakeQuantum>();
-  const auto d = fakeDevice(q);
-  const auto* l = findLayout(0x0210);
-  REQUIRE(l != nullptr);
+TEST_CASE_FIXTURE(Hd8, "quantum usb model: the main encoder is off while speaker switching is on") {
   auto blockedIn = [&](const std::vector<std::pair<std::string, tormix::ParamValue>>& values) {
     const auto it = std::ranges::find(values, std::string("device.mainOutVolumeLink.blocked"),
                                       &std::pair<std::string, tormix::ParamValue>::first);
@@ -625,12 +646,12 @@ TEST_CASE("quantum usb model: the main encoder is off while speaker switching is
   CHECK(tormix::formatValue(*m.find("device.mainOutVolumeLink")) == "1-8");  // its value is kept
   CHECK(m.find("device.speakerSelectMode.blocked") == nullptr);  // no rule for the others
 
-  q->status[308] = 30;  // A - A + B
+  q->status[at::kSpeakerSwitching] = 30;  // A - A + B
   s = parseStatus(q->status, *l);
   REQUIRE(s);
   CHECK(blockedIn(tormix::quantum::usbValues(d, *l, *s, std::nullopt)) == "Off while speaker switching is on");
 
-  q->status[308] = 0;  // off
+  q->status[at::kSpeakerSwitching] = 0;  // off
   s = parseStatus(q->status, *l);
   REQUIRE(s);
   CHECK(blockedIn(tormix::quantum::usbValues(d, *l, *s, std::nullopt)).empty());
@@ -652,7 +673,7 @@ TEST_CASE("quantum usb backend: connects, follows the front panel, refuses chang
   // Mute pressed on the device.
   {
     std::lock_guard lock(q->m);
-    q->status[280] = 2;
+    q->status[at::kMute] = 2;
   }
   auto changed = test::waitEvent<ValueChangedEvent>(*b, seen);
   REQUIRE(changed);
@@ -688,13 +709,9 @@ TEST_CASE("quantum usb backend: connects, follows the front panel, refuses chang
   CHECK(q->writes == 0);  // nothing but reads went to the device
 }
 
-TEST_CASE("quantum usb writes: each status setting as Universal Control sends it") {
+TEST_CASE_FIXTURE(Hd8, "quantum usb writes: each status setting as Universal Control sends it") {
   using tormix::enumValue;
   using tormix::quantum::usbWrite;
-  auto q = std::make_shared<FakeQuantum>();
-  const auto d = fakeDevice(q);
-  const auto* l = findLayout(0x0210);
-  REQUIRE(l != nullptr);
   auto s = parseStatus(q->status, *l);
   REQUIRE(s);
   auto m = tormix::quantum::usbDeviceModel(d, *l, *s, std::nullopt);
@@ -880,11 +897,7 @@ TEST_CASE("quantum usb backend: the mixer mode follows the meters, and is set") 
   b->stop();
 }
 
-TEST_CASE("quantum usb names: Tormix's copy, written as St32, Universal Control's name for none") {
-  auto q = std::make_shared<FakeQuantum>();
-  const auto d = fakeDevice(q);
-  const auto* l = findLayout(0x0210);
-  REQUIRE(l != nullptr);
+TEST_CASE_FIXTURE(Hd8, "quantum usb names: Tormix's copy, written as St32, Universal Control's name for none") {
   CHECK(l->inputs[0].defaultName == "In  1");
   CHECK(l->inputs[9].defaultName == "S/PDIF  2");
   CHECK(l->inputs[25].defaultName == "ADAT  16");
@@ -965,12 +978,8 @@ TEST_CASE("quantum usb backend: names are kept, and written at connect once ther
   std::filesystem::remove_all(dir);
 }
 
-TEST_CASE("quantum usb mix: Universal Control's default, and the gains it makes") {
+TEST_CASE_FIXTURE(Hd8, "quantum usb mix: Universal Control's default, and the gains it makes") {
   using tormix::quantum::usb::kGainOff;
-  auto q = std::make_shared<FakeQuantum>();
-  const auto d = fakeDevice(q);
-  const auto* l = findLayout(0x0210);
-  REQUIRE(l != nullptr);
   auto s = parseStatus(q->status, *l);
   REQUIRE(s);
   const auto m = tormix::quantum::usbDeviceModel(d, *l, *s, std::nullopt);
@@ -1133,7 +1142,7 @@ TEST_CASE("quantum usb backend: writes the LED brightness, and the status confir
   CHECK(std::get<float>(led->value) == doctest::Approx(0.4f));
   {
     std::lock_guard lock(q->m);
-    CHECK(q->status[316] == 40);
+    CHECK(q->status[at::kLed] == 40);
     CHECK(q->writes == 1);
   }
 
@@ -1146,11 +1155,7 @@ TEST_CASE("quantum usb backend: writes the LED brightness, and the status confir
   CHECK(q->writes == 2);
 }
 
-TEST_CASE("quantum usb model: clock, rate, and the channels off above 96 kHz") {
-  auto q = std::make_shared<FakeQuantum>();
-  const auto d = fakeDevice(q);
-  const auto* l = findLayout(0x0210);
-  REQUIRE(l != nullptr);
+TEST_CASE_FIXTURE(Hd8, "quantum usb model: clock, rate, and the channels off above 96 kHz") {
   auto s = parseStatus(q->status, *l);
   REQUIRE(s);
   AudioState a{.clocks = {"Internal", "S/PDIF", "ADAT", "Wordclock"},
@@ -1190,11 +1195,7 @@ TEST_CASE("quantum usb model: clock, rate, and the channels off above 96 kHz") {
   CHECK(m.find("input.19.blocked") == nullptr);
 }
 
-TEST_CASE("quantum usb model: the phones' and S/PDIF's ADAT Out 9-16 choices off above 96 kHz") {
-  auto q = std::make_shared<FakeQuantum>();
-  const auto d = fakeDevice(q);
-  const auto* l = findLayout(0x0210);
-  REQUIRE(l != nullptr);
+TEST_CASE_FIXTURE(Hd8, "quantum usb model: the phones' and S/PDIF's ADAT Out 9-16 choices off above 96 kHz") {
   auto s = parseStatus(q->status, *l);
   REQUIRE(s);
   AudioState a{.clocks = {"Internal"}, .clock = 0, .clockValid = {true}, .rate = 48000};
@@ -1238,12 +1239,8 @@ TEST_CASE("quantum usb model: the phones' and S/PDIF's ADAT Out 9-16 choices off
   CHECK(m.find("device.phones1_src")->info.enumBlocked.empty());
 }
 
-TEST_CASE("quantum usb model: gain or trim per input, from the status") {
-  auto q = std::make_shared<FakeQuantum>();
-  const auto d = fakeDevice(q);
-  const auto* l = findLayout(0x0210);
-  REQUIRE(l != nullptr);
-  for (std::size_t ch = 0; ch < 6; ++ch) q->status[348 + 19 * ch + 8] = 1;  // as the HD 8 reports In 1-6
+TEST_CASE_FIXTURE(Hd8, "quantum usb model: gain or trim per input, from the status") {
+  for (std::size_t ch = 0; ch < 6; ++ch) q->status[at::input(ch) + at::kTrimInput] = 1;  // as the HD 8 reports In 1-6
   auto s = parseStatus(q->status, *l);
   REQUIRE(s);
   CHECK(s->inputs[0].trimInput);
@@ -1378,11 +1375,7 @@ TEST_CASE("quantum pairs: the PipeWire config") {
   CHECK(count("node.passive = true") == 30);
 }
 
-TEST_CASE("quantum usb model: an export holds the settings, names and mix, not the moment's state") {
-  auto q = std::make_shared<FakeQuantum>();
-  const auto d = fakeDevice(q);
-  const auto* l = findLayout(0x0210);
-  REQUIRE(l != nullptr);
+TEST_CASE_FIXTURE(Hd8, "quantum usb model: an export holds the settings, names and mix, not the moment's state") {
   auto s = parseStatus(q->status, *l);
   REQUIRE(s);
   const auto m = tormix::quantum::usbDeviceModel(d, *l, *s, std::nullopt);
