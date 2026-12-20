@@ -1731,12 +1731,12 @@ int cmdQuantumPairs(const Options& o) {
   }
   std::filesystem::path file = o.saveFile;
   if (o.run) {
-    const char* runtime = std::getenv("XDG_RUNTIME_DIR");
-    if (!runtime || !*runtime) {
+    const auto runtime = tormix::platform::runtimeDir();
+    if (runtime.empty()) {
       std::println(stderr, "XDG_RUNTIME_DIR isn't set: run it as the logged-in user");
       return 1;
     }
-    file = std::filesystem::path(runtime) / "tormix" / std::format("quantum-pairs-{}.conf", dev->serial.empty() ? "0" : dev->serial);
+    file = runtime / "tormix" / std::format("quantum-pairs-{}.conf", dev->serial.empty() ? "0" : dev->serial);
   }
   std::error_code ec;
   if (file.has_parent_path()) std::filesystem::create_directories(file.parent_path(), ec);
