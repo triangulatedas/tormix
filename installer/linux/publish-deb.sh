@@ -40,6 +40,8 @@ host=${REPO_PUBLISH_HOST:-${YABRIDGE_PUBLISH_HOST:-}}
 container=${REPO_CONTAINER:-${YABRIDGE_REPO_CONTAINER:-ironkey-apt-updater}}
 suite=${REPO_SUITE:-${YABRIDGE_SUITE:-stable}}
 [[ -n $host ]] || die "set REPO_PUBLISH_HOST (user@host) in the repository's .env"
+command -v dpkg-deb >/dev/null && command -v dpkg >/dev/null ||
+	die "needs dpkg and dpkg-deb, to read the packages (Ubuntu has them; Arch: pacman -S dpkg)"
 
 source_file=
 if [[ ${1:-} == --source ]]; then
@@ -73,7 +75,10 @@ for d in "${debs[@]}"; do
 	package=$(dpkg-deb -f "$d" Package)
 	version=$(dpkg-deb -f "$d" Version)
 	packages+=("$package")
-	published=$(in_repo "reprepro -b /repo --list-format '\${version}\n' list $suite $package" 2>/dev/null | head -1)
+	# Nothing listed: the repo hasn't got it. A failed ssh or docker exec stops here, saying why.
+	listed=$(in_repo "reprepro -b /repo --list-format '\${version}\n' list $suite $package") ||
+		die "couldn't ask the repo on $host for $package (ssh, or the container $container)"
+	published=${listed%%$'\n'*}
 	if [[ -z $published ]] || dpkg --compare-versions "$published" lt "$version"; then
 		echo "    $package: ${published:-none} -> $version"
 		add+=("$d")
@@ -94,7 +99,9 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/debs"
 cp "${add[@]}" "$stage/debs/"
-[[ -n $source_file ]] && cp "$source_file" "$stage/"
+if [[ -n $source_file ]]; then
+	cp "$source_file" "$stage/"
+fi
 cat >"$stage/add.sh" <<'EOF'
 # In the updater's container: $1 the unpacked upload, $2 the suite, $3 the source's folder
 # (sources/<it>/), then the packages to list.
