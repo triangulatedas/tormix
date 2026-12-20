@@ -3,6 +3,7 @@
 // interface's bulk pair, the status block, and what the USB descriptors tell about the device.
 // Pure functions, no I/O, so everything here is unit-testable.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -41,6 +42,46 @@ inline constexpr std::uint32_t kGains = fourcc("mprm");
 
 inline constexpr std::uint32_t kSectionGlobal = 0;
 inline constexpr std::uint32_t kSectionInput = 1;
+
+// The globals' setting ids (kSectionGlobal), as the status holds them and SetP takes them.
+namespace global {
+inline constexpr std::uint32_t kDimMute = 0;  // bits: 1 dim, 2 mute
+inline constexpr std::uint32_t kMuteButton = 1;
+inline constexpr std::uint32_t kMainOut = 2;  // dB
+inline constexpr std::uint32_t kDimAmount = 3;  // dB
+inline constexpr std::uint32_t kMainEncoder = 4;  // the outputs the main volume knob sets
+inline constexpr std::uint32_t kSpeakerMode = 5;  // kSpeakerModes
+inline constexpr std::uint32_t kSpeakers = 6;     // bits: 1 A, 2 B
+inline constexpr std::uint32_t kPhones1 = 7;      // dB
+inline constexpr std::uint32_t kPhones1Source = 8;  // a mix
+inline constexpr std::uint32_t kPhones2 = 9;
+inline constexpr std::uint32_t kPhones2Source = 10;
+inline constexpr std::uint32_t kSpdifSource = 11;  // a mix, or kSpdifOwnSource
+inline constexpr std::uint32_t kMixerMode = 14;    // StatusLayout::mixerModes' values
+inline constexpr std::uint32_t kLedBrightness = 15;  // percent
+}  // namespace global
+
+// An input's setting ids (kSectionInput, by channel).
+namespace input {
+inline constexpr std::uint32_t kName = 0;
+inline constexpr std::uint32_t kLink = 1;  // the pair, sent for both its channels
+inline constexpr std::uint32_t kGain = 2;  // dB
+inline constexpr std::uint32_t kTrim = 3;  // dB
+inline constexpr std::uint32_t kHpf = 4;
+inline constexpr std::uint32_t kPad = 5;
+inline constexpr std::uint32_t kAutoGain = 6;  // 1 starts it; it ends by itself
+inline constexpr std::uint32_t kPhantom = 10;
+}  // namespace input
+
+// The choices of the globals that are one, in the device's order, as Universal Control
+// names them; speaker switching's values in the order of its labels.
+inline constexpr std::array<std::string_view, 2> kMuteButtonLabels{"Mute", "Dim"};
+inline constexpr std::array<std::string_view, 7> kMainEncoderLabels{"None", "All", "1-2", "1-4", "1-6", "1-8", "All + ADAT"};
+inline constexpr std::array<std::string_view, 3> kSpeakerModeLabels{"Off", "A - B", "A - A + B"};
+inline constexpr std::array<std::int32_t, 3> kSpeakerModes{0, 26, 30};
+// The S/PDIF output's source that is no mix: the S/PDIF input passed through.
+inline constexpr std::int32_t kSpdifOwnSource = 15;
+inline constexpr std::string_view kSpdifOwnLabel = "S/PDIF Out";
 
 // One message. An ack (the device's answer to a SetP) is the 8-byte header alone: op == 0.
 struct Message {
@@ -212,19 +253,21 @@ struct Status {
 // A channel pair's name from its two channel names: "Main Left" + "Main Right" -> "Main",
 // "Output 3" + "Output 4" -> "Output 3/4"; otherwise "a + b".
 [[nodiscard]] std::string pairName(std::string_view left, std::string_view right);
-// The mixes' names, in mix-number order, from the device's channel names.
 // A channel's name ("" when the device has fewer).
 [[nodiscard]] std::string channelName(const StatusLayout::ChannelRef& c, const std::vector<std::string>& capture,
                                       const std::vector<std::string>& playback);
+// The mixes' names, in mix-number order, from the device's channel names.
 [[nodiscard]] std::vector<std::string> mixNames(const StatusLayout& layout, const std::vector<std::string>& capture,
                                                 const std::vector<std::string>& playback);
 
 // Names of the global settings by id (section 0), and of the input settings (section 1).
 [[nodiscard]] std::string_view globalName(std::uint32_t id);
 [[nodiscard]] std::string_view inputSettingName(std::uint32_t id);
-// The label of a choice setting's value ("Analog + ADAT" for mixer mode 3); "" if unknown.
-// `mixName` names mix numbers (phones and S/PDIF sources are mixes).
-[[nodiscard]] std::string globalValueText(const GlobalValue& v, const std::vector<std::string>& mixNames);
+// A global's value as text: a choice's label ("Analog + ADAT" for mixer mode 3), a level in
+// dB, else the number. `mixNames` names mix numbers (phones and S/PDIF sources are mixes);
+// `layout` the mixer modes.
+[[nodiscard]] std::string globalValueText(const GlobalValue& v, const std::vector<std::string>& mixNames,
+                                          const StatusLayout& layout);
 
 // ---- USB descriptors ----
 

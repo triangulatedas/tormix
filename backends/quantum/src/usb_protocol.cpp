@@ -352,62 +352,68 @@ std::vector<std::string> mixNames(const StatusLayout& layout, const std::vector<
 
 std::string_view globalName(std::uint32_t id) {
   switch (id) {
-    case 0: return "dim/mute";
-    case 1: return "mute button";
-    case 2: return "main out";
-    case 3: return "dim amount";
-    case 4: return "main encoder";
-    case 5: return "speaker switching";
-    case 6: return "speakers";
-    case 7: return "phones 1";
-    case 8: return "phones 1 source";
-    case 9: return "phones 2";
-    case 10: return "phones 2 source";
-    case 11: return "S/PDIF source";
-    case 14: return "mixer mode";
-    case 15: return "LED brightness";
+    case global::kDimMute: return "dim/mute";
+    case global::kMuteButton: return "mute button";
+    case global::kMainOut: return "main out";
+    case global::kDimAmount: return "dim amount";
+    case global::kMainEncoder: return "main encoder";
+    case global::kSpeakerMode: return "speaker switching";
+    case global::kSpeakers: return "speakers";
+    case global::kPhones1: return "phones 1";
+    case global::kPhones1Source: return "phones 1 source";
+    case global::kPhones2: return "phones 2";
+    case global::kPhones2Source: return "phones 2 source";
+    case global::kSpdifSource: return "S/PDIF source";
+    case global::kMixerMode: return "mixer mode";
+    case global::kLedBrightness: return "LED brightness";
     default: return "";
   }
 }
 
 std::string_view inputSettingName(std::uint32_t id) {
   switch (id) {
-    case 0: return "name";
-    case 1: return "link";
-    case 2: return "gain";
-    case 3: return "trim";
-    case 4: return "HPF";
-    case 5: return "pad";
-    case 6: return "auto gain";
-    case 10: return "48V";
+    case input::kName: return "name";
+    case input::kLink: return "link";
+    case input::kGain: return "gain";
+    case input::kTrim: return "trim";
+    case input::kHpf: return "HPF";
+    case input::kPad: return "pad";
+    case input::kAutoGain: return "auto gain";
+    case input::kPhantom: return "48V";
     default: return "";
   }
 }
 
-std::string globalValueText(const GlobalValue& v, const std::vector<std::string>& mixNames) {
+std::string globalValueText(const GlobalValue& v, const std::vector<std::string>& mixNames, const StatusLayout& layout) {
   if (v.isFloat) return std::format("{:.1f} dB", v.f);
   const auto i = v.i;
-  auto pick = [&](std::initializer_list<std::string_view> labels) -> std::string {
-    return i >= 0 && static_cast<std::size_t>(i) < labels.size() ? std::string(labels.begin()[i]) : std::to_string(i);
+  auto pick = [&](std::span<const std::string_view> labels) -> std::string {
+    return i >= 0 && static_cast<std::size_t>(i) < labels.size() ? std::string(labels[static_cast<std::size_t>(i)]) : std::to_string(i);
   };
   auto mix = [&]() -> std::string {
     return i >= 0 && static_cast<std::size_t>(i) < mixNames.size() ? mixNames[static_cast<std::size_t>(i)] : std::to_string(i);
   };
   switch (v.id) {
-    case 0: {
+    case global::kDimMute: {
       if (i == 0) return "off";
       std::string t = (i & 1) ? "dim" : "";
       if (i & 2) t += t.empty() ? "mute" : " + mute";
       return t;
     }
-    case 1: return pick({"Mute", "Dim"});
-    case 4: return pick({"None", "All", "1-2", "1-4", "1-6", "1-8", "All + ADAT"});
-    case 5: return i == 0 ? "Off" : i == 26 ? "A - B" : i == 30 ? "A - A + B" : std::to_string(i);
-    case 6: return i == 0 ? "-" : std::format("{}{}", (i & 1) ? "A" : "", (i & 2) ? "B" : "");
-    case 8:
-    case 10: return mix();
-    case 11: return i == 15 ? "S/PDIF Out" : mix();
-    case 14: return i == 1 ? "Mixer Bypass" : i == 3 ? "Analog + ADAT" : i == 5 ? "Analog Out" : std::to_string(i);
+    case global::kMuteButton: return pick(kMuteButtonLabels);
+    case global::kMainEncoder: return pick(kMainEncoderLabels);
+    case global::kSpeakerMode: {
+      const auto at = std::ranges::find(kSpeakerModes, i);
+      return at == kSpeakerModes.end() ? std::to_string(i) : std::string(kSpeakerModeLabels[static_cast<std::size_t>(at - kSpeakerModes.begin())]);
+    }
+    case global::kSpeakers: return i == 0 ? "-" : std::format("{}{}", (i & 1) ? "A" : "", (i & 2) ? "B" : "");
+    case global::kPhones1Source:
+    case global::kPhones2Source: return mix();
+    case global::kSpdifSource: return i == kSpdifOwnSource ? std::string(kSpdifOwnLabel) : mix();
+    case global::kMixerMode: {
+      const auto at = std::ranges::find(layout.mixerModes, i, &StatusLayout::MixerMode::value);
+      return at == layout.mixerModes.end() ? std::to_string(i) : at->label;
+    }
     default: return std::to_string(i);
   }
 }

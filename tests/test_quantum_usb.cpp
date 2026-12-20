@@ -187,11 +187,11 @@ TEST_CASE("quantum usb: the HD 8 status block") {
     return GlobalValue{};
   };
   CHECK(global(2).f == -18.5f);
-  CHECK(globalValueText(global(0), mixes) == "mute");
-  CHECK(globalValueText(global(5), mixes) == "A - B");
-  CHECK(globalValueText(global(8), mixes) == "Loopback 1");
-  CHECK(globalValueText({11, false, 15}, mixes) == "S/PDIF Out");
-  CHECK(globalValueText({14, false, 3}, mixes) == "Analog + ADAT");
+  CHECK(globalValueText(global(0), mixes, *l) == "mute");
+  CHECK(globalValueText(global(5), mixes, *l) == "A - B");
+  CHECK(globalValueText(global(8), mixes, *l) == "Loopback 1");
+  CHECK(globalValueText({11, false, 15}, mixes, *l) == "S/PDIF Out");
+  CHECK(globalValueText({14, false, 3}, mixes, *l) == "Analog + ADAT");
 
   CHECK_FALSE(parseStatus(std::span(body).first(100), *l));
 }

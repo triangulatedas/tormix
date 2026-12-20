@@ -1671,7 +1671,7 @@ int cmdQuantumProbe(const Options& o) {
   std::println("\nFirmware {}", status->firmware);
   std::println("\nSettings");
   for (const auto& g : status->globals)
-    std::println("  {:<18} {}", qu::globalName(g.id), qu::globalValueText(g, mixes));
+    std::println("  {:<18} {}", qu::globalName(g.id), qu::globalValueText(g, mixes, *layout));
 
   std::println("\nInputs");
   for (std::size_t i = 0; i < status->inputs.size(); ++i) {
