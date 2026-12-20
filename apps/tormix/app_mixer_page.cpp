@@ -193,6 +193,26 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
   const bool hasMixes = !m.mixes.empty();  // a device without a mixer (an interface's routing only)
   for (const auto& mix : m.mixes)  // main, the chosen aux mixes, and whatever is shown right now
     if (mix.id == "main" || layout.activeRoutes.contains(mix.id) || mix.id == layout.mix) faderMixes.push_back(&mix);
+  // The aux mixes to use: each gets a send knob on every channel and an aux master strip.
+  auto auxChecklist = [&] {
+    ImGui::TextDisabled("Each gets a place here, a send knob on every channel and an aux master strip");
+    ImGui::Separator();
+    for (const auto& mix : m.mixes) {
+      if (mix.id == "main") continue;
+      bool use = layout.activeRoutes.contains(mix.id);
+      const auto why = mixBlockedWhy(session(), mix.id);
+      if (!why.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+      if (ImGui::Checkbox(std::format("{}##{}", mixTitle(mix), mix.id).c_str(), &use)) {
+        if (use) layout.activeRoutes.insert(mix.id);
+        else layout.activeRoutes.erase(mix.id);
+        markLayoutDirty();
+      }
+      if (!why.empty()) {
+        ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", why.c_str());
+      }
+    }
+  };
   if (hasMixes) {
     // One dropdown: the mix the faders control, then the aux mixes you use; the list of
     // aux mixes to use is in it too.
@@ -201,8 +221,7 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
     const auto curIt = std::ranges::find(m.mixes, layout.mix, &Mix::id);
     const Mix* cur = curIt != m.mixes.end() ? &*curIt : faderMixes.front();
     auto swatchOf = [&](const Mix& mix) { return mix.id == "main" ? theme::kControlOn : mixColor(mix.id); };
-    if (ui::dropButton("##mixdrop", cur->label, w, {ui::Icon::Fader, 0, swatchOf(*cur), 0}) || std::exchange(openRoutes_, false))
-      ImGui::OpenPopup("##mixlist");
+    if (ui::dropButton("##mixdrop", cur->label, w, {ui::Icon::Fader, 0, swatchOf(*cur), 0})) ImGui::OpenPopup("##mixlist");
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip(cur->id == "main" ? "Faders control the main mix" : "Faders control the sends to %s  (G toggles)",
                         mixTitle(*cur).c_str());
@@ -230,25 +249,16 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
       }
       ImGui::Separator();
       if (ImGui::BeginMenu("Aux mixes you use")) {
-        ImGui::TextDisabled("Each gets a place here, a send knob on every channel and an aux master strip");
-        ImGui::Separator();
-        for (const auto& mix : m.mixes) {
-          if (mix.id == "main") continue;
-          bool use = layout.activeRoutes.contains(mix.id);
-          const auto why = mixBlockedWhy(session(), mix.id);
-          if (!why.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-          if (ImGui::Checkbox(std::format("{}##{}", mixTitle(mix), mix.id).c_str(), &use)) {
-            if (use) layout.activeRoutes.insert(mix.id);
-            else layout.activeRoutes.erase(mix.id);
-            markLayoutDirty();
-          }
-          if (!why.empty()) {
-            ImGui::PopStyleColor();
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", why.c_str());
-          }
-        }
+        auxChecklist();
         ImGui::EndMenu();
       }
+      ImGui::EndPopup();
+    }
+    // The same checklist on its own, where a strip's SENDS asked for it (at the mouse).
+    if (std::exchange(openRoutes_, false)) ImGui::OpenPopup("##auxmixes");
+    if (ImGui::BeginPopup("##auxmixes")) {
+      caption("AUX MIXES YOU USE");
+      auxChecklist();
       ImGui::EndPopup();
     }
     tb.endGroup();
@@ -461,6 +471,12 @@ void App::drawSends(const DeviceModel& m, const surface::DeviceLayout& layout, i
   ImGui::Dummy(ImVec2(0, 4));
   Inset panel(w);
   caption("SENDS", w);
+  // The caption opens the list of aux mixes, so sends can be added and removed after the first.
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    ImGui::SetTooltip("Click: choose the aux mixes that get a send knob");
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) openRoutes_ = true;
+  }
   if (routes.empty()) {
     ImGui::PushID("pickroutes");
     if (ImGui::Button("Choose...", ImVec2(w, 0))) openRoutes_ = true;
