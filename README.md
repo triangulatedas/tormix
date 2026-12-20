@@ -96,7 +96,7 @@ Other gear may well work; device-specific features need someone to add them.
 
 ## Status
 
-Tormix is a personal project, built for one real studio and growing one device at a time. It's **early (0.8)**: it works every day on **macOS** and on **Linux** (TriOS and Ubuntu), where it runs the whole rig, interface mixers included; the **Windows** port compiles and seems to work but isn't finished. Where each system stands: [docs/PORT_PLAN.md](docs/PORT_PLAN.md). Things will change, and saved files may change with them until 1.0.
+Tormix is a personal project, built for one real studio and growing one device at a time. It's **early (0.9)**: it works every day on **macOS** and on **Linux** (TriOS and Ubuntu), where it runs the whole rig, interface mixers included; the **Windows** port compiles and seems to work but isn't finished. Where each system stands: [docs/PORT_PLAN.md](docs/PORT_PLAN.md). Things will change, and saved files may change with them until 1.0.
 
 ## Getting it
 
