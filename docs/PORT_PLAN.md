@@ -439,9 +439,18 @@ Writes, one kind at a time with the user's go-ahead, each read back on the devic
   ADAT links aren't in the status and stay off. Tried on the HD 8: the copy seeded with Main's
   master at +0.1168 dB (what it held), so the whole matrix written at connect was Universal
   Control's of capture 10, bit for bit; USB 1/2 in Main to −6 dB (USB 2 followed) and back to 0.
-- Then: export and import of a device's settings (the user's idea, 2026-12-19), to carry the mix,
-  names and settings between computers: a file per device with what Tormix keeps (names, mix)
-  and the settings the status reports; import writes it to the device, with the user's say.
+- Export and import of a device's settings (the user's idea, 2026-12-19), to carry the mix,
+  names and settings between computers. For every device, from its model
+  (`libmixer/device_settings.hpp`): each value it takes, by parameter id, in a JSON file (a
+  choice by its name, a toggle as true/false, a level normalized). Read-only values are left
+  out, and so is the moment's state (`ParamInfo::transient`: the volume knobs, mute, dim, auto
+  gain). An import lists what would change and what it leaves out (no such setting, a choice the
+  device hasn't got, one it won't take now); nothing is written until the user says so. It
+  writes device settings first, then links (a link pans its pair), then the rest.
+  `tormix-cli export FILE`, `tormix-cli import FILE [--filter text] [--write]`; in the app,
+  Settings > the device: Export settings... / Import settings... (a list of the changes, then
+  Write). On the HD 8 (2026-12-19): 758 values (11 device settings, the preamps, 36 names, 663 mix
+  values); importing the file back changed nothing.
 
 ## The Notepad-8FX on Windows (looked at 2026-12-06; to test again)
 

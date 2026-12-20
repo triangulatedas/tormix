@@ -12,6 +12,7 @@
 #include <mutex>
 
 #include "tormix/mixer/bytes.hpp"
+#include "tormix/mixer/device_settings.hpp"
 #include "tormix/mixer/taper.hpp"
 #include "tormix/quantum/pipewire_pairs.hpp"
 #include "tormix/quantum/usb_backend.hpp"
@@ -1247,4 +1248,23 @@ TEST_CASE("quantum pairs: the PipeWire config") {
   CHECK(c->contains("node.name = \"tormix.quantum.QT1.out.1\""));
   CHECK(c->contains("node.description = \"Quantum \\\"HD\\\" 8 Main\""));  // quotes escaped
   CHECK(count("node.passive = true") == 30);
+}
+
+TEST_CASE("quantum usb model: an export holds the settings, names and mix, not the moment's state") {
+  auto q = std::make_shared<FakeQuantum>();
+  const auto d = fakeDevice(q);
+  const auto* l = findLayout(0x0210);
+  REQUIRE(l != nullptr);
+  auto s = parseStatus(q->status, *l);
+  REQUIRE(s);
+  const auto m = tormix::quantum::usbDeviceModel(d, *l, *s, std::nullopt);
+  const auto settings = tormix::captureSettings(m);
+  for (const auto* id : {"device.mute", "device.dim", "device.mainOutVolume", "device.phones1_volume",
+                         "device.phones2_volume", "input.1.autogain", "device.sampleRate", "input.27.link"})
+    CHECK_MESSAGE(!settings.values.contains(id), id);
+  for (const auto* id : {"device.dimLevel", "device.speakerSelectMode", "device.ledBrightness", "device.mixerMode",
+                         "input.1.gain", "input.1.trim", "input.1.phantom", "input.1.link", "input.1.name",
+                         "mix.main.level", "mix.main.input.27.level", "mix.aux1.input.29.level", "mix.main.input.1.pan"})
+    CHECK_MESSAGE(settings.values.contains(id), id);
+  CHECK(tormix::planImport(m, settings).changes.empty());
 }

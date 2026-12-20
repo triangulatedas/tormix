@@ -37,6 +37,9 @@ struct ParamInfo {
   bool readOnly = false;
   std::string label;     // for generic lists (routing, settings): "ADAT out 3"; "" = not listed
   std::string group;     // the list it belongs in: "ADAT outputs"
+  // The moment's state, not a setting to carry over (a volume knob, mute, auto gain running):
+  // an export of the device's settings leaves it out.
+  bool transient = false;
 };
 
 // Continuous/toggle/enum values travel normalized 0..1; text as string.

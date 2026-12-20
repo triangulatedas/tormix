@@ -71,6 +71,9 @@ using UsbMix = std::map<std::string, float, std::less<>>;
 // Whether Tormix writes a parameter to the Quantum: the settings in its status (the globals and
 // the preamps) and the mixer mode. The model marks the others readOnly.
 [[nodiscard]] bool usbWritable(std::string_view paramId);
+// The moment's state, which an export of the settings leaves out: the volume knobs, mute, dim
+// and auto gain.
+[[nodiscard]] bool usbTransient(std::string_view paramId);
 // The messages that set `paramId` to `value` (normalised, as the model holds it), built from the
 // model's current values (the speakers' and dim/mute's bits are one value each); their seq is set
 // when sent. An error says why not: unknown, read-only, greyed out (its "<id>.blocked"), a speaker

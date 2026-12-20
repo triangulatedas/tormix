@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "tormix/midi/rig_file.hpp"
+#include "tormix/mixer/device_settings.hpp"
 #include "tormix/mixer/session.hpp"
 #include "tormix/surface/calibration.hpp"
 #include "tormix/surface/commands.hpp"
@@ -33,6 +34,7 @@
 #include "controller_screen.hpp"
 #include "daw_watch.hpp"
 #include "device_set.hpp"
+#include "file_dialog.hpp"
 #include "key_bindings.hpp"
 #include "loopback_sends.hpp"
 #include "meter_smoothing.hpp"
@@ -140,6 +142,12 @@ class App {
   std::string status_;
   // The Quantum's mixer mode while its mixer was on: what "Enable mixer" goes back to.
   std::optional<std::size_t> mixerModeOn_;
+  // A device's settings page: its settings into a file, and a file's to write to it once the
+  // user has seen what they change (drawSettingsTransfer).
+  FileDialog exportSettings_, importSettings_;
+  std::optional<DeviceSettings> importing_;
+  std::string importingFile_;
+  bool askImport_ = false;
   // When status_ last changed (ImGui time): a new message shows in every view for a while,
   // since many come from actions that don't belong to the view shown (reel links, slots).
   std::string statusSeen_;
@@ -270,6 +278,7 @@ class App {
   void drawDevicesPopup();
   void drawAddGear();  // "+ Other gear..." under Devices
   void drawHardwarePrefs(std::size_t device);
+  void drawSettingsTransfer(const DeviceModel& model);  // export and import, on the page above
   // A device without a mixer (an interface that only routes): a routing matrix, sources
   // (with levels) across, outputs down, a lit cell where they connect. Instead of strips.
   void drawRouterView(const DeviceModel& m, float height);

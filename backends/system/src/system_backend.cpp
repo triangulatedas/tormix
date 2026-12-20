@@ -166,6 +166,8 @@ DeviceModel makeSystemModel(const DeviceShape& d) {
   addParam(m, "device.mixInTormix", ParamKind::Toggle, 1.0f, 0, 1, {}, Curve::Linear, "Mix in Tormix", "Device");
   addParam(m, "device.mute", ParamKind::Toggle, 0.0f);
   addParam(m, "device.dim", ParamKind::Toggle, 0.0f);
+  m.params.at("device.mute").info.transient = true;  // the moment's state, not settings
+  m.params.at("device.dim").info.transient = true;
   addParam(m, "device.latency", ParamKind::Text, std::string("—"), 0, 1, {}, Curve::Linear, "Input to output", "Device", true);
   addParam(m, "device.inputsHeard", ParamKind::Toggle, 1.0f, 0, 1, {}, Curve::Linear, {}, {}, true);
   // Linux: the interface's own volume in the system, when it isn't 100 % (empty when it is).

@@ -157,7 +157,10 @@ std::vector<Param> statusParams(const usb::Device& d, const usb::StatusLayout& l
     add(makeParam(std::format("input.{}.link", n), ParamKind::Toggle, in.link ? 1.0f : 0.0f));
     add(makeParam(std::format("input.{}.autogain", n), ParamKind::Toggle, in.autoGain ? 1.0f : 0.0f));
   }
-  for (auto& p : out) p.info.readOnly = p.info.kind == ParamKind::Text || !usbWritable(p.info.id);
+  for (auto& p : out) {
+    p.info.readOnly = p.info.kind == ParamKind::Text || !usbWritable(p.info.id);
+    p.info.transient = usbTransient(p.info.id);
+  }
   return out;
 }
 
@@ -221,6 +224,9 @@ constexpr std::array kWritableGlobals = std::to_array<std::string_view>(
      "device.mainOutVolumeLink", "device.speakerSelectMode", "device.speakerA", "device.speakerB",
      "device.phones1_volume", "device.phones2_volume", "device.phones1_src", "device.phones2_src",
      "device.spdifSource", "device.ledBrightness", "device.mixerMode"});
+// The moment's state, not settings: the knobs' volumes, mute and dim (auto gain running too).
+constexpr std::array kTransientGlobals = std::to_array<std::string_view>(
+    {"device.mute", "device.dim", "device.mainOutVolume", "device.phones1_volume", "device.phones2_volume"});
 constexpr std::array kWritableInput =
     std::to_array<std::string_view>({"gain", "trim", "phantom", "pad", "hpf", "link", "autogain", "name"});
 
@@ -335,6 +341,12 @@ std::vector<usb::Gain> usbMixGains(const DeviceModel& m, const usb::StatusLayout
     }
   }
   return out;
+}
+
+bool usbTransient(std::string_view paramId) {
+  if (std::ranges::find(kTransientGlobals, paramId) != kTransientGlobals.end()) return true;
+  const auto in = inputSetting(paramId);
+  return in && in->second == "autogain";
 }
 
 bool usbWritable(std::string_view paramId) {

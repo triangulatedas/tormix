@@ -243,11 +243,13 @@ DeviceModel makeDeviceModel(const Model& m, std::string_view serial, std::uint32
     p.value = 0.0f;
     dm.params.insert_or_assign(p.info.id, std::move(p));
   };
-  auto toggle = [&](std::string id, std::string nativeId, bool readOnly, std::string label, std::string group) {
+  auto toggle = [&](std::string id, std::string nativeId, bool readOnly, std::string label, std::string group,
+                    bool transient = false) {
     Param p;
     p.info = ParamInfo{.id = std::move(id), .nativeId = std::move(nativeId), .kind = ParamKind::Toggle, .min = 0,
                        .max = 1, .units = {}, .curve = Curve::Linear, .enumLabels = {}, .enumBlocked = {},
-                       .readOnly = readOnly, .label = std::move(label), .group = std::move(group)};
+                       .readOnly = readOnly, .label = std::move(label), .group = std::move(group),
+                       .transient = transient};
     add(std::move(p));
   };
   auto level = [&](std::string id, std::string nativeId, Curve curve, bool readOnly, std::string label,
@@ -257,7 +259,7 @@ DeviceModel makeDeviceModel(const Model& m, std::string_view serial, std::uint32
                        .min = curve == Curve::Fader ? kMixMinDb : static_cast<double>(kLineOutMinDb),
                        .max = curve == Curve::Fader ? kMixMaxDb : 0.0, .units = "dB", .curve = curve,
                        .enumLabels = {}, .enumBlocked = {}, .readOnly = readOnly, .label = std::move(label),
-                       .group = std::move(group)};
+                       .group = std::move(group), .transient = false};
     add(std::move(p));
   };
 
@@ -279,7 +281,8 @@ DeviceModel makeDeviceModel(const Model& m, std::string_view serial, std::uint32
     p.info = ParamInfo{.id = routeParamId(m, d), .nativeId = std::format("mux/{:#05x}", portId(dst)),
                        .kind = ParamKind::Enum, .min = 0, .max = static_cast<double>(labels.size() - 1),
                        .units = {}, .curve = Curve::Linear, .enumLabels = labels, .enumBlocked = std::move(blocked),
-                       .readOnly = false, .label = destinationName(m, dst), .group = groupName(dst.type)};
+                       .readOnly = false, .label = destinationName(m, dst), .group = groupName(dst.type),
+                       .transient = false};
     add(std::move(p));
   }
 
@@ -294,8 +297,8 @@ DeviceModel makeDeviceModel(const Model& m, std::string_view serial, std::uint32
     toggle(std::format("output.{}.knob", pair), std::format("data/{:#x}", m.config.swHwSwitch + line), false,
            name + ": follows the monitor knob", "Outputs");
   }
-  toggle(std::string(kMute), std::format("data/{:#x}", m.config.dimMute), false, "Mute", "");
-  toggle(std::string(kDim), std::format("data/{:#x}", m.config.dimMute + 1), false, "Dim", "");
+  toggle(std::string(kMute), std::format("data/{:#x}", m.config.dimMute), false, "Mute", "", true);
+  toggle(std::string(kDim), std::format("data/{:#x}", m.config.dimMute + 1), false, "Dim", "", true);
   level(std::string(kKnob), std::format("data/{:#x}", m.config.masterVolume), Curve::Volume, true, "Monitor knob",
         "Device");
 

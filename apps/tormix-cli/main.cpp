@@ -53,6 +53,7 @@
 #include "tormix/midi/sound_files.hpp"
 #include "tormix/midi/sound_import.hpp"
 #include "tormix/midi/sysex.hpp"
+#include "tormix/mixer/device_settings.hpp"
 #include "tormix/mixer/taper.hpp"
 #include "tormix/platform/files.hpp"
 #include "tormix/platform/levels.hpp"
@@ -82,6 +83,7 @@ struct Options {
   bool clock = false;  // midi monitor --clock
   bool meters = false; // scarlett probe --meters
   bool run = false;     // quantum pairs --run
+  bool write = false;   // import --write
   std::string midiOut;  // midi route/panic --out
   int outChannel = 0;   // midi route --ch
   int transpose = 0;    // midi route --transpose
@@ -100,10 +102,13 @@ struct Options {
 
 void usage() {
   std::println(stderr,
-               "usage: tormix-cli [--version] <check|list|get|set|watch|meters|scenes|scene|midi|audio|plugins|scarlett|quantum|sysex> [args] [--backend quantum|scarlett2|mock|system:DEVICE] [--host H] [--port P]\n"
+               "usage: tormix-cli [--version] <check|list|get|set|export|import|watch|meters|scenes|scene|midi|audio|plugins|scarlett|quantum|sysex> [args] [--backend quantum|scarlett2|mock|system:DEVICE] [--host H] [--port P]\n"
                "       list  [--params] [--filter text]\n"
                "       get   <param>...\n"
                "       set   <param> <value>     value: 0..1, on/off, or dB (e.g. 30dB, -6dB)\n"
+               "       export FILE                the device's settings (names, mix, preamps, ...) into a file\n"
+               "       import FILE [--filter text] [--write]\n"
+               "                                  what the file would change on the device; --write writes it\n"
                "       watch [--seconds N]\n"
                "       meters [--seconds N]       live peak levels in dBFS\n"
                "       scenes                     list scenes on the device\n"
@@ -257,6 +262,8 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       o.meters = true;
     } else if (a == "--run") {
       o.run = true;
+    } else if (a == "--write") {
+      o.write = true;
     } else if (a == "-h" || a == "--help") {
       return std::nullopt;
     } else if (a == "--version") {
@@ -495,6 +502,77 @@ int cmdSet(const Options& o) {
   }
   std::println(stderr, "no confirmation within 2 s");
   return 1;
+}
+
+// ---------- export / import ----------
+int cmdExport(const Options& o) {
+  if (o.args.size() != 1) return usage(), 2;
+  auto s = connect(o);
+  if (!s) return 1;
+  const auto settings = tormix::captureSettings(*s->model);
+  if (auto r = tormix::platform::writeFileAtomic(o.args[0], tormix::settingsJson(settings)); !r) {
+    std::println(stderr, "{}: {}", o.args[0], r.error());
+    return 1;
+  }
+  std::println("{} settings of the {} ({}) in {}", settings.values.size(), s->model->info.name, s->model->info.serial,
+               o.args[0]);
+  return 0;
+}
+
+int cmdImport(const Options& o) {
+  if (o.args.size() != 1) return usage(), 2;
+  const auto text = tormix::platform::readFile(o.args[0]);
+  if (!text) {
+    std::println(stderr, "{}: {}", o.args[0], text.error());
+    return 1;
+  }
+  const auto settings = tormix::parseSettings(*text);
+  if (!settings) {
+    std::println(stderr, "{}: {}", o.args[0], settings.error());
+    return 1;
+  }
+  auto s = connect(o);
+  if (!s) return 1;
+  const auto& m = *s->model;
+  const auto& from = settings->device;
+  std::println("{} settings of the {} ({}){}", settings->values.size(), from.name.empty() ? "device" : from.name,
+               from.serial, settings->exported.empty() ? "" : ", exported " + settings->exported);
+  if (from.name != m.info.name) std::println("into a {}: what it has no such setting for is left out", m.info.name);
+  else if (from.serial != m.info.serial) std::println("into another {} ({})", m.info.name, m.info.serial);
+  const auto plan = tormix::planImport(m, *settings, o.filter);
+  for (const auto& c : plan.changes) std::println("  {:<34} {:>14} -> {}", c.id, c.from, c.to);
+  for (const auto& k : plan.skipped) std::println("  {:<34} left out: {}", k.id, k.why);
+  std::println("{} to change, {} the same, {} left out", plan.changes.size(), plan.same, plan.skipped.size());
+  if (plan.changes.empty()) return 0;
+  if (!o.write) {
+    std::println("Nothing written: add --write to write these {} to the {}.", plan.changes.size(), m.info.name);
+    return 0;
+  }
+  std::set<std::string, std::less<>> waiting;
+  int rc = 0;
+  for (const auto& c : plan.changes) {
+    if (auto r = s->backend->set(m.info.id, c.id, c.value); !r) {
+      std::println(stderr, "{}: {}", c.id, r.error().message);
+      rc = 1;
+    } else {
+      waiting.insert(c.id);
+    }
+  }
+  const auto written = waiting.size();
+  std::vector<BackendEvent> events;
+  const auto deadline = std::chrono::steady_clock::now() + 5s;
+  while (!waiting.empty() && std::chrono::steady_clock::now() < deadline) {
+    s->backend->poll(events);
+    for (auto& e : events) {
+      printLog(e);
+      if (auto* c = std::get_if<tormix::ValueChangedEvent>(&e)) waiting.erase(c->paramId);
+    }
+    events.clear();
+    std::this_thread::sleep_for(20ms);
+  }
+  std::println("{} written, {} confirmed", written, written - waiting.size());
+  for (const auto& id : waiting) std::println(stderr, "  {}: no confirmation within 5 s", id);
+  return waiting.empty() ? rc : 1;
 }
 
 // ---------- watch ----------
@@ -2094,6 +2172,8 @@ int main(int argc, char** argv) {
   if (opts->command == "list") return cmdList(*opts);
   if (opts->command == "get") return cmdGet(*opts);
   if (opts->command == "set") return cmdSet(*opts);
+  if (opts->command == "export") return cmdExport(*opts);
+  if (opts->command == "import") return cmdImport(*opts);
   if (opts->command == "watch") return cmdWatch(*opts);
   if (opts->command == "meters") return cmdMeters(*opts);
   if (opts->command == "scenes" || opts->command == "scene") return cmdScenes(*opts);

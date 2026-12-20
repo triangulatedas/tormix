@@ -23,6 +23,7 @@
 #include "tormix/backends/registry.hpp"
 #include "tormix/mixer/taper.hpp"
 #include "tormix/platform/clock.hpp"
+#include "tormix/platform/files.hpp"
 #include "tormix/platform/levels.hpp"
 #include "tormix/platform/paths.hpp"
 #include "tormix/platform/text.hpp"
@@ -95,6 +96,7 @@ void App::drawHardwarePrefs(std::size_t device) {
   // A plain interface (the system backend) stores nothing itself: Tormix keeps its settings.
   if (model->info.backend == "system") ImGui::TextDisabled("Kept by Tormix for the %s", model->info.name.c_str());
   else ImGui::TextDisabled("Stored in the %s itself", model->info.name.c_str());
+  drawSettingsTransfer(*model);
   ImGui::Dummy(ImVec2(0, 4));
   const auto rows = settingRows(*model);
   float labelW = 200.0f;  // as wide as the longest label, so none runs under its control
@@ -163,6 +165,118 @@ void App::drawHardwarePrefs(std::size_t device) {
     }
     ImGui::EndTable();
   }
+}
+
+void App::drawSettingsTransfer(const DeviceModel& model) {
+  static constexpr std::array<SDL_DialogFileFilter, 2> kFilter{{{"Tormix device settings", "json"}, {"All files", "*"}}};
+  if (auto path = exportSettings_.take()) {
+    if (!path->ends_with(".json")) *path += ".json";
+    const auto settings = captureSettings(model);
+    if (auto r = platform::writeFileAtomic(*path, settingsJson(settings)); r)
+      status_ = std::format("{} settings of the {} saved in {}", settings.values.size(), model.info.name,
+                            std::filesystem::path(*path).filename().string());
+    else
+      status_ = std::format("Saving the settings failed: {}", r.error());
+  }
+  if (const auto path = importSettings_.take()) {
+    auto parsed = platform::readFile(*path).and_then(parseSettings);
+    if (parsed) {
+      importing_ = std::move(*parsed);
+      importingFile_ = std::filesystem::path(*path).filename().string();
+      askImport_ = true;
+    } else {
+      status_ = std::format("{}: {}", std::filesystem::path(*path).filename().string(), parsed.error());
+    }
+  }
+  ImGui::SameLine();
+  if (ImGui::SmallButton("Export settings...")) exportSettings_.save(kFilter);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("The %s's settings in a file, its names and mix too,\nto carry them to another computer",
+                      model.info.name.c_str());
+  ImGui::SameLine();
+  if (ImGui::SmallButton("Import settings...")) importSettings_.open(kFilter);
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Shows what a file would change before writing it");
+
+  if (askImport_) {
+    ImGui::OpenPopup("Import settings");
+    askImport_ = false;
+  }
+  if (!ImGui::BeginPopupModal("Import settings", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+  if (!importing_) {
+    ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+    return;
+  }
+  const auto& from = importing_->device;
+  const auto plan = planImport(model, *importing_);
+  ImGui::Text("%s: %zu settings of the %s%s%s", importingFile_.c_str(), importing_->values.size(),
+              from.name.empty() ? "device" : from.name.c_str(), from.serial.empty() ? "" : " ",
+              from.serial.c_str());
+  if (!importing_->exported.empty()) ImGui::TextDisabled("Exported %s", importing_->exported.c_str());
+  if (from.name != model.info.name)
+    ImGui::TextDisabled("Into a %s: what it has no such setting for is left out", model.info.name.c_str());
+  ImGui::Dummy(ImVec2(0, 4));
+  if (plan.changes.empty()) {
+    ImGui::Text("The %s already has these settings (%zu the same).", model.info.name.c_str(), plan.same);
+  } else {
+    ImGui::Text("Writes %zu to the %s (%zu the same):", plan.changes.size(), model.info.name.c_str(), plan.same);
+    const float rowH = ImGui::GetTextLineHeightWithSpacing();
+    const float h = std::min(static_cast<float>(plan.changes.size()) + 1.0f, 14.0f) * rowH + ImGui::GetStyle().CellPadding.y * 2;
+    if (ImGui::BeginTable("##changes", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit,
+                          ImVec2(ImGui::GetFontSize() * 34, h))) {
+      ImGui::TableSetupScrollFreeze(0, 1);
+      ImGui::TableSetupColumn("Setting");
+      ImGui::TableSetupColumn("Now");
+      ImGui::TableSetupColumn("From the file");
+      ImGui::TableHeadersRow();
+      for (const auto& c : plan.changes) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        const auto* p = model.find(c.id);
+        ImGui::TextUnformatted(p && !p->info.label.empty() ? p->info.label.c_str() : c.id.c_str());
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(c.from.c_str());
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(c.to.c_str());
+      }
+      ImGui::EndTable();
+    }
+  }
+  if (!plan.skipped.empty()) {
+    ImGui::TextDisabled("%zu left out", plan.skipped.size());
+    if (ImGui::IsItemHovered()) {
+      std::string why;
+      for (std::size_t i = 0; i < plan.skipped.size() && i < 20; ++i)
+        why += std::format("{}{}: {}", i ? "\n" : "", plan.skipped[i].id, plan.skipped[i].why);
+      if (plan.skipped.size() > 20) why += std::format("\n... and {} more", plan.skipped.size() - 20);
+      ImGui::SetTooltip("%s", why.c_str());
+    }
+  }
+  ImGui::Dummy(ImVec2(0, 4));
+  ImGui::BeginDisabled(plan.changes.empty());
+  if (ImGui::Button(std::format("Write {}", plan.changes.size()).c_str(), ImVec2(120, 0))) {
+    // Straight to the session, the mix too while the mixer is off: the device has it when it's
+    // turned on.
+    std::size_t done = 0;
+    std::string failed;
+    for (const auto& c : plan.changes) {
+      if (auto r = session().set(c.id, c.value); r) ++done;
+      else if (failed.empty()) failed = std::format("{}: {}", c.id, r.error().message);
+    }
+    if (failed.empty())
+      status_ = std::format("{} settings from {} written to the {}", done, importingFile_, model.info.name);
+    else
+      status_ = std::format("{} of {} settings written to the {} ({})", done, plan.changes.size(), model.info.name, failed);
+    importing_.reset();
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  if (ImGui::Button("Cancel", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+    importing_.reset();
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::EndPopup();
 }
 
 void App::drawDeviceSwitcher(Toolbar& tb) {
