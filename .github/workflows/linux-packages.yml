@@ -37,7 +37,7 @@ jobs:
             libwayland-dev wayland-protocols libdecor-0-dev libgl-dev libegl-dev libdbus-1-dev \
             libsystemd-dev libpipewire-0.3-dev libjack-jackd2-dev zlib1g-dev pipewire-jack
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0   # all of it, with the tags: the version is the tag and the commit count
           persist-credentials: false
@@ -61,7 +61,7 @@ jobs:
         run: $AS_BUILDER cpack -G DEB
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: deb-amd64
           path: build/packages/*.deb
@@ -84,7 +84,7 @@ jobs:
             alsa-lib gcc-libs glibc libglvnd libpipewire libx11 pipewire-jack systemd-libs zlib \
             libdecor libxcursor libxext libxfixes libxi libxkbcommon libxrandr libxss wayland
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -102,7 +102,7 @@ jobs:
             bash -c 'cd installer/linux && makepkg --noconfirm'
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: arch-x86_64
           path: installer/linux/*.pkg.tar.zst
@@ -113,7 +113,7 @@ jobs:
     name: macOS app (arm64)
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0   # the tags: the version
           persist-credentials: false
@@ -134,7 +134,7 @@ jobs:
           shasum -a 256 Tormix-*-macOS-arm64.zip
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mac-arm64
           path: Tormix-*-macOS-arm64.zip
@@ -148,7 +148,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -158,13 +158,13 @@ jobs:
             echo "::error::$GITHUB_REF_NAME is not on main: not released"
             exit 1
           }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: '{deb-amd64,arch-x86_64,mac-arm64}'
           merge-multiple: true
           path: packages
       - name: Attach to Release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2.6.2
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3  # v3.1.0
         with:
           files: |
             packages/*.deb
