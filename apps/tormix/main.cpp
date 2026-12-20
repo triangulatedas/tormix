@@ -659,6 +659,15 @@ int main(int argc, char** argv) {
       });
     }
 #endif
+    // Closed while Tormix keeps running in the tray: hidden. Where a hidden window comes back
+    // wherever the desktop puts it (Wayland without KWin's help: GNOME centers it), minimized
+    // instead, which keeps its place and size; the tray's "Open Tormix" brings it back either way.
+    const bool hideLosesPlace =
+        std::string_view(SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "") == "wayland" && !placeFromKwin;
+    auto putAway = [&] {
+      if (hideLosesPlace) SDL_MinimizeWindow(window);
+      else hide();
+    };
     // The normal frame follows the window while it is neither maximized nor full screen.
     auto noteFrame = [&] {
       const auto flags = SDL_GetWindowFlags(window);
@@ -697,7 +706,7 @@ int main(int argc, char** argv) {
           noteFrame();
         if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == SDL_GetWindowID(window)) {
           keepWindowFrame();
-          if (app.keepRunning() && tray) hide();
+          if (app.keepRunning() && tray) putAway();
           else running = false;
         }
       }
@@ -724,7 +733,7 @@ int main(int argc, char** argv) {
           SDL_SetWindowFullscreen(window, (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) == 0);
           break;
         case tormix::desktop::App::WindowRequest::Close:  // as the window's close button
-          if (app.keepRunning() && tray) hide();
+          if (app.keepRunning() && tray) putAway();
           else running = false;
           break;
         case tormix::desktop::App::WindowRequest::Minimize: SDL_MinimizeWindow(window); break;
