@@ -48,6 +48,17 @@ constexpr ImU32 kPadColor = theme::kStatePad;
 constexpr ImU32 kLinkColor = theme::kStateLink;
 constexpr ImU32 kSoftLinkColor = theme::kStateSoftlink;
 
+// Whether a trim input (no preamp in the path) has 48V and PAD too, as the Quantum HD 8's do.
+// Then each strip has a row for those and a row for the linked meters, so the rows line up.
+bool trimHasPhantom(const MixerSession& s) {
+  const auto& m = s.model();
+  if (!m) return false;
+  return std::ranges::any_of(m->inputs, [&](const Channel& ch) {
+    const std::string in = std::format("input.{}", ch.number);
+    return s.param(in + ".trim") && s.param(in + ".phantom") && s.param(in + ".pad");
+  });
+}
+
 // A strip: a bordered child window, its body tinted when `body` is set.
 void beginStrip(const char* id, ImVec2 size, std::optional<ImU32> body) {
   if (body) ImGui::PushStyleColor(ImGuiCol_ChildBg, *body);
@@ -619,6 +630,8 @@ void App::drawPreamp(const Channel& ch, float w, const Channel* partner) {
   const std::string in = std::format("input.{}", ch.number);
   const float d = std::min(w, 46.0f);
   if (const auto& m = session().model(); m && !m->caps.preamps && !session().param(in + ".trim")) return;  // nothing to show
+  const bool twoRows = trimHasPhantom(session());  // 48V/PAD and the linked meters, each in its own row
+  auto blankRow = [&] { ImGui::Dummy(ImVec2(w, ImGui::GetFrameHeight())); };
   ImGui::BeginGroup();
   ImGui::PushID(ch.number);
   if (hasPreamp(ch.number, ch.kind)) {
@@ -632,6 +645,7 @@ void App::drawPreamp(const Channel& ch, float w, const Channel* partner) {
     toggleControl(in + ".phantom", "48V", half, kPhantomColor);
     ImGui::SameLine();
     toggleControl(in + ".pad", "PAD", half, kPadColor);
+    if (twoRows) drawLinkMeters(ch, partner, w);
   } else if (const auto* tp = session().param(in + ".trim"); tp && hasTrim(ch.number, ch.kind)) {
     // Line inputs without a preamp: trim, -12..+12 dB around 0 dB.
     float t = session().getFloat(in + ".trim").value_or(0.5f);
@@ -651,12 +665,15 @@ void App::drawPreamp(const Channel& ch, float w, const Channel* partner) {
       toggleControl(in + ".phantom", "48V", half, kPhantomColor);
       ImGui::SameLine();
       toggleControl(in + ".pad", "PAD", half, kPadColor);
+    } else if (twoRows) {
+      blankRow();
     }
     drawLinkMeters(ch, partner, w);
   } else {
     // No working trim (digital inputs): the knob's room, then the meters of the device that
     // feeds it (the Scarlett behind ADAT), lined up with the preamps.
     ImGui::Dummy(ImVec2(w, d + ImGui::GetTextLineHeight()));
+    if (twoRows) blankRow();
     drawLinkMeters(ch, partner, w);
   }
   ImGui::PopID();
