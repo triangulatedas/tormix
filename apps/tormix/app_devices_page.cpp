@@ -167,6 +167,21 @@ void App::drawHardwarePrefs(std::size_t device) {
   }
 }
 
+void App::importSettings(const std::filesystem::path& file) {
+  auto parsed = platform::readFile(file).and_then(parseSettings);
+  if (!parsed) {
+    status_ = std::format("{}: {}", file.filename().string(), parsed.error());
+    return;
+  }
+  importing_ = std::move(*parsed);
+  importingFile_ = file.filename().string();
+  askImport_ = true;
+  if (!showPrefs_ || prefsPage_ != Prefs::Hardware) {
+    prefsDevice_ = devices_.size() ? devices_.focused().backend : std::string{};
+    openPrefs(Prefs::Hardware);
+  }
+}
+
 void App::drawSettingsTransfer(const DeviceModel& model) {
   static constexpr std::array<SDL_DialogFileFilter, 2> kFilter{{{"Tormix device settings", "json"}, {"All files", "*"}}};
   if (auto path = exportSettings_.take()) {
@@ -178,16 +193,7 @@ void App::drawSettingsTransfer(const DeviceModel& model) {
     else
       status_ = std::format("Saving the settings failed: {}", r.error());
   }
-  if (const auto path = importSettings_.take()) {
-    auto parsed = platform::readFile(*path).and_then(parseSettings);
-    if (parsed) {
-      importing_ = std::move(*parsed);
-      importingFile_ = std::filesystem::path(*path).filename().string();
-      askImport_ = true;
-    } else {
-      status_ = std::format("{}: {}", std::filesystem::path(*path).filename().string(), parsed.error());
-    }
-  }
+  if (const auto path = importSettings_.take()) importSettings(*path);
   ImGui::SameLine();
   if (ImGui::SmallButton("Export settings...")) exportSettings_.save(kFilter);
   if (ImGui::IsItemHovered())
@@ -209,9 +215,9 @@ void App::drawSettingsTransfer(const DeviceModel& model) {
   }
   const auto& from = importing_->device;
   const auto plan = planImport(model, *importing_);
-  ImGui::Text("%s: %zu settings of the %s%s%s", importingFile_.c_str(), importing_->values.size(),
-              from.name.empty() ? "device" : from.name.c_str(), from.serial.empty() ? "" : " ",
-              from.serial.c_str());
+  ImGui::Text("%s: %zu settings of the %s%s", importingFile_.c_str(), importing_->values.size(),
+              from.name.empty() ? "device" : from.name.c_str(),
+              from.serial.empty() ? "" : std::format(" ({})", from.serial).c_str());
   if (!importing_->exported.empty()) ImGui::TextDisabled("Exported %s", importing_->exported.c_str());
   if (from.name != model.info.name)
     ImGui::TextDisabled("Into a %s: what it has no such setting for is left out", model.info.name.c_str());
@@ -229,15 +235,19 @@ void App::drawSettingsTransfer(const DeviceModel& model) {
       ImGui::TableSetupColumn("Now");
       ImGui::TableSetupColumn("From the file");
       ImGui::TableHeadersRow();
+      auto value = [](const std::string& v) {
+        if (v.empty()) ImGui::TextDisabled("none");
+        else ImGui::TextUnformatted(v.c_str());
+      };
       for (const auto& c : plan.changes) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
-        const auto* p = model.find(c.id);
-        ImGui::TextUnformatted(p && !p->info.label.empty() ? p->info.label.c_str() : c.id.c_str());
+        ImGui::TextUnformatted(settingName(model, c.id).c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", c.id.c_str());
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(c.from.c_str());
+        value(c.from);
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(c.to.c_str());
+        value(c.to);
       }
       ImGui::EndTable();
     }
@@ -247,7 +257,7 @@ void App::drawSettingsTransfer(const DeviceModel& model) {
     if (ImGui::IsItemHovered()) {
       std::string why;
       for (std::size_t i = 0; i < plan.skipped.size() && i < 20; ++i)
-        why += std::format("{}{}: {}", i ? "\n" : "", plan.skipped[i].id, plan.skipped[i].why);
+        why += std::format("{}{}: {}", i ? "\n" : "", settingName(model, plan.skipped[i].id), plan.skipped[i].why);
       if (plan.skipped.size() > 20) why += std::format("\n... and {} more", plan.skipped.size() - 20);
       ImGui::SetTooltip("%s", why.c_str());
     }

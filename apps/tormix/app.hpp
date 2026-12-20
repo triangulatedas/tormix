@@ -91,6 +91,8 @@ class App {
   }
   WindowRequest takeWindowRequest() { return std::exchange(windowRequest_, WindowRequest::None); }
   void openSysex();
+  // A device settings file to import: the focused device's settings page asks what it changes.
+  void importSettings(const std::filesystem::path& file);
   void openInstruments();
   void openAddDevice();
   // For a window without a system title bar: is (x, y) (points, window coordinates) on an empty

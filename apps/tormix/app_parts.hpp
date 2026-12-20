@@ -6,12 +6,14 @@
 #include <format>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include <imgui.h>
 
 #include "tormix/mixer/session.hpp"
+#include "tormix/mixer/soft_model.hpp"
 #include "tormix/surface/layout.hpp"
 #include "ui_common.hpp"
 
@@ -133,6 +135,47 @@ inline std::vector<std::pair<std::string, std::string>> settingRows(const Device
   for (const auto& [id, p] : m.params)
     if (p.info.group == "Device" && !p.info.label.empty()) rows.emplace_back(id, p.info.label);
   return rows;
+}
+
+// A parameter as a person reads it, from the device's own labels: "LED brightness",
+// "Mic / Line 1 gain", "Main: USB 1 level", "Out 3/4 master". The id when nothing names it.
+inline std::string settingName(const DeviceModel& m, std::string_view id) {
+  for (const auto& [rowId, label] : settingRows(m))
+    if (rowId == id) return label;
+  if (const auto* p = m.find(id); p && !p->info.label.empty()) return p->info.label;
+  static constexpr std::pair<std::string_view, std::string_view> kWhat[] = {
+      {"phantom", "48V"}, {"hpf", "low cut"}, {"link", "stereo link"}, {"autogain", "auto gain"}};
+  auto what = [](std::string_view w) {
+    for (const auto& [k, v] : kWhat)
+      if (k == w) return std::string(v);
+    return std::string(w);
+  };
+  auto channel = [&](int n, bool hardware) -> std::string {
+    const auto* ch = m.input(n);
+    if (!ch) return std::format("input {}", n);
+    return !hardware && !ch->userLabel.empty() ? ch->userLabel : ch->hardwareLabel;
+  };
+  auto mixLabel = [&](std::string_view mixId) {
+    for (const auto& mix : m.mixes)
+      if (mix.id == mixId) return mix.label.empty() ? mix.hardwareLabel : mix.label;
+    return std::string(mixId);
+  };
+  if (const auto in = splitInputParam(id)) {
+    if (in->prefix.empty()) return std::format("{} {}", channel(in->channel, in->rest == "name"), what(in->rest));
+    if (in->prefix.starts_with("mix.")) {
+      const auto mixId = std::string_view(in->prefix).substr(4, in->prefix.size() - 5);  // "mix.main." -> "main"
+      return std::format("{}: {} {}", mixLabel(mixId), channel(in->channel, false), what(in->rest));
+    }
+  }
+  if (id.starts_with("mix.")) {
+    const auto rest = id.substr(4);
+    const auto dot = rest.find('.');
+    if (dot != std::string_view::npos) {
+      const auto setting = rest.substr(dot + 1);
+      return std::format("{} {}", mixLabel(rest.substr(0, dot)), setting == "level" ? "master" : what(setting));
+    }
+  }
+  return std::string(id);
 }
 
 }  // namespace tormix::desktop
