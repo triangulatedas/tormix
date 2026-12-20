@@ -17,6 +17,8 @@
 #include <sys/eventfd.h>
 #include <unistd.h>
 
+#include <cerrno>
+
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -79,12 +81,9 @@ class AlsaClient {
   }
 
   ~AlsaClient() {
-    if (thread_.joinable()) {
-      const std::uint64_t one = 1;
-      (void)!::write(stop_, &one, sizeof one);  // `!`: GCC ignores a bare (void) with _FORTIFY_SOURCE (Ubuntu)
-      thread_.join();
-    }
-    if (stop_ >= 0) ::close(stop_);
+    thread_.request_stop();  // wakes run()
+    if (thread_.joinable()) thread_.join();
+    if (wake_ >= 0) ::close(wake_);
     if (seq_) snd_.seq.close(seq_);
   }
   AlsaClient(const AlsaClient&) = delete;
@@ -111,20 +110,19 @@ class AlsaClient {
     // Room for all of Tormix's ports at once, which used to have a client (and its kernel
     // pools: 500 events out, 200 in) each. Non-blocking, a send the output pool can't take
     // fails, and so does one to a port whose client's input pool is full (Tormix's own, through
-    // Midi Through). The kernel's most (2000 events), the buffers in front (28 bytes an event)
-    // to match.
+    // Midi Through). The kernel's most (2000 events), the buffers in front to match.
     using SizeFn = int (*)(snd_seq_t*, std::size_t);
     for (const char* fn : {"snd_seq_set_client_pool_output", "snd_seq_set_client_pool_input"})
       if (auto set = snd_.library.symbol<SizeFn>(fn)) (void)set(seq_, kPoolEvents);
     for (const char* fn : {"snd_seq_set_output_buffer_size", "snd_seq_set_input_buffer_size"})
-      if (auto set = snd_.library.symbol<SizeFn>(fn)) (void)set(seq_, kPoolEvents * 28);
-    stop_ = ::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    if (stop_ < 0) {
+      if (auto set = snd_.library.symbol<SizeFn>(fn)) (void)set(seq_, kPoolEvents * sizeof(snd_seq_event_t));
+    wake_ = ::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (wake_ < 0) {
       snd_.seq.close(seq_);
       seq_ = nullptr;
       return;
     }
-    thread_ = std::thread([this] { run(); });
+    thread_ = std::jthread([this](std::stop_token stop) { run(stop); });
   }
 
   static constexpr std::size_t kPoolEvents = 2000;
@@ -147,17 +145,20 @@ class AlsaClient {
     };
   }
 
-  void run() {
+  void run(std::stop_token stop) {
+    std::stop_callback wakeOnStop(stop, [this] {
+      const std::uint64_t one = 1;
+      (void)!::write(wake_, &one, sizeof one);  // `!`: GCC ignores a bare (void) with _FORTIFY_SOURCE (Ubuntu)
+    });
     const int n = snd_.seq.poll_descriptors_count(seq_, POLLIN);
     std::vector<pollfd> fds(static_cast<std::size_t>(n) + 1);
     snd_.seq.poll_descriptors(seq_, fds.data(), static_cast<unsigned>(n), POLLIN);
-    fds[static_cast<std::size_t>(n)] = {stop_, POLLIN, 0};
-    for (;;) {
+    fds[static_cast<std::size_t>(n)] = {wake_, POLLIN, 0};
+    while (!stop.stop_requested()) {
       if (::poll(fds.data(), fds.size(), -1) < 0) {
         if (errno == EINTR) continue;
         return;
       }
-      if (fds[static_cast<std::size_t>(n)].revents) return;
       // Everything waiting, until the client's buffer is empty (-EAGAIN); -ENOSPC: some were
       // lost while nobody read, the rest still come.
       for (;;) {
@@ -173,11 +174,11 @@ class AlsaClient {
 
   const libremidi::libasound& snd_ = libremidi::libasound::instance();
   snd_seq_t* seq_ = nullptr;
-  int stop_ = -1;
+  int wake_ = -1;  // an eventfd: written when the thread is to stop
   std::mutex handlersMutex_;
   std::map<std::uint32_t, Handler> handlers_;
   std::mutex sending_;
-  std::thread thread_;
+  std::jthread thread_;
 };
 
 libremidi::alsa_seq::input_configuration alsaIn(AlsaClient* c) {
