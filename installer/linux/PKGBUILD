@@ -1,5 +1,8 @@
 # Tormix for TriOS (and Arch): the last commit of the repository this file is in.
 #   cd installer/linux && makepkg -si
+# A release instead, as the release workflow builds it for the [triangulated] pacman repo at
+# repo.trisec.no: the package "tormix" of that tag.
+#   cd installer/linux && TORMIX_RELEASE=v0.8.0 makepkg
 # The dependencies' sources (SDL3, Dear ImGui, libremidi, RtAudio, the VST3 SDK, FLAC, Vorbis,
 # LAME, ...) are downloaded by CMake during build(), checked against their hashes, and linked
 # statically.
@@ -15,21 +18,36 @@ depends=(
   # loaded by SDL when the window opens
   libdecor libxcursor libxext libxfixes libxi libxkbcommon libxrandr libxss wayland
 )
-makedepends=(cmake git ninja mesa)
+makedepends=(cmake git ninja mesa wayland-protocols)
 optdepends=('surge-xt-vst3: a VST3 instrument to play from Tormix'
             'yabridge: Windows VST3 plug-ins through Wine')
 provides=(tormix)
 conflicts=(tormix)
+options=(!debug)  # no tormix-debug package (100 MB) beside it
 # The repository this PKGBUILD is in (its checked-out branch); uncommitted changes aren't in.
 source=("tormix::git+file://${startdir%/installer/linux}")
 sha256sums=('SKIP')
 
+if [[ -n ${TORMIX_RELEASE:-} ]]; then
+  # A release: its tag, as "tormix"; it takes the place of tormix-git.
+  pkgname=tormix
+  pkgver=${TORMIX_RELEASE#v}
+  provides=()
+  conflicts=(tormix-git)
+  source=("tormix::git+file://${startdir%/installer/linux}#tag=${TORMIX_RELEASE}")
+fi
+
 # 0.7.2.r1234.gabc1234: the latest tag vX.Y.Z, Tormix's build number (commits), the commit.
+# A release: the tag's version alone (0.8.0).
 pkgver() {
   cd tormix
   local tag
   tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
-  printf '%s.r%s.g%s' "${tag#v}" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+  if [[ -n ${TORMIX_RELEASE:-} ]]; then
+    printf '%s' "${tag#v}"
+  else
+    printf '%s.r%s.g%s' "${tag#v}" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+  fi
 }
 
 build() {

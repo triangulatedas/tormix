@@ -145,6 +145,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # The window brought forward on Wayland (activation_linux.cpp): xdg-activation, the protocol's
   # client code made by wayland-scanner. Linked before SDL (static), whose own copy then stays out.
   pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
+  pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols)  # its XML; said here, not by ninja
   pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
   find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
   set(activation_xml "${WAYLAND_PROTOCOLS_DIR}/staging/xdg-activation/xdg-activation-v1.xml")

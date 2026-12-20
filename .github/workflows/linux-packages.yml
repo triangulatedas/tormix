@@ -1,8 +1,9 @@
 name: Linux packages
 
-# Builds Tormix's .deb for Ubuntu 26.04 and newer (amd64) and, on a version tag, attaches it to
-# that tag's GitHub Release, beside the Mac app (which is uploaded by hand). The updater at
-# repo.trisec.no adds the .debs of the latest release to its APT repo, as for ironkey
+# Builds Tormix's .deb for Ubuntu 26.04 and newer (amd64) and its pacman package for TriOS and
+# Arch (x86_64) and, on a version tag, attaches them to that tag's GitHub Release, beside the Mac
+# app (which is uploaded by hand). The updater at repo.trisec.no adds the latest release's .debs
+# to its APT repo and its .pkg.tar.zst to the [triangulated] pacman repo, as for ironkey
 # (infra_config/repo.trisec.no). Trigger: push a tag like v0.7.3, or run it by hand
 # (workflow_dispatch) for a build only, as an artifact.
 on:
@@ -65,10 +66,51 @@ jobs:
           name: deb-amd64
           path: build/packages/*.deb
 
-  # A version tag's .deb on its Release: only for a tag on main (releases are made from main).
+  # The pacman package for TriOS and Arch, which the updater at repo.trisec.no adds to its
+  # [triangulated] repo: on a version tag "tormix" of that tag, by hand tormix-git (an artifact).
+  # From installer/linux/PKGBUILD, built by makepkg, which won't run as root.
+  arch:
+    name: arch (x86_64)
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # git before checkout, so the checkout is a repository with its tags (the version).
+      - name: Install build + packaging dependencies
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git cmake ninja mesa wayland-protocols \
+            alsa-lib gcc-libs glibc libglvnd libpipewire libx11 pipewire-jack systemd-libs zlib \
+            libdecor libxcursor libxext libxfixes libxi libxkbcommon libxrandr libxss wayland
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build user
+        run: |
+          useradd -m builder
+          chown -R builder: "$GITHUB_WORKSPACE"
+
+      - name: Package (.pkg.tar.zst)
+        run: |
+          release=
+          if [[ $GITHUB_REF == refs/tags/v* ]]; then release=$GITHUB_REF_NAME; fi
+          runuser -u builder -- env HOME=/home/builder LANG=C.UTF-8 TORMIX_RELEASE="$release" \
+            bash -c 'cd installer/linux && makepkg --noconfirm'
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: arch-x86_64
+          path: installer/linux/*.pkg.tar.zst
+
+  # A version tag's packages on its Release: only for a tag on main (releases are made from main).
   release:
     name: attach to Release
-    needs: deb
+    needs: [deb, arch]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
@@ -86,9 +128,12 @@ jobs:
           }
       - uses: actions/download-artifact@v4
         with:
-          name: deb-amd64
+          pattern: '{deb-amd64,arch-x86_64}'
+          merge-multiple: true
           path: packages
       - name: Attach to Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2.6.2
         with:
-          files: packages/*.deb
+          files: |
+            packages/*.deb
+            packages/*.pkg.tar.zst
