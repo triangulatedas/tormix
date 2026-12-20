@@ -52,6 +52,7 @@ struct Message {
   std::uint32_t kind = 0;
   std::vector<std::uint8_t> body;  // after the kind and size fields
 };
+[[nodiscard]] inline bool isAck(const Message& m) { return m.op == 0; }
 
 [[nodiscard]] std::vector<std::uint8_t> encode(const Message& m);
 [[nodiscard]] std::expected<Message, std::string> decode(std::span<const std::uint8_t> bytes);

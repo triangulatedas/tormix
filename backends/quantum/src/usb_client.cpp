@@ -1,4 +1,5 @@
 #include <format>
+#include <utility>
 
 #include "tormix/mixer/bytes.hpp"
 #include "tormix/quantum/usb.hpp"
@@ -48,6 +49,15 @@ std::expected<Message, std::string> Client::exchange(Message m) {
     if (answer->fromDevice && answer->seq == m.seq) return answer;
   }
   return std::unexpected(std::format("no answer to message {}", m.seq));
+}
+
+std::expected<void, std::string> Client::write(Message m) {
+  const bool was = std::exchange(writes_, true);
+  auto answer = exchange(std::move(m));
+  writes_ = was;
+  if (!answer) return std::unexpected(answer.error());
+  if (!isAck(*answer)) return std::unexpected(std::string("no ack"));
+  return {};
 }
 
 std::expected<std::vector<std::uint8_t>, std::string> Client::readStatusRaw(std::size_t size) {

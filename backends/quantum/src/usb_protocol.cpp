@@ -47,7 +47,7 @@ std::string fourccText(std::uint32_t code) {
 
 std::vector<std::uint8_t> encode(const Message& m) {
   std::vector<std::uint8_t> out;
-  const bool ack = m.op == 0;
+  const bool ack = isAck(m);
   const std::size_t total = ack ? kHeader : kFullHeader + m.body.size();
   out.reserve(total);
   appendLe16(out, static_cast<std::uint16_t>(total));

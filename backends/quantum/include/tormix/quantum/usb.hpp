@@ -104,6 +104,9 @@ class Client {
 
   // Sends one message (its seq is set here) and returns the device's answer to it.
   std::expected<Message, std::string> exchange(Message m);
+  // One change the user asked for: writes on for this message alone, and the device's ack
+  // checked ("no ack" when it answered something else).
+  std::expected<void, std::string> write(Message m);
 
   std::expected<Status, std::string> readStatus(const StatusLayout& layout);
   // The status body as the device sent it, for a model without a layout.
