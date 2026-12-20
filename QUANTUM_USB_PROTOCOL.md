@@ -234,11 +234,19 @@ Per input (from 348 + 19 × ch, packed, so the floats are unaligned):
 | offset | | offset | |
 |---|---|---|---|
 | +0 | gain f32 (id 2) | +12 | pad (id 5) |
+| +8 | 1 = a jack in the combo socket: the preamp out of the path, the trim works ("Trim" in Universal Control); 0 = XLR, through the preamp ("Gain") | | |
 | +4 | trim f32 (id 3) | +13 | link (id 1) |
 | +9 | 48V (id 10) | +15 | auto gain state: 0 idle, 1 measuring, 3 done |
 | +11 | HPF (id 4) | +18 | auto gain on (id 6) |
 
-+8, +10, +14, +16, +17 not yet known. There is room for about 19 channels; checked for In 1–8.
++8 (2026-12-20) follows the cable: on the user's HD 8, In 1-6 have jacks (1, Universal Control
+shows "Trim") and In 7-8 balanced XLR (0, "Gain"). The network Quantum's preampactive, inverted.
+Universal Control offers 48V, PAD, HPF, link and auto gain either way. +10, +14, +16, +17 read 0 on
+every input, not yet known.
+
+Universal Control (2026-12-20) offers no polarity for the HD 8 and stores no scenes for it.
+
+There is room for 19 channels (In 1–8, S/PDIF 1–2, ADAT 1–9); checked for In 1–8.
 
 ## What the service does at connect
 Every time the Quantum arrives it reads the status, then writes **its own state** back: all globals, every
@@ -284,10 +292,12 @@ either, and the device never sends anything it wasn't asked for: each of its 2 8
 one of the service's 2 829 writes. A read for a kind not tried here can't be ruled out from the
 wire alone.
 
+**Powered up without a computer** (the user, 2026-12-20): the HD 8 keeps the last mix it was
+sent and plays it.
+
 ## Not seen yet
 - The speaker A/B bits' meaning in each switching mode.
 - Universal Control's "Device Mode" setting: greyed out on the HD 8 (it can't be changed here). Perhaps
   for other Quantum HD models. A **Quantum HD 2** is on order (2026-12-19): map it the same way when it
   comes (its product id, interfaces, channel counts, which settings and mixes it has, Device Mode).
-- Polarity (if the Quantum has it), scenes (probably the service's own, like the mix).
-- What the device does with the mix when it powers up without a host (does it keep the last one?).
+

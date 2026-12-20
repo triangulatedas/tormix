@@ -433,6 +433,11 @@ Writes, one kind at a time with the user's go-ahead, each read back on the devic
   mix picker greys those out ("not fed now", the reason on hover) and the aux master strip shows
   the warning mark. Not hidden: their sends are kept and play again in Analog + ADAT. The inputs
   (ADAT In, S/PDIF In) stay in the mixer in every mode.
+  Gain or trim per input from status byte +8 (2026-12-20), which follows the cable: a jack (In
+  1–6 here) takes the preamp out of the path and works through the trim, an XLR (In 7–8 here)
+  through the gain, as Universal Control shows them; the strips follow it (`x.preampactive`, as
+  on the network Quantum), and the trim strips keep 48V and PAD. Universal Control has no
+  polarity and no scenes for the HD 8. Powered up without a computer it keeps its last mix.
 - Input names (2026-12-19): `input.N.name` (all 36), `SetP Appl` section 1 `St32` id 0, cut to 31
   bytes on a character boundary; "" is Universal Control's name ("In  1", "ADAT  3": its spacing,
   in the layout). The HD 8 can't tell them, so the computer holds them, as Universal Control

@@ -609,6 +609,14 @@ void App::drawPreamp(const Channel& ch, float w, const Channel* partner) {
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Trim, -12 to +12 dB  (double-click = 0 dB)");
     floatControl(in + ".trim", changed, t);
+    // 48V and PAD when the device has them here too (the Quantum HD 8's trim inputs, as in
+    // Universal Control).
+    if (session().param(in + ".phantom") && session().param(in + ".pad")) {
+      const float half = (w - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+      toggleControl(in + ".phantom", "48V", half, kPhantomColor);
+      ImGui::SameLine();
+      toggleControl(in + ".pad", "PAD", half, kPadColor);
+    }
     drawLinkMeters(ch, partner, w);
   } else {
     // No working trim (digital inputs): the knob's room, then the meters of the device that

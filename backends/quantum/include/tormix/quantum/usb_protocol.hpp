@@ -185,6 +185,9 @@ struct InputState {
   bool link = false;
   bool autoGain = false;
   std::uint8_t autoGainState = 0;  // 0 idle, 1 measuring, 3 done
+  // Byte +8: a jack in the combo socket, so the preamp's gain is out of the path and the trim
+  // works (Universal Control shows "Trim"; with an XLR, "Gain"). It follows the cable.
+  bool trimInput = false;
 };
 struct GlobalValue {
   std::uint32_t id = 0;

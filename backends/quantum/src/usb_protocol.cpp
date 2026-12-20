@@ -311,7 +311,8 @@ std::expected<Status, std::string> parseStatus(std::span<const std::uint8_t> b, 
                         .pad = b[o + 12] != 0,
                         .link = b[o + 13] != 0,
                         .autoGain = b[o + 18] != 0,
-                        .autoGainState = b[o + 15]});
+                        .autoGainState = b[o + 15],
+                        .trimInput = b[o + 8] != 0});
   }
   return s;
 }

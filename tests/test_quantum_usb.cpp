@@ -1230,6 +1230,31 @@ TEST_CASE("quantum usb model: the phones' and S/PDIF's ADAT Out 9-16 choices off
   CHECK(m.find("device.phones1_src")->info.enumBlocked.empty());
 }
 
+TEST_CASE("quantum usb model: gain or trim per input, from the status") {
+  auto q = std::make_shared<FakeQuantum>();
+  const auto d = fakeDevice(q);
+  const auto* l = findLayout(0x0210);
+  REQUIRE(l != nullptr);
+  for (std::size_t ch = 0; ch < 6; ++ch) q->status[348 + 19 * ch + 8] = 1;  // as the HD 8 reports In 1-6
+  auto s = parseStatus(q->status, *l);
+  REQUIRE(s);
+  CHECK(s->inputs[0].trimInput);
+  CHECK_FALSE(s->inputs[6].trimInput);
+  const auto m = tormix::quantum::usbDeviceModel(d, *l, *s, std::nullopt);
+  auto value = [&](const char* id) {
+    const auto* p = m.find(id);
+    REQUIRE_MESSAGE(p != nullptr, id);
+    return std::get<float>(p->value);
+  };
+  CHECK(value("input.1.x.preampactive") == 0.0f);  // Trim
+  CHECK(value("input.6.x.preampactive") == 0.0f);
+  CHECK(value("input.7.x.preampactive") == 1.0f);  // Gain
+  CHECK(value("input.8.x.preampactive") == 1.0f);
+  CHECK(m.find("input.9.x.preampactive") == nullptr);  // S/PDIF: no preamp
+  CHECK(m.find("input.1.x.preampactive")->info.readOnly);
+  CHECK(m.find("input.1.x.preampactive")->info.transient);  // not in an export
+}
+
 TEST_CASE("quantum usb model: the mixes the mixer mode doesn't feed") {
   const auto* l = findLayout(0x0210);
   REQUIRE(l != nullptr);

@@ -156,6 +156,9 @@ std::vector<Param> statusParams(const usb::Device& d, const usb::StatusLayout& l
     add(makeParam(std::format("input.{}.hpf", n), ParamKind::Toggle, in.hpf ? 1.0f : 0.0f));
     add(makeParam(std::format("input.{}.link", n), ParamKind::Toggle, in.link ? 1.0f : 0.0f));
     add(makeParam(std::format("input.{}.autogain", n), ParamKind::Toggle, in.autoGain ? 1.0f : 0.0f));
+    // Gain or trim, as the device says (the network Quantum's preampactive): off = the trim works.
+    if (i < l.inputs.size() && l.inputs[i].kind == usb::StatusLayout::Source::Analog)
+      add(makeParam(std::format("input.{}.x.preampactive", n), ParamKind::Toggle, in.trimInput ? 0.0f : 1.0f));
   }
   for (auto& p : out) {
     p.info.readOnly = p.info.kind == ParamKind::Text || !usbWritable(p.info.id);
@@ -360,6 +363,7 @@ std::vector<usb::Gain> usbMixGains(const DeviceModel& m, const usb::StatusLayout
 
 bool usbTransient(std::string_view paramId) {
   if (std::ranges::find(kTransientGlobals, paramId) != kTransientGlobals.end()) return true;
+  if (paramId.ends_with(".x.preampactive")) return true;  // the device's, not a setting
   const auto in = inputSetting(paramId);
   return in && in->second == "autogain";
 }
