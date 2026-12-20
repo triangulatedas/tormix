@@ -1,6 +1,7 @@
 #include "tormix/platform/text.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <ctime>
 
 namespace tormix::platform {
@@ -25,6 +26,14 @@ std::string_view trim(std::string_view s) {
 bool containsNoCase(std::string_view text, std::string_view part) {
   if (part.empty()) return true;
   return !std::ranges::search(text, part, [](char a, char b) { return lowerChar(a) == lowerChar(b); }).empty();
+}
+
+std::optional<unsigned long> parseUnsigned(std::string_view text, int base) {
+  unsigned long value = 0;
+  const auto* end = text.data() + text.size();
+  const auto [at, ec] = std::from_chars(text.data(), end, value, base);
+  if (text.empty() || ec != std::errc{} || at != end) return std::nullopt;
+  return value;
 }
 
 bool equalsNoCase(std::string_view a, std::string_view b) {

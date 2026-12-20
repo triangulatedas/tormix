@@ -2,14 +2,15 @@
 #include "tormix/platform/text.hpp"
 
 #ifdef __APPLE__
-#include <mutex>
-#include <map>
 #include <CoreAudio/CoreAudio.h>
 #include <IOKit/IOCFPlugIn.h>
 #include <IOKit/IOKitLib.h>
 #include <IOKit/usb/IOUSBLib.h>
 #else
 #include "rt_devices.hpp"
+#endif
+#if defined(__linux__)
+#include "pipewire_graph.hpp"
 #endif
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -25,11 +26,65 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <format>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace tormix::audio {
+
+namespace {
+struct CardNames {
+  std::vector<std::string> inputs, outputs;
+};
+std::mutex cardNamesLock;
+std::map<std::string, CardNames, std::less<>> cardNames;
+std::atomic<unsigned> cardNamesVersion{0};
+
+constexpr std::string_view kAlsaInput = "alsa_input.", kAlsaOutput = "alsa_output.";
+
+#if defined(__linux__)
+// An ALSA node's card (udev's ID_ID) and side, from its name ("alsa_input.<card>.<profile>",
+// proAudioNodeName's); nullopt for other nodes.
+struct AlsaNode {
+  std::string_view card;
+  bool input = false;
+};
+std::optional<AlsaNode> alsaNode(std::string_view name) {
+  for (const bool input : {true, false}) {
+    const auto prefix = input ? kAlsaInput : kAlsaOutput;
+    if (!name.starts_with(prefix)) continue;
+    name.remove_prefix(prefix.size());
+    return AlsaNode{name.substr(0, name.find('.')), input};
+  }
+  return std::nullopt;
+}
+#endif
+}  // namespace
+
+std::string proAudioNodeName(std::string_view card, bool output) {
+  return std::format("{}{}.pro-{}-0", output ? kAlsaOutput : kAlsaInput, card, output ? "output" : "input");
+}
+
+void setCardChannelNames(const std::string& card, std::vector<std::string> inputs, std::vector<std::string> outputs) {
+  if (card.empty()) return;
+  std::lock_guard lock(cardNamesLock);
+  if (inputs.empty() && outputs.empty()) {
+    if (cardNames.erase(card)) ++cardNamesVersion;
+    return;
+  }
+  auto& n = cardNames[card];
+  if (n.inputs == inputs && n.outputs == outputs) return;
+  n = {std::move(inputs), std::move(outputs)};
+  ++cardNamesVersion;
+}
+
+unsigned cardChannelNamesVersion() { return cardNamesVersion.load(); }
 
 #ifdef __APPLE__
 namespace {
@@ -260,9 +315,39 @@ std::vector<SystemDevice> systemDevices() {
     d.isDefaultOutput = info.isDefaultOutput;
     out.push_back(std::move(d));
   }
+#if defined(__linux__)
+  // Names a mixer backend read from the device (setCardChannelNames), by the card in PipeWire's
+  // node names: "alsa_input.<card>.pro-input-0".
+  std::map<std::string, CardNames, std::less<>> known;
+  {
+    std::lock_guard lock(cardNamesLock);
+    known = cardNames;
+  }
+  if (known.empty()) return out;
+  const auto graph = pw::graph();
+  if (!graph) return out;
+  for (auto& d : out)
+    for (const auto& node : graph->nodes) {
+      const auto alsa = graph->belongsTo(node, d.name) ? alsaNode(node.name) : std::nullopt;
+      const auto it = alsa ? known.find(alsa->card) : known.end();
+      if (it == known.end()) continue;
+      if (alsa->input && it->second.inputs.size() == d.inputNames.size()) d.inputNames = it->second.inputs;
+      if (!alsa->input && it->second.outputs.size() == d.outputNames.size()) d.outputNames = it->second.outputs;
+    }
+#endif
   return out;
 }
+#if defined(__linux__)
+// Through PipeWire: a block (Tormix's) plus what PipeWire adds on the device's side, now.
+Latency latencyOf(std::string_view device, unsigned frames) {
+  const auto extra = rt::jackExtra(std::string(device));
+  if (!extra || extra->rate == 0) return {};
+  const double ms = 1000.0 / extra->rate;
+  return {.outputMs = extra->hasPlay ? (frames + extra->play) * ms : 0.0, .inputMs = extra->hasRecord ? (frames + extra->record) * ms : 0.0};
+}
+#else
 Latency latencyOf(std::string_view, unsigned) { return {}; }
+#endif
 #ifdef _WIN32
 namespace {
 std::string utf8(const wchar_t* w) {
@@ -275,7 +360,7 @@ std::string utf8(const wchar_t* w) {
 }  // namespace
 
 // The system's active audio endpoints, by name ("Main L/R (2- Quantum HD 8)"): a device that
-// is switched off or unplugged has none. Where Windows can't be asked: true, as before.
+// is switched off or unplugged has none. Where Windows can't be asked: true (taken as there).
 bool systemDevicePresent(std::string_view setting) {
   constexpr PROPERTYKEY kFriendlyName{{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
   const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);  // already set up another way: usable all the same
@@ -437,8 +522,21 @@ std::string asioStem(std::string_view name) {
 }
 }  // namespace
 
+void numberTwins(std::vector<std::string>& names) {
+  std::map<std::string, int> seen;
+  for (auto& n : names)
+    if (const int count = ++seen[n]; count > 1) n = std::format("{} #{}", n, count);
+}
+
 bool matchDevice(std::string_view name, std::string_view setting) {
   if (name == setting || platform::containsNoCase(name, setting)) return true;
+#if defined(__linux__)
+  // A setting from when Tormix reached devices through ALSA, which names a card's PCM device
+  // "Card (Part)": "Steinberg UR22mkII (USB Audio)" for "Steinberg UR22mkII" through PipeWire.
+  if (setting.size() > name.size() + 2 && setting.ends_with(')') && setting.substr(name.size(), 2) == " (" &&
+      platform::containsNoCase(setting.substr(0, name.size()), name))
+    return true;
+#endif
   // An ASIO driver is named for a family ("Quantum HD ASIO"), a setting often for the device
   // ("Quantum HD 8", the mixer's name): the driver when the setting holds its stem. Focusrite's
   // drivers ("Focusrite USB ASIO") serve the Scarletts and Claretts.
@@ -446,6 +544,22 @@ bool matchDevice(std::string_view name, std::string_view setting) {
   if (stem.size() >= 6 && platform::containsNoCase(setting, stem)) return true;
   return platform::containsNoCase(stem, "Focusrite") &&
          (platform::containsNoCase(setting, "Scarlett") || platform::containsNoCase(setting, "Clarett"));
+}
+
+bool isInterface(std::string_view device, std::string_view name, std::string_view serial) {
+  if (device.empty()) return false;
+  if (!name.empty() && matchDevice(device, name)) return true;
+#if defined(__linux__)
+  if (serial.size() < 4) return false;  // too short to tell one apart
+  const auto graph = pw::graph();
+  if (!graph) return false;
+  for (const auto& node : graph->nodes)
+    if (graph->belongsTo(node, device))
+      if (const auto alsa = alsaNode(node.name); alsa && alsa->card.contains(serial)) return true;
+#else
+  (void)serial;
+#endif
+  return false;
 }
 
 std::optional<SystemDevice> findSystemDevice(std::string_view setting) {

@@ -121,6 +121,8 @@ MixerSession* DeviceSet::sceneSession() {
 
 std::string DeviceSet::nameOf(const Device& d) {
   if (const auto& m = d.session->model()) return m->info.name;
+  // A plain interface not (or no longer) there: its own name, not the backend's "Audio".
+  if (backends::kindOf(d.backend) == "system") return backends::optionsFor(d.backend, {}).device;
   const auto* desc = backends::findBackend(d.backend);
   return desc && !desc->shortName.empty() ? desc->shortName : d.backend;
 }
@@ -188,7 +190,7 @@ std::vector<std::string> DeviceSet::problems(const surface::LayoutStore& layouts
   for (const auto& d : devices_) {
     const auto& m = d.session->model();
     if (!m) {
-      if (d.wasConnected) out.push_back(std::format("{} lost", nameOf(d)));
+      if (d.wasConnected) out.push_back(std::format("{} not found", nameOf(d)));
       continue;
     }
     auto low = [&](const char* id) {
@@ -198,6 +200,9 @@ std::vector<std::string> DeviceSet::problems(const surface::LayoutStore& layouts
     };
     if (low("device.clock.locked"))
       out.push_back(std::format("{}: clock not locked", m->info.name));
+    // Linux: the interface turned down in the system's sound settings.
+    if (const auto* p = m->find("device.systemVolume"))
+      if (const auto* t = std::get_if<std::string>(&p->value); t && !t->empty()) out.push_back(std::format("{}: {}", m->info.name, *t));
     // A software mixer whose inputs are too slow to hear (docs/INTERFACES.md, "Latency").
     if (low("device.inputsHeard") && d.session->getFloat("device.mixInTormix").value_or(0.0f) >= 0.5f) {
       const auto* lat = m->find("device.latency");

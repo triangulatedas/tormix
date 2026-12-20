@@ -2,16 +2,36 @@ add_library(tormix_backend_mock STATIC mock/src/mock_backend.cpp)
 target_include_directories(tormix_backend_mock PUBLIC mock/include)
 target_link_libraries(tormix_backend_mock PUBLIC tormix_mixer PRIVATE tormix_warnings)
 
+# Quantum: UCNET to Universal Control's service (macOS, Windows); its own USB protocol, driven
+# directly, where there is no such service (Linux).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(TORMIX_QUANTUM_USB quantum/src/usb_linux.cpp)
+else()
+  set(TORMIX_QUANTUM_USB quantum/src/usb_none.cpp)
+endif()
 add_library(tormix_backend_quantum STATIC
   quantum/src/ucnet.cpp
   quantum/src/model.cpp
-  quantum/src/quantum_backend.cpp)
+  quantum/src/quantum_backend.cpp
+  quantum/src/usb_protocol.cpp
+  quantum/src/usb_client.cpp
+  quantum/src/usb_clock.cpp
+  quantum/src/usb_backend.cpp
+  quantum/src/pipewire_pairs.cpp
+  ${TORMIX_QUANTUM_USB})
 target_include_directories(tormix_backend_quantum PUBLIC quantum/include)
 target_link_libraries(tormix_backend_quantum
   PUBLIC tormix_mixer nlohmann_json::nlohmann_json
   PRIVATE ZLIB::ZLIB tormix_audio tormix_warnings)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # udev's properties of the Quantum's sound card (sd-device), which PipeWire names its nodes after.
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(TORMIX_QUANTUM_SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
+  target_link_libraries(tormix_backend_quantum PRIVATE PkgConfig::TORMIX_QUANTUM_SYSTEMD)
+endif()
 
-# Focusrite Scarlett 2nd gen (and later Scarlett 2 protocol devices): direct USB control.
+# Focusrite Scarlett 2nd gen (and later Scarlett 2 protocol devices): direct USB control on
+# macOS and Windows, the kernel driver's ALSA controls on Linux.
 if(APPLE)
   set(TORMIX_SCARLETT2_USB scarlett2/src/usb_mac.mm)
 elseif(WIN32)
@@ -19,9 +39,14 @@ elseif(WIN32)
 else()
   set(TORMIX_SCARLETT2_USB scarlett2/src/usb_none.cpp)
 endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  list(APPEND TORMIX_SCARLETT2_USB scarlett2/src/alsa_linux.cpp)
+endif()
 add_library(tormix_backend_scarlett2 STATIC
   scarlett2/src/protocol.cpp
   scarlett2/src/client.cpp
+  scarlett2/src/connection.cpp
+  scarlett2/src/alsa_connection.cpp
   scarlett2/src/device_model.cpp
   scarlett2/src/scarlett2_backend.cpp
   ${TORMIX_SCARLETT2_USB})

@@ -92,6 +92,12 @@ std::string blockedWhy(const MixerSession& ses, std::initializer_list<int> chann
       if (const auto* s = std::get_if<std::string>(&p->value); s && !s->empty()) return *s;
   return {};
 }
+// Why the mixer doesn't feed a mix right now ("" = it does): its read-only mix.<id>.blocked.
+std::string mixBlockedWhy(const MixerSession& ses, const std::string& mixId) {
+  if (const auto* p = ses.param(std::format("mix.{}.blocked", mixId)))
+    if (const auto* s = std::get_if<std::string>(&p->value)) return *s;
+  return {};
+}
 // A warning triangle at the right of a strip's header, the reason on hover.
 void blockedMark(ImVec2 headerPos, float width, const std::string& why) {
   auto* dl = ImGui::GetWindowDrawList();
@@ -203,13 +209,25 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
     popupBelowItem();
     if (ImGui::BeginPopup("##mixlist")) {
       caption("FADERS CONTROL");
-      for (const auto* mix : faderMixes)
-        if (ui::dropItem(std::format("##fm{}", mix->id).c_str(), layout.mixLabelFor(*mix),
-                         mix->hardwareLabel == layout.mixLabelFor(*mix) ? std::string{} : mix->hardwareLabel, mix->id == layout.mix, 0,
-                         swatchOf(*mix))) {
+      for (const auto* mix : faderMixes) {
+        // A mix the mixer doesn't feed now (the Quantum's ADAT Out mixes in Analog Out): greyed,
+        // still choosable, as its sends are kept.
+        const auto why = mixBlockedWhy(session(), mix->id);
+        if (!why.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        const bool picked = ui::dropItem(std::format("##fm{}", mix->id).c_str(), layout.mixLabelFor(*mix),
+                                         !why.empty() ? std::string("not fed now")
+                                         : mix->hardwareLabel == layout.mixLabelFor(*mix) ? std::string{}
+                                                                                           : mix->hardwareLabel,
+                                         mix->id == layout.mix, 0, swatchOf(*mix));
+        if (!why.empty()) {
+          ImGui::PopStyleColor();
+          if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", why.c_str());
+        }
+        if (picked) {
           showMix(layout, mix->id);
           ImGui::CloseCurrentPopup();
         }
+      }
       ImGui::Separator();
       if (ImGui::BeginMenu("Aux mixes you use")) {
         ImGui::TextDisabled("Each gets a place here, a send knob on every channel and an aux master strip");
@@ -217,10 +235,16 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
         for (const auto& mix : m.mixes) {
           if (mix.id == "main") continue;
           bool use = layout.activeRoutes.contains(mix.id);
+          const auto why = mixBlockedWhy(session(), mix.id);
+          if (!why.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
           if (ImGui::Checkbox(std::format("{}##{}", mixTitle(mix), mix.id).c_str(), &use)) {
             if (use) layout.activeRoutes.insert(mix.id);
             else layout.activeRoutes.erase(mix.id);
             markLayoutDirty();
+          }
+          if (!why.empty()) {
+            ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", why.c_str());
           }
         }
         ImGui::EndMenu();
@@ -511,10 +535,29 @@ void App::drawReturnStrip(surface::DeviceLayout& layout, const Mix& mix, float h
 }
 
 std::optional<ui::MeterView> App::meterView(const std::string& id) {
-  const auto level = session().meter(id);
-  if (!level) return std::nullopt;
+  auto level = session().meter(id);
   const auto& m = session().model();
+  // A playback channel of the interface Tormix plays through: Tormix's own level there too,
+  // which the device may not meter (a Scarlett's playback that no output takes).
+  if (const auto own = ownPlaybackLevel(id)) level = std::max(level.value_or(0.0f), *own);
+  if (!level) return std::nullopt;
   return meters_.smooth((m ? m->info.id : std::string{}) + "/" + id, *level);  // per device
+}
+
+std::optional<float> App::ownPlaybackLevel(const std::string& meterId) const {
+  const auto& m = session().model();
+  if (!m || outputPeaks_.empty() || m->info.id != midi_->streamMixer() || !meterId.starts_with("input.")) return std::nullopt;
+  int number = 0;
+  const auto digits = std::string_view(meterId).substr(6);
+  if (std::from_chars(digits.data(), digits.data() + digits.size(), number).ec != std::errc{}) return std::nullopt;
+  // The k-th playback channel is the stream's k-th output.
+  std::size_t k = 0;
+  for (const auto& ch : m->inputs) {
+    if (ch.kind != ChannelKind::Playback) continue;
+    if (ch.number == number) return k < outputPeaks_.size() ? std::optional<float>(outputPeaks_[k]) : std::nullopt;
+    ++k;
+  }
+  return std::nullopt;
 }
 
 std::optional<App::StripFader> App::stripFader(const char* id, const std::string& levelId, float w, float valueH, ImU32 accent,
@@ -585,6 +628,14 @@ void App::drawPreamp(const Channel& ch, float w, const Channel* partner) {
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Trim, -12 to +12 dB  (double-click = 0 dB)");
     floatControl(in + ".trim", changed, t);
+    // 48V and PAD when the device has them here too (the Quantum HD 8's trim inputs, as in
+    // Universal Control).
+    if (session().param(in + ".phantom") && session().param(in + ".pad")) {
+      const float half = (w - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+      toggleControl(in + ".phantom", "48V", half, kPhantomColor);
+      ImGui::SameLine();
+      toggleControl(in + ".pad", "PAD", half, kPadColor);
+    }
     drawLinkMeters(ch, partner, w);
   } else {
     // No working trim (digital inputs): the knob's room, then the meters of the device that
@@ -913,6 +964,7 @@ void App::drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, floa
   const ImVec2 hp = stripHeader(w, colors.header, label, colors.text, sub, colors.subText);
   headerMenu("##mixmenu", hp, w, mix != m.mixes.end() ? mix->hardwareLabel : layout.mix, {"mix." + layout.mix + ".name"},
              {"mix." + layout.mix + ".color"});
+  if (const auto why = mixBlockedWhy(session(), layout.mix); !why.empty()) blockedMark(hp, w, why);
 
   const std::string base = "mix." + layout.mix;
   ImGui::BeginDisabled(mixerBypassed(session()));
@@ -991,6 +1043,29 @@ void App::drawOutputsSection(float w) {
     }
     ImGui::PopID();
   }
+  drawPlayingMeter(w);
+}
+
+// What the interface plays, every program's sound with Tormix's (Linux: PipeWire's monitor of
+// its outputs). Only where the backend sends it ("device.out.l/r"), at the strip's foot.
+void App::drawPlayingMeter(float w) {
+  const auto l = meterView("device.out.l"), r = meterView("device.out.r");
+  if (!l || !r) return;
+  ImGui::Spacing();
+  ImGui::Separator();
+  ImGui::Spacing();
+  caption("ALL PLAYING", w);
+  const float h = std::max(40.0f, ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ItemSpacing.y);
+  const float barW = std::min(10.0f, (w - 6.0f) * 0.5f);
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  const float x = p.x + (w - (barW * 2.0f + 3.0f)) * 0.5f;
+  auto* dl = ImGui::GetWindowDrawList();
+  ui::meterBar(dl, ImVec2(x, p.y), ImVec2(x + barW, p.y + h), *l, true);
+  ui::meterBar(dl, ImVec2(x + barW + 3.0f, p.y), ImVec2(x + barW * 2.0f + 3.0f, p.y + h), *r, true);
+  ImGui::Dummy(ImVec2(w, h));
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Everything the interface plays: Tormix and every other program (a browser, a player), together.\n"
+                      "Only a meter: other programs' levels are set in them or in the system's sound settings.");
 }
 
 void App::drawMonitorStrip(float height) {

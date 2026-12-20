@@ -57,7 +57,8 @@ std::string subscribeJson() {
 
 class QuantumBackend final : public IMixerBackend {
  public:
-  explicit QuantumBackend(BackendOptions options) : options_(std::move(options)) {
+  QuantumBackend(BackendOptions options, std::chrono::milliseconds announcementWait)
+      : options_(std::move(options)), announcementWait_(announcementWait) {
     portGiven_ = options_.port != 0;  // --port: that one only
     if (!portGiven_) options_.port = ucnet::kDefaultPort;
   }
@@ -203,7 +204,7 @@ class QuantumBackend final : public IMixerBackend {
     auto discovery = platform::UdpSocket::bindShared(ucnet::kDiscoveryPort);
     auto tcp = platform::TcpSocket::connect(options_.host, options_.port, 2s);
     if (!tcp && discovery)
-      if (const auto a = announcement(*discovery, 4s, st); a && follow(*a)) {
+      if (const auto a = announcement(*discovery, announcementWait_, st); a && follow(*a)) {
         log(LogEvent::Level::Info, std::format("ucdaemon announces port {}, mixer {:#04x}", options_.port, mixerEp_.load()));
         tcp = platform::TcpSocket::connect(options_.host, options_.port, 2s);
       }
@@ -451,6 +452,7 @@ class QuantumBackend final : public IMixerBackend {
   }
 
   BackendOptions options_;  // its port: the one ucdaemon was last found on (the backend thread only)
+  const std::chrono::milliseconds announcementWait_;
   bool portGiven_ = false;
   // The Quantum's mixer endpoint in ucdaemon, as last announced (the commands read it too).
   std::atomic<std::uint8_t> mixerEp_{ucnet::kEndpointMixer};
@@ -466,8 +468,8 @@ class QuantumBackend final : public IMixerBackend {
 
 }  // namespace
 
-std::unique_ptr<IMixerBackend> createQuantumBackend(BackendOptions options) {
-  return std::make_unique<QuantumBackend>(std::move(options));
+std::unique_ptr<IMixerBackend> createQuantumBackend(BackendOptions options, std::chrono::milliseconds announcementWait) {
+  return std::make_unique<QuantumBackend>(std::move(options), announcementWait);
 }
 
 }  // namespace tormix::quantum

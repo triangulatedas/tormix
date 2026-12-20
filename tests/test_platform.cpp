@@ -160,6 +160,14 @@ TEST_CASE("platform: text helpers") {
   CHECK(slug("KeyLab mkII 61") == "keylab-mkii-61");
   CHECK(slug("A/B: \xC3\x84") == "a-b----");
   CHECK(slug("").empty());
+  CHECK(parseUnsigned("0210", 16) == 0x210u);
+  CHECK(parseUnsigned("1ed8", 16) == 0x1ed8u);
+  CHECK(parseUnsigned("003") == 3u);
+  CHECK_FALSE(parseUnsigned(""));
+  CHECK_FALSE(parseUnsigned("12x"));
+  CHECK_FALSE(parseUnsigned("+1"));
+  CHECK_FALSE(parseUnsigned(" 1"));
+  CHECK_FALSE(parseUnsigned("99999999999999999999999"));
 }
 
 TEST_CASE("platform: tildePath shortens the home folder only at a path boundary") {

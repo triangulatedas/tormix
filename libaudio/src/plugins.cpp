@@ -28,8 +28,10 @@ bool Plugin::instrument() const {
 namespace {
 
 json pluginJson(const Plugin& p) {
-  return {{"id", p.id}, {"name", p.name}, {"vendor", p.vendor}, {"version", p.version}, {"categories", p.categories},
+  json j{{"id", p.id}, {"name", p.name}, {"vendor", p.vendor}, {"version", p.version}, {"categories", p.categories},
           {"file", p.file.string()}};
+  if (p.windows) j["windows"] = true;
+  return j;
 }
 
 std::vector<Plugin> pluginList(const json& list) {
@@ -42,6 +44,7 @@ std::vector<Plugin> pluginList(const json& list) {
     p.version = j.value("version", "");
     p.categories = j.value("categories", "");
     p.file = j.value("file", "");
+    p.windows = j.value("windows", false);
     if (!p.id.empty()) out.push_back(std::move(p));
   }
   return out;
@@ -86,6 +89,17 @@ std::expected<Cache, std::string> cacheFromJson(std::string_view text) {
     if (!f.file.empty()) cache.files.push_back(std::move(f));
   }
   return cache;
+}
+
+bool windowsBridge(const std::filesystem::path& file) {
+#if defined(__linux__)
+  std::error_code ec;
+  return std::filesystem::exists(file / "Contents" / "x86_64-win", ec) &&
+         std::filesystem::is_directory(file / "Contents" / "x86_64-linux", ec);
+#else
+  (void)file;
+  return false;
+#endif
 }
 
 std::filesystem::path snapshot(const std::filesystem::path& file, std::string_view classId) {

@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <numbers>
+#include <string>
 #include <vector>
 #include <zlib.h>
 
@@ -35,6 +36,11 @@ TEST_CASE("audio: a setting finds its device, an ASIO driver by its stem") {
   CHECK(matchDevice("Main L/R (2- Quantum HD 8)", "quantum hd 8"));
   // The driver is named for the family, the setting for the device (the mixer's name).
   CHECK(matchDevice("Quantum HD ASIO", "Quantum HD 8"));
+#if defined(__linux__)
+  CHECK(matchDevice("Steinberg UR22mkII", "Steinberg UR22mkII (USB Audio)"));  // ALSA's name, from before PipeWire
+  CHECK_FALSE(matchDevice("Steinberg UR22", "Steinberg UR22mkII (USB Audio)"));
+  CHECK_FALSE(matchDevice("HD-Audio Generic", "HD-Audio Generic (ALC1220 Analog"));
+#endif
   CHECK(matchDevice("AudioBox ASIO Driver", "AudioBox USB 96"));
   CHECK(matchDevice("Focusrite USB ASIO", "Scarlett 18i20"));
   CHECK_FALSE(matchDevice("Quantum ES ASIO", "Quantum HD 8"));
@@ -125,7 +131,32 @@ TEST_CASE("plugins: cache and probe output survive JSON, listed by vendor and na
   CHECK(*probed == std::vector<Plugin>{grand});
   CHECK_FALSE(pluginsFromJson("Segmentation fault"));
   CHECK_FALSE(cacheFromJson("[]"));
+
+  auto bridged = grand;
+  bridged.windows = true;
+  const auto marked = pluginsFromJson(toJson(std::vector<Plugin>{bridged}));
+  REQUIRE(marked);
+  CHECK(marked->at(0).windows);
 }
+
+#if defined(__linux__)
+TEST_CASE("plugins: a bundle yabridge made is told by its link to the Windows plug-in") {
+  namespace fs = std::filesystem;
+  using tormix::audio::plugins::windowsBridge;
+  const auto dir = tormix::test::tempPath("tormix-yabridge");
+  fs::remove_all(dir);
+  const auto windowsPlugin = dir / "drive_c" / "Surge XT.vst3";
+  fs::create_directories(windowsPlugin);
+  const auto bridge = dir / "yabridge" / "Surge XT.vst3";
+  fs::create_directories(bridge / "Contents" / "x86_64-linux");
+  CHECK_FALSE(windowsBridge(bridge));  // a Linux bundle
+  fs::create_directory_symlink(windowsPlugin, bridge / "Contents" / "x86_64-win");
+  CHECK(windowsBridge(bridge));
+  fs::remove_all(windowsPlugin);  // the Windows plug-in removed: the link leads nowhere
+  CHECK_FALSE(windowsBridge(bridge));
+  fs::remove_all(dir);
+}
+#endif
 
 #include "tormix/audio/midi_queue.hpp"
 
@@ -249,6 +280,28 @@ TEST_CASE("audio: inputs found by the mixer's label in the interface's channel n
   CHECK(inputsFor(ca, "S/PDIF 1/2") == std::vector<int>{12, 13});
   CHECK(inputsFor(ca, "Loopback 2") == std::vector<int>{10, 11});
   CHECK(inputsFor(ca, "ADAT 2") == std::vector<int>{15});
+  // The USB backend's labels (Linux) are the device's own names.
+  CHECK(inputsFor(ca, "ADAT In 1") == std::vector<int>{14});
+  CHECK(inputsFor(ca, "Mic / Line 7") == std::vector<int>{6});
+}
+
+TEST_CASE("audio: an audio device and the mixer device it is") {
+  CHECK(tormix::audio::isInterface("Quantum HD 8 Pro", "Quantum HD 8", ""));  // by name
+  CHECK_FALSE(tormix::audio::isInterface("Quantum HD 8 Pro", "Scarlett 18i20 2nd Gen", ""));
+  CHECK_FALSE(tormix::audio::isInterface("", "Quantum HD 8", ""));            // no stream
+  CHECK_FALSE(tormix::audio::isInterface("No Such Device", "Other", "ZZZZ0000"));  // nothing by that name has the serial
+}
+
+TEST_CASE("audio: a sound card's channel names from its mixer backend") {
+  const auto before = tormix::audio::cardChannelNamesVersion();
+  tormix::audio::setCardChannelNames("usb-Test_Card-00", {"In 1", "ADAT In 1"}, {"Main Left", "Main Right"});
+  CHECK(tormix::audio::cardChannelNamesVersion() == before + 1);
+  tormix::audio::setCardChannelNames("usb-Test_Card-00", {"In 1", "ADAT In 1"}, {"Main Left", "Main Right"});
+  CHECK(tormix::audio::cardChannelNamesVersion() == before + 1);  // the same: nothing stale
+  tormix::audio::setCardChannelNames("", {"x"}, {});                // no card: ignored
+  CHECK(tormix::audio::cardChannelNamesVersion() == before + 1);
+  tormix::audio::setCardChannelNames("usb-Test_Card-00", {}, {});   // forgotten
+  CHECK(tormix::audio::cardChannelNamesVersion() == before + 2);
 }
 
 TEST_CASE("audio tape: a fader move ramps - the master level is the sum") {
@@ -875,4 +928,11 @@ TEST_CASE("presets: the programs in HALion Sonic's slots, from its packed saved 
   CHECK_FALSE(sounds.empty());
   // Not packed, or a D16 state: no slots.
   CHECK(tormix::audio::stateSounds(tormix::platform::asBytes(vstpreset({{"Comp", std::string(500, '\x01')}}))).empty());
+}
+
+TEST_CASE("audio devices: twins get numbers - the first keeps its name") {
+  std::vector<std::string> names{"HDA NVidia (HDMI 0)", "HDA NVidia (HDMI 1)", "HDA NVidia (HDMI 0)", "Jabra", "HDA NVidia (HDMI 0)"};
+  tormix::audio::numberTwins(names);
+  CHECK(names == std::vector<std::string>{"HDA NVidia (HDMI 0)", "HDA NVidia (HDMI 1)", "HDA NVidia (HDMI 0) #2", "Jabra",
+                                          "HDA NVidia (HDMI 0) #3"});
 }

@@ -24,6 +24,8 @@
 #include <vector>
 
 #include "tormix/midi/rig_file.hpp"
+#include "tormix/midi/rig_transfer.hpp"
+#include "tormix/mixer/device_settings.hpp"
 #include "tormix/mixer/session.hpp"
 #include "tormix/surface/calibration.hpp"
 #include "tormix/surface/commands.hpp"
@@ -33,6 +35,7 @@
 #include "controller_screen.hpp"
 #include "daw_watch.hpp"
 #include "device_set.hpp"
+#include "file_dialog.hpp"
 #include "key_bindings.hpp"
 #include "loopback_sends.hpp"
 #include "meter_smoothing.hpp"
@@ -48,6 +51,8 @@ struct ImGuiWindow;  // imgui_internal.h
 namespace tormix::desktop {
 
 class MidiView;
+struct RigBox;      // app_cabling.cpp
+struct RigNameRow;
 
 class App {
  public:
@@ -89,6 +94,11 @@ class App {
   }
   WindowRequest takeWindowRequest() { return std::exchange(windowRequest_, WindowRequest::None); }
   void openSysex();
+  // A device settings file to import: the focused device's settings page asks what it changes.
+  void importSettings(const std::filesystem::path& file);
+  // Opens a rig file's import window (Settings > General): its ports matched to the ones here.
+  void importRig(const std::filesystem::path& file);
+  void importRigLater(std::filesystem::path file) { pendingRigImport_ = std::move(file); }  // once MIDI has started
   void openInstruments();
   void openAddDevice();
   // For a window without a system title bar: is (x, y) (points, window coordinates) on an empty
@@ -140,6 +150,29 @@ class App {
   std::string status_;
   // The Quantum's mixer mode while its mixer was on: what "Enable mixer" goes back to.
   std::optional<std::size_t> mixerModeOn_;
+  // A device's settings page: its settings into a file, and a file's to write to it once the
+  // user has seen what they change (drawSettingsTransfer).
+  FileDialog exportSettings_, importSettings_;
+  std::optional<DeviceSettings> importing_;
+  std::string importingFile_;
+  bool askImport_ = false;
+  // The whole rig in a file (Settings > General, app_rig_transfer.cpp).
+  FileDialog exportRig_, importRig_;
+  struct RigImport {
+    std::string file;
+    midi::RigTransfer transfer;
+    std::vector<midi::PortMatch> matches;  // the user may change where each goes
+    struct Device {
+      DeviceSettings settings;
+      bool write = true;
+    };
+    std::vector<Device> devices;
+  };
+  std::optional<RigImport> rigImport_;
+  bool askRigImport_ = false;
+  std::vector<float> outputPeaks_;  // Tormix's own output, per channel, this frame (linear)
+  std::pair<std::string, std::string> streamMixerFor_;  // the stream device and device ids it was found for
+  std::filesystem::path pendingRigImport_;
   // When status_ last changed (ImGui time): a new message shows in every view for a while,
   // since many come from actions that don't belong to the view shown (reel links, slots).
   std::string statusSeen_;
@@ -192,6 +225,8 @@ class App {
   void drawPreamp(const Channel& ch, float width, const Channel* partner = nullptr);
   // An analog input with a working preamp (gain, 48V, pad). The Quantum's line inputs have a
   // preamp value that does nothing (preampactive off): they get the trim, as in Universal Control.
+  // Tormix's own level on a playback channel of the interface it plays through ("input.N"), if it is one.
+  [[nodiscard]] std::optional<float> ownPlaybackLevel(const std::string& meterId) const;
   [[nodiscard]] bool hasPreamp(int number, ChannelKind kind);
   // A trim that works: the Quantum reports one on its ADAT inputs too, but there it does
   // nothing (greyed out in Universal Control); only its analog inputs have one.
@@ -209,6 +244,7 @@ class App {
   [[nodiscard]] std::vector<const Mix*> activeRoutes(const DeviceModel& m, const surface::DeviceLayout& layout) const;
   void drawMonitorStrip(float height);  // main out, mute/dim, speakers, phones (device.* params)
   void drawOutputsSection(float width);
+  void drawPlayingMeter(float width);
   // A scene: the device's mix (on the device) and the channels shown (in the layout).
   void recallScene(const DeviceModel& m, surface::DeviceLayout& layout, const std::string& name);
   void storeScene(const DeviceModel& m, surface::DeviceLayout& layout, const std::string& name);
@@ -267,23 +303,44 @@ class App {
   // ---- app_devices_page.cpp: the device switcher, Settings > Devices, a device's settings, routing ----
   void drawDeviceSwitcher(Toolbar& tb);
   void drawDevicesPopup();
-  void drawAddGear();  // "+ Other gear..." under Devices
+  void drawInterfaceChoice();  // which interfaces Tormix mixes for
   void drawHardwarePrefs(std::size_t device);
+  void drawSettingsTransfer(const DeviceModel& model);
+  void exportSettingsTo(const DeviceModel& model, std::string path);
+  // Settings > General, app_rig_transfer.cpp: export and import, the import's ports and audio
+  // interfaces (those to write to, by session), and the import done.
+  void drawRigTransfer();
+  void exportRigTo(std::string path);
+  void drawRigPorts(RigImport& imp);
+  std::vector<std::pair<std::size_t, ImportPlan>> drawRigDevices(RigImport& imp);
+  void finishRigImport(const RigImport& imp, const std::vector<std::pair<std::size_t, ImportPlan>>& writes);
   // A device without a mixer (an interface that only routes): a routing matrix, sources
   // (with levels) across, outputs down, a lit cell where they connect. Instead of strips.
   void drawRouterView(const DeviceModel& m, float height);
-  std::vector<audio::SystemDevice> systemDevices_;  // the devices list's plain interfaces, read now and then
+  std::vector<audio::SystemDevice> systemDevices_;  // the devices list: every interface that plays, read now and then
   double systemDevicesAt_ = -10.0;
+  std::array<char, 32> sourceRename_{};      // a routing source's name being typed
+  std::set<std::string> matrixShown_;        // source groups shown besides inputs ("Playback", "Mix")
+  std::pair<int, int> matrixHover_{-1, -1};  // row, source of the cell under the mouse last frame
+
+  // ---- app_cabling.cpp: Settings > Devices, the devices and gear cabled together ----
+  void drawCabling();
+  std::vector<RigBox> rigBoxes(const std::vector<std::size_t>& sessions);
+  float layOutRig(std::vector<RigBox>& boxes, ImVec2 origin);  // its height
+  void drawRigBox(const RigBox& b);
+  void drawRigNames(const RigBox& b);
+  void renameInRig(std::size_t device, const RigNameRow& row, const std::string& typed);
+  void drawCables(std::vector<RigBox>& boxes);
+  void drawGearMenu();
+  void drawCableMenu();
+  void drawAddGear();  // "+ Other gear..."
   std::array<char, 48> gearName_{};
   int gearOutput_ = 0, gearCount_ = 8;
   std::string gearEditing_;
   std::optional<std::pair<std::string, std::string>> cableDrag_;  // a cable being drawn: backend, output prefix
   std::size_t cableEditing_ = 0;                                  // the cable whose menu is open
-  std::array<char, 32> sourceRename_{};                           // a routing source's name being typed
-  std::set<std::string> openRigSections_;                         // "backend/Inputs" ... folded out in the devices picture
+  std::set<std::string> openRigSections_;                         // "backend/Inputs" ... folded out in the picture
   std::map<std::string, std::array<char, 48>> rigNameBufs_;       // their name fields, by "backend/port"
-  std::set<std::string> matrixShown_;        // source groups shown besides inputs ("Playback", "Mix")
-  std::pair<int, int> matrixHover_{-1, -1};  // row, source of the cell under the mouse last frame
 
   // ---- app_settings.cpp: the Settings window ----
   void drawPrefsWindow();

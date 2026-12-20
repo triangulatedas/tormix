@@ -150,7 +150,10 @@ std::expected<std::vector<TapeEvent>, std::string> readSmf(std::span<const std::
       --t;
       continue;
     }
-    const std::size_t end = std::min(b.size(), at + 8 + u32(at + 4));
+    // A track longer than what is left: the file was cut short (written when the computer
+    // went down). Its takes are a problem to report, not events to guess at.
+    if (u32(at + 4) > b.size() - at - 8) return std::unexpected("a MIDI file cut short");
+    const std::size_t end = at + 8 + u32(at + 4);
     std::size_t p = at + 8;
     std::uint64_t tick = 0;
     std::uint8_t running = 0;
@@ -168,6 +171,7 @@ std::expected<std::vector<TapeEvent>, std::string> readSmf(std::span<const std::
       if (p >= end) break;
       std::uint8_t status = b[p];
       if (status == 0xFF) {  // meta
+        if (p + 1 >= end) break;  // no room for its type: the track ends here (nothing read past it)
         const std::uint8_t type = b[p + 1];
         p += 2;
         const auto len = var();
@@ -402,10 +406,13 @@ std::expected<Reel, std::string> readReel(const fs::path& dir) {
 
 std::vector<fs::path> listReels(const fs::path& folder) {
   std::vector<std::pair<fs::file_time_type, fs::path>> found;
+  // A folder it may not look into is skipped (a reel can't be in it), never an exception.
   std::error_code ec;
-  for (const auto& e : fs::directory_iterator(folder, ec))
-    if (e.is_directory() && fs::exists(e.path() / "reel.json"))
-      found.emplace_back(fs::last_write_time(e.path() / "reel.json", ec), e.path());
+  for (auto it = fs::directory_iterator(folder, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+    std::error_code look;
+    if (!it->is_directory(look) || !fs::exists(it->path() / "reel.json", look)) continue;
+    found.emplace_back(fs::last_write_time(it->path() / "reel.json", look), it->path());
+  }
   std::ranges::sort(found, std::greater{}, &decltype(found)::value_type::first);
   std::vector<fs::path> out;
   for (auto& [t, p] : found) out.push_back(std::move(p));

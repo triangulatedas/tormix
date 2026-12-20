@@ -99,7 +99,9 @@ class Instrument {
   struct Size {
     int width = 0, height = 0;
   };
-  std::expected<Size, std::string> openEditor(void* parent, std::function<void(Size)> resize);
+  // `scale`: what the editor should draw at (VST3's content scale), told before its size is
+  // asked; 0: the system's own (Windows: the window's DPI; macOS: the plug-in scales itself).
+  std::expected<Size, std::string> openEditor(void* parent, std::function<void(Size)> resize, double scale = 0);
   // The window was resized by the user: tells the plug-in (which may adjust it); returns the size to use.
   Size resizeEditor(Size wanted);
   [[nodiscard]] bool editorResizable() const;
@@ -135,7 +137,8 @@ class Instrument {
 bool namesTellApart(const std::vector<Instrument::Program>& programs);
 
 // Lets the main thread's run loop work for `ms` milliseconds (plug-ins use its timers and
-// messages); for programs without a UI loop of their own (tormix-cli).
+// messages); for programs without a UI loop of their own (tormix-cli). Linux: there is no
+// system loop for plug-ins, Tormix's is theirs: the app calls this every frame (0 ms).
 void runLoop(int ms);
 
 }  // namespace tormix::audio

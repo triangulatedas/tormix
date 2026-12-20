@@ -1,0 +1,49 @@
+# Tormix for TriOS (and Arch): the last commit of the repository this file is in.
+#   cd installer/linux && makepkg -si
+# The dependencies' sources (SDL3, Dear ImGui, libremidi, RtAudio, the VST3 SDK, FLAC, Vorbis,
+# LAME, ...) are downloaded by CMake during build(), checked against their hashes, and linked
+# statically.
+pkgname=tormix-git
+pkgver=0.7.2.r0.g0000000
+pkgrel=1
+pkgdesc='Mix, route and play your studio hardware, without a DAW'
+arch=(x86_64 aarch64)
+url='https://github.com/triangulatedas/tormix'
+license=('GPL-3.0-or-later')
+depends=(
+  alsa-lib gcc-libs glibc libglvnd libpipewire libx11 pipewire-jack systemd-libs zlib
+  # loaded by SDL when the window opens
+  libdecor libxcursor libxext libxfixes libxi libxkbcommon libxrandr libxss wayland
+)
+makedepends=(cmake git ninja mesa)
+optdepends=('surge-xt-vst3: a VST3 instrument to play from Tormix'
+            'yabridge: Windows VST3 plug-ins through Wine')
+provides=(tormix)
+conflicts=(tormix)
+# The repository this PKGBUILD is in (its checked-out branch); uncommitted changes aren't in.
+source=("tormix::git+file://${startdir%/installer/linux}")
+sha256sums=('SKIP')
+
+# 0.7.2.r1234.gabc1234: the latest tag vX.Y.Z, Tormix's build number (commits), the commit.
+pkgver() {
+  cd tormix
+  local tag
+  tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
+  printf '%s.r%s.g%s' "${tag#v}" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+build() {
+  cmake -S tormix -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DTORMIX_BUILD_TESTS=ON
+  cmake --build build
+}
+
+check() {
+  ctest --test-dir build --output-on-failure -j "$(nproc)"
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build --component tormix
+}

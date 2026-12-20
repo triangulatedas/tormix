@@ -85,6 +85,11 @@ class Output {
   // highest single block since the last takePeakLoad().
   [[nodiscard]] float load() const;
   float takePeakLoad();
+  // Each output channel's peak (linear, 0..1+) of what Tormix played since the last call, the
+  // first kMaxPeakChannels channels; zeros while closed. For meters of Tormix's own sound where
+  // the interface can't meter it (a Scarlett's playback that no output takes).
+  static constexpr int kMaxPeakChannels = 64;
+  [[nodiscard]] std::vector<float> takeChannelPeaks() const;  // resets them (they live in the stream, not in this object)
 
  private:
   struct Impl;

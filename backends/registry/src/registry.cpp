@@ -4,6 +4,7 @@
 
 #include "tormix/mock/mock_backend.hpp"
 #include "tormix/quantum/quantum_backend.hpp"
+#include "tormix/quantum/usb_backend.hpp"
 #include "tormix/scarlett2/scarlett2_backend.hpp"
 #include "tormix/system/system_backend.hpp"
 
@@ -32,6 +33,16 @@ std::vector<ProcessRule> focusriteRules() {
 
 const std::vector<BackendDescriptor>& builtinBackends() {
   static const std::vector<BackendDescriptor> list{
+#ifdef __linux__
+      // No Universal Control on Linux: Tormix talks to the Quantum's USB control interface itself.
+      {
+          .id = "quantum",
+          .displayName = "PreSonus/Fender Quantum (direct USB)",
+          .shortName = "Quantum",
+          .processRules = {},
+          .create = [](BackendOptions o) { return quantum::createQuantumUsbBackend(std::move(o)); },
+      },
+#else
       {
           .id = "quantum",
           .displayName = "PreSonus/Fender Quantum (via Universal Control)",
@@ -50,6 +61,7 @@ const std::vector<BackendDescriptor>& builtinBackends() {
               },
           .create = [](BackendOptions o) { return quantum::createQuantumBackend(std::move(o)); },
       },
+#endif
       {
           .id = "scarlett2",
           .displayName = "Focusrite Scarlett 2nd gen (direct USB)",
@@ -95,18 +107,21 @@ BackendOptions optionsFor(std::string_view id, BackendOptions base) {
 
 std::string systemId(std::string_view device) { return "system:" + std::string(device); }
 
-bool nativeAudioDevice(std::string_view name) {
+bool nativeAudioDevice(std::string_view name) { return !nativeBackendOf(name).empty(); }
+
+std::string_view nativeBackendOf(std::string_view name) {
   // The Quantum (Universal Control) and the Scarlett 18i20 2nd gen (its USB control): Tormix
   // drives their own mixers. Other Scarletts (the 6i6 and 18i8 2nd gen too, until they have a
   // model in scarlett2) are plain devices, so they get the software mixer meanwhile.
-  if (name.contains("Quantum") || (name.contains("Scarlett") && name.contains("18i20 USB"))) return true;
+  if (name.contains("Quantum")) return "quantum";
+  if (name.contains("Scarlett") && name.contains("18i20 USB")) return "scarlett2";
 #ifdef _WIN32
   // On Windows the Scarlett's devices carry its driver's name ("Focusrite USB ASIO",
   // "Speakers (Focusrite USB Audio)"): native when the Focusrite device plugged in is a model
   // scarlett2 drives. (A second, other Scarlett next to it would count as native too.)
-  if (name.contains("Focusrite USB")) return scarlett2::knownModelPlugged();
+  if (name.contains("Focusrite USB") && scarlett2::knownModelPlugged()) return "scarlett2";
 #endif
-  return false;
+  return {};
 }
 
 }  // namespace tormix::backends

@@ -1,4 +1,5 @@
 #include "recorder_audio.hpp"
+#include "tormix/audio/devices.hpp"
 #include "tormix/platform/clock.hpp"
 #include "tormix/platform/levels.hpp"
 #include "tormix/platform/text.hpp"
@@ -34,6 +35,14 @@ void RecorderAudio::start(const std::vector<std::string>& tracks, double at, std
   tape_.start(tracks, at, caughtFrom.value_or(NAN));
 }
 
+std::string RecorderAudio::inputOwner(std::string_view trackId) {
+  // "in:<device id>:<channel>"
+  if (!trackId.starts_with("in:")) return {};
+  const auto rest = trackId.substr(3);
+  const auto colon = rest.rfind(':');
+  return colon == std::string_view::npos ? std::string{} : std::string(rest.substr(0, colon));
+}
+
 void RecorderAudio::startCapture(double at) {
   std::vector<std::string> ids;
   for (const auto& c : capture_) ids.push_back(c.id);
@@ -61,8 +70,10 @@ audio::AudioTape::Source RecorderAudio::resolve(const Track& t, const Stream& st
   audio::AudioTape::Source s{.track = t.id, .name = t.name.empty() ? t.source : t.name};
   std::string label = t.source;
   if (lower(label).starts_with("play ")) {
-    // Any interface's playback channel (docs/INTERFACES.md): what Tormix plays there.
-    if (firstNumber(t.source) - 1 == stream.instrumentsPair) s.instrumentsPair = stream.instrumentsPair;
+    // Any interface's playback channel (docs/INTERFACES.md): what Tormix plays there, and on
+    // Linux the other programs' sound on Play 1/2.
+    const int pair = firstNumber(t.source) - 1;
+    if (pair == stream.instrumentsPair || (pair == 0 && stream.computerOnFirstPair)) s.instrumentsPair = pair;
     else why = std::format("{} carries only what Tormix plays: its instruments play on {}/{}", t.source,
                            stream.instrumentsPair + 1, stream.instrumentsPair + 2);
     return s;
@@ -84,6 +95,11 @@ audio::AudioTape::Source RecorderAudio::resolve(const Track& t, const Stream& st
   }
   if (stream.device.empty()) {
     why = "The audio stream isn't open";
+    return s;
+  }
+  // Another interface's input: the stream has a channel by that label too ("In 1"), but not this one.
+  if (const auto owner = inputOwner(t.id); !owner.empty() && !stream.mixer.empty() && owner != stream.mixer) {
+    why = std::format("{} is on another interface: Tormix's audio runs on {} (Settings > Audio)", t.source, stream.device);
     return s;
   }
   if (stream.inputs == 0) {
@@ -150,8 +166,9 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
     published_.reset();
   }
   std::erase_if(retired_, [](const auto& f) { return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
-  if (stream.device != device_) {
+  if (stream.device != device_ || namesVersion_ != audio::cardChannelNamesVersion()) {
     device_ = stream.device;
+    namesVersion_ = audio::cardChannelNamesVersion();
     inputNames_ = device_.empty() ? std::vector<std::string>{} : audio::inputNames(device_);
   }
 

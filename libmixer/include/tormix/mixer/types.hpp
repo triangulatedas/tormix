@@ -37,6 +37,9 @@ struct ParamInfo {
   bool readOnly = false;
   std::string label;     // for generic lists (routing, settings): "ADAT out 3"; "" = not listed
   std::string group;     // the list it belongs in: "ADAT outputs"
+  // The moment's state, not a setting to carry over (a volume knob, mute, auto gain running):
+  // an export of the device's settings leaves it out.
+  bool transient = false;
 };
 
 // Continuous/toggle/enum values travel normalized 0..1; text as string.
@@ -80,6 +83,11 @@ struct DeviceInfo {
   std::string serial;
   std::string firmware;
   std::string backend;   // "quantum", "mock", ...
+  // The device's own names for the channels of its audio stream, in the stream's order, and
+  // udev's id of its sound card: for systems that don't name them (Linux: PipeWire's Pro Audio
+  // calls them AUX0..). Empty when the backend can't read them.
+  std::string audioCard;
+  std::vector<std::string> audioInputs, audioOutputs;
 };
 
 struct DeviceModel {
@@ -99,7 +107,17 @@ struct DeviceModel {
 
   // After "input.N.name" or "mix.<id>.name" changed: update Channel::userLabel / Mix::label.
   void refreshLabel(std::string_view paramId);
+
+  // After "<id>.blockedChoices" changed (choices of <id> the device won't take now, a text with
+  // one line per choice: the reason, or empty): update <id>'s enumBlocked. For limits that
+  // change while connected (the sample rate); fixed ones are enumBlocked from the start.
+  void refreshBlockedChoices(std::string_view paramId);
 };
+
+inline constexpr std::string_view kBlockedChoicesSuffix = ".blockedChoices";
+// The text for a "<id>.blockedChoices" parameter: one reason per choice ("" = it can be chosen),
+// "" when none is blocked.
+[[nodiscard]] std::string blockedChoicesText(const std::vector<std::string>& reasons);
 
 // Odd/even neighbour of a channel: 1<->2, 3<->4, ...
 [[nodiscard]] constexpr int pairNeighbour(int channel) { return channel % 2 == 1 ? channel + 1 : channel - 1; }

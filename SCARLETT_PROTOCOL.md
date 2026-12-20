@@ -23,6 +23,40 @@ Scarletts and the Clarett range, with other port counts and offsets; Tormix know
 - Other bits in the interrupt word are notifications (for example the monitor knob was turned). Tormix waits up to 1 s
   for the ack, and drops a stale ack before it sends the next request.
 
+## Windows: through Focusrite's driver
+
+Focusrite's driver (`FocusriteUsb.sys`) binds the whole device (`USB\VID_1235&PID_8201`); Windows' composite driver
+isn't loaded, so no interface gets a device node of its own and WinUSB or libusb can't claim the vendor interface.
+The driver runs the Scarlett 2 session itself (it sends the init step and keeps reading the interrupt endpoint), so a
+second host sending raw requests would clash with it anyway. Its raw control-transfer IOCTLs exist only on the DFU
+device the firmware updater uses.
+
+The way in is the driver's own user-mode channel, which Focusrite's apps use through `FocusritePal64.dll`:
+
+- The software root device `ROOT\FOCUSRITEUSBNEW\0000` (`FocusriteUsbSwRoot.sys`) has the device interface
+  `{ac4d0455-50d7-4498-b3cd-9a41d130b759}\PAL`, which any user can open.
+- IOCTL `0x222000`: the API version (`0x7000`).
+- IOCTL `0x222008`: sends `{u64 device handle, u16 category, u16 op, u32 0}` + payload, gets back
+  `{u32 status, u32 length}` + data. Category and op are the two halves of a Scarlett 2 command (category 1, op 1 is
+  `GET_METER`, 0x1001). The driver adds the packet header and sequence number, waits for the ack and reads the answer.
+- Category `0x400` with handle 0 is the driver itself: op 4 is its state (0x58 bytes: the device handle, the rate,
+  channel counts).
+- IOCTL `0x22200C`: a read that stays pending until the driver has news, then 16 bytes
+  `{u32 kind, u32 bits, u64 device handle}`. Kind `0x20` is a device's notification word; 1, 2 and 8 are device-list
+  changes. Tormix doesn't read it: it reads the whole state every 2 s.
+
+`usb_win.cpp` is a `Transport` on this channel (Init 1 stays local, as the driver owns the session), so the client and
+the backend are the same as on the Mac. Several clients can use the channel at once: Focusrite Control 2 doesn't block
+it.
+
+## Linux: the kernel driver's controls
+
+The kernel's `snd-usb-audio` drives the Scarlett 2 protocol itself and offers the mixer, routing, outputs and meters as
+ALSA controls (on by default for the 18i20 2nd gen in recent kernels). Tormix uses those controls instead of the
+protocol (`alsa_connection.cpp`): routing by the driver's names, mix gains on its dB scale (the same grid), its "Level
+Meter" (in destination order; put back into the device's meter order). The driver saves settings itself. Switching a
+line out to the monitor knob sets its own level to the knob's, as described below.
+
 ## Packet
 ```
 cmd:u32 | size:u16 | seq:u16 | error:u32 | pad:u32 | payload (size bytes)

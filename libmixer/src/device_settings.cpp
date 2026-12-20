@@ -1,0 +1,167 @@
+#include "tormix/mixer/device_settings.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <format>
+
+#include <nlohmann/json.hpp>
+
+namespace tormix {
+
+namespace {
+
+constexpr std::string_view kFormat = "Tormix device settings";
+constexpr int kVersion = 1;
+
+bool kept(const Param& p) { return !p.info.readOnly && !p.info.transient; }
+
+std::optional<StoredValue> stored(const Param& p) {
+  if (const auto* text = std::get_if<std::string>(&p.value)) return StoredValue{*text};
+  const float v = std::get<float>(p.value);
+  switch (p.info.kind) {
+    case ParamKind::Toggle: return StoredValue{v >= 0.5f};
+    case ParamKind::Enum: {
+      const auto i = enumIndex(v, p.info.enumLabels.size());
+      if (!i) return std::nullopt;
+      return StoredValue{p.info.enumLabels[*i]};
+    }
+    case ParamKind::Continuous: return StoredValue{static_cast<double>(v)};
+    case ParamKind::Text:
+    case ParamKind::Color: break;
+  }
+  return std::nullopt;
+}
+
+// The file's value as the device's parameter takes it, or why it can't.
+std::expected<ParamValue, std::string> valueFor(const ParamInfo& info, const StoredValue& v) {
+  switch (info.kind) {
+    case ParamKind::Toggle:
+      if (const auto* b = std::get_if<bool>(&v)) return ParamValue{*b ? 1.0f : 0.0f};
+      return std::unexpected("not on/off here");
+    case ParamKind::Enum: {
+      const auto* name = std::get_if<std::string>(&v);
+      if (!name) return std::unexpected("not a choice here");
+      const auto it = std::ranges::find(info.enumLabels, *name);
+      if (it == info.enumLabels.end()) return std::unexpected(std::format("no choice \"{}\" here", *name));
+      const auto i = static_cast<std::size_t>(it - info.enumLabels.begin());
+      if (i < info.enumBlocked.size() && !info.enumBlocked[i].empty()) return std::unexpected(info.enumBlocked[i]);
+      return ParamValue{enumValue(i, info.enumLabels.size())};
+    }
+    case ParamKind::Continuous:
+      if (const auto* d = std::get_if<double>(&v); d && std::isfinite(*d))
+        return ParamValue{static_cast<float>(std::clamp(*d, 0.0, 1.0))};
+      return std::unexpected("not a level here");
+    case ParamKind::Text:
+    case ParamKind::Color:
+      if (const auto* s = std::get_if<std::string>(&v)) return ParamValue{*s};
+      return std::unexpected("not text here");
+  }
+  return std::unexpected("unknown kind");
+}
+
+bool sameValue(const Param& p, const ParamValue& v) {
+  const auto* a = std::get_if<float>(&p.value);
+  const auto* b = std::get_if<float>(&v);
+  if (!a || !b) return p.value == v;
+  switch (p.info.kind) {
+    case ParamKind::Toggle: return (*a >= 0.5f) == (*b >= 0.5f);
+    case ParamKind::Enum: return enumIndex(*a, p.info.enumLabels.size()) == enumIndex(*b, p.info.enumLabels.size());
+    default: return std::abs(*a - *b) <= 1e-6f;
+  }
+}
+
+// Device settings first (they decide what else the device takes), then links (a link pans
+// its pair), then the rest.
+int writeRank(std::string_view id) {
+  if (id.starts_with("device.")) return 0;
+  if (id.ends_with(".link")) return 1;
+  return 2;
+}
+
+std::string shown(const Param& p, const ParamValue& v) {
+  Param copy = p;
+  copy.value = v;
+  return formatValue(copy);
+}
+
+}  // namespace
+
+DeviceSettings captureSettings(const DeviceModel& m) {
+  DeviceSettings s;
+  s.device = m.info;
+  s.exported = std::format("{:%FT%TZ}", std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
+  for (const auto& [id, p] : m.params)
+    if (kept(p))
+      if (auto v = stored(p)) s.values.emplace(id, std::move(*v));
+  return s;
+}
+
+std::string settingsJson(const DeviceSettings& s) {
+  nlohmann::ordered_json j;
+  j["format"] = kFormat;
+  j["version"] = kVersion;
+  j["device"] = {{"name", s.device.name},         {"id", s.device.id},
+                 {"serial", s.device.serial},     {"firmware", s.device.firmware},
+                 {"backend", s.device.backend}};
+  if (!s.exported.empty()) j["exported"] = s.exported;
+  auto& values = j["values"] = nlohmann::ordered_json::object();
+  for (const auto& [id, v] : s.values) std::visit([&](const auto& x) { values[id] = x; }, v);
+  return j.dump(2) + "\n";
+}
+
+std::expected<DeviceSettings, std::string> parseSettings(std::string_view text) {
+  const auto j = nlohmann::json::parse(text, nullptr, false);
+  if (j.is_discarded() || !j.is_object()) return std::unexpected("not a JSON file");
+  if (j.value("format", std::string{}) != kFormat) return std::unexpected("not a Tormix device settings file");
+  if (j.value("version", 0) > kVersion)
+    return std::unexpected("made by a newer Tormix: this one reads version 1 of the format");
+  DeviceSettings s;
+  if (const auto d = j.find("device"); d != j.end() && d->is_object()) {
+    s.device.name = d->value("name", std::string{});
+    s.device.id = d->value("id", std::string{});
+    s.device.serial = d->value("serial", std::string{});
+    s.device.firmware = d->value("firmware", std::string{});
+    s.device.backend = d->value("backend", std::string{});
+  }
+  s.exported = j.value("exported", std::string{});
+  const auto values = j.find("values");
+  if (values == j.end() || !values->is_object()) return std::unexpected("the file has no values");
+  for (const auto& [id, v] : values->items()) {
+    if (v.is_boolean()) s.values.emplace(id, v.get<bool>());
+    else if (v.is_number()) s.values.emplace(id, v.get<double>());
+    else if (v.is_string()) s.values.emplace(id, v.get<std::string>());
+    else return std::unexpected(std::format("{}: not a value", id));
+  }
+  return s;
+}
+
+ImportPlan planImport(const DeviceModel& m, const DeviceSettings& s, std::string_view filter) {
+  ImportPlan plan;
+  for (const auto& [id, v] : s.values) {
+    if (!filter.empty() && id.find(filter) == std::string::npos) continue;
+    const auto* p = m.find(id);
+    if (!p) {
+      plan.skipped.push_back({id, std::format("the {} has no such setting", m.info.name)});
+      continue;
+    }
+    if (!kept(*p)) {
+      plan.skipped.push_back({id, p->info.readOnly ? "read-only here" : "the moment's state, not a setting"});
+      continue;
+    }
+    auto value = valueFor(p->info, v);
+    if (!value) {
+      plan.skipped.push_back({id, value.error()});
+      continue;
+    }
+    if (sameValue(*p, *value)) {
+      ++plan.same;
+      continue;
+    }
+    plan.changes.push_back({id, *value, formatValue(*p), shown(*p, *value)});
+  }
+  std::ranges::stable_sort(plan.changes, {}, [](const SettingChange& c) { return writeRank(c.id); });
+  return plan;
+}
+
+}  // namespace tormix

@@ -7,9 +7,16 @@
 //   Windows: shell_win.cpp. The window has no system frame either: the toolbar is the top
 //          of the window, and Tormix draws its own minimise / maximise / close buttons at its
 //          right end (kOwnWindowButtons); dragging and resizing go through SDL's hit test.
+//   Linux: shell_linux.cpp. Like Windows: no frame, Tormix's own buttons, SDL's hit test.
+//          The rest goes over the session's D-Bus (sd-bus): the tray, notifications, the file
+//          manager, the desktop portal's file dialogs, one Tormix at a time.
 
+#include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 struct SDL_Window;
 
@@ -96,18 +103,49 @@ void onReopen(std::function<void()> reopen);
 // One Tormix at a time: two would both drive the controllers and write the same settings.
 // True when this is the only one; false when one runs already, which has been asked to show its
 // window (this one should exit). macOS starts an app once by itself: always true there.
-#if defined(_WIN32)
+// Linux: the session bus name kAppId.
+#if defined(_WIN32) || defined(__linux__)
 bool claimSingleInstance();
 #else
 inline bool claimSingleInstance() { return true; }
 #endif
-// "Start at login" (macOS: a login item; Windows: the user's Run key, with --at-login).
+// The tray icon (macOS: in the menu bar). `rgba` is size x size; its menu has "Open Tormix" and
+// "Quit Tormix", which call these on the main thread. False when the desktop has no tray (then
+// try again later). Linux: Tormix's own StatusNotifierItem (tray_linux.cpp); elsewhere SDL's
+// (tray_sdl.cpp), which on Linux would need GTK and appindicator.
+bool showTrayIcon(const std::vector<std::uint8_t>& rgba, int size, std::function<void()> open, std::function<void()> quit);
+void hideTrayIcon();
+
+#if defined(__linux__)
+// Tormix's name on the session bus and its Wayland app id (the desktop file's name, so the
+// desktop shows Tormix's icon and name for its window).
+inline constexpr const char* kAppId = "io.github.triangulatedas.Tormix";
+
+
+// KDE on Wayland: the window where it was. Wayland lets no program place its own window, so
+// KWin put Tormix's in the middle each time it was shown (from the tray, at a start). A KWin
+// script puts it at `at` whenever it appears, and tells `moved` (on the main thread) where it
+// is whenever it moves. False without KWin (other desktops place it themselves).
+bool keepWindowPlace(std::optional<std::pair<int, int>> at, std::function<void(int x, int y)> moved);
+// At the end: the script taken away.
+void forgetWindowPlace();
+
+// The window shown, brought back from the taskbar and to the front. GNOME on Wayland allows that
+// only with the token the desktop gave for the click (the tray, a notification, a second start);
+// without one, as far as SDL can.
+void raiseWindow(SDL_Window* window);
+#endif
+
+// "Start at login" (macOS: a login item; Windows: the user's Run key, Linux: an autostart
+// entry; those two start it with --at-login, which main.cpp reads).
 bool startsAtLogin();
 // "" when done, else why not (e.g. it waits for approval in System Settings).
 std::string setStartAtLogin(bool on);
-// Tormix was started by the login (macOS: within the first two minutes of it; Windows: by
-// the Run key, which starts it with --at-login).
+#ifdef __APPLE__
+// Tormix was started by the login: within the first two minutes of it (a login item is started
+// without arguments).
 bool startedAtLogin();
+#endif
 
 // The save dialog: where to write a file (`extension` without the dot; "" for a folder, e.g.
 // stems), starting in `folder` with `name`. "" when the user cancelled. Asks itself before

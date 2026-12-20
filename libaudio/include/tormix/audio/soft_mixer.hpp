@@ -67,6 +67,7 @@ class SoftMixer {
   std::vector<float> mixCurrent_;
   std::vector<std::atomic<float>> channelPeak_, mixPeak_;
   std::vector<float> scratch_;               // one mix, interleaved stereo, audio thread
+  std::vector<float> playWithComputer_;      // what Tormix plays and the computer's sound, audio thread
   std::atomic<bool> mixing_{true}, monitor_{true}, busy_{false};
   std::atomic<int> frames_{0};
 };

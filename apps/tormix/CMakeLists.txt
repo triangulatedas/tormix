@@ -47,6 +47,8 @@ add_executable(tormix MACOSX_BUNDLE
   app.cpp
   app_commands.cpp
   app_devices_page.cpp
+  app_cabling.cpp
+  app_rig_transfer.cpp
   app_mixer_page.cpp
   app_recorder.cpp
   app_settings.cpp
@@ -100,7 +102,7 @@ if(APPLE)
     set(TORMIX_MIN_MACOS "13.3")
   endif()
   set(TORMIX_ICNS "${PROJECT_SOURCE_DIR}/design/logo/Tormix.icns")
-  target_sources(tormix PRIVATE "${TORMIX_ICNS}" mac_app.mm)
+  target_sources(tormix PRIVATE "${TORMIX_ICNS}" mac_app.mm tray_sdl.cpp)
   set_source_files_properties(mac_app.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
   target_link_libraries(tormix PRIVATE "-framework AppKit" "-framework ServiceManagement" "-framework ScreenCaptureKit" "-framework UniformTypeIdentifiers" "-framework UserNotifications")
   set_source_files_properties("${TORMIX_ICNS}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
@@ -132,11 +134,63 @@ if(APPLE)
   endif()
 endif()
 
+# Linux: the shell (platform_shell.hpp), over the session's D-Bus through sd-bus (libsystemd).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
+  target_sources(tormix PRIVATE shell_linux.cpp bus_service_linux.cpp tray_linux.cpp portal_dialog_linux.cpp
+                                window_place_linux.cpp plugin_window_linux.cpp)
+  find_package(X11 REQUIRED)  # plug-in windows (VST3 on Linux draws with X11)
+  target_link_libraries(tormix PRIVATE PkgConfig::SYSTEMD X11::X11)
+  # The window brought forward on Wayland (activation_linux.cpp): xdg-activation, the protocol's
+  # client code made by wayland-scanner. Linked before SDL (static), whose own copy then stays out.
+  pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
+  pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
+  find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
+  set(activation_xml "${WAYLAND_PROTOCOLS_DIR}/staging/xdg-activation/xdg-activation-v1.xml")
+  set(activation_out "${CMAKE_CURRENT_BINARY_DIR}/generated/xdg-activation-v1")
+  add_custom_command(
+    OUTPUT "${activation_out}-client-protocol.h" "${activation_out}-protocol.c"
+    COMMAND ${WAYLAND_SCANNER} client-header "${activation_xml}" "${activation_out}-client-protocol.h"
+    COMMAND ${WAYLAND_SCANNER} private-code "${activation_xml}" "${activation_out}-protocol.c"
+    DEPENDS "${activation_xml}"
+    VERBATIM)
+  target_sources(tormix PRIVATE activation_linux.cpp "${activation_out}-client-protocol.h" "${activation_out}-protocol.c")
+  set_source_files_properties("${activation_out}-protocol.c" PROPERTIES COMPILE_OPTIONS "-w")  # generated
+  target_link_libraries(tormix PRIVATE PkgConfig::WAYLAND_CLIENT)
+  # The package (installer/linux/PKGBUILD): cmake --install <build> --component tormix. The
+  # dependencies' own install rules (headers, static libraries) are left out that way.
+  include(GNUInstallDirs)
+  set_property(SOURCE shell_linux.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+               "TORMIX_INSTALLED_EXE=\"${CMAKE_INSTALL_FULL_BINDIR}/tormix\"")
+  install(TARGETS tormix RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT tormix)
+  install(FILES "${PROJECT_SOURCE_DIR}/installer/linux/io.github.triangulatedas.Tormix.desktop"
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/applications COMPONENT tormix)
+  # USB access to the interfaces' control interfaces (the Quantum's), for the logged-in user.
+  install(FILES "${PROJECT_SOURCE_DIR}/installer/linux/70-tormix.rules"
+          DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/udev/rules.d COMPONENT tormix)
+  # The Quantum in PipeWire: its Pro Audio profile by default (WirePlumber), and its channels as
+  # stereo pairs while it is plugged in (a user service the udev rule starts).
+  install(FILES "${PROJECT_SOURCE_DIR}/installer/linux/70-tormix-quantum.conf"
+                "${PROJECT_SOURCE_DIR}/installer/linux/70-tormix-scarlett.conf"
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/wireplumber/wireplumber.conf.d COMPONENT tormix)
+  configure_file("${PROJECT_SOURCE_DIR}/installer/linux/tormix-quantum-pairs@.service.in"
+                 "${CMAKE_CURRENT_BINARY_DIR}/tormix-quantum-pairs@.service" @ONLY)
+  install(FILES "${CMAKE_CURRENT_BINARY_DIR}/tormix-quantum-pairs@.service"
+          DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/user COMPONENT tormix)
+  install(FILES "${PROJECT_SOURCE_DIR}/design/logo/tormix-icon.svg"
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
+          RENAME io.github.triangulatedas.Tormix.svg COMPONENT tormix)
+  install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/tormix COMPONENT tormix)
+  install(FILES "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/tormix
+          COMPONENT tormix)
+endif()
+
 # Windows: the icon in the .exe (Explorer, taskbar), and the shell (platform_shell.hpp).
 if(WIN32)
   set(TORMIX_ICO "${PROJECT_SOURCE_DIR}/design/logo/Tormix.ico")
   configure_file(tormix.rc.in "${CMAKE_CURRENT_BINARY_DIR}/tormix.rc" @ONLY)
-  target_sources(tormix PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/tormix.rc" shell_win.cpp plugin_window_win.cpp)
+  target_sources(tormix PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/tormix.rc" shell_win.cpp tray_sdl.cpp plugin_window_win.cpp)
   target_link_libraries(tormix PRIVATE ole32 shell32 uuid advapi32 dwmapi comctl32 runtimeobject)  # runtimeobject: toasts (C++/WinRT)
   # The toasts' C++/WinRT headers: the ones libremidi generates (a newer C++/WinRT than the
   # SDK's), as one program can't mix the two versions.

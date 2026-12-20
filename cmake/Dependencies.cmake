@@ -39,6 +39,15 @@ if(APPLE)
   endforeach()
 endif()
 FetchContent_MakeAvailable(libremidi)
+# The patch again on every configure (it skips what is done): PATCH_COMMAND runs only when the
+# source is downloaded, so a build folder from before a new part of the patch would miss it.
+execute_process(COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_LIST_DIR}/patch_libremidi.cmake
+                WORKING_DIRECTORY ${libremidi_SOURCE_DIR} RESULT_VARIABLE patch_result)
+if(NOT patch_result EQUAL 0)
+  message(FATAL_ERROR "cmake/patch_libremidi.cmake failed on ${libremidi_SOURCE_DIR}")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/patch_libremidi.cmake
+                                                            ${CMAKE_CURRENT_LIST_DIR}/PatchText.cmake)
 
 # --- RtAudio: audio out for software instruments (CoreAudio on macOS; WASAPI/ASIO, ALSA/JACK later) ---
 FetchContent_Declare(rtaudio
@@ -49,6 +58,9 @@ FetchContent_Declare(rtaudio
   SYSTEM)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(RTAUDIO_BUILD_TESTING OFF CACHE INTERNAL "")
+# Linux: through PipeWire's JACK side Tormix has a stream of its own (libaudio's
+# jack_stream.cpp: RtAudio's stops at the first change of block size); ALSA through RtAudio
+# when no PipeWire runs.
 set(RTAUDIO_API_JACK OFF CACHE INTERNAL "")
 set(RTAUDIO_API_PULSE OFF CACHE INTERNAL "")
 if(WIN32)
@@ -160,7 +172,8 @@ if(TORMIX_BUILD_DESKTOP)
   FetchContent_Declare(imgui
     URL https://github.com/ocornut/imgui/archive/refs/tags/v1.91.8.tar.gz
     URL_HASH SHA256=db3a2e02bfd6c269adf0968950573053d002f40bdfb9ef2e4a90bce804b0f286
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_LIST_DIR}/patch_imgui.cmake)  # tooltips clear of their control
   FetchContent_MakeAvailable(imgui)
   find_package(OpenGL REQUIRED)
   add_library(imgui STATIC

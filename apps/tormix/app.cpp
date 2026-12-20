@@ -222,10 +222,29 @@ void App::update() {
   }
   // Between frames: nothing holds the old device's model now.
   if (const auto req = devices_.takeFocusRequest()) applyFocus(*req);
-  devices_.update([&](const DeviceModel& m) { layouts_.forDevice(m.info.id).ensureDefaults(m); });
+  devices_.update([&](const DeviceModel& m) {
+    layouts_.forDevice(m.info.id).ensureDefaults(m);
+    // Its audio channels by the device's own names, where the system has none (Linux).
+    audio::setCardChannelNames(m.info.audioCard, m.info.audioInputs, m.info.audioOutputs);
+  });
   {
     const auto now = std::chrono::steady_clock::now();
     midi_->setReelFolder(recorder_.reelFolder());
+    {
+      // Which mixer device the audio stream's interface is: asked again when either changes.
+      const auto device = midi_->streamDevice();
+      std::string ids;
+      for (const auto& d : devices_)
+        if (const auto& m = d.session->model()) ids += m->info.id + ";";
+      if (device != streamMixerFor_.first || ids != streamMixerFor_.second) {
+        streamMixerFor_ = {device, ids};
+        std::string mixer;
+        for (const auto& d : devices_)
+          if (const auto& m = d.session->model(); m && audio::isInterface(device, m->info.name, m->info.serial)) mixer = m->info.id;
+        midi_->setStreamMixer(std::move(mixer));
+      }
+      outputPeaks_ = midi_->takeOutputPeaks();
+    }
     midi_->setLoopbacks(loopbacks_.connect(recorder_.surfaceTracks(), midi_->instrumentsPair(), devices_,
                                            [this](MixerSession& s, std::string_view id, ParamValue v) { return setParam(s, id, v); }));
     if (lastFrame_ != std::chrono::steady_clock::time_point{}) recorder_.update(std::chrono::duration<double>(now - lastFrame_).count());
@@ -238,6 +257,8 @@ void App::update() {
   }
   midi_->setScreen(recorderView() ? std::optional(recorderScreen()) : midiView() ? std::nullopt : std::optional(mixerScreen()));
   midi_->update();
+  // A rig to import from the command line: once the MIDI ports are known, to match them.
+  if (!pendingRigImport_.empty() && midi_->started()) importRig(std::exchange(pendingRigImport_, {}));
   midi_->setAudioTarget(devices_.audioTarget());
   // Who has the devices: a running DAW takes the controller and the MIDI routing (unless
   // the user switched that off, or took over).
@@ -361,7 +382,7 @@ void App::draw() {
   } else {
     const auto& d = devices_.focused();
     const auto* desc = backends::findBackend(d.backend);
-    ImGui::TextUnformatted(std::format("{}: {}", DeviceSet::nameOf(d), d.wasConnected ? "lost, looking for it again..."
+    ImGui::TextUnformatted(std::format("{}: {}", DeviceSet::nameOf(d), d.wasConnected ? "not found, looking for it..."
                                                                                : "connecting...").c_str());
     if (desc) ImGui::TextDisabled("%s", desc->displayName.c_str());
     if (!session().log().empty()) ImGui::TextDisabled("%s", session().log().back().text.c_str());

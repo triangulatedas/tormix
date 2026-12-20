@@ -22,3 +22,6 @@ vendor-docs/
 # editor and agent state
 .cache/
 .claude/
+
+# local settings (publish hosts); never committed
+.env

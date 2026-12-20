@@ -31,5 +31,7 @@ struct BackendDescriptor {
 // Audio devices a native backend controls (the Quantum, the Scarlett): not offered as
 // "system" devices, by the device's name.
 [[nodiscard]] bool nativeAudioDevice(std::string_view deviceName);
+// The backend that drives a device of that name ("quantum", "scarlett2"), or empty.
+[[nodiscard]] std::string_view nativeBackendOf(std::string_view deviceName);
 
 }  // namespace tormix::backends

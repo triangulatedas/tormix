@@ -71,6 +71,31 @@ void DeviceModel::refreshLabel(std::string_view paramId) {
   }
 }
 
+std::string blockedChoicesText(const std::vector<std::string>& reasons) {
+  if (std::ranges::all_of(reasons, &std::string::empty)) return {};
+  std::string out;
+  for (std::size_t i = 0; i < reasons.size(); ++i) out += (i ? "\n" : "") + reasons[i];
+  return out;
+}
+
+void DeviceModel::refreshBlockedChoices(std::string_view paramId) {
+  if (!paramId.ends_with(kBlockedChoicesSuffix)) return;
+  const auto* p = find(paramId);
+  const auto* text = p ? std::get_if<std::string>(&p->value) : nullptr;
+  auto* target = find(paramId.substr(0, paramId.size() - kBlockedChoicesSuffix.size()));
+  if (!text || !target || target->info.kind != ParamKind::Enum) return;
+  std::vector<std::string> reasons;
+  if (!text->empty())
+    for (std::size_t start = 0;;) {
+      const auto end = text->find('\n', start);
+      reasons.push_back(text->substr(start, end == std::string::npos ? std::string::npos : end - start));
+      if (end == std::string::npos) break;
+      start = end + 1;
+    }
+  reasons.resize(reasons.empty() ? 0 : target->info.enumLabels.size());
+  target->info.enumBlocked = std::move(reasons);
+}
+
 float enumValue(std::size_t index, std::size_t count) {
   if (count <= 1) return 0.0f;
   return static_cast<float>(std::min(index, count - 1)) / static_cast<float>(count - 1);

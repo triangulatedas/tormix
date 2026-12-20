@@ -28,6 +28,7 @@ std::vector<BackendEvent> MixerSession::update() {
       // Another device than before: the scene last recalled was on that one.
       if (c->model.info.id != lastDevice_) lastScene_.clear();
       model_ = c->model;
+      for (const auto& [id, p] : c->model.params) model_->refreshBlockedChoices(id);
       lastDevice_ = model_->info.id;
       held_.clear();
       meters_.clear();
@@ -39,6 +40,7 @@ std::vector<BackendEvent> MixerSession::update() {
       if (auto* p = model_->find(v->paramId)) p->value = v->value;
       if (isLinkParam(v->paramId)) model_->refreshStereoPairs();
       model_->refreshLabel(v->paramId);
+      model_->refreshBlockedChoices(v->paramId);
     } else if (auto* d = std::get_if<DisconnectedEvent>(&e)) {
       addLog(LogEvent::Level::Warn, std::format("disconnected: {}", d->reason));
       model_.reset();
@@ -85,6 +87,9 @@ std::expected<void, Error> MixerSession::set(std::string_view id, ParamValue val
   auto* p = model_->find(id);
   if (!p) return std::unexpected(Error{Error::Code::NotFound, std::format("unknown parameter '{}'", id)});
   if (p->info.readOnly) return std::unexpected(Error{Error::Code::InvalidArgument, "read-only parameter"});
+  if (const auto* f = std::get_if<float>(&value); f && p->info.kind == ParamKind::Enum)
+    if (const auto i = enumIndex(*f, p->info.enumLabels.size()); i && *i < p->info.enumBlocked.size() && !p->info.enumBlocked[*i].empty())
+      return std::unexpected(Error{Error::Code::InvalidArgument, p->info.enumBlocked[*i]});
   auto result = backend_->set(model_->info.id, id, value);
   if (!result) {
     addLog(LogEvent::Level::Error, std::format("set {} failed: {}", id, result.error().message));

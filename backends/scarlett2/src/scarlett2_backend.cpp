@@ -9,9 +9,10 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "tormix/mixer/event_queue.hpp"
-#include "tormix/scarlett2/client.hpp"
+#include "tormix/scarlett2/connection.hpp"
 #include "tormix/scarlett2/device_model.hpp"
 
 namespace tormix::scarlett2 {
@@ -20,11 +21,51 @@ namespace {
 
 using namespace std::chrono_literals;
 
+// An output pair's own level, noted when it was sent to the monitor knob from here.
+struct OwnLevel {
+  int db = 0;
+  bool mute = false;
+};
+
+// The changes to send for `asked`: a pair sent to the knob takes the knob's level (as the Linux
+// driver does) and keeps it when it comes back, so its own level and mute are noted in `own` on
+// the way there and put back on the way back, right after its switch. Known only for switches
+// made here, while connected. `notes`: what was put back, to log.
+std::vector<Change> withOwnLevels(const Model& model, const DeviceState& state, const std::vector<Change>& asked,
+                                  std::map<int, OwnLevel>& own, std::vector<std::string>& notes) {
+  std::vector<Change> batch;
+  auto onKnob = state.lineKnob;  // as this batch's own switches leave it (on and off in one batch)
+  for (const auto& c : asked) {
+    batch.push_back(c);
+    if (!c.output || c.output->what != Change::Output::What::Knob) continue;
+    const int pair = c.output->pair;
+    const auto line = static_cast<std::size_t>(pair - 1) * 2;
+    if (line + 1 >= onKnob.size() || line >= state.lineVolume.size() || line >= state.lineMute.size()) continue;
+    if (c.output->on && !onKnob[line]) {
+      own[pair] = {state.lineVolume[line], state.lineMute[line]};
+    } else if (!c.output->on && onKnob[line]) {
+      if (const auto it = own.find(pair); it != own.end()) {
+        const OwnLevel level = it->second;
+        own.erase(it);
+        Change volume, mute;
+        volume.output = Change::Output{.pair = pair, .what = Change::Output::What::Volume, .db = level.db};
+        mute.output = Change::Output{.pair = pair, .what = Change::Output::What::Mute, .on = level.mute};
+        batch.push_back(volume);
+        batch.push_back(mute);
+        notes.push_back(std::format("{} off the knob, back to its own {} dB{}", outputPairName(model, pair), level.db,
+                                    level.mute ? ", muted" : ""));
+      }
+    }
+    onKnob[line] = onKnob[line + 1] = c.output->on;
+  }
+  return batch;
+}
+
 class Scarlett2Backend final : public IMixerBackend {
  public:
-  Scarlett2Backend(BackendOptions /*options*/, std::vector<platform::ProcessRule> conflicting, UsbOpener open,
+  Scarlett2Backend(BackendOptions /*options*/, std::vector<platform::ProcessRule> conflicting, ConnectionOpener open,
                    std::chrono::milliseconds saveDelay)
-      : conflicting_(std::move(conflicting)), open_(open ? std::move(open) : UsbOpener(openUsb)), saveDelay_(saveDelay) {}
+      : conflicting_(std::move(conflicting)), open_(std::move(open)), saveDelay_(saveDelay) {}
   ~Scarlett2Backend() override { stop(); }
   Scarlett2Backend(const Scarlett2Backend&) = delete;
   Scarlett2Backend& operator=(const Scarlett2Backend&) = delete;
@@ -82,7 +123,7 @@ class Scarlett2Backend final : public IMixerBackend {
   void run(std::stop_token stop);
 
   std::vector<platform::ProcessRule> conflicting_;
-  UsbOpener open_;
+  ConnectionOpener open_;
   std::chrono::milliseconds saveDelay_;
   EventQueue<BackendEvent> events_;
 
@@ -96,8 +137,7 @@ class Scarlett2Backend final : public IMixerBackend {
 };
 
 void Scarlett2Backend::run(std::stop_token stop) {
-  std::optional<UsbDevice> dev;
-  std::unique_ptr<Client> client;
+  std::unique_ptr<Connection> dev;
   DeviceState state;
   std::map<std::string, ParamValue> values;  // last values sent out, per parameter
   std::string id;
@@ -108,7 +148,6 @@ void Scarlett2Backend::run(std::stop_token stop) {
     lastProblem = std::move(text);
   };
   auto close = [&](std::string reason) {
-    client.reset();
     dev.reset();
     std::vector<std::pair<std::string, Change>> dropped;
     {
@@ -121,55 +160,10 @@ void Scarlett2Backend::run(std::stop_token stop) {
     id.clear();
     values.clear();
   };
-  // Reads clock, routing and standalone into `state`.
-  auto readState = [&]() -> std::expected<void, std::string> {
-    auto sync = client->getSync();
-    if (!sync) return std::unexpected("clock: " + sync.error());
-    auto routing = client->getRouting();
-    if (!routing) return std::unexpected("routing: " + routing.error());
-    auto standalone = client->getData(dev->model->config.standalone, 1);
-    if (!standalone) return std::unexpected("standalone: " + standalone.error());
-    // Monitor section and line outputs.
-    const auto& c = dev->model->config;
-    const auto outs = static_cast<std::uint32_t>(lineOutCount(*dev->model));
-    auto dimMute = client->getData(c.dimMute, 2);
-    auto knob = client->getData(c.masterVolume, 2);
-    auto volumes = client->getData(c.lineOutVolume, outs * 2);
-    auto mutes = client->getData(c.muteSwitch, outs);
-    auto follows = client->getData(c.swHwSwitch, outs);
-    for (const auto* r : {&dimMute, &knob, &volumes, &mutes, &follows})
-      if (!*r) return std::unexpected("outputs: " + r->error());
-    // The mixer.
-    std::vector<std::vector<std::uint16_t>> mixes;
-    for (int mix = 0; mix < mixCount(*dev->model); ++mix) {
-      auto g = client->getMix(mix);
-      if (!g) return std::unexpected("mixer: " + g.error());
-      mixes.push_back(std::move(*g));
-    }
-    auto s16 = [](const std::vector<std::uint8_t>& b, std::size_t at) {
-      return static_cast<int>(static_cast<std::int16_t>(readLe16(b, at)));
-    };
-    state.locked = *sync;
-    state.routing = std::move(*routing);
-    state.standalone = !standalone->empty() && (*standalone)[0] != 0;
-    state.mute = (*dimMute)[0] != 0;
-    state.dim = (*dimMute)[1] != 0;
-    state.knobDb = s16(*knob, 0);
-    state.lineVolume.clear();
-    state.lineMute.clear();
-    state.lineKnob.clear();
-    for (std::size_t i = 0; i < outs; ++i) {
-      state.lineVolume.push_back(s16(*volumes, i * 2));
-      state.lineMute.push_back((*mutes)[i] != 0);
-      state.lineKnob.push_back((*follows)[i] != 0);
-    }
-    state.mixes = std::move(mixes);
-    return {};
-  };
   // Sends ValueChangedEvents for what differs from the last values sent out; `force` also
   // for these parameters (to correct a value a surface set optimistically).
   auto publish = [&](const std::vector<std::string>& force) {
-    for (auto& [pid, v] : stateValues(*dev->model, state)) {
+    for (auto& [pid, v] : stateValues(dev->model(), state)) {
       auto it = values.find(pid);
       const bool forced = std::ranges::find(force, pid) != force.end();
       if (it != values.end() && it->second == v && !forced) continue;
@@ -177,9 +171,13 @@ void Scarlett2Backend::run(std::stop_token stop) {
       events_.push(ValueChangedEvent{id, pid, v});
     }
   };
+  auto save = [&] {
+    if (auto w = dev->save(); !w) log(LogEvent::Level::Error, "Scarlett: saving settings failed: " + w.error());
+  };
 
   auto lastSlow = std::chrono::steady_clock::time_point{};
   std::optional<std::chrono::steady_clock::time_point> saveAt;  // settings save due
+  std::map<int, OwnLevel> ownLevel;  // output pairs sent to the knob from here: their own level then
   while (true) {
     if (stop.stop_requested()) break;
     const auto now = std::chrono::steady_clock::now();
@@ -187,7 +185,7 @@ void Scarlett2Backend::run(std::stop_token stop) {
 
     if (slow) {
       if (auto h = holder(); !h.empty()) {
-        if (client) close(std::format("{} is running; Tormix lets go of the Scarlett until it quits", h));
+        if (dev) close(std::format("{} is running; Tormix lets go of the Scarlett until it quits", h));
         problem(std::format("{} is running: the Scarlett is left to it", h));
         lastSlow = now;
         if (!sleepFor(stop, 2s)) break;
@@ -195,36 +193,31 @@ void Scarlett2Backend::run(std::stop_token stop) {
       }
     }
 
-    if (!client) {
+    if (!dev) {
       auto opened = open_();
+      if (opened) {
+        dev = std::move(*opened);
+        if (auto ok = dev->readState(state); !ok) {
+          dev.reset();
+          opened = std::unexpected(ok.error());
+        }
+      }
       if (!opened) {
-        problem(opened.error());
+        problem("Scarlett: " + opened.error());
         lastSlow = now;
         if (!sleepFor(stop, 2s)) break;
         continue;
       }
-      dev = std::move(*opened);
-      client = std::make_unique<Client>(*dev->transport, *dev->model);
-      auto ok = client->init();
-      if (ok) ok = readState();
-      if (!ok) {
-        client.reset();
-        dev.reset();
-        problem("Scarlett: " + ok.error());
-        lastSlow = now;
-        if (!sleepFor(stop, 2s)) break;
-        continue;
-      }
-      id = deviceIdFor(dev->serial);
-      auto model = makeDeviceModel(*dev->model, dev->serial, client->firmware(), state);
+      id = deviceIdFor(dev->serial());
+      auto model = makeDeviceModel(dev->model(), dev->serial(), dev->firmware(), state);
       for (const auto& [pid, p] : model.params) values[pid] = p.value;
       {
         std::lock_guard lock(m_);
-        model_ = dev->model;
+        model_ = &dev->model();
         deviceId_ = id;
       }
       lastProblem.clear();
-      log(LogEvent::Level::Info, std::format("connected to {} (firmware {})", dev->model->name, client->firmware()));
+      log(LogEvent::Level::Info, std::format("connected to {} (firmware {})", dev->model().name, dev->firmware()));
       events_.push(ConnectedEvent{std::move(model)});
       lastSlow = now;
       continue;
@@ -235,9 +228,7 @@ void Scarlett2Backend::run(std::stop_token stop) {
     // Settings changed a while ago: keep them over power-off now.
     if (saveAt && now >= *saveAt) {
       saveAt.reset();
-      client->allowWrites(true);
-      if (auto w = client->saveConfig(); !w) log(LogEvent::Level::Error, "Scarlett: saving settings failed: " + w.error());
-      client->allowWrites(false);
+      save();
     }
 
     // Changes asked for through set(): planned on top of a fresh routing (so only the asked-for
@@ -249,46 +240,39 @@ void Scarlett2Backend::run(std::stop_token stop) {
     }
     if (!changes.empty()) {
       std::vector<std::string> asked;
-      std::vector<Change> batch;
+      std::vector<Change> askedChanges;
       for (auto& [pid, c] : changes) {
         asked.push_back(pid);
-        batch.push_back(c);
+        askedChanges.push_back(c);
       }
+      std::vector<std::string> notes;
+      const auto batch = withOwnLevels(dev->model(), state, askedChanges, ownLevel, notes);
+      for (const auto& n : notes) log(LogEvent::Level::Info, "Scarlett: " + n);
       std::string writeError;
-      if (auto r = client->getRouting(); !r) {
+      if (auto r = dev->readRouting(); !r) {
         error = "routing: " + r.error();
       } else {
         state.routing = std::move(*r);
-        const auto plan = planChanges(*dev->model, state, batch);
+        const auto plan = planChanges(dev->model(), state, batch);
         for (const auto& e : plan.errors) log(LogEvent::Level::Warn, "Scarlett: " + e);
-        client->allowWrites(true);
-        auto step = [&](std::expected<void, std::string> w) {
-          if (!w && writeError.empty()) writeError = w.error();
-        };
-        if (plan.routing) step(client->setRouting(*plan.routing));
-        for (const auto& [mix, gains] : plan.mixes)
-          if (writeError.empty()) step(client->setMix(mix, gains));
-        for (const auto& cfg : plan.configs)
-          if (writeError.empty()) step(client->setConfig(cfg.offset, cfg.size, cfg.value, cfg.activate));
-        if (plan.standalone && writeError.empty()) step(client->setStandalone(*plan.standalone));
-        client->allowWrites(false);
+        if (auto w = dev->apply(plan); !w) writeError = w.error();
         if (plan.save) saveAt = now + saveDelay_;  // like the Linux driver: kept over power-off 2 s after the last change
       }
       if (error.empty()) {
-        if (auto r = readState(); !r) error = r.error();
+        if (auto r = dev->readState(state); !r) error = r.error();
         else publish(asked);
       }
       if (!writeError.empty()) log(LogEvent::Level::Error, "Scarlett: change failed: " + writeError);
       lastSlow = now;
     } else if (slow) {
       lastSlow = now;
-      if (auto r = readState(); !r) error = r.error();
+      if (auto r = dev->readState(state); !r) error = r.error();
       else publish({});
     }
 
     if (error.empty()) {
-      if (auto meters = client->getMeters())
-        events_.push(MetersEvent{id, meterLevels(*dev->model, state.routing, *meters)});
+      if (auto meters = dev->readMeters())
+        events_.push(MetersEvent{id, meterLevels(dev->model(), state.routing, *meters)});
       else
         error = "levels: " + meters.error();
     }
@@ -296,24 +280,33 @@ void Scarlett2Backend::run(std::stop_token stop) {
       // Unplugged, or someone else took it: start over.
       log(LogEvent::Level::Warn, "Scarlett lost: " + error);
       saveAt.reset();  // a save due was for the device as it was; whatever comes next reads afresh
+      ownLevel.clear();  // likewise the levels noted
       close(error);
       if (!sleepFor(stop, 2s)) break;
       continue;
     }
     if (!sleepFor(stop, 50ms)) break;
   }
-  if (client && saveAt) {  // quitting within 2 s of a change: it is kept over power-off all the same
-    client->allowWrites(true);
-    if (auto w = client->saveConfig(); !w) log(LogEvent::Level::Error, "Scarlett: saving settings failed: " + w.error());
-    client->allowWrites(false);
-  }
-  if (client) close("stopped");
+  if (dev && saveAt) save();  // quitting within 2 s of a change: it is kept over power-off all the same
+  if (dev) close("stopped");
 }
 
 }  // namespace
 
 std::unique_ptr<IMixerBackend> createScarlett2Backend(BackendOptions options, std::vector<platform::ProcessRule> conflicting,
                                                       UsbOpener open, std::chrono::milliseconds saveDelay) {
+  ConnectionOpener connect = openConnection;
+  if (open)
+    connect = [open = std::move(open)]() -> std::expected<std::unique_ptr<Connection>, std::string> {
+      auto device = open();
+      if (!device) return std::unexpected(device.error());
+      return connectUsb(std::move(*device));
+    };
+  return createScarlett2Backend(std::move(options), std::move(conflicting), std::move(connect), saveDelay);
+}
+
+std::unique_ptr<IMixerBackend> createScarlett2Backend(BackendOptions options, std::vector<platform::ProcessRule> conflicting,
+                                                      ConnectionOpener open, std::chrono::milliseconds saveDelay) {
   return std::make_unique<Scarlett2Backend>(std::move(options), std::move(conflicting), std::move(open), saveDelay);
 }
 

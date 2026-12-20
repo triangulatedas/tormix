@@ -15,17 +15,25 @@ add_executable(tormix_tests
   test_audio.cpp
   test_midi_router.cpp
   test_midi_rig.cpp
+  test_rig_transfer.cpp
+  test_midi_ports.cpp
   test_xtouch.cpp
   test_scarlett2.cpp
   test_scarlett2_backend.cpp
+  test_scarlett2_alsa.cpp
   test_system_backend.cpp
   test_quantum_backend.cpp
+  test_quantum_usb.cpp
+  test_device_settings.cpp
   test_engine.cpp
   test_malformed_files.cpp
   test_vst3.cpp
   test_tape_export.cpp
-  ${PROJECT_SOURCE_DIR}/apps/tormix/tape_export.cpp)
-# The recorder's export (apps/tormix/tape_export.*): app code without UI, compiled in here.
+  test_daw_watch.cpp
+  test_freedesktop.cpp
+  ${PROJECT_SOURCE_DIR}/apps/tormix/tape_export.cpp
+  ${PROJECT_SOURCE_DIR}/apps/tormix/daw_watch.cpp)
+# The recorder's export and the DAW watch (apps/tormix/*): app code without UI, compiled in here.
 target_include_directories(tormix_tests PRIVATE ${PROJECT_SOURCE_DIR}/apps/tormix)
 target_link_libraries(tormix_tests PRIVATE tormix_backends tormix_surface tormix_midi tormix_audio ZLIB::ZLIB doctest::doctest tormix_warnings)
 # doctest 2.4 declares std::basic_ostream and std::tuple itself instead of including them, which

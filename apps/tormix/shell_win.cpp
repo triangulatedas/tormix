@@ -375,16 +375,6 @@ std::string setStartAtLogin(bool on) {
   return r == ERROR_SUCCESS ? "" : "Could not add Tormix to the startup list (error " + std::to_string(r) + ")";
 }
 
-bool startedAtLogin() {
-  int argc = 0;
-  LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-  if (!argv) return false;
-  bool found = false;
-  for (int i = 1; i < argc && !found; ++i) found = kAtLogin == argv[i];
-  LocalFree(argv);
-  return found;
-}
-
 std::string chooseSaveLocation(const std::string& title, const std::string& folder, const std::string& name,
                                const std::string& extension) {
   ComScope com;

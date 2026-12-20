@@ -264,6 +264,7 @@ void App::drawGeneralPrefs() {
     ++i;
   }
   if (ImGui::Checkbox("Show the frame rate (fps) in the status bar", &layouts_.showFps)) markLayoutDirty();
+  drawRigTransfer();
 }
 
 void App::drawPrefsWindow() {
@@ -326,7 +327,9 @@ void App::drawPrefsWindow() {
   switch (prefsPage_) {
     case Prefs::General: drawGeneralPrefs(); break;
     case Prefs::Devices: drawDevicesPopup(); break;
-    case Prefs::Hardware: drawHardwarePrefs(devices_.indexOf(prefsDevice_).value_or(devices_.size())); break;
+    case Prefs::Hardware:  // none picked (opened with --settings hardware): the focused device
+      drawHardwarePrefs(prefsDevice_.empty() ? devices_.focus() : devices_.indexOf(prefsDevice_).value_or(devices_.size()));
+      break;
     case Prefs::Midi: midi_->drawMidiSettings(); break;
     case Prefs::Audio:
       caption("SOFTWARE INSTRUMENTS");

@@ -4,9 +4,9 @@ Tormix controls an audio interface's mixer from its own window. How it does that
 
 | Interface | How Tormix reaches it | Mixer in Tormix |
 |---|---|---|
-| PreSonus/Fender Quantum HD 8 | Universal Control's background service (`ucdaemon`) | the interface's own |
-| Focusrite Scarlett 18i20 2nd gen | its USB control interface, directly | the interface's own, plus its routing |
-| Any other interface | the system's audio (Core Audio) | Tormix's software mixer |
+| PreSonus/Fender Quantum HD 8 | macOS, Windows: Universal Control's background service; Linux: its USB control interface, directly | the interface's own |
+| Focusrite Scarlett 18i20 2nd gen | macOS: its USB control interface, directly; Windows: Focusrite's driver; Linux: the kernel driver's controls | the interface's own, plus its routing |
+| Any other interface | the system's audio (Core Audio, ASIO/WASAPI, PipeWire) | Tormix's software mixer |
 
 The Quantum and the Scarlett are *native* interfaces: Tormix drives the mixer inside them. Every other interface gets a
 mixer that runs in Tormix. Choose the interfaces in **Settings > Devices**; the device switcher in the toolbar picks the
@@ -35,10 +35,17 @@ device shows as lost.
 
 The protocol, as observed: [PROTOCOL.md](../PROTOCOL.md).
 
+**On Linux** there is no Universal Control, so Tormix talks to the Quantum's own USB control interface
+([QUANTUM_USB_PROTOCOL.md](../QUANTUM_USB_PROTOCOL.md)); the package's udev rule gives the logged-in user access. The
+device reports its settings, preamps and meters, but can't tell its input names or its mix: Tormix keeps those (in its
+`Devices` folder) and writes them whenever it connects, as Universal Control does. Its mixer mode is read from its
+meters. It has no scenes there, and Universal Control has none for the HD 8 either.
+
 ## Focusrite Scarlett 18i20 2nd gen
 
 Its audio is class compliant and goes through the system. Its mixer, routing and meters sit behind a separate
-vendor-specific USB interface, which Tormix opens itself: no driver or Focusrite app needed. macOS only.
+vendor-specific USB interface, which Tormix opens itself on macOS: no driver or Focusrite app needed. On Windows it goes
+through Focusrite's driver (installed with Focusrite Control), on Linux through the kernel driver's mixer controls.
 
 - **Routing:** a matrix of every source (inputs, the computer's playback, Mix A-J) against every destination (line outs,
   S/PDIF, ADAT, the mixer's inputs, the channels to the computer). Click a cell to connect. A mix can't feed a mixer input.
@@ -154,8 +161,8 @@ play there.
 
 | Part | Files |
 |---|---|
-| Quantum | `backends/quantum` (`ucnet.cpp` framing, `model.cpp` paths to parameter ids, `quantum_backend.cpp`) |
-| Scarlett | `backends/scarlett2` (`protocol.cpp` pure protocol, `client.cpp`, `device_model.cpp` parameters, `usb_mac.mm` IOUSBHost transport) |
+| Quantum | `backends/quantum`: over the network (`ucnet.cpp` framing, `model.cpp` paths to parameter ids, `quantum_backend.cpp`); over USB on Linux (`usb_protocol.cpp`, `usb_client.cpp`, `usb_linux.cpp`, `usb_backend.cpp`) |
+| Scarlett | `backends/scarlett2` (`protocol.cpp` pure protocol, `client.cpp`, `device_model.cpp` parameters; transports `usb_mac.mm`, `usb_win.cpp`; on Linux `alsa_connection.cpp`) |
 | Any interface | `backends/system/src/system_backend.cpp`, `libaudio/src/soft_mixer.cpp` |
 | System audio | `libaudio/src/devices.cpp` (devices, latency, driver controls, USB vendor requests), `libaudio/src/output.cpp` (streams) |
 | Latency limit, buffer | `apps/tormix/soft_synths.cpp` (Settings > Audio) |

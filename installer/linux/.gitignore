@@ -1,0 +1,7 @@
+# makepkg's work
+/src/
+/pkg/
+/tormix/
+*.pkg.tar.*
+*.log
+

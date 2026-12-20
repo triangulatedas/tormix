@@ -17,6 +17,12 @@ namespace tormix::platform {
 // $XDG_DATA_HOME (~/.local/share); empty when it can't be told.
 [[nodiscard]] std::filesystem::path appDataDir();
 
+// Linux (the XDG base directories): the user's configuration folder, $XDG_CONFIG_HOME or
+// ~/.config, and the session's runtime folder, $XDG_RUNTIME_DIR (private to the user, gone at
+// logout). A variable that isn't an absolute path counts as unset. Empty elsewhere, and when
+// it can't be told.
+[[nodiscard]] std::filesystem::path configHome();
+[[nodiscard]] std::filesystem::path runtimeDir();
 // The user's home folder ($HOME, %USERPROFILE%), or empty when it isn't set.
 [[nodiscard]] std::filesystem::path homeDir();
 

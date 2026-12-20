@@ -37,7 +37,7 @@ bool close(File& f) { return std::fclose(f.release()) == 0; }
 // Full scale to an integer of `bits`, clipped; 16-bit with TPDF dither of one step.
 class Quantizer {
  public:
-  explicit Quantizer(int bits) : bits_(bits), scale_(static_cast<double>((1 << (bits - 1)) - 1)) {}
+  explicit Quantizer(int bits) : bits_(bits), scale_(std::ldexp(1.0, bits - 1) - 1.0) {}  // 32 bits: no int overflow
   std::int32_t operator()(float x) {
     double v = static_cast<double>(x) * scale_;
     if (bits_ <= 16) v += dist_(rng_) - dist_(rng_);

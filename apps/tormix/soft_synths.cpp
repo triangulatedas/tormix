@@ -122,7 +122,21 @@ void SoftSynths::update(const midi::Rig& rig, midi::Engine& engine, const AudioT
   const auto now = std::chrono::steady_clock::now();
   // The user's device, else the interface whose mixer Tormix shows, else the system output.
   // Its inputs: for the recorder, and for a software mixer on that device (docs/INTERFACES.md).
-  const std::string deviceSetting = rig.audio.device.empty() ? target.device : rig.audio.device;
+  if (!rig.audio.device.empty() && now >= chosenCheckAt_) {
+    chosenCheckAt_ = now + std::chrono::seconds(2);
+#if defined(__linux__)
+    // PipeWire's devices, a few milliseconds (systemDevicePresent() can't tell there yet).
+    const bool missing = !audio::findSystemDevice(rig.audio.device);
+#else
+    const bool missing = !audio::systemDevicePresent(rig.audio.device);
+#endif
+    if (missing != chosenMissing_ && !target.device.empty())
+      status_ = missing ? std::format("{} isn't connected: the instruments play on {}", rig.audio.device, target.device)
+                        : std::format("{} is back: the instruments play there", rig.audio.device);
+    chosenMissing_ = missing;
+  }
+  const bool useChosen = !rig.audio.device.empty() && !(chosenMissing_ && !target.device.empty());
+  const std::string deviceSetting = useChosen ? rig.audio.device : target.device;
   const audio::Output::Settings wanted{deviceSetting, static_cast<unsigned>(std::max(16, rig.audio.bufferFrames)),
                                        recorderNeeded_ || audio::mixers::wantsInputs(deviceSetting)};
   if (rack_.output().isOpen() && wanted != opened_) {
@@ -402,8 +416,10 @@ std::optional<midi::SoftInstrument> SoftSynths::drawAddWindow(bool* open, const 
       vendor = v;
       ImGui::TextDisabled("%s", vendor.c_str());
     }
-    ImGui::PushID(p.id.c_str());
-    if (ImGui::Selectable(("   " + p.name).c_str(), chosen_ && chosen_->id == p.id)) chosen_ = p;
+    // By file too: a Windows plug-in through yabridge has the class ID of its Linux version.
+    ImGui::PushID((p.id + p.file.string()).c_str());
+    const bool picked = chosen_ && chosen_->id == p.id && chosen_->file == p.file;
+    if (ImGui::Selectable(("   " + p.name + (p.windows ? "  (Windows)" : "")).c_str(), picked)) chosen_ = p;
     ImGui::PopID();
   }
   if (list.empty()) ImGui::TextDisabled(scanning ? "Looking..." : "No VST3 instruments found");
@@ -412,7 +428,7 @@ std::optional<midi::SoftInstrument> SoftSynths::drawAddWindow(bool* open, const 
   if (ImGui::Button(scanning ? "Looking for plug-ins..." : "Look again", ImVec2(-FLT_MIN, 0))) startScan(true);
   ImGui::EndDisabled();
   if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-    ImGui::SetTooltip("Reads every VST3 plug-in on this Mac again (each in a process of its own,\n"
+    ImGui::SetTooltip("Reads every VST3 plug-in on this computer again (each in a process of its own,\n"
                       "so one that crashes can't take Tormix with it)");
   ImGui::EndChild();
   ImGui::SameLine();
@@ -429,6 +445,7 @@ std::optional<midi::SoftInstrument> SoftSynths::drawAddWindow(bool* open, const 
     const auto& p = *chosen_;
     ImGui::TextUnformatted(p.name.c_str());
     ImGui::TextDisabled("%s · %s · version %s", shortVendor(p.vendor).c_str(), p.categories.c_str(), p.version.c_str());
+    if (p.windows) ImGui::TextDisabled("The Windows version, through yabridge (Wine)");
     ImGui::Spacing();
     if (addPair_ < 0) {
       // 3/4 when it can be heard, else the first that can.
@@ -530,6 +547,23 @@ bool SoftSynths::drawAudioSettings(midi::Rig& rig, const AudioTarget& target) {
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("The audio device the software instruments play into.\n"
                       "Tormix uses it at the rate it already runs at (set in Universal Control or the DAW)");
+
+  // Which of its playback pairs Tormix's own sound arrives on (MidiView::instrumentsPair): the
+  // interface's routing or mixer decides where that is heard, which Tormix can't see.
+  label("Into");
+  {
+    const int channels = streamChannels();
+    const int pair = !rig.instruments.empty() ? rig.instruments.front().outputPair : channels > 0 && channels < 4 ? 0 : 2;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(std::format("Playback {}/{}", pair + 1, pair + 2).c_str());
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("%s", rig.instruments.empty()
+                                  ? "Where the recorder's playback and the click arrive on the interface.\n"
+                                    "Hear it by sending that pair to an output: in the interface's mixer\n"
+                                    "(the Quantum: its USB channel) or its routing (the Scarlett: Routing page)."
+                                  : "Where the first instrument plays, and with it the recorder's playback and\n"
+                                    "the click; each instrument's own pair is under Instruments.");
+  }
 
   // Buffer: how many samples the audio thread makes at a time.
   label("Buffer");
@@ -880,12 +914,12 @@ void SoftSynths::openEditor(const midi::SoftInstrument& si) {
         // The user closed it: a last picture (its latest settings), then detach the plug-in,
         // while its view still exists.
         if (auto e = editors_.find(id); e != editors_.end() && pendingPictures_.contains(id)) {
-          int w = 0, h = 0;
-          const auto rgba = capturePluginWindow(e->second, w, h);
+          int pw = 0, ph = 0;
+          const auto rgba = capturePluginWindow(e->second, pw, ph);
           const auto file = capturedPicture(pendingPictures_[id].pluginId);
           std::error_code ec;
           std::filesystem::create_directories(file.parent_path(), ec);
-          if (!rgba.empty() && writePng(file, w, h, rgba)) picturesReady_->add(pendingPictures_[id].pluginId);
+          if (!rgba.empty() && writePng(file, pw, ph, rgba)) picturesReady_->add(pendingPictures_[id].pluginId);
         }
         pendingPictures_.erase(id);
         if (auto* i = rack_.instrument(id)) i->closeEditor();
@@ -906,15 +940,21 @@ void SoftSynths::openEditor(const midi::SoftInstrument& si) {
   onPluginWindowScale(w, [this, id](double scale) {
     if (auto* i = rack_.instrument(id)) i->setEditorScale(scale);
   });
-  auto size = inst->openEditor(pluginWindowView(w), [this, id](audio::Instrument::Size s) {
-    if (auto e = editors_.find(id); e != editors_.end()) resizePluginWindow(e->second, s.width, s.height);
-  });
+  auto size = inst->openEditor(
+      pluginWindowView(w),
+      [this, id](audio::Instrument::Size s) {
+        if (auto e = editors_.find(id); e != editors_.end()) resizePluginWindow(e->second, s.width, s.height);
+      },
+      pluginWindowScale());
   if (!size) {
     status_ = size.error();
     closePluginWindow(w);
     editors_.erase(id);
     return;
   }
+  // Edges to drag where the editor can take other sizes (Surge XT); set before its size, so
+  // Windows sizes the new frame around it.
+  setPluginWindowResizable(w, inst->editorResizable());
   resizePluginWindow(w, size->width, size->height);
   // No picture of it yet: take one once it has drawn (for the rack).
   {

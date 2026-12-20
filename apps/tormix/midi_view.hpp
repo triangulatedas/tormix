@@ -28,6 +28,7 @@
 #include "soft_synths.hpp"
 #include "sysex_tool.hpp"
 #include "tormix/midi/rig.hpp"
+#include "tormix/midi/rig_transfer.hpp"
 #include "tormix/midi/screen.hpp"
 #include "tormix/surface/xtouch.hpp"
 #include "ui_common.hpp"
@@ -113,9 +114,19 @@ class MidiView {
   void setReelFolder(std::filesystem::path folder) { reelFolder_ = std::move(folder); }
   // The recorder's USB tracks of other apps: the loopback each records from (set by the app).
   void setLoopbacks(std::map<std::string, RecorderAudio::Stream::Loopback> l) { loopbacks_ = std::move(l); }
+  // The mixer device whose interface the audio stream is open on ("" = none known).
+  void setStreamMixer(std::string id) { streamMixer_ = std::move(id); }
+  [[nodiscard]] const std::string& streamMixer() const { return streamMixer_; }
+  [[nodiscard]] std::vector<float> takeOutputPeaks() { return soft_.takeOutputPeaks(); }
+  [[nodiscard]] std::string streamDevice() const { return soft_.streamDevice(); }
   [[nodiscard]] double instrumentsLevelDb() const { return rig_.audio.levelDb; }  // Settings > Audio
-  // The USB pair Tormix's instruments play into (0-based first channel: 2 = USB 3/4).
-  [[nodiscard]] int instrumentsPair() const { return rig_.instruments.empty() ? 2 : rig_.instruments.front().outputPair; }
+  // The USB pair Tormix's instruments play into (0-based first channel: 2 = USB 3/4). Without
+  // instruments: 3/4 (the click plays there), or 1/2 on an interface with only those.
+  [[nodiscard]] int instrumentsPair() const {
+    if (!rig_.instruments.empty()) return rig_.instruments.front().outputPair;
+    const int channels = soft_.streamChannels();
+    return channels > 0 && channels < 4 ? 0 : 2;
+  }
   [[nodiscard]] std::filesystem::path settingsDir() const { return rigFile_.empty() ? std::filesystem::path{} : rigFile_.parent_path(); }
   // Performances, for the X-Touch and keyboard shortcuts.
   [[nodiscard]] std::vector<std::string> performanceNames() const;
@@ -127,6 +138,16 @@ class MidiView {
   // again: the reel's own check shows what differs), and putting a reel's copy of
   // the tracks back (the performance shows as changed), with its instruments' sounds.
   [[nodiscard]] const midi::Rig& rig() const { return rig_; }
+  [[nodiscard]] bool started() const { return started_; }  // the ports are open, the rig applied
+  // The MIDI ports connected now.
+  [[nodiscard]] const std::vector<midi::PortInfo>& midiInputs() const { return engine_.inputs(); }
+  [[nodiscard]] const std::vector<midi::PortInfo>& midiOutputs() const { return engine_.outputs(); }
+  // The rig with its files and the connected ports, for a rig export (rig_transfer.hpp).
+  [[nodiscard]] midi::RigTransfer exportRig() const;
+  // Replaces the rig with an imported one (its ports already matched to the ones here) and
+  // writes its files into the settings folder. This computer's audio settings stay. The rig
+  // as it was is kept as "rig before import.json".
+  std::expected<void, std::string> importRig(midi::Rig rig, const std::map<std::string, std::string>& files);
   bool recallByName(const std::string& name);
   // The selected track, and selecting only that one (the recorder selects the same track).
   [[nodiscard]] const std::string& selectedTrackId() const { return selected_; }
@@ -311,6 +332,7 @@ class MidiView {
   RecorderAudio recAudio_;
   std::filesystem::path reelFolder_;
   std::map<std::string, RecorderAudio::Stream::Loopback> loopbacks_;
+  std::string streamMixer_;
   midi::Engine engine_;
   std::unique_ptr<midi::Deck> deck_ = std::make_unique<midi::Deck>(engine_);  // the recorder's tape; after the engine
   midi::Rig rig_;  // the UI's copy; the engine has its own

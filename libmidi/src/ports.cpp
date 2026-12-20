@@ -11,6 +11,19 @@
 
 #include <libremidi/libremidi.hpp>
 
+#if defined(__linux__)
+#include <libremidi/backends/linux/alsa.hpp>
+#include <poll.h>
+#include <sys/eventfd.h>
+#include <unistd.h>
+
+#include <cerrno>
+
+#include <memory>
+#include <mutex>
+#include <thread>
+#endif
+
 namespace tormix::midi {
 
 std::string PortRef::label() const { return index == 0 ? name : std::format("{} #{}", name, index + 1); }
@@ -31,12 +44,172 @@ namespace {
 
 constexpr std::string_view kClientName = "Tormix";
 
+// The name of Tormix's own port for one it opens. ALSA: other programs list it under the
+// client "Tormix" ("from X-Touch INT", "to X-Touch INT"). Elsewhere it isn't shown: "Tormix".
+std::string localPortName([[maybe_unused]] const PortRef& ref, [[maybe_unused]] Direction dir) {
+#if defined(__linux__)
+  return std::format("{} {}", dir == Direction::In ? "from" : "to", ref.label());
+#else
+  return std::string(kClientName);
+#endif
+}
+
+#if defined(__linux__)
+// ALSA: one sequencer client for all of Tormix, named "Tormix", with a port for each input,
+// output and the observer under it. Programs share about 64 clients (libremidi's default, a
+// client per port, took 20 of them for a rig of 20 ports). Its ports are visible to everyone,
+// Tormix included (isOwnPort).
+//
+// libremidi hands the client to each port (`context`); its inputs and the observer hand over
+// their event handlers (`manual_poll`, taken back with `stop_poll`), which one thread here calls
+// for the events that arrive on their port. Each user holds a reference: the client closes
+// with the last. Without one (no /dev/snd/seq, the kernel's clients used up), each port makes
+// a client of its own, as libremidi does by default.
+class AlsaClient {
+ public:
+  static std::shared_ptr<AlsaClient> get() {
+    static std::mutex mutex;
+    static std::weak_ptr<AlsaClient> current;
+    std::lock_guard lock(mutex);
+    auto client = current.lock();
+    if (!client) {
+      client = std::shared_ptr<AlsaClient>(new AlsaClient);
+      if (!client->seq_) return nullptr;
+      current = client;
+    }
+    return client;
+  }
+
+  ~AlsaClient() {
+    thread_.request_stop();  // wakes run()
+    if (thread_.joinable()) thread_.join();
+    if (wake_ >= 0) ::close(wake_);
+    if (seq_) snd_.seq.close(seq_);
+  }
+  AlsaClient(const AlsaClient&) = delete;
+  AlsaClient& operator=(const AlsaClient&) = delete;
+
+  libremidi::alsa_seq::input_configuration in() {
+    return {.client_name = std::string(kClientName), .context = seq_, .manual_poll = listen(), .stop_poll = forget()};
+  }
+  libremidi::alsa_seq::output_configuration out() { return {.client_name = std::string(kClientName), .context = seq_}; }
+  libremidi::alsa_seq::observer_configuration observer() {
+    return {.client_name = std::string(kClientName), .context = seq_, .manual_poll = listen(), .stop_poll = forget()};
+  }
+  // ALSA's output buffer is the client's: one output writes into it at a time.
+  std::mutex& sending() { return sending_; }
+
+ private:
+  AlsaClient() {
+    if (!snd_.available || !snd_.seq.available) return;
+    if (snd_.seq.open(&seq_, "default", SND_SEQ_OPEN_DUPLEX, SND_SEQ_NONBLOCK) < 0) {
+      seq_ = nullptr;
+      return;
+    }
+    snd_.seq.set_client_name(seq_, std::string(kClientName).c_str());
+    // Room for all of Tormix's ports at once, which used to have a client (and its kernel
+    // pools: 500 events out, 200 in) each. Non-blocking, a send the output pool can't take
+    // fails, and so does one to a port whose client's input pool is full (Tormix's own, through
+    // Midi Through). The kernel's most (2000 events), the buffers in front to match.
+    using SizeFn = int (*)(snd_seq_t*, std::size_t);
+    for (const char* fn : {"snd_seq_set_client_pool_output", "snd_seq_set_client_pool_input"})
+      if (auto set = snd_.library.symbol<SizeFn>(fn)) (void)set(seq_, kPoolEvents);
+    for (const char* fn : {"snd_seq_set_output_buffer_size", "snd_seq_set_input_buffer_size"})
+      if (auto set = snd_.library.symbol<SizeFn>(fn)) (void)set(seq_, kPoolEvents * sizeof(snd_seq_event_t));
+    wake_ = ::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (wake_ < 0) {
+      snd_.seq.close(seq_);
+      seq_ = nullptr;
+      return;
+    }
+    thread_ = std::jthread([this](std::stop_token stop) { run(stop); });
+  }
+
+  static constexpr std::size_t kPoolEvents = 2000;
+  using Handler = std::function<int(const snd_seq_event_t&)>;
+  static std::uint32_t key(snd_seq_addr_t a) { return (std::uint32_t{a.client} << 8) | a.port; }
+
+  std::function<bool(const libremidi::alsa_seq::poll_parameters&)> listen() {
+    return [this](const libremidi::alsa_seq::poll_parameters& p) {
+      std::lock_guard lock(handlersMutex_);
+      handlers_[key(p.addr)] = p.callback;
+      return true;
+    };
+  }
+  // Waits for a call of that port's handler in progress: after this none comes.
+  std::function<bool(snd_seq_addr_t)> forget() {
+    return [this](snd_seq_addr_t a) {
+      std::lock_guard lock(handlersMutex_);
+      handlers_.erase(key(a));
+      return true;
+    };
+  }
+
+  void run(std::stop_token stop) {
+    std::stop_callback wakeOnStop(stop, [this] {
+      const std::uint64_t one = 1;
+      (void)!::write(wake_, &one, sizeof one);  // `!`: GCC ignores a bare (void) with _FORTIFY_SOURCE (Ubuntu)
+    });
+    const int n = snd_.seq.poll_descriptors_count(seq_, POLLIN);
+    std::vector<pollfd> fds(static_cast<std::size_t>(n) + 1);
+    snd_.seq.poll_descriptors(seq_, fds.data(), static_cast<unsigned>(n), POLLIN);
+    fds[static_cast<std::size_t>(n)] = {wake_, POLLIN, 0};
+    while (!stop.stop_requested()) {
+      if (::poll(fds.data(), fds.size(), -1) < 0) {
+        if (errno == EINTR) continue;
+        return;
+      }
+      // Everything waiting, until the client's buffer is empty (-EAGAIN); -ENOSPC: some were
+      // lost while nobody read, the rest still come.
+      for (;;) {
+        snd_seq_event_t* ev = nullptr;
+        const int r = snd_.seq.event_input(seq_, &ev);
+        if (r == -ENOSPC) continue;
+        if (r < 0 || !ev) break;
+        std::lock_guard lock(handlersMutex_);
+        if (auto it = handlers_.find(key(ev->dest)); it != handlers_.end()) it->second(*ev);
+      }
+    }
+  }
+
+  const libremidi::libasound& snd_ = libremidi::libasound::instance();
+  snd_seq_t* seq_ = nullptr;
+  int wake_ = -1;  // an eventfd: written when the thread is to stop
+  std::mutex handlersMutex_;
+  std::map<std::uint32_t, Handler> handlers_;
+  std::mutex sending_;
+  std::jthread thread_;
+};
+
+libremidi::alsa_seq::input_configuration alsaIn(AlsaClient* c) {
+  return c ? c->in() : libremidi::alsa_seq::input_configuration{.client_name = std::string(kClientName)};
+}
+libremidi::alsa_seq::output_configuration alsaOut(AlsaClient* c) {
+  return c ? c->out() : libremidi::alsa_seq::output_configuration{.client_name = std::string(kClientName)};
+}
+libremidi::alsa_seq::observer_configuration alsaObserver(AlsaClient* c) {
+  return c ? c->observer() : libremidi::alsa_seq::observer_configuration{.client_name = std::string(kClientName)};
+}
+#endif
+
+// A port of Tormix's own (ALSA lists them; CoreMIDI and WinMM don't). Never opened: each one
+// opened would make another, until the kernel's sequencer has no clients left.
+bool isOwnPort(const libremidi::port_information& p) {
+  return p.api == libremidi::API::ALSA_SEQ && p.device_name == kClientName;
+}
+
 // Display name, with stray spaces trimmed (the MIDISPORT 2x2 reports "MIDISPORT 2x2 Anniv A ").
 // WinMM: the system's own name; libremidi's display name adds a counter ("X-Touch 1"), and
 // ports with the same name are numbered here (number()).
+// ALSA: named as macOS names it, so a rig carries over between computers: the kernel puts the
+// card's name before the port's own ("X-Touch X-TOUCH_INT"), macOS makes "X-Touch INT" of it.
 std::string portName(const libremidi::port_information& p) {
   const bool raw = p.api == libremidi::API::WINDOWS_MM || p.display_name.empty();
-  return std::string(platform::trim(raw ? p.port_name : p.display_name));
+  std::string name(platform::trim(raw ? p.port_name : p.display_name));
+  if (p.api == libremidi::API::ALSA_SEQ && !p.device_name.empty() && name.size() > p.device_name.size() + 1 &&
+      name.starts_with(p.device_name) && name[p.device_name.size()] == ' ')
+    name = devicePortName(p.device_name, std::string_view(name).substr(p.device_name.size() + 1));
+  return name;
 }
 
 // A real device rather than a software port. WinMM doesn't say; its one software port in a
@@ -66,6 +239,7 @@ std::vector<std::pair<PortInfo, Port>> number(std::vector<Port> ports, Direction
   const auto deviceNames = winmmNames.empty() ? std::map<std::string, detail::WinmmPort>{}
                                               : detail::winmmPortNames(dir == Direction::In, winmmNames);
   for (auto& p : ports) {
+    if (isOwnPort(p)) continue;
     PortInfo info;
     info.ref.name = portName(p);
     info.ref.location = usbLocation(p);
@@ -101,6 +275,9 @@ class InputImpl final : public Input {
  public:
   InputImpl(PortRef ref, const InputOptions& o, MessageCallback cb)
       : ref_(std::move(ref)),
+#if defined(__linux__)
+        client_(AlsaClient::get()),
+#endif
         decoder_({.sysex = o.sysex, .clock = o.clock, .activeSensing = o.activeSensing}),
         // The raw bytes, decoded here (StreamDecoder): libremidi's own decoder keeps a SysEx
         // open until a packet ends in F7, swallowing clock and notes into it.
@@ -121,43 +298,64 @@ class InputImpl final : public Input {
             // WinMM hands SysEx over in buffers it has to be given back; 4 of 1 KB (libremidi's
             // default) run dry when a synth sends a bulk dump. The decoder joins the pieces.
             libremidi::winmm_input_configuration{.sysex_buffer_size = 8192, .sysex_buffer_count = 16}
+#elif defined(__linux__)
+            ,
+            alsaIn(client_.get())
 #endif
         ) {}
 
   std::string open(const libremidi::input_port& p) {
-    if (auto err = in_.open_port(p, kClientName); err.is_set()) { const auto msg = err.message(); return std::string(msg.data(), msg.size()); }
+    if (auto err = in_.open_port(p, localPortName(ref_, Direction::In)); err.is_set()) { const auto msg = err.message(); return std::string(msg.data(), msg.size()); }
     return {};
   }
   const PortRef& port() const override { return ref_; }
 
  private:
   PortRef ref_;
+#if defined(__linux__)
+  std::shared_ptr<AlsaClient> client_;  // before in_: the port closes before the client
+#endif
   StreamDecoder decoder_;  // before in_: in place before its callbacks can come
   libremidi::midi_in in_;
 };
 
 class OutputImpl final : public Output {
  public:
+#if defined(__linux__)
+  explicit OutputImpl(PortRef ref)
+      : ref_(std::move(ref)), client_(AlsaClient::get()), out_(libremidi::output_configuration{}, alsaOut(client_.get())) {}
+#else
   explicit OutputImpl(PortRef ref) : ref_(std::move(ref)) {}
+#endif
 
   std::string open(const libremidi::output_port& p) {
-    if (auto err = out_.open_port(p, kClientName); err.is_set()) { const auto msg = err.message(); return std::string(msg.data(), msg.size()); }
+    if (auto err = out_.open_port(p, localPortName(ref_, Direction::Out)); err.is_set()) { const auto msg = err.message(); return std::string(msg.data(), msg.size()); }
     return {};
   }
   const PortRef& port() const override { return ref_; }
   bool send(const Message& m) override {
     if (m.bytes.empty()) return false;
+#if defined(__linux__)
+    std::unique_lock<std::mutex> lock;
+    if (client_) lock = std::unique_lock(client_->sending());
+#endif
     return !out_.send_message(m.bytes.data(), m.bytes.size()).is_set();
   }
 
  private:
   PortRef ref_;
+#if defined(__linux__)
+  std::shared_ptr<AlsaClient> client_;  // before out_: the port closes before the client
+#endif
   libremidi::midi_out out_;
 };
 
 }  // namespace
 
 struct Ports::Impl {
+#if defined(__linux__)
+  std::shared_ptr<AlsaClient> client = AlsaClient::get();  // before observer
+#endif
   // The callbacks only make the observer create a CoreMIDI client, which keeps the
   // port lists current; poll() finds the changes by comparing lists.
   libremidi::observer observer{libremidi::observer_configuration{
@@ -168,7 +366,11 @@ struct Ports::Impl {
       .track_hardware = true,
       .track_virtual = true,
       .notify_in_constructor = false,
-  }};
+  }
+#if defined(__linux__)
+  , alsaObserver(client.get())
+#endif
+  };
   std::vector<PortInfo> known;  // as of the last poll()
 };
 

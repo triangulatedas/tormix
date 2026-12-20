@@ -12,6 +12,7 @@
 #include <imgui.h>
 
 #include "midi_view_ui.hpp"
+#include "tormix/audio/computer_sound.hpp"
 #include "tormix/midi/integra.hpp"
 #include "tormix/midi/profiles.hpp"
 #include "tormix/midi/rig_file.hpp"
@@ -130,7 +131,10 @@ void MidiView::update() {
     deck_->setClockOutputs(rig_.clockOutputs);
     updateControlInputs();
     takeSoundKnob();
-    recAudio_.update(*deck_, reelFolder_, {soft_.streamDevice(), soft_.streamInputs(), instrumentsPair(), loopbacks_});
+    const auto streamDevice = soft_.streamDevice();
+    recAudio_.update(*deck_, reelFolder_,
+                     {streamDevice, soft_.streamInputs(), instrumentsPair(), loopbacks_,
+                      !streamDevice.empty() && audio::computer::device() == streamDevice, streamMixer_});
     soft_.setRecorder(&recAudio_.tape(), recAudio_.wanted());
     soft_.update(rig_, engine_, audioTarget_, paused_);
     // A preset Tormix chose itself (the plug-in's first): remember which, so its name shows.
@@ -252,6 +256,27 @@ void MidiView::saveUiPrefs() {
   const auto text = std::format("settingsTextScale {}\ninstLoadOnPush {}\nshowRack {}\nshowKeyboard {}\nshowTrackPanel {}\n", settingsScale_,
                                 instLoadOnPush_ ? 1 : 0, showRack_ ? 1 : 0, showKeyboard_ ? 1 : 0, showInspector_ ? 1 : 0);
   (void)platform::writeFileAtomic(f, text);  // only view preferences: nothing to tell when it fails
+}
+
+midi::RigTransfer MidiView::exportRig() const {
+  return midi::makeRigTransfer(rig_, settingsDir(), engine_.inputs(), engine_.outputs());
+}
+
+std::expected<void, std::string> MidiView::importRig(midi::Rig rig, const std::map<std::string, std::string>& files) {
+  if (rigFile_.empty()) return std::unexpected("there is no settings folder to put the rig in");
+  // The rig as it was, in case the import wasn't wanted.
+  if (std::filesystem::exists(rigFile_))
+    if (auto w = platform::writeFileAtomic(rigFile_.parent_path() / "rig before import.json", midi::rigToJson(rig_)); !w)
+      return std::unexpected(std::format("the rig as it was could not be kept: {}", w.error()));
+  if (auto w = midi::writeRigFiles(files, settingsDir()); !w) return std::unexpected(w.error());
+  rig.audio = rig_.audio;  // this computer's audio device and latency, not the other's
+  rig.profiles = loadInstruments();
+  if (!rig.group(midi::kAllInputs)) rig.groups.insert(rig.groups.begin(), midi::defaultAllGroup(engine_.inputs()));
+  engine_.setRig(std::move(rig));
+  rig_ = engine_.rig();
+  rigLoadFailed_ = false;
+  save();
+  return {};
 }
 
 void MidiView::save() {

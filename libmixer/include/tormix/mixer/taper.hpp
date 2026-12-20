@@ -5,6 +5,8 @@ namespace tormix {
 
 // Lowest dB value of the fader curve. Normalized 0 maps here and is shown as -inf.
 inline constexpr double kFaderFloorDb = -96.0;
+// Its top: normalized 1 maps here.
+inline constexpr double kFaderTopDb = 10.0;
 
 // Normalized fader position -> dB. Returns kFaderFloorDb at 0.
 [[nodiscard]] double faderToDb(double normalized);

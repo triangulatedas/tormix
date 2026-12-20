@@ -90,9 +90,14 @@ void App::drawControllerButtons() {
   if (const auto problems = devices_.problems(layouts_); !problems.empty()) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", problems.front().c_str());
+    // A device chosen but gone: unplugged, or swapped for another. Clicking opens the list
+    // where it is unticked.
+    const bool missing = std::ranges::any_of(problems, [](const std::string& p) { return p.ends_with(" not found"); });
+    if (missing && ImGui::IsItemClicked()) openPrefs(Prefs::Devices);
     if (ImGui::IsItemHovered()) {
       std::string all;
       for (const auto& p : problems) all += (all.empty() ? "" : "\n") + p;
+      if (missing) all += "\nPlugged in again, Tormix takes it up again. Swapped it for another? Click to untick it in Settings > Devices.";
       ImGui::SetTooltip("%s", all.c_str());
     }
     ImGui::SameLine();

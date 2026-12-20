@@ -2,6 +2,10 @@
 // and the Scarlett. `tormix-cli --help` lists the commands and options (usage() below is the
 // one list, so it can't drift from a copy here).
 
+#ifdef __linux__
+#include <unistd.h>
+#endif
+
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -11,6 +15,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -41,6 +46,7 @@
 #include "tormix/midi/backups.hpp"
 #include "tormix/midi/cubase.hpp"
 #include "tormix/midi/engine.hpp"
+#include "tormix/midi/rig_transfer.hpp"
 #include "tormix/midi/integra.hpp"
 #include "tormix/midi/ports.hpp"
 #include "tormix/midi/rig_file.hpp"
@@ -48,12 +54,15 @@
 #include "tormix/midi/sound_files.hpp"
 #include "tormix/midi/sound_import.hpp"
 #include "tormix/midi/sysex.hpp"
+#include "tormix/mixer/device_settings.hpp"
 #include "tormix/mixer/taper.hpp"
 #include "tormix/platform/files.hpp"
 #include "tormix/platform/levels.hpp"
 #include "tormix/platform/paths.hpp"
 #include "tormix/platform/processes.hpp"
 #include "tormix/platform/text.hpp"
+#include "tormix/quantum/pipewire_pairs.hpp"
+#include "tormix/quantum/usb.hpp"
 #include "tormix/scarlett2/client.hpp"
 #include "tormix/version.hpp"
 
@@ -74,6 +83,8 @@ struct Options {
   std::string midiIn;  // midi monitor --in
   bool clock = false;  // midi monitor --clock
   bool meters = false; // scarlett probe --meters
+  bool run = false;     // quantum pairs --run
+  bool write = false;   // import --write
   std::string midiOut;  // midi route/panic --out
   int outChannel = 0;   // midi route --ch
   int transpose = 0;    // midi route --transpose
@@ -92,10 +103,13 @@ struct Options {
 
 void usage() {
   std::println(stderr,
-               "usage: tormix-cli [--version] <check|list|get|set|watch|meters|scenes|scene|midi|audio|plugins|scarlett|sysex> [args] [--backend quantum|scarlett2|mock|system:DEVICE] [--host H] [--port P]\n"
+               "usage: tormix-cli [--version] <check|list|get|set|export|import|watch|meters|scenes|scene|midi|audio|plugins|scarlett|quantum|sysex> [args] [--backend quantum|scarlett2|mock|system:DEVICE] [--host H] [--port P]\n"
                "       list  [--params] [--filter text]\n"
                "       get   <param>...\n"
                "       set   <param> <value>     value: 0..1, on/off, or dB (e.g. 30dB, -6dB)\n"
+               "       export FILE                the device's settings (names, mix, preamps, ...) into a file\n"
+               "       import FILE [--filter text] [--write]\n"
+               "                                  what the file would change on the device; --write writes it\n"
                "       watch [--seconds N]\n"
                "       meters [--seconds N]       live peak levels in dBFS\n"
                "       scenes                     list scenes on the device\n"
@@ -118,6 +132,11 @@ void usage() {
                "       midi cubase export [--rig FILE]\n"
                "                                  what writing the rig's port names into Cubase would change\n"
                "                                  (dry run; the app writes them: MIDI page > Port names)\n"
+               "       midi rig export FILE [--rig FILE]\n"
+               "                                  the rig, its files and the connected ports in one file (the app's\n"
+               "                                  Settings > General > Export rig adds the audio interfaces' settings)\n"
+               "       midi rig import FILE         how a rig file's ports match the connected ones (dry run; the app\n"
+               "                                  imports it: Settings > General > Import rig)\n"
                "       midi integra                 which expansions are loaded in the INTEGRA-7 (asks it; read-only)\n"
                "       midi integra sets            its Studio Set names and the loaded one's parts (read-only)\n"
                "       midi send --out NAME BYTES   one message (hex bytes, e.g. B0 52 02) to one output\n"
@@ -144,7 +163,13 @@ void usage() {
                "       plugins sounds STATE.vstpreset        the sounds a saved state names (D16, HALion Sonic slots)\n"
                "       scarlett probe [--meters]    the Focusrite Scarlett's settings, routing and mixes, read over\n"
                "                                  USB (read-only: sends no command that changes the device);\n"
-               "                                  --meters also shows levels for 5 s (or --seconds N)");
+               "                                  --meters also shows levels for 5 s (or --seconds N)\n"
+               "       quantum probe [--meters]     the Quantum's settings and names, read over USB on Linux (read-only:\n"
+               "                                  sends no message that changes the device); --meters as above\n"
+               "       quantum pairs [--device /sys/...] [--save FILE | --run]\n"
+               "                                  a PipeWire config splitting the Quantum's channels into stereo pairs\n"
+               "                                  named from the device (needs its Pro Audio profile); --run writes it\n"
+               "                                  under $XDG_RUNTIME_DIR/tormix and runs `pipewire -c` on it");
 }
 
 // A whole option value as a number within [lo, hi], or nothing ("12x", "", out of range).
@@ -241,6 +266,10 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
       o.clock = true;
     } else if (a == "--meters") {
       o.meters = true;
+    } else if (a == "--run") {
+      o.run = true;
+    } else if (a == "--write") {
+      o.write = true;
     } else if (a == "-h" || a == "--help") {
       return std::nullopt;
     } else if (a == "--version") {
@@ -310,7 +339,12 @@ std::optional<Session> connect(const Options& o) {
     }
   }
 
-  Session s{desc->create(tormix::backends::optionsFor(o.backend, o.backendOptions)), std::nullopt};
+  // What a backend keeps of a device (what the device can't tell) is shared with the desktop
+  // app: its settings folder's Devices.
+  auto options = o.backendOptions;
+  if (options.stateDir.empty())
+    if (const auto dir = tormix::platform::prefDir(); !dir.empty()) options.stateDir = dir / "Devices";
+  Session s{desc->create(tormix::backends::optionsFor(o.backend, options)), std::nullopt};
   if (auto r = s.backend->start(); !r) {
     std::println(stderr, "start failed: {}", r.error().message);
     return std::nullopt;
@@ -474,6 +508,77 @@ int cmdSet(const Options& o) {
   }
   std::println(stderr, "no confirmation within 2 s");
   return 1;
+}
+
+// ---------- export / import ----------
+int cmdExport(const Options& o) {
+  if (o.args.size() != 1) return usage(), 2;
+  auto s = connect(o);
+  if (!s) return 1;
+  const auto settings = tormix::captureSettings(*s->model);
+  if (auto r = tormix::platform::writeFileAtomic(o.args[0], tormix::settingsJson(settings)); !r) {
+    std::println(stderr, "{}: {}", o.args[0], r.error());
+    return 1;
+  }
+  std::println("{} settings of the {} ({}) in {}", settings.values.size(), s->model->info.name, s->model->info.serial,
+               o.args[0]);
+  return 0;
+}
+
+int cmdImport(const Options& o) {
+  if (o.args.size() != 1) return usage(), 2;
+  const auto text = tormix::platform::readFile(o.args[0]);
+  if (!text) {
+    std::println(stderr, "{}: {}", o.args[0], text.error());
+    return 1;
+  }
+  const auto settings = tormix::parseSettings(*text);
+  if (!settings) {
+    std::println(stderr, "{}: {}", o.args[0], settings.error());
+    return 1;
+  }
+  auto s = connect(o);
+  if (!s) return 1;
+  const auto& m = *s->model;
+  const auto& from = settings->device;
+  std::println("{} settings of the {} ({}){}", settings->values.size(), from.name.empty() ? "device" : from.name,
+               from.serial, settings->exported.empty() ? "" : ", exported " + settings->exported);
+  if (from.name != m.info.name) std::println("into a {}: what it has no such setting for is left out", m.info.name);
+  else if (from.serial != m.info.serial) std::println("into another {} ({})", m.info.name, m.info.serial);
+  const auto plan = tormix::planImport(m, *settings, o.filter);
+  for (const auto& c : plan.changes) std::println("  {:<34} {:>14} -> {}", c.id, c.from, c.to);
+  for (const auto& k : plan.skipped) std::println("  {:<34} left out: {}", k.id, k.why);
+  std::println("{} to change, {} the same, {} left out", plan.changes.size(), plan.same, plan.skipped.size());
+  if (plan.changes.empty()) return 0;
+  if (!o.write) {
+    std::println("Nothing written: add --write to write these {} to the {}.", plan.changes.size(), m.info.name);
+    return 0;
+  }
+  std::set<std::string, std::less<>> waiting;
+  int rc = 0;
+  for (const auto& c : plan.changes) {
+    if (auto r = s->backend->set(m.info.id, c.id, c.value); !r) {
+      std::println(stderr, "{}: {}", c.id, r.error().message);
+      rc = 1;
+    } else {
+      waiting.insert(c.id);
+    }
+  }
+  const auto written = waiting.size();
+  std::vector<BackendEvent> events;
+  const auto deadline = std::chrono::steady_clock::now() + 5s;
+  while (!waiting.empty() && std::chrono::steady_clock::now() < deadline) {
+    s->backend->poll(events);
+    for (auto& e : events) {
+      printLog(e);
+      if (auto* c = std::get_if<tormix::ValueChangedEvent>(&e)) waiting.erase(c->paramId);
+    }
+    events.clear();
+    std::this_thread::sleep_for(20ms);
+  }
+  std::println("{} written, {} confirmed", written, written - waiting.size());
+  for (const auto& id : waiting) std::println(stderr, "  {}: no confirmation within 5 s", id);
+  return waiting.empty() ? rc : 1;
 }
 
 // ---------- watch ----------
@@ -710,7 +815,8 @@ int cmdMidiMonitor(const Options& o) {
 }
 
 // The one port whose name matches: the exact name (any case) or, failing that, the only
-// port whose name contains the text.
+// port whose name contains the text, leaving out control ports when there are others
+// ("INTEGRA-7" on Linux: "INTEGRA-7 Synth", not "INTEGRA-7 Control").
 std::optional<tormix::midi::PortRef> findPort(const std::vector<tormix::midi::PortInfo>& ports, const std::string& text,
                                            std::string_view what) {
   const auto want = lower(text);
@@ -719,6 +825,12 @@ std::optional<tormix::midi::PortRef> findPort(const std::vector<tormix::midi::Po
   std::vector<tormix::midi::PortRef> found;
   for (const auto& p : ports)
     if (lower(p.ref.label()).contains(want)) found.push_back(p.ref);
+  if (found.size() > 1) {
+    std::vector<tormix::midi::PortRef> playing;
+    for (const auto& r : found)
+      if (!tormix::midi::isControlSurfacePort(r.name)) playing.push_back(r);
+    if (playing.size() == 1) return playing.front();
+  }
   if (found.size() == 1) return found.front();
   if (found.empty()) {
     std::println(stderr, "no MIDI {} matches '{}'", what, text);
@@ -1289,6 +1401,57 @@ int cmdMidiIntegraSets(const Options& o) {
   return 0;
 }
 
+// The rig (with its files and the connected ports) into a file, as the app's Export rig makes
+// it, without the audio interfaces' settings (the app adds them; `export` makes one device's).
+int cmdMidiRigExport(const Options& o) {
+  using namespace tormix::midi;
+  if (o.args.size() < 3) return usage(), 2;
+  const auto file = o.rigFile.empty() ? tormix::platform::prefDir() / "rig.json" : std::filesystem::path(o.rigFile);
+  auto rig = loadRig(file);
+  if (!rig) {
+    std::println(stderr, "{}", rig.error());
+    return 1;
+  }
+  Ports ports;
+  const auto t = makeRigTransfer(std::move(*rig), file.parent_path(), ports.inputs(), ports.outputs());
+  if (auto w = tormix::platform::writeFileAtomic(o.args[2], rigTransferJson(t)); !w) {
+    std::println(stderr, "{}: {}", o.args[2], w.error());
+    return 1;
+  }
+  std::println("{}: {} tracks, {} performances, {} files, {} ports", o.args[2], t.rig.tracks.size(), t.rig.performances.size(),
+               t.files.size(), t.ports.size());
+  return 0;
+}
+
+// What importing a rig file would do: its ports matched to the connected ones (dry run; the
+// app imports: Settings > General > Import rig).
+int cmdMidiRigImport(const Options& o) {
+  using namespace tormix::midi;
+  if (o.args.size() < 3) return usage(), 2;
+  auto t = tormix::platform::readFile(o.args[2]).and_then(parseRigTransfer);
+  if (!t) {
+    std::println(stderr, "{}: {}", o.args[2], t.error());
+    return 1;
+  }
+  std::println("{}{}: {} tracks, {} performances, {} files, {} audio interface{}", o.args[2],
+               t->system.empty() ? "" : std::format(" (from {})", t->system), t->rig.tracks.size(),
+               t->rig.performances.size(), t->files.size(), t->devices.size(), t->devices.size() == 1 ? "" : "s");
+  Ports ports;
+  const auto matches = matchPorts(*t, ports.inputs(), ports.outputs());
+  for (const auto& m : matches) {
+    const auto named = t->rig.portName(m.direction, m.from);
+    std::println("  {:<3} {:<34} -> {}{}", m.direction == Direction::In ? "in" : "out",
+                 named.empty() ? m.from.label() : std::format("{} ({})", m.from.label(), named),
+                 m.to ? m.to->label() : "not mapped",
+                 m.how == PortMatch::How::Similar ? "   (similar: check)" : "");
+  }
+  for (const auto& d : t->devices)
+    if (auto s = tormix::parseSettings(d))
+      std::println("  audio interface {}{}: {} settings", s->device.name, s->device.serial.empty() ? "" : " " + s->device.serial,
+                   s->values.size());
+  return 0;
+}
+
 int cmdMidi(const Options& o) {
   const std::string sub = o.args.empty() ? "" : o.args[0];
   if (sub == "ports") return cmdMidiPorts(o);
@@ -1302,6 +1465,8 @@ int cmdMidi(const Options& o) {
   if (sub == "library") return cmdMidiLibrary();
   if (sub == "soundfile") return cmdMidiSoundFile(o);
   if (sub == "cubase") return o.args.size() > 1 && o.args[1] == "export" ? cmdMidiCubaseExport(o) : cmdMidiCubase();
+  if (sub == "rig" && o.args.size() > 1 && o.args[1] == "export") return cmdMidiRigExport(o);
+  if (sub == "rig" && o.args.size() > 1 && o.args[1] == "import") return cmdMidiRigImport(o);
   if (sub == "integra") return o.args.size() > 1 && o.args[1] == "sets" ? cmdMidiIntegraSets(o) : cmdMidiIntegra(o);
   return usage(), 2;
 }
@@ -1438,6 +1603,157 @@ int cmdScarlettProbe(const Options& o) {
 int cmdScarlett(const Options& o) {
   const std::string sub = o.args.empty() ? "" : o.args[0];
   if (sub == "probe") return cmdScarlettProbe(o);
+  return usage(), 2;
+}
+
+
+// tormix-cli quantum probe: what the Quantum tells about itself over its USB control
+// interface, read-only. Names come from the device; only the status layout is per model.
+int cmdQuantumProbe(const Options& o) {
+  namespace qu = tormix::quantum::usb;
+  auto dev = qu::openUsb();
+  if (!dev) {
+    std::println(stderr, "{}", dev.error());
+    return 1;
+  }
+  qu::Client client(*dev->link);  // writes stay off
+  if (auto r = client.open(); !r) {
+    std::println(stderr, "{}: {}", dev->product, r.error());
+    return 1;
+  }
+  std::println("{}  (USB {:04x}:{:04x}, serial {}, {})", dev->product, dev->vendorId, dev->productId, dev->serial, dev->path);
+  std::println("Control interface {} altsetting {}, bulk out {:#04x} in {:#04x}; protocol {}, messages up to {} bytes",
+               dev->control.number, dev->control.altSetting, dev->control.bulkOut, dev->control.bulkIn, client.version(),
+               client.maxMessage());
+
+  std::println("\nClock sources");
+  for (const auto& c : dev->clocks)
+    std::println("  {:<12} (clock {}, selector {}){}", c.name, c.id, c.selectorValue, c.internal ? "  internal" : "");
+  if (!dev->audio) {
+    std::println("  (the system's audio side wasn't found: no clock or rate)");
+  } else if (auto a = dev->audio->read(); !a) {
+    std::println("  (the system's audio side: {})", a.error());
+  } else {
+    for (std::size_t i = 0; i < a->clocks.size(); ++i) {
+      const auto valid = i < a->clockValid.size() ? a->clockValid[i] : std::nullopt;
+      std::println("  {} {:<12} {}", static_cast<int>(i) == a->clock ? '*' : ' ', a->clocks[i],
+                   !valid ? "" : *valid ? "signal" : "no signal");
+    }
+    std::println("Sample rate: {}", a->rate ? std::format("{} Hz", a->rate) : std::string("not known (no audio running)"));
+  }
+  auto list = [](std::string_view title, const std::vector<std::string>& names) {
+    std::println("\n{} ({})", title, names.size());
+    for (std::size_t i = 0; i < names.size(); ++i) std::println("  {:>2}  {}", i + 1, names[i]);
+  };
+  list("To the computer", dev->captureChannels);
+  list("From the computer", dev->playbackChannels);
+
+  const auto* layout = qu::findLayout(dev->productId);
+  if (!layout) {
+    std::println("\nNo status layout known for this model ({:04x}) yet: its settings aren't read.", dev->productId);
+    return 0;
+  }
+  const auto mixes = qu::mixNames(*layout, dev->captureChannels, dev->playbackChannels);
+  std::println("\nMixes");
+  for (std::size_t i = 0; i < mixes.size(); ++i) std::println("  {:>2}  {}", i, mixes[i]);
+
+  auto status = client.readStatus(*layout);
+  if (!status) {
+    std::println(stderr, "status: {}", status.error());
+    return 1;
+  }
+  std::println("\nFirmware {}", status->firmware);
+  std::println("\nSettings");
+  for (const auto& g : status->globals)
+    std::println("  {:<18} {}", qu::globalName(g.id), qu::globalValueText(g, mixes, *layout));
+
+  std::println("\nInputs");
+  for (std::size_t i = 0; i < status->inputs.size(); ++i) {
+    const auto& in = status->inputs[i];
+    const auto name = i < dev->captureChannels.size() ? dev->captureChannels[i] : std::format("In {}", i + 1);
+    std::string flags;
+    for (auto [on, label] : {std::pair{in.phantom, "48V"}, {in.pad, "pad"}, {in.hpf, "HPF"}, {in.link, "linked"},
+                             {in.autoGain, "auto gain"}})
+      if (on) flags += std::format("  {}", label);
+    std::println("  {:<26} gain {:>5.1f} dB  trim {:>5.1f} dB{}", name, in.gain, in.trim, flags);
+  }
+
+  if (o.meters) {
+    std::println("\nLevels (peak dBFS, inputs with signal)");
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(o.seconds > 0 ? o.seconds : 5);
+    while (std::chrono::steady_clock::now() < until) {
+      auto s = client.readStatus(*layout);
+      if (!s) {
+        std::println(stderr, "meters: {}", s.error());
+        return 1;
+      }
+      std::string line;
+      for (std::size_t i = 0; i < s->inputMeters.size(); ++i) {
+        const float v = s->inputMeters[i];
+        if (!(v > 0.0f)) continue;
+        line += std::format("  {} {:.0f}", i + 1, tormix::platform::gainToDb(static_cast<double>(v)));
+      }
+      std::println("{}", line.empty() ? "  (silence)" : line);
+      std::this_thread::sleep_for(500ms);
+    }
+  }
+  return 0;
+}
+
+// tormix-cli quantum pairs: the Quantum's channels as stereo pairs in PipeWire. Reads the device's
+// descriptors only (its control interface stays with a running Tormix). Run by
+// tormix-quantum-pairs@.service while the device is plugged in.
+int cmdQuantumPairs(const Options& o) {
+  namespace qu = tormix::quantum::usb;
+  auto dev = qu::describeUsb(o.device);
+  if (!dev) {
+    std::println(stderr, "{}", dev.error());
+    return 1;
+  }
+  if (dev->control.number < 0) {  // a PreSonus interface of another series: PipeWire's own profiles fit it
+    std::println(stderr, "{} isn't a Quantum: nothing to split", dev->product.empty() ? dev->path : dev->product);
+    return 0;
+  }
+  auto config = tormix::quantum::pipewirePairsConfig(*dev);
+  if (!config) {
+    std::println(stderr, "{}", config.error());
+    return 1;
+  }
+  if (!o.run && o.saveFile.empty()) {
+    std::print("{}", *config);
+    return 0;
+  }
+  std::filesystem::path file = o.saveFile;
+  if (o.run) {
+    const auto runtime = tormix::platform::runtimeDir();
+    if (runtime.empty()) {
+      std::println(stderr, "XDG_RUNTIME_DIR isn't set: run it as the logged-in user");
+      return 1;
+    }
+    file = runtime / "tormix" / std::format("quantum-pairs-{}.conf", dev->serial.empty() ? "0" : dev->serial);
+  }
+  std::error_code ec;
+  if (file.has_parent_path()) std::filesystem::create_directories(file.parent_path(), ec);
+  if (auto w = tormix::platform::writeFileAtomic(file, *config); !w) {
+    std::println(stderr, "{}", w.error());
+    return 1;
+  }
+  if (!o.run) return 0;
+#ifdef __linux__
+  std::println("{}: {} pairs out, {} in, from {}", dev->product, tormix::quantum::channelGroups(dev->playbackChannels).size(),
+               tormix::quantum::channelGroups(dev->captureChannels).size(), file.string());
+  std::fflush(stdout);
+  const std::string path = file.string();
+  ::execlp("pipewire", "pipewire", "-c", path.c_str(), static_cast<char*>(nullptr));
+  std::println(stderr, "can't run pipewire: {}", std::strerror(errno));
+#endif
+  return 1;
+}
+
+int cmdQuantum(const Options& o) {
+  const std::string sub = o.args.empty() ? "" : o.args[0];
+  if (sub == "probe") return cmdQuantumProbe(o);
+  if (sub == "pairs") return cmdQuantumPairs(o);
   return usage(), 2;
 }
 
@@ -1922,6 +2238,8 @@ int main(int argc, char** argv) {
   if (opts->command == "list") return cmdList(*opts);
   if (opts->command == "get") return cmdGet(*opts);
   if (opts->command == "set") return cmdSet(*opts);
+  if (opts->command == "export") return cmdExport(*opts);
+  if (opts->command == "import") return cmdImport(*opts);
   if (opts->command == "watch") return cmdWatch(*opts);
   if (opts->command == "meters") return cmdMeters(*opts);
   if (opts->command == "scenes" || opts->command == "scene") return cmdScenes(*opts);
@@ -1929,6 +2247,7 @@ int main(int argc, char** argv) {
   if (opts->command == "audio") return cmdAudio(*opts);
   if (opts->command == "plugins") return cmdPlugins(*opts);
   if (opts->command == "scarlett") return cmdScarlett(*opts);
+  if (opts->command == "quantum") return cmdQuantum(*opts);
   if (opts->command == "sysex") return cmdSysex(*opts);
   usage();
   return 2;

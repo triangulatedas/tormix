@@ -28,6 +28,21 @@ std::filesystem::path appDataDir() {
   return base;
 }
 
+std::filesystem::path configHome() {
+#if defined(__linux__)
+  if (auto c = env("XDG_CONFIG_HOME"); c.is_absolute()) return c;
+  if (auto home = homeDir(); !home.empty()) return home / ".config";
+#endif
+  return {};
+}
+
+std::filesystem::path runtimeDir() {
+#if defined(__linux__)
+  if (auto r = env("XDG_RUNTIME_DIR"); r.is_absolute()) return r;
+#endif
+  return {};
+}
+
 std::filesystem::path homeDir() {
 #if defined(_WIN32)
   return env("USERPROFILE");

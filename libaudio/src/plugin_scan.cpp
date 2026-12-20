@@ -1,6 +1,7 @@
 // The parts of plug-in scanning that load plug-ins and start processes.
 #include "tormix/audio/plugins.hpp"
 
+#include <set>
 #include <algorithm>
 #include <chrono>
 #include <csignal>
@@ -33,10 +34,17 @@ extern char** environ;
 namespace tormix::audio::plugins {
 
 std::vector<std::filesystem::path> files() {
+  // Each bundle once, even when two of the searched folders are one (Arch: /usr/lib64 is a
+  // link to /usr/lib, and the SDK searches both): the first path to it stays.
   std::vector<std::filesystem::path> out;
-  for (const auto& p : VST3::Hosting::Module::getModulePaths()) out.emplace_back(p);
+  std::set<std::filesystem::path> seen;
+  for (const auto& p : VST3::Hosting::Module::getModulePaths()) {
+    std::error_code ec;
+    auto real = std::filesystem::weakly_canonical(p, ec);
+    if (ec) real = p;
+    if (seen.insert(real).second) out.emplace_back(p);
+  }
   std::ranges::sort(out);
-  out.erase(std::ranges::unique(out).begin(), out.end());
   return out;
 }
 
@@ -224,8 +232,10 @@ Cache scan(const Cache& cache, const std::vector<std::string>& probeCommand,
   Cache out;
   for (const auto& file : files()) {
     const auto modified = modifiedSeconds(file);
+    const bool windows = windowsBridge(file);
     if (auto it = known.find(file); it != known.end() && it->second->modified == modified) {
       out.files.push_back(*it->second);
+      for (auto& p : out.files.back().plugins) p.windows = windows;  // a cache from before the mark
       continue;
     }
     if (progress) progress(file);
@@ -235,6 +245,7 @@ Cache scan(const Cache& cache, const std::vector<std::string>& probeCommand,
     if (auto text = run(args, timeoutSeconds); !text) f.error = text.error();
     else if (auto list = pluginsFromJson(*text); !list) f.error = list.error();
     else f.plugins = std::move(*list);
+    for (auto& p : f.plugins) p.windows = windows;
     out.files.push_back(std::move(f));
   }
   return out;

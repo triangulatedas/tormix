@@ -10,7 +10,8 @@ void addParam(DeviceModel& m, const std::string& id, ParamKind kind, ParamValue 
               std::string units, Curve curve, std::string label, std::string group, bool readOnly) {
   Param p;
   p.info = ParamInfo{.id = id, .nativeId = id, .kind = kind, .min = min, .max = max, .units = std::move(units), .curve = curve,
-                     .enumLabels = {}, .enumBlocked = {}, .readOnly = readOnly, .label = std::move(label), .group = std::move(group)};
+                     .enumLabels = {}, .enumBlocked = {}, .readOnly = readOnly, .label = std::move(label), .group = std::move(group),
+                     .transient = false};
   p.value = std::move(value);
   m.params.insert_or_assign(id, std::move(p));
 }
