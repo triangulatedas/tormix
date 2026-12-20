@@ -56,8 +56,9 @@ struct JackExtra {
 std::optional<JackExtra> jackExtra(const std::string& name);
 // A JACK client of Tormix's (not activated): it asks PipeWire for `frames` at `rate` (the graph
 // takes the smallest block any client asks for, and keeps it while a JACK client runs: one asking
-// for more first would hold Tormix's stream at more). nullptr when no server runs.
-jack_client_t* openJackClient(const char* name, unsigned frames, unsigned rate);
+// for more first would hold Tormix's stream at more); 0 for either asks for no block. Every
+// JACK client of Tormix's is opened here (see pw::environmentLock). nullptr when no server runs.
+jack_client_t* openJackClient(const char* name, unsigned frames = 0, unsigned rate = 0);
 // A pattern (for jack_get_ports) of exactly one client's ports.
 std::string jackClientPattern(const std::string& client);
 

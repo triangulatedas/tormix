@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -32,5 +33,10 @@ struct Graph {
 std::optional<Graph> graph();
 // The name in a default's value ({"name":"alsa_output.usb-..."}); empty when there is none.
 std::string nameInJson(std::string_view json);
+
+// Held while Tormix's PipeWire and JACK clients are made, which read the environment, and
+// while openJackClient sets PIPEWIRE_LATENCY in it: setenv beside a getenv on another thread
+// is undefined.
+std::unique_lock<std::mutex> environmentLock();
 
 }  // namespace tormix::audio::pw

@@ -214,13 +214,19 @@ bool openSink(const std::string& device, const std::string& interfaceNode) {
   s->device = device;
   s->interfaceNode = interfaceNode;
   s->loop = pw_thread_loop_new("tormix-computer", nullptr);
-  s->context = s->loop ? pw_context_new(pw_thread_loop_get_loop(s->loop), nullptr, 0) : nullptr;
+  if (s->loop) {
+    const auto env = pw::environmentLock();
+    s->context = pw_context_new(pw_thread_loop_get_loop(s->loop), nullptr, 0);
+  }
   if (!s->context || pw_thread_loop_start(s->loop) != 0) {
     destroy(s);
     return false;
   }
   pw_thread_loop_lock(s->loop);
-  s->core = pw_context_connect(s->context, nullptr, 0);
+  {
+    const auto env = pw::environmentLock();
+    s->core = pw_context_connect(s->context, nullptr, 0);
+  }
   bool ok = false;
   if (s->core) {
     pw_core_add_listener(s->core, &s->coreHook, &kCoreEvents, s);

@@ -165,7 +165,7 @@ std::optional<JackLook> lookJack() {
     jack_set_error_function([](const char*) {});  // "cannot connect to server" when there is none
     jack_set_info_function([](const char*) {});
   });
-  jack_client_t* client = jack_client_open("Tormix devices", JackNoStartServer, nullptr);
+  jack_client_t* client = openJackClient("Tormix devices");
   if (!client) return std::nullopt;
   struct Client {
     std::string name;
@@ -301,17 +301,24 @@ void Relinker::onPort(jack_port_id_t, int registered, void* self) {
 }
 
 jack_client_t* openJackClient(const char* name, unsigned frames, unsigned rate) {
-  // PipeWire's JACK side reads the block a client wants from this when it connects.
-  static std::mutex envLock;
-  std::scoped_lock held(envLock);
-  if (frames > 0 && rate > 0) setenv("PIPEWIRE_LATENCY", std::format("{}/{}", frames, rate).c_str(), 1);
-  return jack_client_open(name, JackNoStartServer, nullptr);
+  const auto env = pw::environmentLock();
+  if (frames == 0 || rate == 0) return jack_client_open(name, JackNoStartServer, nullptr);
+  // PipeWire's JACK side reads the block a client wants from this when it connects; set for
+  // this client only, then as it was (the user's own, or none).
+  constexpr const char* kLatency = "PIPEWIRE_LATENCY";
+  const char* was = std::getenv(kLatency);
+  const std::optional<std::string> before = was ? std::optional<std::string>(was) : std::nullopt;
+  setenv(kLatency, std::format("{}/{}", frames, rate).c_str(), 1);
+  jack_client_t* client = jack_client_open(name, JackNoStartServer, nullptr);
+  if (before) setenv(kLatency, before->c_str(), 1);
+  else unsetenv(kLatency);
+  return client;
 }
 
 std::optional<JackExtra> jackExtra(const std::string& name) {
   const auto card = jackCard(name);
   if (!card) return std::nullopt;
-  jack_client_t* client = jack_client_open("Tormix latency", JackNoStartServer, nullptr);
+  jack_client_t* client = openJackClient("Tormix latency");
   if (!client) return std::nullopt;
   const unsigned block = jack_get_buffer_size(client);
   // The first physical port of a client that way: its latency on the device's side.

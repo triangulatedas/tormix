@@ -92,6 +92,11 @@ void roundTrip(Look& look, pw_core* core) {
 }  // namespace
 
 // Node names hold no quotes or escapes.
+std::unique_lock<std::mutex> environmentLock() {
+  static std::mutex m;
+  return std::unique_lock(m);
+}
+
 std::string nameInJson(std::string_view json) {
   constexpr std::string_view key = "\"name\"";
   auto at = json.find(key);
@@ -108,8 +113,13 @@ std::optional<Graph> graph() {
   Look look;
   look.loop = pw_main_loop_new(nullptr);
   if (!look.loop) return std::nullopt;
-  auto* context = pw_context_new(pw_main_loop_get_loop(look.loop), nullptr, 0);
-  auto* core = context ? pw_context_connect(context, nullptr, 0) : nullptr;
+  pw_context* context = nullptr;
+  pw_core* core = nullptr;
+  {
+    const auto env = environmentLock();
+    context = pw_context_new(pw_main_loop_get_loop(look.loop), nullptr, 0);
+    core = context ? pw_context_connect(context, nullptr, 0) : nullptr;
+  }
   std::optional<Graph> out;
   if (core) {
     pw_core_add_listener(core, &look.coreHook, &kCoreEvents, &look);
