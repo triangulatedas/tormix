@@ -727,8 +727,13 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    ADAT 1) moves In 1's meter in the app; the driver's raw levels are on the same 0..4095 scale
    as the USB protocol's (a quiet room: up to 208, -26 dBFS). The app and the CLI read the
    driver's controls at the same time without trouble. The app's rig export read the 18i20's
-   settings through them too (490 values). Not yet: the other writes (built and tested
-   with simulated controls; ask first, one kind at a time). The driver also offers the
+   settings through them too (490 values). Mix gain written (2026-12-20): Mix J input 1 (no
+   output takes a mix) from off to -3 dB and back, confirmed and read back by `amixer` (raw 154,
+   then 0). Line output volume (2026-12-20): Line 3/4 (not on the knob) from -14 to -17 dB and
+   back, both lines, confirmed and read back (raw 113, 110, 113). Routing (2026-12-20): To
+   computer 18 from ADAT 8 to Off and back (raw 18, 0, 18), only that destination written, the
+   other outputs' routing the same afterwards. Not yet: mute, standalone and the knob switch
+   (built and tested with simulated controls; ask first). The driver also offers the
    clock source ("Clock Source Clock Source"), which the backend doesn't show yet.
    **X-Touch on Linux (2026-12-20), at the rig:** found once ports were named as on the Mac
    ("X-Touch INT"); added in Settings > Controller, it drives the HD 8's mix: strip colours,
