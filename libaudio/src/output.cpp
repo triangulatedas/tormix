@@ -400,6 +400,29 @@ unsigned Output::bufferFrames() const { return impl_->stream ? impl_->stream->fr
 int Output::channels() const { return impl_->channels; }
 int Output::inputChannels() const { return isOpen() ? impl_->inChannels : 0; }
 
+namespace {
+
+// The numbers in `text`, in order: "In 5/6" -> {5, 6}, "Mic / Line 3" -> {3}.
+std::vector<int> numbersIn(std::string_view text) {
+  std::vector<int> out;
+  int n = 0;
+  bool inNumber = false;
+  for (const char c : text) {
+    if (std::isdigit(static_cast<unsigned char>(c))) {
+      n = n * 10 + (c - '0');
+      inNumber = true;
+    } else if (inNumber) {
+      out.push_back(n);
+      n = 0;
+      inNumber = false;
+    }
+  }
+  if (inNumber) out.push_back(n);
+  return out;
+}
+
+}  // namespace
+
 std::vector<int> inputsFor(const std::vector<std::string>& names, std::string_view label) {
   auto lower = [](std::string_view t) {  // and without '/'
     std::string s = platform::lower(t);
@@ -410,40 +433,14 @@ std::vector<int> inputsFor(const std::vector<std::string>& names, std::string_vi
   for (std::size_t k = 0; k < names.size(); ++k)
     if (!names[k].empty() && lower(names[k]) == lower(label)) return {static_cast<int>(k)};
   // The label's kind and numbers: "In 5/6" -> in, {5, 6}; "S/PDIF L" -> spdif, {1}.
-  std::string kind;
-  std::vector<int> numbers;
-  {
-    const std::string l = lower(label);
-    std::size_t i = 0;
-    while (i < l.size() && !std::isdigit(static_cast<unsigned char>(l[i]))) ++i;
-    kind = l.substr(0, i);
-    while (!kind.empty() && kind.back() == ' ') kind.pop_back();
-    if (kind.starts_with("spdif") && i < l.size()) {
-      kind = "spdif";  // "S/PDIF 1": its numbers, read below
-    }
-    if (kind == "spdif" && i < l.size()) {
-      std::string_view rest = label.substr(std::min(label.size(), i));
-      int n = 0;
-      bool inNumber = false;
-      for (const char c : rest) {
-        if (std::isdigit(static_cast<unsigned char>(c))) n = n * 10 + (c - '0'), inNumber = true;
-        else if (inNumber) numbers.push_back(n), n = 0, inNumber = false;
-      }
-      if (inNumber) numbers.push_back(n);
-    } else if (kind.starts_with("spdif")) {
+  const std::string l = lower(label);
+  std::string kind = l.substr(0, std::min(l.size(), l.find_first_of("0123456789")));
+  while (!kind.empty() && kind.back() == ' ') kind.pop_back();
+  std::vector<int> numbers = numbersIn(label);
+  if (kind.starts_with("spdif")) {
+    kind = "spdif";
+    if (numbers.empty())  // "S/PDIF L", "S/PDIF Right", "S/PDIF": by side
       numbers = l.ends_with(" r") || l.ends_with("right") ? std::vector{2} : l.ends_with(" l") || l.ends_with("left") ? std::vector{1} : std::vector{1, 2};
-      kind = "spdif";
-    } else {
-      // In "in 56" (from "In 5/6") the numbers were split by the slash: read them from the label.
-      std::string_view rest = label.substr(std::min(label.size(), i));
-      int n = 0;
-      bool inNumber = false;
-      for (const char c : rest) {
-        if (std::isdigit(static_cast<unsigned char>(c))) n = n * 10 + (c - '0'), inNumber = true;
-        else if (inNumber) numbers.push_back(n), n = 0, inNumber = false;
-      }
-      if (inNumber) numbers.push_back(n);
-    }
   }
   std::vector<int> out;
   for (const int n : numbers) {
@@ -451,16 +448,8 @@ std::vector<int> inputsFor(const std::vector<std::string>& names, std::string_vi
     for (std::size_t k = 0; k < names.size() && found < 0; ++k) {
       const std::string name = lower(names[k]);
       // The input's own number: the last one in its name ("mic line 3"); left/right count as 1/2.
-      int last = -1;
-      {
-        int v = 0;
-        bool in = false;
-        for (const char c : name) {
-          if (std::isdigit(static_cast<unsigned char>(c))) v = v * 10 + (c - '0'), in = true;
-          else if (in) last = v, v = 0, in = false;
-        }
-        if (in) last = v;
-      }
+      const auto inName = numbersIn(name);
+      const int last = inName.empty() ? -1 : inName.back();
       const bool left = name.ends_with("left") || name.ends_with(" l"), right = name.ends_with("right") || name.ends_with(" r");
       if (kind == "spdif") {
         if (name.contains("spdif") && ((n == 1 && left) || (n == 2 && right) || (!left && !right && last == n))) found = static_cast<int>(k);
