@@ -239,6 +239,10 @@ class App {
   void drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, float height);
   // Send knobs for the active routes (two per row); `firstChannel` is the strip's (first) channel.
   void drawSends(const DeviceModel& m, const surface::DeviceLayout& layout, int firstChannel, float width);
+  // The parameters the backend puts on a strip (ParamInfo group "strip:<Section>") whose ids start
+  // with `prefix` ("input.3.", "mix.main."), by section. With a layout, an input's soft-linked
+  // partner follows.
+  void drawStripSections(const DeviceModel& m, const surface::DeviceLayout* layout, const std::string& prefix, float width);
   // Aux master strip ("return") for an active route.
   void drawReturnStrip(surface::DeviceLayout& layout, const Mix& mix, float height);
   [[nodiscard]] std::vector<const Mix*> activeRoutes(const DeviceModel& m, const surface::DeviceLayout& layout) const;
@@ -296,6 +300,11 @@ class App {
   bool showNewScene_ = false;     // "Store as a new scene..." was chosen
   bool showDeleteScene_ = false;
   bool openRoutes_ = false;       // a strip asked to open the "Aux mixes" checklist
+  std::map<std::string, bool> sectionOpen_;  // strip sections ("input:EQ", "mix:EQ"): open or folded
+  struct {
+    int frame = -1;
+    std::map<std::string, float> last, now;  // "<device>/input:EQ": the tallest strip's, last frame and this one
+  } sectionHeights_;
   bool markStrip_ = false;        // the strip being drawn is on the X-Touch
   std::array<char, 64> sceneName_{};               // a new scene's name
   std::array<std::array<char, 32>, 2> nameEdit_{};  // header menu text fields

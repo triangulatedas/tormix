@@ -78,9 +78,10 @@ Tormix uses. The FLOW 8 sends nothing back.
 - **Strips:** Ch 1–4, Ch 5/6, Ch 7/8 and USB/BT (the stereo channels are one strip each, as on the device), with gain
   (not USB/BT), 48V (Ch 1–2), pan, mute and solo.
 - **Mixes:** Main, Mon 1, Mon 2, FX 1 and FX 2, each with a level and every input's send.
-- **Device settings:** per input the 4-band EQ, low cut, compressor and whether the FLOW app shows it; the 9-band EQ and
-  limiter of Main, Mon 1 and Mon 2; the Main balance; both effects' preset and parameters; the FX mute; loading one of
-  the FLOW 8's 15 snapshots.
+- **On the strips:** per input the low cut, compressor and 4-band EQ; on the Main, Mon 1 and Mon 2 mix strips the
+  9-band EQ, limiter and (Main) balance; on the FX 1 and FX 2 mix strips the effect's preset and parameters. A section's
+  caption folds it on every strip.
+- **Device settings:** the FX mute, loading one of the FLOW 8's 15 snapshots, and which inputs the FLOW app shows.
 - **No meters, no reading back.** Tormix can't see the FLOW 8's knobs, its phone app or a loaded snapshot. It keeps
   every value set from Tormix and sends them again each time the FLOW 8 connects. Values never set from Tormix show the
   factory default, which the mixer may not have. Changes made on the device stay until Tormix sets that value again.

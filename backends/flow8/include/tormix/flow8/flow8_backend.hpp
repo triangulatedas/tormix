@@ -11,10 +11,11 @@
 //
 // The model: 7 input strips (Ch 1-4, Ch 5/6, Ch 7/8, USB/BT; the stereo channels are one strip
 // each, as on the device), mixes Main, Mon 1, Mon 2, FX 1 and FX 2. Per input: gain (not
-// USB/BT), 48V (Ch 1-2), a level in every mix, pan, mute and solo (in Main). The rest is filed
-// under "Device" for the settings window: per input EQ, low cut, compressor and whether the
-// FLOW app shows it; per bus EQ and limiter (Main, Mon 1, Mon 2); the two effects; the FX
-// mute; loading one of the device's snapshots. Names are Tormix's only.
+// USB/BT), 48V (Ch 1-2), a level in every mix, pan, mute and solo (in Main). On the strips
+// (group "strip:<Section>"): per input low cut, compressor and EQ; per bus EQ, limiter and
+// Main's balance; each effect on its FX bus. Under "Device" for the settings window: whether
+// the FLOW app shows an input, the FX mute, loading one of the device's snapshots. Names are
+// Tormix's only.
 //
 // Its I/O thread looks for the MIDI output every 2 s; while connected it checks every second
 // that the port is still there, and DisconnectedEvent when it isn't.

@@ -535,6 +535,119 @@ void App::drawSends(const DeviceModel& m, const surface::DeviceLayout& layout, i
   panel.end();
 }
 
+void App::drawStripSections(const DeviceModel& m, const surface::DeviceLayout* layout, const std::string& prefix, float w) {
+  std::vector<std::pair<std::string, std::vector<const Param*>>> sections;
+  for (auto it = m.params.lower_bound(prefix); it != m.params.end() && it->first.starts_with(prefix); ++it) {
+    const auto& group = it->second.info.group;
+    if (!group.starts_with(kStripGroup)) continue;
+    const auto name = group.substr(kStripGroup.size());
+    auto s = std::ranges::find(sections, name, &std::pair<std::string, std::vector<const Param*>>::first);
+    if (s == sections.end()) s = sections.insert(sections.end(), {name, {}});
+    s->second.push_back(&it->second);
+  }
+  // Inputs line up: every input strip has every input section, as empty room where it has none
+  // of its own (USB/BT without a low cut), and each as tall as the tallest of its kind was last
+  // frame.
+  const bool input = prefix.starts_with("input.");
+  std::vector<std::string> order;
+  if (input) {
+    for (auto it = m.params.lower_bound("input."); it != m.params.end() && it->first.starts_with("input."); ++it)
+      if (const auto& g = it->second.info.group; g.starts_with(kStripGroup))
+        if (auto name = g.substr(kStripGroup.size()); !std::ranges::contains(order, name)) order.push_back(std::move(name));
+  } else {
+    for (const auto& sec : sections) order.push_back(sec.first);
+  }
+  if (order.empty()) return;
+  if (sectionHeights_.frame != ImGui::GetFrameCount()) {
+    sectionHeights_.frame = ImGui::GetFrameCount();
+    sectionHeights_.last = std::exchange(sectionHeights_.now, {});
+  }
+  const auto& style = ImGui::GetStyle();
+  const int cols = w >= 90.0f ? 3 : 2;
+  const float col = (w - style.ItemSpacing.x * static_cast<float>(cols - 1)) / static_cast<float>(cols);
+  const float d = std::min(col - 4.0f, 30.0f);
+  auto write = [&](const std::string& id, bool changed, float v) {
+    if (layout) linkedFloat(m, *layout, id, changed, v);
+    else floatControl(id, changed, v);
+  };
+  ImGui::PushID(prefix.c_str());
+  for (const auto& name : order) {
+    // Short sections start open, long ones (a 9-band EQ) folded; the choice holds for every strip.
+    const auto key = std::format("{}:{}", input ? "input" : "mix", name);
+    const auto heightKey = std::format("{}/{}", m.info.id, key);
+    const float tallest = input ? sectionHeights_.last[heightKey] : 0.0f;
+    const auto sec = std::ranges::find(sections, name, &std::pair<std::string, std::vector<const Param*>>::first);
+    if (sec == sections.end()) {  // another input's section
+      if (tallest > style.ItemSpacing.y) ImGui::Dummy(ImVec2(w, tallest - style.ItemSpacing.y));
+      continue;
+    }
+    const auto& params = sec->second;
+    bool& open = sectionOpen_.try_emplace(key, params.size() <= 4).first->second;
+    const float y0 = ImGui::GetCursorPosY();
+    ImGui::PushID(name.c_str());
+    ImGui::Dummy(ImVec2(0, 4));
+    Inset panel(w);
+    std::string title = name;
+    for (auto& c : title) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    if (!open) title += " +";
+    caption(title.c_str(), w);
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+      ImGui::SetTooltip(open ? "Click: fold %s on every strip" : "Click: show %s on every strip", name.c_str());
+      if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) open = !open;
+    }
+    if (open) {
+      int k = 0;  // knobs in the current row
+      for (const Param* p : params) {
+        const auto& id = p->info.id;
+        const std::string label = p->info.label.empty() ? id.substr(id.find_last_of('.') + 1) : p->info.label;
+        if (p->info.kind == ParamKind::Enum || p->info.kind == ParamKind::Toggle) {  // a row of its own
+          k = 0;
+          if (p->info.kind == ParamKind::Enum) enumCombo(id, w);
+          else toggleControl(id, label.c_str(), w, kNeutralOn);
+          if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s: %s", label.c_str(), shownValue(*p).c_str());
+          continue;
+        }
+        if (p->info.kind != ParamKind::Continuous) continue;
+        if (k % cols) ImGui::SameLine();
+        ++k;
+        ImGui::BeginGroup();
+        ImGui::PushID(id.c_str());
+        // Around zero (EQ, balance): the arc from the centre, a detent there, double-click to it.
+        const bool centred = p->info.min < 0.0 && p->info.max > 0.0 && std::abs(p->info.min + p->info.max) < 1e-9;
+        float v = session().getFloat(id).value_or(0.0f);
+        const float x0 = ImGui::GetCursorPosX();
+        ImGui::SetCursorPosX(x0 + (col - d) * 0.5f);
+        const ImVec2 kp = ImGui::GetCursorScreenPos();
+        bool changed = ui::knob("k", &v, d, "", 0, centred, centred ? 0.5f : -1.0f);
+        if (centred && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+          v = 0.5f;
+          changed = true;
+        }
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("%s %s: %s%s", name.c_str(), label.c_str(), shownValue(*p).c_str(),
+                            centred ? "  (double-click = centre)" : "");
+        const std::string shortLabel = fitText(label, col, captionSize());
+        ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), captionSize(),
+                                            ImVec2(kp.x + (d - captionWidth(shortLabel.c_str())) * 0.5f, kp.y + d + 1.0f),
+                                            theme::kSendLabel, shortLabel.c_str());
+        write(id, changed, v);
+        ImGui::PopID();
+        ImGui::EndGroup();
+      }
+    }
+    panel.end();
+    ImGui::PopID();
+    if (input) {
+      const float h = ImGui::GetCursorPosY() - y0;
+      auto& now = sectionHeights_.now[heightKey];
+      now = std::max(now, h);
+      if (tallest - h > style.ItemSpacing.y) ImGui::Dummy(ImVec2(w, tallest - h - style.ItemSpacing.y));
+    }
+  }
+  ImGui::PopID();
+}
+
 void App::drawReturnStrip(surface::DeviceLayout& layout, const Mix& mix, float height) {
   const auto colors = stripColors(colorOf(session().param(std::format("mix.{}.color", mix.id))), theme::kHeaderMix,
                                   layout.colorStrips);
@@ -555,6 +668,7 @@ void App::drawReturnStrip(surface::DeviceLayout& layout, const Mix& mix, float h
   ImGui::BeginDisabled(mixerBypassed(session()));
   toggleControl(base + ".mute", "Mute this mix", w, kMuteColor, ui::Icon::Mute);
   toggleControl(base + ".mono", "MONO", w, kLinkColor);
+  drawStripSections(*session().model(), nullptr, base + ".", w);
   busFader("retlevel", base, w, colors.header);
   ImGui::EndDisabled();
   ImGui::EndChild();
@@ -815,6 +929,7 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
   if (!blocked.empty()) blockedMark(hp, w, blocked);
 
   drawPreamp(ch, w, partner);
+  drawStripSections(m, &layout, ch.id + ".", w);
   ImGui::BeginDisabled(mixerOff);
   // Link icon + pan; a hardware-linked pair has a stereo width instead (its two pans move symmetrically).
   const float icon = ImGui::GetFrameHeight();
@@ -1005,6 +1120,7 @@ void App::drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, floa
   if (layout.mix != "main") {  // aux mixes only
     toggleControl(base + ".mono", "MONO", w, kLinkColor);
   }
+  drawStripSections(m, nullptr, base + ".", w);
   busFader("mixlevel", base, w, theme::kMasterText);
   ImGui::EndDisabled();
   ImGui::EndChild();

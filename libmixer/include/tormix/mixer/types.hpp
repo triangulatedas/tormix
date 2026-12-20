@@ -37,10 +37,15 @@ struct ParamInfo {
   bool readOnly = false;
   std::string label;     // for generic lists (routing, settings): "ADAT out 3"; "" = not listed
   std::string group;     // the list it belongs in: "ADAT outputs"
+  // group "strip:<Section>" (kStripGroup): drawn on the strip of the input or mix its id starts
+  // with ("input.N." or "mix.<id>."), under a caption <Section>, with `label` as its short name
+  // ("Low", "Comp"). In id order; sections in the order their first parameter comes.
   // The moment's state, not a setting to carry over (a volume knob, mute, auto gain running):
   // an export of the device's settings leaves it out.
   bool transient = false;
 };
+
+inline constexpr std::string_view kStripGroup = "strip:";
 
 // Continuous/toggle/enum values travel normalized 0..1; text as string.
 // Color values are strings too: "#RRGGBB", or "" when no color is set (see colorText).

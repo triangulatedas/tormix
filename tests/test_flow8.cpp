@@ -88,9 +88,9 @@ TEST_CASE("flow8: messages per the MIDI implementation") {
   CHECK(*flow8Messages("mix.mon1.limiter", 0.0f) == V{{0xB8, 8, 0}});
   CHECK(*flow8Messages("mix.mon2.eq.9", 1.0f) == V{{0xB9, 19, 127}});
   // FX: preset by program change 1-16 on channels 13/14.
-  CHECK(*flow8Messages("device.fx2.preset", 1.0f) == V{{0xCD, 16}});
-  CHECK(*flow8Messages("device.fx1.preset", 0.0f) == V{{0xCC, 1}});
-  CHECK(*flow8Messages("device.fx1.param2", 1.0f) == V{{0xBC, 2, 127}});
+  CHECK(*flow8Messages("mix.fx2.fx.preset", 1.0f) == V{{0xCD, 16}});
+  CHECK(*flow8Messages("mix.fx1.fx.preset", 0.0f) == V{{0xCC, 1}});
+  CHECK(*flow8Messages("mix.fx1.fx.param2", 1.0f) == V{{0xBC, 2, 127}});
   // Global, channel 16.
   CHECK(*flow8Messages("device.fxMute", 1.0f) == V{{0xBF, 1, 127}});
   CHECK(*flow8Messages("device.snapshot", enumValue(3, 16)) == V{{0xCF, 3}});
@@ -112,7 +112,9 @@ TEST_CASE("flow8: the model") {
   CHECK(m.input(7)->kind == ChannelKind::Playback);
   CHECK(formatValue(*m.find("input.1.gain")) == "0.0 dB");
   CHECK(formatValue(*m.find("input.1.lowcut")) == "20 Hz");
-  CHECK(m.find("input.1.eq.1")->info.group == "Device");
+  CHECK(m.find("input.1.eq.1")->info.group == "strip:EQ");
+  CHECK(m.find("mix.fx1.fx.preset")->info.group == "strip:Effect");
+  CHECK(m.find("device.fxMute")->info.group == "Device");
   CHECK(m.find("device.snapshot")->info.transient);
 }
 

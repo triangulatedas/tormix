@@ -44,9 +44,8 @@ constexpr std::array<Bus, 5> kBuses{{
     {"fx1", "FX 1", 11, 16, false},
     {"fx2", "FX 2", 12, 17, false},
 }};
-constexpr std::array<std::string_view, 4> kInputEq{"EQ low", "EQ low mid", "EQ high mid", "EQ high"};
-constexpr std::array<std::string_view, 9> kBusEq{"62 Hz", "125 Hz", "250 Hz", "500 Hz", "1 kHz",
-                                                 "2 kHz", "4 kHz", "8 kHz", "16 kHz"};
+constexpr std::array<std::string_view, 4> kInputEq{"Low", "Lo Mid", "Hi Mid", "High"};
+constexpr std::array<std::string_view, 9> kBusEq{"62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"};
 constexpr int kFxChannel = 13;     // FX 1; FX 2 is 14
 constexpr int kGlobalChannel = 16;
 constexpr int kFxPresets = 16;
@@ -77,13 +76,16 @@ struct Def {
 
 std::vector<Def> definitions() {
   std::vector<Def> out;
+  // `label` alone: listed in the device settings; with a `section`: on its strip, `label` its short name.
   auto add = [&](std::string id, ParamKind kind, ParamValue value, Spec spec, double min = 0, double max = 1,
-                 std::string units = {}, Curve curve = Curve::Linear, std::string label = {}) {
+                 std::string units = {}, Curve curve = Curve::Linear, std::string label = {},
+                 std::string_view section = {}) {
     Def d;
     d.param.info = ParamInfo{.id = id, .nativeId = id, .kind = kind, .min = min, .max = max, .units = std::move(units),
                              .curve = curve, .enumLabels = {}, .enumBlocked = {}, .readOnly = false,
                              .label = std::move(label), .group = {}, .transient = false};
-    if (!d.param.info.label.empty()) d.param.info.group = "Device";
+    if (!section.empty()) d.param.info.group = std::format("{}{}", kStripGroup, section);
+    else if (!d.param.info.label.empty()) d.param.info.group = "Device";
     d.param.value = std::move(value);
     d.spec = spec;
     out.push_back(std::move(d));
@@ -106,12 +108,12 @@ std::vector<Def> definitions() {
     if (n <= 2) add(in + ".phantom", ParamKind::Toggle, 0.0f, {n, 12, Map::Switch});
     for (std::size_t b = 0; b < kInputEq.size(); ++b)
       add(std::format("{}.eq.{}", in, b + 1), ParamKind::Continuous, 0.5f, {n, static_cast<int>(b) + 1, Map::Full}, -15, 15,
-          "gain", Curve::Linear, std::format("{} {}", name, kInputEq[b]));
+          "gain", Curve::Linear, std::string(kInputEq[b]), "EQ");
     if (n != kUsbBt) {
-      add(in + ".lowcut", ParamKind::Continuous, 0.0f, {n, 9, Map::Full}, 20, 600, "Hz", Curve::Linear,
-          std::format("{} low cut", name));
-      add(in + ".comp", ParamKind::Continuous, 0.0f, {n, 11, Map::Percent}, 0, 100, "%", Curve::Linear,
-          std::format("{} compressor", name));
+      add(in + ".lowcut", ParamKind::Continuous, 0.0f, {n, 9, Map::Full}, 20, 600, "Hz", Curve::Linear, "Cut",
+          "Cut / Comp");
+      add(in + ".comp", ParamKind::Continuous, 0.0f, {n, 11, Map::Percent}, 0, 100, "%", Curve::Linear, "Comp",
+          "Cut / Comp");
     }
     add(in + ".shown", ParamKind::Toggle, 1.0f, {n, 13, Map::Switch}, 0, 1, {}, Curve::Linear,
         std::format("{} shown in the FLOW app", name));
@@ -124,25 +126,26 @@ std::vector<Def> definitions() {
     add(mix + ".name", ParamKind::Text, std::string{}, {});
     if (bus.id == "main")
       add(mix + ".balance", ParamKind::Continuous, 0.5f, {bus.channel, 10, Map::Full}, -100, 100, "%", Curve::Linear,
-          "Main balance");
+          "Balance", "Out");
     if (bus.processing) {
       add(mix + ".limiter", ParamKind::Continuous, 1.0f, {bus.channel, 8, Map::Full}, -30, 0, "gain", Curve::Linear,
-          std::format("{} limiter", bus.label));
+          "Limiter", "Out");
       for (std::size_t b = 0; b < kBusEq.size(); ++b)
         add(std::format("{}.eq.{}", mix, b + 1), ParamKind::Continuous, 0.5f,
-            {bus.channel, 11 + static_cast<int>(b), Map::Full}, -15, 15, "gain", Curve::Linear,
-            std::format("{} EQ {}", bus.label, kBusEq[b]));
+            {bus.channel, 11 + static_cast<int>(b), Map::Full}, -15, 15, "gain", Curve::Linear, std::string(kBusEq[b]),
+            "EQ");
     }
   }
   for (int fx = 1; fx <= 2; ++fx) {
     const int ch = kFxChannel + fx - 1;
-    auto* preset = add(std::format("device.fx{}.preset", fx), ParamKind::Enum, 0.0f, {ch, -1, Map::Program}, 0, 1, {},
-                       Curve::Linear, std::format("FX {} preset", fx));
+    // On the FX bus's strip.
+    auto* preset = add(std::format("mix.fx{}.fx.preset", fx), ParamKind::Enum, 0.0f, {ch, -1, Map::Program}, 0, 1, {},
+                       Curve::Linear, "Preset", "Effect");
     for (int i = 1; i <= kFxPresets; ++i) preset->param.info.enumLabels.push_back(std::format("Preset {}", i));
-    add(std::format("device.fx{}.param1", fx), ParamKind::Continuous, 0.5f, {ch, 1, Map::Percent}, 0, 100, "%",
-        Curve::Linear, std::format("FX {} parameter 1", fx));
-    auto* second = add(std::format("device.fx{}.param2", fx), ParamKind::Enum, 0.0f, {ch, 2, Map::Switch}, 0, 1, {},
-                       Curve::Linear, std::format("FX {} parameter 2", fx));
+    add(std::format("mix.fx{}.fx.param1", fx), ParamKind::Continuous, 0.5f, {ch, 1, Map::Percent}, 0, 100, "%",
+        Curve::Linear, "Param 1", "Effect");
+    auto* second = add(std::format("mix.fx{}.fx.param2", fx), ParamKind::Enum, 0.0f, {ch, 2, Map::Switch}, 0, 1, {},
+                       Curve::Linear, "Param 2", "Effect");
     second->param.info.enumLabels = {"A", "B"};
   }
   add("device.fxMute", ParamKind::Toggle, 0.0f, {kGlobalChannel, 1, Map::Switch}, 0, 1, {}, Curve::Linear,
@@ -241,7 +244,9 @@ class Flow8Backend final : public IMixerBackend {
     if (!text) return out;
     const auto root = nlohmann::json::parse(*text, nullptr, false);
     if (!root.is_object() || !root.contains("values") || !root["values"].is_object()) return out;
-    for (const auto& [id, v] : root["values"].items()) {
+    for (const auto& [stored, v] : root["values"].items()) {
+      std::string id = stored;
+      if (id.starts_with("device.fx") && id.size() > 11) id = std::format("mix.fx{}.fx.{}", id[9], id.substr(11));  // the first build kept them as device.fxN.*
       const auto* d = defOf(id);
       if (!d || d->param.info.transient) continue;
       ParamValue value;
