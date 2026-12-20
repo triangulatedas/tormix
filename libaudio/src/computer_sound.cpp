@@ -23,11 +23,6 @@ namespace tormix::audio::computer {
 #if defined(__linux__)
 namespace {
 
-constexpr const char* kDefaultKey = "default.configured.audio.sink";
-// Beside it while Tormix's output is the default: the one it replaced, for other programs of
-// Tormix's (tormix-cli, the tests), which ask PipeWire for the default output (pipewire_graph).
-constexpr const char* kReplacedKey = "tormix.replaced.audio.sink";
-
 // The output and the connection to PipeWire that keeps it (PipeWire takes a node away with the
 // connection that made it: should Tormix crash, its output goes too).
 struct Sink {
@@ -66,8 +61,8 @@ int onProperty(void* data, std::uint32_t subject, const char* key, const char*, 
   auto& s = *static_cast<Sink*>(data);
   if (subject != PW_ID_CORE || !key) return 0;
   // Until Tormix sets its own: the user's choice, kept to give back.
-  if (std::strcmp(key, kDefaultKey) == 0 && !s.replaced) s.configured = value ? value : "";
-  if (std::strcmp(key, "default.audio.sink") == 0) s.current = value ? value : "";
+  if (std::strcmp(key, pw::kConfiguredSinkKey) == 0 && !s.replaced) s.configured = value ? value : "";
+  if (std::strcmp(key, pw::kDefaultSinkKey) == 0) s.current = value ? value : "";
   return 0;
 }
 const pw_metadata_events kMetadataEvents = {.version = PW_VERSION_METADATA_EVENTS, .property = onProperty};
@@ -137,9 +132,7 @@ void onGlobal(void* data, std::uint32_t id, std::uint32_t, const char* type, std
     }
     return;
   }
-  if (s.metadata || std::strcmp(type, PW_TYPE_INTERFACE_Metadata) != 0) return;
-  const char* name = spa_dict_lookup(props, PW_KEY_METADATA_NAME);
-  if (!name || std::strcmp(name, "default") != 0) return;
+  if (s.metadata || !pw::isDefaultMetadata(type, props)) return;
   s.metadata = static_cast<pw_metadata*>(pw_registry_bind(s.registry, id, type, PW_VERSION_METADATA, 0));
   if (s.metadata) pw_metadata_add_listener(s.metadata, &s.metadataHook, &kMetadataEvents, &s);
 }
@@ -164,7 +157,7 @@ void roundTrip(Sink& s) {
 
 void setDefault(Sink& s, const std::string& json) {
   if (!s.metadata) return;
-  pw_metadata_set_property(s.metadata, PW_ID_CORE, kDefaultKey, json.empty() ? nullptr : "Spa:String:JSON",
+  pw_metadata_set_property(s.metadata, PW_ID_CORE, pw::kConfiguredSinkKey, json.empty() ? nullptr : "Spa:String:JSON",
                            json.empty() ? nullptr : json.c_str());
 }
 
@@ -175,7 +168,7 @@ void destroy(Sink* s) {
       // The user's choice back; when it was Tormix's already (left from a crash), none: PipeWire picks.
       const bool mine = pw::nameInJson(s->configured) == kNodeName;
       setDefault(*s, mine ? std::string{} : s->configured);
-      if (s->metadata) pw_metadata_set_property(s->metadata, PW_ID_CORE, kReplacedKey, nullptr, nullptr);
+      if (s->metadata) pw_metadata_set_property(s->metadata, PW_ID_CORE, pw::kReplacedSinkKey, nullptr, nullptr);
       s->replaced = false;
     }
     if (s->interface) {
@@ -208,25 +201,18 @@ void destroy(Sink* s) {
 bool openSink(const std::string& device, const std::string& interfaceNode) {
   std::scoped_lock lock(mutex);
   if (sink) return sink->device == device;
-  static std::once_flag init;
-  std::call_once(init, [] { pw_init(nullptr, nullptr); });
+  pw::init();
   auto* s = new Sink;
   s->device = device;
   s->interfaceNode = interfaceNode;
   s->loop = pw_thread_loop_new("tormix-computer", nullptr);
-  if (s->loop) {
-    const auto env = pw::environmentLock();
-    s->context = pw_context_new(pw_thread_loop_get_loop(s->loop), nullptr, 0);
-  }
+  if (s->loop) s->context = pw::makeContext(pw_thread_loop_get_loop(s->loop));
   if (!s->context || pw_thread_loop_start(s->loop) != 0) {
     destroy(s);
     return false;
   }
   pw_thread_loop_lock(s->loop);
-  {
-    const auto env = pw::environmentLock();
-    s->core = pw_context_connect(s->context, nullptr, 0);
-  }
+  s->core = pw::connect(s->context);
   bool ok = false;
   if (s->core) {
     pw_core_add_listener(s->core, &s->coreHook, &kCoreEvents, s);
@@ -252,9 +238,9 @@ bool openSink(const std::string& device, const std::string& interfaceNode) {
         s->before = pw::nameInJson(s->configured);
         if (s->before.empty() || s->before == kNodeName) s->before = pw::nameInJson(s->current);
         if (s->before == kNodeName) s->before.clear();
-        setDefault(*s, std::string("{\"name\":\"") + kNodeName + "\"}");
-        const std::string before = s->before.empty() ? std::string{} : "{\"name\":\"" + s->before + "\"}";
-        pw_metadata_set_property(s->metadata, PW_ID_CORE, kReplacedKey, before.empty() ? nullptr : "Spa:String:JSON",
+        setDefault(*s, pw::nameJson(kNodeName));
+        const std::string before = pw::nameJson(s->before);
+        pw_metadata_set_property(s->metadata, PW_ID_CORE, pw::kReplacedSinkKey, before.empty() ? nullptr : "Spa:String:JSON",
                                  before.empty() ? nullptr : before.c_str());
         s->replaced = true;
         roundTrip(*s);

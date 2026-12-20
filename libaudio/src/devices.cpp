@@ -1,14 +1,7 @@
 #include "tormix/audio/devices.hpp"
 #include "tormix/platform/text.hpp"
 
-#include <format>
-#include <map>
-#include <string>
-#include <vector>
-
 #ifdef __APPLE__
-#include <mutex>
-#include <map>
 #include <CoreAudio/CoreAudio.h>
 #include <IOKit/IOCFPlugIn.h>
 #include <IOKit/IOKitLib.h>
@@ -38,6 +31,9 @@
 #include <format>
 #include <map>
 #include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace tormix::audio {
@@ -49,7 +45,31 @@ struct CardNames {
 std::mutex cardNamesLock;
 std::map<std::string, CardNames, std::less<>> cardNames;
 std::atomic<unsigned> cardNamesVersion{0};
+
+constexpr std::string_view kAlsaInput = "alsa_input.", kAlsaOutput = "alsa_output.";
+
+#if defined(__linux__)
+// An ALSA node's card (udev's ID_ID) and side, from its name ("alsa_input.<card>.<profile>",
+// proAudioNodeName's); nullopt for other nodes.
+struct AlsaNode {
+  std::string_view card;
+  bool input = false;
+};
+std::optional<AlsaNode> alsaNode(std::string_view name) {
+  for (const bool input : {true, false}) {
+    const auto prefix = input ? kAlsaInput : kAlsaOutput;
+    if (!name.starts_with(prefix)) continue;
+    name.remove_prefix(prefix.size());
+    return AlsaNode{name.substr(0, name.find('.')), input};
+  }
+  return std::nullopt;
+}
+#endif
 }  // namespace
+
+std::string proAudioNodeName(std::string_view card, bool output) {
+  return std::format("{}{}.pro-{}-0", output ? kAlsaOutput : kAlsaInput, card, output ? "output" : "input");
+}
 
 void setCardChannelNames(const std::string& card, std::vector<std::string> inputs, std::vector<std::string> outputs) {
   if (card.empty()) return;
@@ -308,16 +328,11 @@ std::vector<SystemDevice> systemDevices() {
   if (!graph) return out;
   for (auto& d : out)
     for (const auto& node : graph->nodes) {
-      const auto device = graph->devices.find(node.device);
-      if (node.description != d.name && (device == graph->devices.end() || device->second != d.name)) continue;
-      const bool input = node.name.starts_with("alsa_input."), output = node.name.starts_with("alsa_output.");
-      if (!input && !output) continue;
-      const auto from = node.name.find('.') + 1;
-      const auto card = std::string_view(node.name).substr(from, node.name.find('.', from) - from);
-      const auto it = known.find(card);
+      const auto alsa = graph->belongsTo(node, d.name) ? alsaNode(node.name) : std::nullopt;
+      const auto it = alsa ? known.find(alsa->card) : known.end();
       if (it == known.end()) continue;
-      if (input && it->second.inputs.size() == d.inputNames.size()) d.inputNames = it->second.inputs;
-      if (output && it->second.outputs.size() == d.outputNames.size()) d.outputNames = it->second.outputs;
+      if (alsa->input && it->second.inputs.size() == d.inputNames.size()) d.inputNames = it->second.inputs;
+      if (!alsa->input && it->second.outputs.size() == d.outputNames.size()) d.outputNames = it->second.outputs;
     }
 #endif
   return out;
@@ -538,11 +553,9 @@ bool isInterface(std::string_view device, std::string_view name, std::string_vie
   if (serial.size() < 4) return false;  // too short to tell one apart
   const auto graph = pw::graph();
   if (!graph) return false;
-  for (const auto& node : graph->nodes) {
-    const auto d = graph->devices.find(node.device);
-    if (node.description != device && (d == graph->devices.end() || d->second != device)) continue;
-    if (node.name.starts_with("alsa_") && node.name.contains(serial)) return true;
-  }
+  for (const auto& node : graph->nodes)
+    if (graph->belongsTo(node, device))
+      if (const auto alsa = alsaNode(node.name); alsa && alsa->card.contains(serial)) return true;
 #else
   (void)serial;
 #endif

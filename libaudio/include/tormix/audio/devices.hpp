@@ -35,6 +35,9 @@ std::vector<SystemDevice> systemDevices();
 // ("alsa_input.<card>.pro-input-0"); systemDevices() then gives these names, when their
 // counts are the device's. Empty lists forget the card. Elsewhere the system's names stay.
 void setCardChannelNames(const std::string& card, std::vector<std::string> inputs, std::vector<std::string> outputs);
+// PipeWire's Pro Audio node of a card's playback (`output`) or capture side, `card` being
+// udev's ID_ID: "alsa_output.<card>.pro-output-0".
+[[nodiscard]] std::string proAudioNodeName(std::string_view card, bool output);
 // Goes up each time setCardChannelNames() changes something: names read before are stale.
 [[nodiscard]] unsigned cardChannelNamesVersion();
 // Whether the audio device called `device` is the interface a mixer backend calls `name` with

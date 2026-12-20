@@ -4,8 +4,11 @@
 #include <pipewire/pipewire.h>
 
 #include <cstring>
+#include <format>
 #include <mutex>
 #include <string_view>
+
+#include "tormix/platform/text.hpp"
 
 namespace tormix::audio::pw {
 namespace {
@@ -15,20 +18,13 @@ std::string_view lookup(const spa_dict* props, const char* key) {
   return v ? std::string_view(v) : std::string_view{};
 }
 
+// A PipeWire id; 0 (no object) when it isn't one.
 std::uint32_t number(std::string_view text) {
-  std::uint32_t n = 0;
-  for (const char c : text) {
-    if (c < '0' || c > '9') return 0;
-    n = n * 10 + static_cast<std::uint32_t>(c - '0');
-  }
-  return n;
+  const auto n = platform::parseUnsigned(text);
+  return n && *n <= UINT32_MAX ? static_cast<std::uint32_t>(*n) : 0;
 }
 
-std::string trimmed(std::string_view s) {
-  while (!s.empty() && s.back() == ' ') s.remove_suffix(1);
-  while (!s.empty() && s.front() == ' ') s.remove_prefix(1);
-  return std::string(s);
-}
+std::string trimmed(std::string_view s) { return std::string(platform::trim(s)); }
 
 struct Look {
   pw_main_loop* loop = nullptr;
@@ -41,9 +37,9 @@ struct Look {
 
 int onProperty(void* data, std::uint32_t subject, const char* key, const char*, const char* value) {
   auto& look = *static_cast<Look*>(data);
-  if (subject == PW_ID_CORE && key && value && std::strcmp(key, "default.audio.sink") == 0) look.graph.defaultSink = nameInJson(value);
-  if (subject == PW_ID_CORE && key && value && std::strcmp(key, "tormix.replaced.audio.sink") == 0)
-    look.graph.replacedSink = nameInJson(value);
+  if (subject != PW_ID_CORE || !key || !value) return 0;
+  if (std::strcmp(key, kDefaultSinkKey) == 0) look.graph.defaultSink = nameInJson(value);
+  if (std::strcmp(key, kReplacedSinkKey) == 0) look.graph.replacedSink = nameInJson(value);
   return 0;
 }
 
@@ -62,7 +58,7 @@ void onGlobal(void* data, std::uint32_t id, std::uint32_t, const char* type, std
     auto name = trimmed(lookup(props, PW_KEY_DEVICE_DESCRIPTION));
     if (name.empty()) name = trimmed(lookup(props, PW_KEY_DEVICE_NICK));
     look.graph.devices[id] = std::move(name);
-  } else if (std::strcmp(type, PW_TYPE_INTERFACE_Metadata) == 0 && !look.metadata && lookup(props, PW_KEY_METADATA_NAME) == "default") {
+  } else if (!look.metadata && isDefaultMetadata(type, props)) {
     look.metadata = static_cast<pw_metadata*>(pw_registry_bind(look.registry, id, type, PW_VERSION_METADATA, 0));
     if (look.metadata) pw_metadata_add_listener(look.metadata, &look.metadataHook, &kMetadataEvents, &look);
   }
@@ -91,11 +87,37 @@ void roundTrip(Look& look, pw_core* core) {
 
 }  // namespace
 
-// Node names hold no quotes or escapes.
+bool Graph::belongsTo(const Node& node, std::string_view device) const {
+  if (node.description == device) return true;
+  const auto d = devices.find(node.device);
+  return d != devices.end() && d->second == device;
+}
+
 std::unique_lock<std::mutex> environmentLock() {
   static std::mutex m;
   return std::unique_lock(m);
 }
+
+bool isDefaultMetadata(const char* type, const spa_dict* props) {
+  return props && std::strcmp(type, PW_TYPE_INTERFACE_Metadata) == 0 && lookup(props, PW_KEY_METADATA_NAME) == "default";
+}
+
+void init() {
+  static std::once_flag once;
+  std::call_once(once, [] { pw_init(nullptr, nullptr); });
+}
+
+pw_context* makeContext(pw_loop* loop) {
+  const auto env = environmentLock();
+  return pw_context_new(loop, nullptr, 0);
+}
+
+pw_core* connect(pw_context* context) {
+  const auto env = environmentLock();
+  return pw_context_connect(context, nullptr, 0);
+}
+
+std::string nameJson(std::string_view name) { return name.empty() ? std::string{} : std::format("{{\"name\":\"{}\"}}", name); }
 
 std::string nameInJson(std::string_view json) {
   constexpr std::string_view key = "\"name\"";
@@ -108,18 +130,12 @@ std::string nameInJson(std::string_view json) {
 }
 
 std::optional<Graph> graph() {
-  static std::once_flag init;
-  std::call_once(init, [] { pw_init(nullptr, nullptr); });
+  init();
   Look look;
   look.loop = pw_main_loop_new(nullptr);
   if (!look.loop) return std::nullopt;
-  pw_context* context = nullptr;
-  pw_core* core = nullptr;
-  {
-    const auto env = environmentLock();
-    context = pw_context_new(pw_main_loop_get_loop(look.loop), nullptr, 0);
-    core = context ? pw_context_connect(context, nullptr, 0) : nullptr;
-  }
+  pw_context* context = makeContext(pw_main_loop_get_loop(look.loop));
+  pw_core* core = context ? connect(context) : nullptr;
   std::optional<Graph> out;
   if (core) {
     pw_core_add_listener(core, &look.coreHook, &kCoreEvents, &look);

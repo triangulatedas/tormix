@@ -2,6 +2,7 @@
 
 #include <format>
 
+#include "tormix/audio/devices.hpp"
 #include "tormix/quantum/usb_protocol.hpp"
 
 namespace tormix::quantum {
@@ -44,7 +45,7 @@ std::string loopback(const usb::Device& d, const ChannelGroup& g, bool output, i
   const auto base = std::format("tormix.quantum.{}.{}.{}", nodeKey(d.serial.empty() ? d.product : d.serial),
                                 output ? "out" : "in", index);
   const auto description = std::format("{} {}", d.product, g.name);
-  const auto target = std::format("alsa_{}.{}.pro-{}-0", output ? "output" : "input", d.audioId, output ? "output" : "input");
+  const auto target = audio::proAudioNodeName(d.audioId, output);
   const auto virtualSide = std::format(
       "        node.name = {}\n"
       "        node.description = {}\n"
