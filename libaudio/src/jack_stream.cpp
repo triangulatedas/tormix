@@ -6,8 +6,6 @@
 #include <format>
 #include <mutex>
 #include <string_view>
-#include <chrono>
-#include <thread>
 
 #include "computer_block.hpp"
 #include "tormix/audio/computer_sound.hpp"
@@ -39,6 +37,7 @@ std::expected<void, std::string> JackStream::open(const std::string& device, con
   close();
   device_ = device;
   computerOn_ = false;
+  wantComputer_ = false;
   // Not "Tormix": that is Tormix's output (computer_sound.hpp), which other programs play into.
   client_ = openJackClient("Tormix audio", frames, card.rate);
   if (!client_) return std::unexpected(std::string("can't reach PipeWire's JACK side"));
@@ -68,11 +67,13 @@ std::expected<void, std::string> JackStream::open(const std::string& device, con
   jack_set_xrun_callback(client_, &JackStream::onXrun, this);
   jack_on_shutdown(client_, &JackStream::onShutdown, this);
   card_ = card;
-  // The device's ports made again (another program had it): connected again, and the computer's sound.
+  // New ports in the graph: the device's made again (another program had it), connected again,
+  // and the computer's sound, again or for the first time (its monitor ports come a moment
+  // after Tormix's output itself).
   relinker_.start(client_, [this] {
     linkDevice();
     std::scoped_lock lock(streamsMutex);
-    if (computerOn_.load(std::memory_order_relaxed)) connectComputerHere();
+    if (wantComputer_ || computerOn_.load(std::memory_order_relaxed)) connectComputerHere();
   });
   if (jack_activate(client_) != 0) {
     close();
@@ -116,24 +117,20 @@ void JackStream::connectComputer(const std::string& device) {
     if (s->device_ == device) s->connectComputerHere();
 }
 
-// With streamsMutex held. What the other programs play into Tormix's output: its monitor ports,
-// which come a moment after the output itself.
+// With streamsMutex held. What the other programs play into Tormix's output: its monitor ports.
+// Not there yet, it is left wanted, and the relinker connects it when they come.
 void JackStream::connectComputerHere() {
   if (!client_ || computer_.size() != 2) return;
   const auto pattern = jackClientPattern("Tormix") + "monitor_";
-  for (int tries = 0; tries < 50; ++tries) {
-    if (const char** ports = jack_get_ports(client_, pattern.c_str(), JACK_DEFAULT_AUDIO_TYPE, JackPortIsOutput)) {
-      std::vector<std::string> monitors;
-      for (int i = 0; ports[i]; ++i) monitors.emplace_back(ports[i]);
-      jack_free(ports);
-      if (monitors.size() >= 2) {
-        for (std::size_t c = 0; c < 2; ++c) jack_connect(client_, monitors[c].c_str(), jack_port_name(computer_[c]));
-        computerOn_.store(true, std::memory_order_relaxed);
-        return;
-      }
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  std::vector<std::string> monitors;
+  if (const char** ports = jack_get_ports(client_, pattern.c_str(), JACK_DEFAULT_AUDIO_TYPE, JackPortIsOutput)) {
+    for (int i = 0; ports[i]; ++i) monitors.emplace_back(ports[i]);
+    jack_free(ports);
   }
+  wantComputer_ = monitors.size() < 2;
+  if (wantComputer_) return;
+  for (std::size_t c = 0; c < 2; ++c) jack_connect(client_, monitors[c].c_str(), jack_port_name(computer_[c]));
+  computerOn_.store(true, std::memory_order_relaxed);
 }
 
 int JackStream::onProcess(jack_nframes_t n, void* data) {

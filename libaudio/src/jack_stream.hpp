@@ -68,6 +68,7 @@ class JackStream {
   std::atomic<std::uint64_t> xruns_{0};
   std::atomic<bool> gone_{false};
   std::atomic<bool> computerOn_{false};  // its computer inputs connected
+  bool wantComputer_ = false;            // to connect when Tormix's output's monitor ports come (streamsMutex)
 };
 
 }  // namespace tormix::audio::rt
