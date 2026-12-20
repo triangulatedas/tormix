@@ -156,8 +156,21 @@ ctest --test-dir build-linux -j 8
 build-linux/apps/tormix/tormix --backend mock
 ```
 
-To install Tormix on TriOS or Arch (in the app menu, with its icon), build the package from the
-last commit: `cd installer/linux && makepkg -si`. Run it again after new commits to update.
+To install Tormix on TriOS, which has the `[triangulated]` repo built in: `sudo pacman -S tormix`
+(each release; `pacman -Syu` keeps it up to date). On Arch, add the repo and trust its signing key
+(the same key as the APT repo, fingerprint `3B2C009B9DBA51E328A01D2285D90224677B7EF2`):
+
+```sh
+curl -fsSL -o /tmp/triangulated.asc https://repo.trisec.no/arch/triangulated.asc
+sudo pacman-key --add /tmp/triangulated.asc
+sudo pacman-key --lsign-key 3B2C009B9DBA51E328A01D2285D90224677B7EF2
+printf '\n[triangulated]\nServer = https://repo.trisec.no/arch/$arch\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu tormix
+```
+
+Or build the package from the last commit yourself (`tormix-git`, in place of `tormix`):
+`cd installer/linux && makepkg -si`. Run it again after new commits to update.
+
 On Ubuntu, install it from the package repository at repo.trisec.no, which gets each release's .deb,
 so `apt upgrade` keeps Tormix up to date:
 
