@@ -195,6 +195,18 @@ void pumpPluginWindows() {
   }
 }
 
+namespace {
+
+// An X error during a capture fails that capture: XGetImage answers BadMatch when part of the
+// window is off the screen, and Xlib's default handler would end Tormix. Main thread only.
+int captureError = 0;
+int onCaptureError(Display*, XErrorEvent* e) {
+  captureError = e->error_code;
+  return 0;
+}
+
+}  // namespace
+
 // What the window holds now, the plug-in's drawing included where X still has it (a plug-in
 // that draws with OpenGL may come out black: then nothing).
 std::vector<std::uint8_t> capturePluginWindow(PluginWindow* w, int& width, int& height) {
@@ -203,7 +215,16 @@ std::vector<std::uint8_t> capturePluginWindow(PluginWindow* w, int& width, int& 
   Display* d = display();
   XWindowAttributes a{};
   if (!XGetWindowAttributes(d, w->window, &a) || a.map_state != IsViewable || a.width <= 0 || a.height <= 0) return {};
+  XSync(d, False);  // errors from before aren't this capture's
+  captureError = 0;
+  auto* const previous = XSetErrorHandler(onCaptureError);
   XImage* image = XGetImage(d, w->window, 0, 0, static_cast<unsigned>(a.width), static_cast<unsigned>(a.height), AllPlanes, ZPixmap);
+  XSync(d, False);
+  XSetErrorHandler(previous);
+  if (captureError != 0) {
+    if (image) XDestroyImage(image);
+    return {};
+  }
   if (!image) return {};
   std::vector<std::uint8_t> out(static_cast<std::size_t>(a.width) * static_cast<std::size_t>(a.height) * 4);
   bool any = false;
