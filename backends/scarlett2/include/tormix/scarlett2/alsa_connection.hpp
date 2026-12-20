@@ -24,29 +24,14 @@
 #include <string_view>
 #include <vector>
 
+#include "tormix/mixer/alsa_card.hpp"
 #include "tormix/scarlett2/connection.hpp"
 
 namespace tormix::scarlett2 {
 
-// One sound card's controls, by name.
-class AlsaControls {
- public:
-  virtual ~AlsaControls() = default;
-  [[nodiscard]] virtual std::vector<std::string> names() = 0;
-  // Every value of a control: integers, a choice's index, 0/1 for a switch.
-  virtual std::expected<std::vector<long>, std::string> read(std::string_view name) = 0;
-  // Sets a control's (every) value.
-  virtual std::expected<void, std::string> write(std::string_view name, long value) = 0;
-  // A choice's items; empty for other controls.
-  [[nodiscard]] virtual std::vector<std::string> items(std::string_view name) = 0;
-  // A volume's value in dB, and the value nearest a dB; nullopt without dB information.
-  [[nodiscard]] virtual std::optional<double> toDb(std::string_view name, long value) = 0;
-  [[nodiscard]] virtual std::optional<long> fromDb(std::string_view name, double db) = 0;
-};
-
 // Checks that the controls are the driver's for `model` (it has them all) and reads the
 // firmware; fails with a readable reason.
-[[nodiscard]] std::expected<std::unique_ptr<Connection>, std::string> connectAlsa(std::unique_ptr<AlsaControls> controls,
+[[nodiscard]] std::expected<std::unique_ptr<Connection>, std::string> connectAlsa(std::unique_ptr<mixer::AlsaControls> controls,
                                                                                 const Model& model, std::string serial);
 
 // The first sound card that is a supported Scarlett with the driver's controls (Linux).

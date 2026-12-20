@@ -26,7 +26,7 @@ int src(PortType t, int i) { return sourceIndex(m18i20(), {t, i}); }
 int dst(PortType t, int i) { return destinationIndex(m18i20(), {t, i}); }
 
 // The controls the kernel's driver gives an 18i20 2nd gen, as `amixer controls` lists them.
-struct FakeControls final : AlsaControls {
+struct FakeControls final : tormix::mixer::AlsaControls {
   struct Control {
     std::vector<long> values{0};
     std::vector<std::string> items;

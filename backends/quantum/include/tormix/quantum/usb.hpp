@@ -18,6 +18,7 @@
 #include <string_view>
 #include <vector>
 
+#include "tormix/mixer/alsa_card.hpp"
 #include "tormix/quantum/usb_protocol.hpp"
 
 namespace tormix::quantum::usb {
@@ -49,6 +50,9 @@ class AudioSide {
   virtual ~AudioSide() = default;
   virtual std::expected<AudioState, std::string> read() = 0;
 };
+// The clock as snd-usb-audio's controls show it: its selector ("<name> Clock Source", the
+// items the clocks as the device names them) and each clock's "<clock> Validity". Not the rate.
+[[nodiscard]] AudioState readClock(mixer::AlsaControls& controls);
 
 struct ClockInfo {
   int selectorValue = 0;  // what the clock selector takes for it (1 = the first); 0 = no selector

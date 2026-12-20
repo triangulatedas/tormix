@@ -1388,3 +1388,53 @@ TEST_CASE("quantum usb model: an export holds the settings, names and mix, not t
     CHECK_MESSAGE(settings.values.contains(id), id);
   CHECK(tormix::planImport(m, settings).changes.empty());
 }
+
+namespace {
+
+// The HD 8's card as snd-usb-audio shows it (`amixer -c Q8 controls`): the clock selector and
+// a validity per clock. Volumes have no dB here; writes aren't used.
+struct FakeCardControls final : tormix::mixer::AlsaControls {
+  std::map<std::string, std::vector<long>, std::less<>> values{{"Quantum HD 8 Clock Source", {2}},
+                                                              {"Internal Validity", {1}},
+                                                              {"S/PDIF Validity", {0}},
+                                                              {"ADAT Validity", {1}},
+                                                              {"Some Playback Switch", {1}}};
+  std::vector<std::string> names() override {
+    std::vector<std::string> out;
+    for (const auto& [name, v] : values) out.push_back(name);
+    return out;
+  }
+  std::expected<std::vector<long>, std::string> read(std::string_view name) override {
+    const auto it = values.find(name);
+    if (it == values.end()) return std::unexpected(std::format("no control \"{}\"", name));
+    return it->second;
+  }
+  std::expected<void, std::string> write(std::string_view, long) override { return std::unexpected("read only"); }
+  std::vector<std::string> items(std::string_view name) override {
+    if (name == "Quantum HD 8 Clock Source") return {"Internal", "S/PDIF", "ADAT", "Wordclock"};
+    return {};
+  }
+  std::optional<double> toDb(std::string_view, long) override { return std::nullopt; }
+  std::optional<long> fromDb(std::string_view, double) override { return std::nullopt; }
+};
+
+}  // namespace
+
+TEST_CASE("quantum usb: the clock from the sound card's controls") {
+  FakeCardControls card;
+  const auto st = readClock(card);
+  CHECK(st.clocks == std::vector<std::string>{"Internal", "S/PDIF", "ADAT", "Wordclock"});
+  CHECK(st.clock == 2);
+  REQUIRE(st.clockValid.size() == 4);
+  CHECK(st.clockValid[0] == true);
+  CHECK(st.clockValid[1] == false);
+  CHECK(st.clockValid[2] == true);
+  CHECK_FALSE(st.clockValid[3].has_value());  // no Wordclock Validity
+  CHECK(st.rate == 0);                         // not from the controls
+
+  FakeCardControls none;
+  none.values.erase("Quantum HD 8 Clock Source");
+  const auto without = readClock(none);
+  CHECK(without.clocks.empty());
+  CHECK(without.clock == -1);
+}

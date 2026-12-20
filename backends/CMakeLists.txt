@@ -15,6 +15,7 @@ add_library(tormix_backend_quantum STATIC
   quantum/src/quantum_backend.cpp
   quantum/src/usb_protocol.cpp
   quantum/src/usb_client.cpp
+  quantum/src/usb_clock.cpp
   quantum/src/usb_backend.cpp
   quantum/src/pipewire_pairs.cpp
   ${TORMIX_QUANTUM_USB})
@@ -57,9 +58,6 @@ if(APPLE)
     "-framework Foundation" "-framework IOKit" "-framework IOUSBHost")
 elseif(WIN32)
   target_link_libraries(tormix_backend_scarlett2 PRIVATE cfgmgr32)
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  find_package(ALSA REQUIRED)
-  target_link_libraries(tormix_backend_scarlett2 PRIVATE ALSA::ALSA)
 endif()
 
 # Any audio interface through the system's audio (Core Audio), with Tormix's software mixer.

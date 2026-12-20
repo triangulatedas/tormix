@@ -52,7 +52,7 @@ std::string lineKnobControl(int line) { return std::format("Line Out {:02d} Volu
 
 class AlsaConnection final : public Connection {
  public:
-  AlsaConnection(std::unique_ptr<AlsaControls> controls, const Model& model, std::string serial)
+  AlsaConnection(std::unique_ptr<mixer::AlsaControls> controls, const Model& model, std::string serial)
       : controls_(std::move(controls)), model_(model), serial_(std::move(serial)) {}
 
   // Finds every control this model needs; the error names the first one missing.
@@ -281,7 +281,7 @@ class AlsaConnection final : public Connection {
     return std::clamp(static_cast<int>(std::lround(dbValue)), kLineOutMinDb, 0);
   }
 
-  std::unique_ptr<AlsaControls> controls_;
+  std::unique_ptr<mixer::AlsaControls> controls_;
   const Model& model_;
   std::string serial_;
   std::uint32_t firmware_ = 0;
@@ -292,7 +292,7 @@ class AlsaConnection final : public Connection {
 
 }  // namespace
 
-std::expected<std::unique_ptr<Connection>, std::string> connectAlsa(std::unique_ptr<AlsaControls> controls,
+std::expected<std::unique_ptr<Connection>, std::string> connectAlsa(std::unique_ptr<mixer::AlsaControls> controls,
                                                                     const Model& model, std::string serial) {
   auto c = std::make_unique<AlsaConnection>(std::move(controls), model, std::move(serial));
   if (auto ok = c->init(); !ok) return std::unexpected(ok.error());
