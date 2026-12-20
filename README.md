@@ -58,7 +58,7 @@ Your plug-in synths and pianos play from the keyboard just like the hardware, st
 - **Its sound plays through your interface's mixer**: each instrument goes to a pair of the interface's USB channels, so it gets a fader, sends and meters in the mixer view, like any other strip.
 - **Choose its sound**: from its presets, or by name when the plug-in tells Tormix its sound list; or open the plug-in's own window and dial in anything. Tormix remembers each instrument's sound with your setup.
 - **Quick to play**: choose the buffer (64 to 512 samples); Tormix shows the delay in milliseconds and how busy the computer is, and warns when it can't keep up.
-- **Cubase comes first**: when a DAW starts, Tormix lets go of the audio interface; when it quits, your instruments play again.
+- **Cubase comes first**: when a DAW starts, Tormix lets go of the audio interface; when it quits, your instruments play again. (On Linux the two share the interface through PipeWire, so only the controllers are handed over.)
 
 ### Record like a tape machine
 Press Record and play: Tormix records your MIDI tracks and audio tracks to a **reel**, like a multitrack tape, with no project to set up first. Turn on **ARMED** and it keeps the last seconds of what you play, so the idea you had before pressing Record is not lost. Loop recording gives take lanes to choose the best parts from; a tempo map, a click and MIDI clock out are there when you want them. More in [docs/RECORDER.md](docs/RECORDER.md).
@@ -69,7 +69,7 @@ Press Record and play: Tormix records your MIDI tracks and audio tracks to a **r
 Use a Behringer X-Touch (or any Mackie Control unit) as a real control surface: motorized faders, mute/solo/select, scribble strips with names and colors, encoders for pan and sends, and the transport for the recorder. An Arturia KeyLab mkII works in its Cubase mode, with its display and sound slots on the select buttons. Not sure what a button does? Press it in the controller help and Tormix tells you. When a DAW starts, Tormix politely steps aside and hands the controller over. More in [docs/CONTROLLERS.md](docs/CONTROLLERS.md).
 
 ### Everything else
-- **Focusrite Scarlett 18i20 (2nd gen)**: routing matrix and its internal mixer, straight over USB.
+- **Focusrite Scarlett 18i20 (2nd gen)**: routing matrix and its internal mixer, with no Focusrite app needed.
 - **Name your ports once**: "MIDISPORT 1 B" becomes "MidiVerb 4". Tormix can take these names from Cubase's MIDI Port Setup, and write them back.
 - **Take the rig along**: one file holds the whole setup, the audio interfaces' settings too; another computer imports it, its ports matched to that computer's ([docs/RIG_TRANSFER.md](docs/RIG_TRANSFER.md)).
 - **A command-line tool** (`tormix-cli`) for scripting and testing: watch MIDI, list sounds, set mixer values.
@@ -78,8 +78,8 @@ Use a Behringer X-Touch (or any Mackie Control unit) as a real control surface: 
 
 | | Tested with |
 |---|---|
-| Audio interface mixer | Fender/PreSonus **Quantum HD 8** (through Universal Control's background service, so Universal Control must be installed), Focusrite **Scarlett 18i20 2nd gen** |
-| Audio interface (any) | any interface macOS sees, with Tormix's software mixer |
+| Audio interface mixer | Fender/PreSonus **Quantum HD 8** (on macOS and Windows through Universal Control's background service, so Universal Control must be installed; on Linux directly over USB), Focusrite **Scarlett 18i20 2nd gen** ([docs/INTERFACES.md](docs/INTERFACES.md)) |
+| Audio interface (any) | any interface the computer sees, with Tormix's software mixer |
 | Control surface | Behringer **X-Touch** (built-in driver: Mackie Control with its scribble-strip colours), any Mackie Control unit, Arturia **KeyLab mkII** (DAW port, Cubase mode) |
 | Controllers | Akai **MPC Studio Mk2** (built-in profile: named controls, button and pad lights, suggested commands); any other controller's buttons, pads and pedals by MIDI learn, named with Tormix's assistant |
 | MIDI | anything that shows up as a MIDI port: USB instruments, MIDI interfaces (M-Audio MIDISPORT, iRig MIDI 2, …) |
@@ -88,7 +88,7 @@ Other gear may well work; device-specific features need someone to add them.
 
 ## Status
 
-Tormix is a personal project, built for one real studio and growing one device at a time. It's **early (0.7.x)**: it works every day on **macOS**; the Windows port compiles and seems to work but isn't finished, and the Linux port (TriOS and Ubuntu) has started. Things will change, and saved files may change with them until 1.0.
+Tormix is a personal project, built for one real studio and growing one device at a time. It's **early (0.7.x)**: it works every day on **macOS**; on **Linux** (TriOS and Ubuntu) it runs the whole rig, interface mixers included, but hasn't been released yet; the **Windows** port compiles and seems to work but isn't finished. Where each system stands: [docs/PORT_PLAN.md](docs/PORT_PLAN.md). Things will change, and saved files may change with them until 1.0.
 
 ## Getting it
 
@@ -115,10 +115,13 @@ ctest --test-dir build-win -j 8
 build-win\apps\tormix\tormix.exe --backend mock
 ```
 
-**Linux (TriOS and Ubuntu 26.04+; not finished):** the libraries, `tormix-cli` and the tests build and pass, and the
-app runs with the pretend mixer; the rest of the port is under way ([docs/PORT_PLAN.md](docs/PORT_PLAN.md)).
+**Linux (TriOS and Ubuntu 26.04+; not released yet):** Tormix runs the whole rig: the Quantum HD 8's and the Scarlett
+18i20's mixers, MIDI and the control surfaces, audio through PipeWire, VST3 plug-ins (Windows ones through yabridge),
+on KDE Plasma and GNOME ([docs/PORT_PLAN.md](docs/PORT_PLAN.md)).
 You need GCC 15+ (or Clang), CMake and Ninja, and the development files SDL3 and Tormix use.
 Tormix's audio goes through PipeWire's JACK library (`pipewire-jack`); without it, it falls back to plain ALSA.
+The package's udev rule lets the logged-in user reach the Quantum's control interface, and its WirePlumber rules give the
+Quantum and the Scarlett all their channels in PipeWire; without the package, install those from `installer/linux`.
 
 TriOS and Arch:
 
