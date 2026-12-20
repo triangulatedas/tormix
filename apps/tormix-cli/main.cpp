@@ -815,7 +815,8 @@ int cmdMidiMonitor(const Options& o) {
 }
 
 // The one port whose name matches: the exact name (any case) or, failing that, the only
-// port whose name contains the text.
+// port whose name contains the text, leaving out control ports when there are others
+// ("INTEGRA-7" on Linux: "INTEGRA-7 Synth", not "INTEGRA-7 Control").
 std::optional<tormix::midi::PortRef> findPort(const std::vector<tormix::midi::PortInfo>& ports, const std::string& text,
                                            std::string_view what) {
   const auto want = lower(text);
@@ -824,6 +825,18 @@ std::optional<tormix::midi::PortRef> findPort(const std::vector<tormix::midi::Po
   std::vector<tormix::midi::PortRef> found;
   for (const auto& p : ports)
     if (lower(p.ref.label()).contains(want)) found.push_back(p.ref);
+  if (found.size() > 1) {
+    std::vector<tormix::midi::PortRef> playing;
+    for (const auto& r : found)
+      if (!tormix::midi::isControlSurfacePort(r.name)) playing.push_back(r);
+    if (playing.size() == 1) return playing.front();
+  }
+  if (found.size() > 1) {
+    std::vector<tormix::midi::PortRef> playing;
+    for (const auto& r : found)
+      if (!tormix::midi::isControlSurfacePort(r.name)) playing.push_back(r);
+    if (playing.size() == 1) return playing.front();
+  }
   if (found.size() == 1) return found.front();
   if (found.empty()) {
     std::println(stderr, "no MIDI {} matches '{}'", what, text);

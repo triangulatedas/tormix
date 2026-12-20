@@ -4,7 +4,7 @@
   "id": "integra-7",
   "name": "Roland INTEGRA-7",
   "manufacturer": "Roland",
-  "ports": ["INTEGRA-7"],
+  "ports": ["INTEGRA-7", "INTEGRA-7 Synth"],
   "volumeCc": true,
   "panCc": true,
   "programChange": true,
