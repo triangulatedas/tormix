@@ -7,7 +7,6 @@
 #include <cmath>
 #include <condition_variable>
 #include <filesystem>
-#include <fstream>
 #include <format>
 #include <map>
 #include <mutex>
@@ -33,6 +32,7 @@ constexpr auto kPollInterval = 33ms;  // status (levels and settings) about 30 t
 constexpr auto kRetryInterval = 2s;   // looking for the device
 constexpr auto kAudioInterval = 1s;   // the clock and rate, from the system's audio side
 constexpr auto kMixerModeHold = 1s;   // how long the meters must show another mixer mode
+constexpr auto kMixSaveDelay = 1s;    // the mix's copy is saved this long after its last change (a fader drag)
 
 // Speaker switching as the device numbers it, in the order of its labels.
 constexpr std::array kSpeakerModes{0, 26, 30};
@@ -42,7 +42,7 @@ Param makeParam(std::string id, ParamKind kind, float value) {
   Param p;
   p.info.id = std::move(id);
   p.info.kind = kind;
-  p.info.readOnly = true;  // writes come later, kind by kind
+  p.info.readOnly = true;  // until the list it goes into says it takes writes (statusParams: usbWritable)
   p.value = value;
   return p;
 }
@@ -663,7 +663,47 @@ class QuantumUsbBackend final : public IMixerBackend {
     return !stop.stop_requested();
   }
 
+  // One connection to the device: what the I/O thread keeps between rounds (run()'s alone).
+  struct Session {
+    usb::Device dev;
+    std::unique_ptr<usb::Client> client;  // on dev.link
+    const usb::StatusLayout* layout = nullptr;
+    std::string id;
+    std::map<std::string, ParamValue, std::less<>> values;  // last values sent out
+    std::optional<usb::AudioState> audio;  // the clock and rate, when the audio side could be read
+    unsigned lastRate = 0;                 // the device keeps its rate while no audio runs
+    std::chrono::steady_clock::time_point lastAudioRead{};
+    // Another mixer mode the meters show, and since when (it must hold kMixerModeHold).
+    std::optional<std::size_t> otherMode;
+    std::chrono::steady_clock::time_point otherModeSince{};
+    // The gains Tormix last wrote, while it knows the device holds them: nullopt before the
+    // first write, while the mixer is bypassed, after a write failed or another program turned
+    // the mixer on. Then the next write is the whole matrix.
+    std::optional<std::vector<usb::Gain>> sent;
+    // When the mix changed and its copy is due to be saved (kMixSaveDelay after the last change).
+    std::optional<std::chrono::steady_clock::time_point> mixSaveAt;
+  };
+  // The parameters a round of writes touched, to be confirmed by the status read after them.
+  struct Written {
+    std::set<std::string, std::less<>> confirm, failed;
+  };
+
   void run(std::stop_token stop);
+  [[nodiscard]] std::expected<Session, std::string> connect();
+  void disconnect(std::optional<Session>& s, std::string reason);
+  void readAudio(Session& s);
+  [[nodiscard]] Written sendPending(Session& s);
+  void sendMix(Session& s);
+  void mergeStatus(Session& s, const usb::Status& status, const Written& written);
+  void followMixerMode(Session& s, const usb::Status& status);
+  void refreshBlockedMixes(Session& s);
+  void saveMixIfDue(Session& s, bool now);
+
+  // A problem, logged once (not every retry) until another comes or the device connects.
+  void problem(std::string text) {
+    if (text != lastProblem_) log(LogEvent::Level::Warn, text);
+    lastProblem_ = std::move(text);
+  }
 
   // A value of the mix (normalised, as the model holds it), sent with the next round. m_ held.
   void setMix(const std::string& id, float v) {
@@ -678,22 +718,23 @@ class QuantumUsbBackend final : public IMixerBackend {
   // names are Tormix's copy).
   static bool statusHolds(std::string_view pid) { return pid != "device.mixerMode" && !pid.ends_with(".name"); }
 
-  // Tormix's copy of what the device can't tell (the inputs' names), as the computer that drives
-  // it keeps it (Universal Control does the same): <stateDir>/<device id>.json. nullopt when there
-  // is none yet: then nothing is written at connect.
+  // Tormix's copy of what the device can't tell (the inputs' names, the mix), as the computer
+  // that drives it keeps it (Universal Control does the same): <stateDir>/<device id>.json.
+  // Empty without a stateDir: then nothing is kept.
   [[nodiscard]] std::filesystem::path stateFile(const std::string& deviceId) const {
     return options_.stateDir.empty() ? std::filesystem::path{} : options_.stateDir / (deviceId + ".json");
   }
   struct Copy {
-    std::optional<std::vector<std::string>> names;  // by input, "" = Universal Control's
+    std::optional<std::vector<std::string>> names;  // by input, "" = Universal Control's; nullopt: no copy
     std::optional<UsbMix> mix;
   };
-  [[nodiscard]] nlohmann::json loadJson(const std::string& deviceId) const {
+  [[nodiscard]] nlohmann::ordered_json loadJson(const std::string& deviceId) const {
     const auto file = stateFile(deviceId);
-    std::ifstream in(file);
-    if (file.empty() || !in) return nlohmann::json::object();
-    auto root = nlohmann::json::parse(in, nullptr, false);
-    return root.is_object() ? root : nlohmann::json::object();
+    if (file.empty()) return nlohmann::ordered_json::object();
+    const auto text = platform::readFile(file);  // none yet: an empty copy
+    if (!text) return nlohmann::ordered_json::object();
+    auto root = nlohmann::ordered_json::parse(*text, nullptr, false);
+    return root.is_object() ? root : nlohmann::ordered_json::object();
   }
   [[nodiscard]] Copy loadCopy(const std::string& deviceId, std::size_t inputs) const {
     const auto root = loadJson(deviceId);
@@ -713,7 +754,7 @@ class QuantumUsbBackend final : public IMixerBackend {
     }
     return copy;
   }
-  void saveCopy(const std::string& deviceId, std::string_view key, nlohmann::json value) {
+  void saveCopy(const std::string& deviceId, std::string_view key, nlohmann::ordered_json value) {
     const auto file = stateFile(deviceId);
     if (file.empty()) return;
     auto root = loadJson(deviceId);
@@ -722,14 +763,14 @@ class QuantumUsbBackend final : public IMixerBackend {
       log(LogEvent::Level::Warn, std::format("Quantum: keeping the {} in {}: {}", key, file.string(), r.error()));
   }
   void saveNames(const std::string& deviceId, const DeviceModel& m, std::size_t count) {
-    nlohmann::json names = nlohmann::json::object();
+    nlohmann::ordered_json names = nlohmann::ordered_json::object();
     for (std::size_t i = 1; i <= count; ++i)
       if (const auto* p = m.find(std::format("input.{}.name", i)))
         if (const auto* s = std::get_if<std::string>(&p->value); s && !s->empty()) names[std::to_string(i)] = *s;
     saveCopy(deviceId, "inputNames", std::move(names));
   }
   void saveMix(const std::string& deviceId, const UsbMix& mix) {
-    nlohmann::json out = nlohmann::json::object();
+    nlohmann::ordered_json out = nlohmann::ordered_json::object();
     for (const auto& [id, v] : mix) {
       if (id.ends_with(".mute") || id.ends_with(".solo")) out[id] = v >= 0.5f;
       else out[id] = v;
@@ -741,15 +782,12 @@ class QuantumUsbBackend final : public IMixerBackend {
     const auto i = p ? enumIndex(*p) : std::nullopt;
     return i && *i < l.mixerModes.size() && l.mixerModes[*i].bypass;
   }
-  // Sends gains, each message with writes on for it alone; false if one wasn't taken.
+  // Sends gains, each message a write of its own; false if one wasn't taken.
   bool sendGains(usb::Client& client, std::span<const usb::Gain> gains) {
     bool ok = true;
     for (auto& message : usb::makeSetGains(0, gains)) {
-      client.allowWrites(true);
-      auto answer = client.exchange(std::move(message));
-      client.allowWrites(false);
-      if (!answer || answer->op != 0) {
-        log(LogEvent::Level::Warn, std::format("Quantum: the mix: {}", answer ? std::string("no ack") : answer.error()));
+      if (auto r = client.write(std::move(message)); !r) {
+        log(LogEvent::Level::Warn, std::format("Quantum: the mix: {}", r.error()));
         ok = false;
       }
     }
@@ -762,6 +800,7 @@ class QuantumUsbBackend final : public IMixerBackend {
   std::mutex m_;
   std::condition_variable_any cv_;
   std::jthread thread_;
+  std::string lastProblem_;  // the I/O thread's: problem()
   // Shared with set(): the connected device's id, its model with the values last read, and the
   // changes to send, in the order asked for.
   using Pending = std::pair<std::string, std::vector<usb::Message>>;
@@ -777,258 +816,251 @@ class QuantumUsbBackend final : public IMixerBackend {
 };
 
 void QuantumUsbBackend::run(std::stop_token stop) {
-  std::optional<usb::Device> dev;
-  std::unique_ptr<usb::Client> client;
-  const usb::StatusLayout* layout = nullptr;
-  std::map<std::string, ParamValue, std::less<>> values;  // last values sent out
-  std::string id;
-  std::string lastProblem;  // logged once per problem, not every retry
-  std::optional<usb::AudioState> audio;  // the clock and rate, when the audio side could be read
-  unsigned lastRate = 0;                 // the device keeps its rate while no audio runs
-  auto lastAudioRead = std::chrono::steady_clock::time_point{};
-  // Another mixer mode the meters show, and since when (it must hold kMixerModeHold).
-  std::optional<std::size_t> otherMode;
-  auto otherModeSince = std::chrono::steady_clock::time_point{};
-  // The gains Tormix last wrote, while it knows the device holds them: nullopt before the first
-  // write, while the mixer is bypassed, after a write failed or another program turned the
-  // mixer on. Then the next write is the whole matrix.
-  std::optional<std::vector<usb::Gain>> sent;
-
-  auto problem = [&](std::string text) {
-    if (text != lastProblem) log(LogEvent::Level::Warn, text);
-    lastProblem = std::move(text);
-  };
-  auto close = [&](std::string reason) {
-    client.reset();
-    dev.reset();
-    {
-      std::lock_guard lock(m_);
-      deviceId_.clear();
-      model_ = {};
-      layout_ = nullptr;
-      pending_.clear();
-      mix_.clear();
-      mixConfirm_.clear();
-      mixWhole_ = false;
-    }
-    sent.reset();
-    if (!id.empty()) events_.push(DisconnectedEvent{id, std::move(reason)});
-    id.clear();
-    values.clear();
-    audio.reset();
-    lastRate = 0;  // another device, or the same after a power cycle: its rate is read anew
-    otherMode.reset();
-  };
-  // Reads the audio side into `audio`; a failed read keeps what was read before.
-  auto readAudio = [&] {
-    lastAudioRead = std::chrono::steady_clock::now();
-    if (!dev || !dev->audio) return;
-    auto a = dev->audio->read();
-    if (!a) {
-      problem("Quantum's audio side: " + a.error());
-      return;
-    }
-    if (a->rate) lastRate = a->rate;
-    else a->rate = lastRate;
-    audio = std::move(*a);
-  };
-
+  std::optional<Session> s;
   while (!stop.stop_requested()) {
-    if (!client) {
-      auto opened = open_();
+    if (!s) {
+      auto opened = connect();
       if (!opened) {
-        problem(opened.error());
+        problem(std::move(opened.error()));
         if (!sleepFor(stop, kRetryInterval)) break;
         continue;
       }
-      layout = usb::findLayout(opened->productId);
-      if (!layout) {
-        problem(std::format("{} (USB {:04x}:{:04x}): Tormix doesn't know this model's status yet", opened->product,
-                            opened->vendorId, opened->productId));
-        if (!sleepFor(stop, kRetryInterval)) break;
-        continue;
-      }
-      dev = std::move(*opened);
-      client = std::make_unique<usb::Client>(*dev->link);  // writes stay off
-      auto ok = client->open();
-      std::expected<usb::Status, std::string> status = std::unexpected(std::string());
-      if (ok) status = client->readStatus(*layout);
-      if (!ok || !status) {
-        problem(std::format("{}: {}", dev->product, ok ? status.error() : ok.error()));
-        client.reset();
-        dev.reset();
-        if (!sleepFor(stop, kRetryInterval)) break;
-        continue;
-      }
-      readAudio();
-      // Tormix's copy of the names and the mix, written at connect as Universal Control writes
-      // its own: the computer that drives the device holds what the device can't tell.
-      const auto copy = loadCopy(deviceIdFor(*dev), layout->inputs.size());
-      const auto& names = copy.names;
-      if (names) {
-        int failed = 0;
-        for (std::size_t i = 0; i < layout->inputs.size(); ++i) {
-          const auto& name = (*names)[i].empty() ? layout->inputs[i].defaultName : (*names)[i];
-          client->allowWrites(true);
-          auto answer = client->exchange(usb::makeSetName(0, usb::kSectionInput, static_cast<std::uint32_t>(i), 0, name));
-          client->allowWrites(false);
-          if (!answer || answer->op != 0) ++failed;
-        }
-        if (failed) log(LogEvent::Level::Warn, std::format("Quantum: {} of the input names weren't taken", failed));
-      }
-      auto model = usbDeviceModel(*dev, *layout, *status, audio, names.value_or(std::vector<std::string>{}),
-                                  copy.mix.value_or(UsbMix{}));
-      auto mix = usbFullMix(model, *layout, copy.mix.value_or(UsbMix{}));
-      if (copy.mix && !bypassed(model, *layout)) {
-        auto gains = usbMixGains(model, *layout, mix);
-        if (sendGains(*client, gains)) sent = std::move(gains);
-      }
-      id = model.info.id;
-      for (const auto& [pid, p] : model.params) values[pid] = p.value;
-      {
-        std::lock_guard lock(m_);
-        deviceId_ = id;
-        model_ = model;
-        layout_ = layout;
-        mix_ = std::move(mix);
-      }
-      lastProblem.clear();
-      log(LogEvent::Level::Info, std::format("connected to {} over USB (firmware {})", model.info.name,
-                                             model.info.firmware));
-      events_.push(ConnectedEvent{std::move(model)});
-      events_.push(MetersEvent{id, usbMeters(*layout, *status)});
+      s = std::move(*opened);
       if (!sleepFor(stop, kPollInterval)) break;
       continue;
     }
-
-    // The changes asked for since the last read, each its own message with writes on for it
-    // alone; the status read after them confirms the values (sent even when unchanged).
-    std::vector<Pending> writes;
-    {
-      std::lock_guard lock(m_);
-      writes.swap(pending_);
-    }
-    std::set<std::string, std::less<>> confirm, failed;
-    for (auto& [pid, messages] : writes) {
-      for (auto& message : messages) {
-        client->allowWrites(true);
-        auto answer = client->exchange(std::move(message));
-        client->allowWrites(false);
-        if (!answer || answer->op != 0) {
-          log(LogEvent::Level::Warn, std::format("Quantum: setting {}: {}", pid, answer ? std::string("no ack") : answer.error()));
-          failed.insert(pid);
-        }
-      }
-      confirm.insert(pid);
-    }
-    // The mix: the gains that changed (the whole matrix when the device's aren't known), none
-    // while the mixer is bypassed. Tormix holds the mix from its first change: it is kept.
-    {
-      std::vector<std::string> mixed;
-      std::optional<std::vector<usb::Gain>> gains;
-      bool whole = false;
-      UsbMix mix;
-      {
-        std::lock_guard lock(m_);
-        mixed.swap(mixConfirm_);
-        whole = std::exchange(mixWhole_, false);
-        if (!mixed.empty() || whole) {
-          mix = mix_;
-          if (bypassed(model_, *layout)) sent.reset();
-          else gains = usbMixGains(model_, *layout, mix_);
-        }
-      }
-      if (gains) {
-        std::vector<usb::Gain> changed;
-        if (!sent || whole || sent->size() != gains->size()) changed = *gains;
-        else
-          for (std::size_t i = 0; i < gains->size(); ++i)
-            if ((*gains)[i] != (*sent)[i]) changed.push_back((*gains)[i]);
-        if (changed.empty() || sendGains(*client, changed)) sent = std::move(gains);
-        else sent.reset();
-      }
-      if (!mixed.empty() || (whole && gains)) saveMix(id, mix);
-      if (!mixed.empty()) {
-        std::lock_guard lock(m_);
-        for (const auto& pid : mixed)
-          if (const auto* p = model_.find(pid)) {
-            values[pid] = p->value;
-            events_.push(ValueChangedEvent{id, pid, p->value});
-          }
-      }
-    }
-
-    auto status = client->readStatus(*layout);
+    const auto written = sendPending(*s);
+    sendMix(*s);
+    auto status = s->client->readStatus(*s->layout);
     if (!status) {
       // Unplugged, or someone else took it: start over.
       log(LogEvent::Level::Warn, "Quantum lost: " + status.error());
-      close(status.error());
+      disconnect(s, status.error());
       if (!sleepFor(stop, kRetryInterval)) break;
       continue;
     }
-    if (std::chrono::steady_clock::now() - lastAudioRead >= kAudioInterval) readAudio();
-    {
-      std::lock_guard lock(m_);
-      for (auto& [pid, v] : usbValues(*dev, *layout, *status, audio)) {
-        auto it = values.find(pid);
-        if (it == values.end() || (it->second == v && !confirm.contains(pid))) continue;  // only parameters in the snapshot
-        it->second = v;
-        if (auto* p = model_.find(pid)) p->value = v;
-        model_.refreshBlockedChoices(pid);
-        events_.push(ValueChangedEvent{id, pid, std::move(v)});
-      }
-      for (const auto& pid : confirm) {
-        auto* p = model_.find(pid);
-        auto it = values.find(pid);
-        if (!p || it == values.end()) continue;
-        if (statusHolds(pid) || failed.contains(pid)) {
-          p->value = it->second;  // a value set() took that the device didn't (yet) report back, or didn't take
-          if (!statusHolds(pid)) events_.push(ValueChangedEvent{id, pid, it->second});
-        } else {
-          // Not in the status (the mixer mode, the names): what was written; the meters correct
-          // the mixer mode if the device didn't take it.
-          it->second = p->value;
-          events_.push(ValueChangedEvent{id, pid, p->value});
-        }
-      }
-      if (std::ranges::any_of(confirm, [&](const std::string& pid) { return pid.ends_with(".name") && !failed.contains(pid); }))
-        saveNames(id, model_, layout->inputs.size());
-    }
-    // The mixer mode, from the meters: follow another one once it has held.
-    if (const auto fits = usb::mixerModesFromMeters(*layout, *status); !fits.empty()) {
-      std::lock_guard lock(m_);
-      auto* p = model_.find("device.mixerMode");
-      const auto current = p ? enumIndex(*p) : std::nullopt;
-      const auto now = std::chrono::steady_clock::now();
-      if (!p || (current && std::ranges::find(fits, *current) != fits.end())) {
-        otherMode.reset();
-      } else if (otherMode != fits.front()) {
-        otherMode = fits.front();
-        otherModeSince = now;
-      } else if (now - otherModeSince >= kMixerModeHold) {
-        p->value = enumValue(*otherMode, layout->mixerModes.size());
-        values[p->info.id] = p->value;
-        sent.reset();  // turned on or changed elsewhere: whoever did may have written its own mix
-        events_.push(ValueChangedEvent{id, p->info.id, p->value});
-        otherMode.reset();
-      }
-    }
-    {
-      // The mixes the mixer mode doesn't feed, after it changed (set here, or followed above).
-      std::lock_guard lock(m_);
-      const auto* mode = model_.find("device.mixerMode");
-      for (auto& [pid, why] : usbMixBlocked(*layout, mode ? enumIndex(*mode) : std::nullopt)) {
-        auto it = values.find(pid);
-        if (it == values.end() || it->second == ParamValue{why}) continue;
-        it->second = why;
-        if (auto* p = model_.find(pid)) p->value = why;
-        events_.push(ValueChangedEvent{id, pid, std::move(why)});
-      }
-    }
-    events_.push(MetersEvent{id, usbMeters(*layout, *status)});
+    if (std::chrono::steady_clock::now() - s->lastAudioRead >= kAudioInterval) readAudio(*s);
+    mergeStatus(*s, *status, written);
+    followMixerMode(*s, *status);
+    refreshBlockedMixes(*s);
+    saveMixIfDue(*s, false);
+    events_.push(MetersEvent{s->id, usbMeters(*s->layout, *status)});
     if (!sleepFor(stop, kPollInterval)) break;
   }
-  if (client) close("stopped");
+  if (s) disconnect(s, "stopped");
+}
+
+// Opens the device, reads it, writes Tormix's copy of what it can't tell, and publishes the
+// model; why not, when it can't.
+std::expected<QuantumUsbBackend::Session, std::string> QuantumUsbBackend::connect() {
+  auto opened = open_();
+  if (!opened) return std::unexpected(std::move(opened.error()));
+  Session s;
+  s.layout = usb::findLayout(opened->productId);
+  if (!s.layout)
+    return std::unexpected(std::format("{} (USB {:04x}:{:04x}): Tormix doesn't know this model's status yet",
+                                       opened->product, opened->vendorId, opened->productId));
+  s.dev = std::move(*opened);
+  s.client = std::make_unique<usb::Client>(*s.dev.link);  // writes stay off
+  const auto& layout = *s.layout;
+  auto ok = s.client->open();
+  std::expected<usb::Status, std::string> status = std::unexpected(std::string());
+  if (ok) status = s.client->readStatus(layout);
+  if (!ok || !status) return std::unexpected(std::format("{}: {}", s.dev.product, ok ? status.error() : ok.error()));
+  readAudio(s);
+  // Tormix's copy of the names and the mix, written at connect as Universal Control writes its
+  // own: the computer that drives the device holds what the device can't tell.
+  const auto copy = loadCopy(deviceIdFor(s.dev), layout.inputs.size());
+  if (copy.names) {
+    int failed = 0;
+    for (std::size_t i = 0; i < layout.inputs.size(); ++i) {
+      const auto& name = (*copy.names)[i].empty() ? layout.inputs[i].defaultName : (*copy.names)[i];
+      if (!s.client->write(usb::makeSetName(0, usb::kSectionInput, static_cast<std::uint32_t>(i), 0, name))) ++failed;
+    }
+    if (failed) log(LogEvent::Level::Warn, std::format("Quantum: {} of the input names weren't taken", failed));
+  }
+  const auto copiedMix = copy.mix.value_or(UsbMix{});
+  auto model = usbDeviceModel(s.dev, layout, *status, s.audio, copy.names.value_or(std::vector<std::string>{}), copiedMix);
+  auto mix = usbFullMix(model, layout, copiedMix);
+  if (copy.mix && !bypassed(model, layout)) {
+    auto gains = usbMixGains(model, layout, mix);
+    if (sendGains(*s.client, gains)) s.sent = std::move(gains);
+  }
+  s.id = model.info.id;
+  for (const auto& [pid, p] : model.params) s.values[pid] = p.value;
+  {
+    std::lock_guard lock(m_);
+    deviceId_ = s.id;
+    model_ = model;
+    layout_ = &layout;
+    mix_ = std::move(mix);
+  }
+  lastProblem_.clear();
+  log(LogEvent::Level::Info, std::format("connected to {} over USB (firmware {})", model.info.name, model.info.firmware));
+  events_.push(ConnectedEvent{std::move(model)});
+  events_.push(MetersEvent{s.id, usbMeters(layout, *status)});
+  return s;
+}
+
+void QuantumUsbBackend::disconnect(std::optional<Session>& s, std::string reason) {
+  saveMixIfDue(*s, true);  // a change not saved yet isn't lost with the connection
+  {
+    std::lock_guard lock(m_);
+    deviceId_.clear();
+    model_ = {};
+    layout_ = nullptr;
+    pending_.clear();
+    mix_.clear();
+    mixConfirm_.clear();
+    mixWhole_ = false;
+  }
+  events_.push(DisconnectedEvent{s->id, std::move(reason)});
+  s.reset();
+}
+
+// Reads the audio side into s.audio; a failed read keeps what was read before.
+void QuantumUsbBackend::readAudio(Session& s) {
+  s.lastAudioRead = std::chrono::steady_clock::now();
+  if (!s.dev.audio) return;
+  auto a = s.dev.audio->read();
+  if (!a) {
+    problem("Quantum's audio side: " + a.error());
+    return;
+  }
+  if (a->rate) s.lastRate = a->rate;
+  else a->rate = s.lastRate;
+  s.audio = std::move(*a);
+}
+
+// The changes asked for since the last round, each a write of its own; the status read after
+// them confirms the values (sent even when unchanged).
+QuantumUsbBackend::Written QuantumUsbBackend::sendPending(Session& s) {
+  std::vector<Pending> writes;
+  {
+    std::lock_guard lock(m_);
+    writes.swap(pending_);
+  }
+  Written w;
+  for (auto& [pid, messages] : writes) {
+    for (auto& message : messages)
+      if (auto r = s.client->write(std::move(message)); !r) {
+        log(LogEvent::Level::Warn, std::format("Quantum: setting {}: {}", pid, r.error()));
+        w.failed.insert(pid);
+      }
+    w.confirm.insert(pid);
+  }
+  return w;
+}
+
+// The mix: the gains that changed (the whole matrix when the device's aren't known), none while
+// the mixer is bypassed. Tormix holds the mix from its first change: its copy is saved a moment
+// after the last change.
+void QuantumUsbBackend::sendMix(Session& s) {
+  std::vector<std::string> mixed;
+  std::optional<std::vector<usb::Gain>> gains;
+  bool whole = false;
+  {
+    std::lock_guard lock(m_);
+    mixed.swap(mixConfirm_);
+    whole = std::exchange(mixWhole_, false);
+    if (mixed.empty() && !whole) return;
+    if (bypassed(model_, *s.layout)) s.sent.reset();
+    else gains = usbMixGains(model_, *s.layout, mix_);
+  }
+  if (gains) {
+    std::vector<usb::Gain> changed;
+    if (!s.sent || whole || s.sent->size() != gains->size()) changed = *gains;
+    else
+      for (std::size_t i = 0; i < gains->size(); ++i)
+        if ((*gains)[i] != (*s.sent)[i]) changed.push_back((*gains)[i]);
+    if (changed.empty() || sendGains(*s.client, changed)) s.sent = std::move(gains);
+    else s.sent.reset();
+  }
+  if (!mixed.empty() || (whole && gains)) s.mixSaveAt = std::chrono::steady_clock::now() + kMixSaveDelay;
+  if (mixed.empty()) return;
+  std::lock_guard lock(m_);
+  for (const auto& pid : mixed)
+    if (const auto* p = model_.find(pid)) {
+      s.values[pid] = p->value;
+      events_.push(ValueChangedEvent{s.id, pid, p->value});
+    }
+}
+
+void QuantumUsbBackend::saveMixIfDue(Session& s, bool now) {
+  if (!s.mixSaveAt || (!now && std::chrono::steady_clock::now() < *s.mixSaveAt)) return;
+  s.mixSaveAt.reset();
+  UsbMix mix;
+  {
+    std::lock_guard lock(m_);
+    mix = mix_;
+  }
+  saveMix(s.id, mix);
+}
+
+// The status read into the model: what changed on the device, and the values the last writes
+// asked for, confirmed or put back.
+void QuantumUsbBackend::mergeStatus(Session& s, const usb::Status& status, const Written& written) {
+  std::lock_guard lock(m_);
+  for (auto& [pid, v] : usbValues(s.dev, *s.layout, status, s.audio)) {
+    auto it = s.values.find(pid);
+    if (it == s.values.end() || (it->second == v && !written.confirm.contains(pid))) continue;  // only parameters in the snapshot
+    it->second = v;
+    if (auto* p = model_.find(pid)) p->value = v;
+    model_.refreshBlockedChoices(pid);
+    events_.push(ValueChangedEvent{s.id, pid, std::move(v)});
+  }
+  for (const auto& pid : written.confirm) {
+    auto* p = model_.find(pid);
+    auto it = s.values.find(pid);
+    if (!p || it == s.values.end()) continue;
+    if (statusHolds(pid) || written.failed.contains(pid)) {
+      p->value = it->second;  // a value set() took that the device didn't (yet) report back, or didn't take
+      if (!statusHolds(pid)) events_.push(ValueChangedEvent{s.id, pid, it->second});
+    } else {
+      // Not in the status (the mixer mode, the names): what was written; the meters correct
+      // the mixer mode if the device didn't take it.
+      it->second = p->value;
+      events_.push(ValueChangedEvent{s.id, pid, p->value});
+    }
+  }
+  if (std::ranges::any_of(written.confirm,
+                          [&](const std::string& pid) { return pid.ends_with(".name") && !written.failed.contains(pid); }))
+    saveNames(s.id, model_, s.layout->inputs.size());
+}
+
+// The mixer mode, from the meters: another one is followed once it has held.
+void QuantumUsbBackend::followMixerMode(Session& s, const usb::Status& status) {
+  const auto fits = usb::mixerModesFromMeters(*s.layout, status);
+  if (fits.empty()) return;
+  std::lock_guard lock(m_);
+  auto* p = model_.find("device.mixerMode");
+  const auto current = p ? enumIndex(*p) : std::nullopt;
+  const auto now = std::chrono::steady_clock::now();
+  if (!p || (current && std::ranges::find(fits, *current) != fits.end())) {
+    s.otherMode.reset();
+  } else if (s.otherMode != fits.front()) {
+    s.otherMode = fits.front();
+    s.otherModeSince = now;
+  } else if (now - s.otherModeSince >= kMixerModeHold) {
+    p->value = enumValue(*s.otherMode, s.layout->mixerModes.size());
+    s.values[p->info.id] = p->value;
+    s.sent.reset();  // turned on or changed elsewhere: whoever did may have written its own mix
+    events_.push(ValueChangedEvent{s.id, p->info.id, p->value});
+    s.otherMode.reset();
+  }
+}
+
+// The mixes the mixer mode doesn't feed, after it changed (set, or followed).
+void QuantumUsbBackend::refreshBlockedMixes(Session& s) {
+  std::lock_guard lock(m_);
+  const auto* mode = model_.find("device.mixerMode");
+  for (auto& [pid, why] : usbMixBlocked(*s.layout, mode ? enumIndex(*mode) : std::nullopt)) {
+    auto it = s.values.find(pid);
+    if (it == s.values.end() || it->second == ParamValue{why}) continue;
+    it->second = why;
+    if (auto* p = model_.find(pid)) p->value = why;
+    events_.push(ValueChangedEvent{s.id, pid, std::move(why)});
+  }
 }
 
 }  // namespace
