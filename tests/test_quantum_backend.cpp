@@ -329,11 +329,11 @@ TEST_CASE("quantum backend: nobody listening is a warning, and it keeps trying")
     FakeDaemon closed;  // a port that was free a moment ago
     port = closed.port();
   }
-  auto backend = quantum::createQuantumBackend({.host = "127.0.0.1", .port = port});
+  auto backend = quantum::createQuantumBackend({.host = "127.0.0.1", .port = port}, 200ms);
   REQUIRE(backend->start());
   std::vector<BackendEvent> seen;
   // Before it warns, the backend tries to connect (up to 2 s; a refused connection to 127.0.0.1
-  // takes about that long on Windows) and listens for ucdaemon's announcement (up to 4 s).
+  // takes about that long on Windows) and listens for ucdaemon's announcement (200 ms here).
   const auto warn = waitEvent<LogEvent>(
       *backend, seen, [](const LogEvent& e) { return e.level == LogEvent::Level::Warn; }, 10s);
   REQUIRE(warn);
