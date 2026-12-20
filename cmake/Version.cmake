@@ -2,21 +2,13 @@
 #   cmake -DSRC=<repo> -DOUT=<file.cpp> -DFALLBACK=<x.y.z> -P Version.cmake
 # Or, with -DPLIST=<Info.plist> instead of OUT, puts the same version into a macOS bundle's
 # Info.plist (CFBundleShortVersionString, CFBundleVersion).
-# Version: the latest git tag vX.Y.Z (FALLBACK without git or tags). Build: the number of
-# commits, which only goes up. The file is rewritten only when it changes, so an unchanged
-# build compiles nothing.
-execute_process(COMMAND git describe --tags --abbrev=0 --match "v[0-9]*" WORKING_DIRECTORY "${SRC}"
-                OUTPUT_VARIABLE tag OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE tag_rc)
-execute_process(COMMAND git rev-list --count HEAD WORKING_DIRECTORY "${SRC}"
-                OUTPUT_VARIABLE build OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE build_rc)
-if(tag_rc EQUAL 0 AND tag MATCHES "^v([0-9]+\\.[0-9]+\\.[0-9]+)$")
-  set(version "${CMAKE_MATCH_1}")
-else()
-  set(version "${FALLBACK}")
-endif()
-if(NOT build_rc EQUAL 0 OR NOT build MATCHES "^[0-9]+$")
-  set(build 0)
-endif()
+# Version and build: GitVersion.cmake (FALLBACK without git or tags). The file is rewritten only
+# when it changes, so an unchanged build compiles nothing.
+set(GIT_VERSION_SOURCE "${SRC}")
+set(GIT_VERSION_FALLBACK "${FALLBACK}")
+include("${CMAKE_CURRENT_LIST_DIR}/GitVersion.cmake")
+set(version "${GIT_VERSION}")
+set(build "${GIT_BUILD}")
 
 if(PLIST)
   foreach(kv "CFBundleShortVersionString ${version}" "CFBundleVersion ${build}")
