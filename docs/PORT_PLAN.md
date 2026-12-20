@@ -722,9 +722,13 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    back into the device's meter order for the backend. The driver saves settings itself.
    Read on the 18i20 (2026-12-20): firmware 1653, serial 02002675; routing, outputs, knob and
    mix gains the same as `amixer` reads. The first write (2026-12-20, the user's go-ahead): dim
-   on and off with `tormix-cli set device.dim`, each confirmed and read back by `amixer`. Not
-   yet: levels with a signal, and the other writes (built and tested with simulated controls;
-   ask first, one kind at a time). The driver also offers the
+   on and off with `tormix-cli set device.dim`, each confirmed and read back by `amixer`.
+   Levels with a signal (2026-12-20): the user's mic on In 1 (out over ADAT into the HD 8's
+   ADAT 1) moves In 1's meter in the app; the driver's raw levels are on the same 0..4095 scale
+   as the USB protocol's (a quiet room: up to 208, -26 dBFS). The app and the CLI read the
+   driver's controls at the same time without trouble. The app's rig export read the 18i20's
+   settings through them too (490 values). Not yet: the other writes (built and tested
+   with simulated controls; ask first, one kind at a time). The driver also offers the
    clock source ("Clock Source Clock Source"), which the backend doesn't show yet.
    **X-Touch on Linux (2026-12-20), at the rig:** found once ports were named as on the Mac
    ("X-Touch INT"); added in Settings > Controller, it drives the HD 8's mix: strip colours,
