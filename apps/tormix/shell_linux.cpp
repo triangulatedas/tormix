@@ -549,6 +549,16 @@ int portalResponse(sd_bus_message* m, void* data, sd_bus_error*) {
   return 0;
 }
 
+// The portal leaving the bus (it crashed or was restarted): its answer won't come.
+int portalGone(sd_bus_message* m, void* data, sd_bus_error*) {
+  const char* name = nullptr;
+  const char* before = nullptr;
+  const char* after = nullptr;
+  if (sd_bus_message_read(m, "sss", &name, &before, &after) >= 0 && after && !*after)
+    static_cast<PortalAnswer*>(data)->done = true;
+  return 0;
+}
+
 // The portal's SaveFile (or OpenFile for a folder), waited for: modal like the other
 // systems' dialogs, while the window's events stay queued for the app. nullopt when there is
 // no portal to ask; "" when the user cancelled.
@@ -561,14 +571,27 @@ std::optional<std::string> portalDialog(bool save, const std::string& title, con
   static int counter = 0;
   const std::string token = std::format("tormix{}", ++counter);
   const char* unique = nullptr;
-  sd_bus_get_unique_name(bus, &unique);
-  std::string sender = unique ? unique + 1 : "";
+  if (sd_bus_get_unique_name(bus, &unique) < 0 || !unique || !*unique) {
+    sd_bus_flush_close_unref(bus);
+    return std::nullopt;
+  }
+  std::string sender = unique + 1;
   std::ranges::replace(sender, '.', '_');
   const std::string path = "/org/freedesktop/portal/desktop/request/" + sender + "/" + token;
   PortalAnswer answer;
   sd_bus_slot* slot = nullptr;
-  sd_bus_match_signal(bus, &slot, "org.freedesktop.portal.Desktop", path.c_str(), "org.freedesktop.portal.Request",
-                      "Response", portalResponse, &answer);
+  sd_bus_slot* goneSlot = nullptr;
+  if (sd_bus_match_signal(bus, &slot, "org.freedesktop.portal.Desktop", path.c_str(), "org.freedesktop.portal.Request",
+                          "Response", portalResponse, &answer) < 0 ||
+      sd_bus_add_match(bus, &goneSlot,
+                       "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',"
+                       "arg0='org.freedesktop.portal.Desktop'",
+                       portalGone, &answer) < 0) {
+    sd_bus_slot_unref(slot);
+    sd_bus_slot_unref(goneSlot);
+    sd_bus_flush_close_unref(bus);
+    return std::nullopt;
+  }
 
   sd_bus_message* m = nullptr;
   int r = sd_bus_message_new_method_call(bus, &m, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
@@ -614,16 +637,20 @@ std::optional<std::string> portalDialog(bool save, const std::string& title, con
   sd_bus_message_unref(m);
   if (r < 0) {  // no portal (or no FileChooser in it)
     sd_bus_slot_unref(slot);
+    sd_bus_slot_unref(goneSlot);
     sd_bus_flush_close_unref(bus);
     return std::nullopt;
   }
+  // Until the answer, the portal leaves, or the connection breaks (the last two as a cancel:
+  // the dialog may have been on screen, so no second one in its place).
   while (!answer.done) {
-    while (!answer.done && sd_bus_process(bus, nullptr) > 0) {}
-    if (answer.done) break;
-    sd_bus_wait(bus, 10'000);
+    while (!answer.done && (r = sd_bus_process(bus, nullptr)) > 0) {}
+    if (answer.done || r < 0) break;
+    if (sd_bus_wait(bus, 10'000) < 0) break;
     SDL_PumpEvents();
   }
   sd_bus_slot_unref(slot);
+  sd_bus_slot_unref(goneSlot);
   sd_bus_flush_close_unref(bus);
   forgetMouse();
   return answer.chosen;
