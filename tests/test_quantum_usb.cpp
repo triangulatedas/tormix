@@ -500,6 +500,14 @@ Device fakeDevice(std::shared_ptr<FakeQuantum> q) {
   return d;
 }
 
+// The backend's intervals, short: the tests don't sit out its seconds. A wait for something
+// that must not come lasts a few of them.
+constexpr tormix::quantum::UsbTimings kFast{.poll = std::chrono::milliseconds(10),
+                                            .retry = std::chrono::milliseconds(50),
+                                            .audio = std::chrono::milliseconds(50),
+                                            .mixerModeHold = std::chrono::milliseconds(100),
+                                            .mixSave = std::chrono::milliseconds(50)};
+
 tormix::quantum::UsbOpener opener(std::shared_ptr<FakeQuantum> q) {
   return [q]() -> std::expected<Device, std::string> {
     {
@@ -631,7 +639,7 @@ TEST_CASE("quantum usb model: the main encoder is off while speaker switching is
 TEST_CASE("quantum usb backend: connects, follows the front panel, refuses changes, reconnects") {
   using namespace tormix;
   auto q = std::make_shared<FakeQuantum>();
-  auto b = quantum::createQuantumUsbBackend({}, opener(q));
+  auto b = quantum::createQuantumUsbBackend({}, opener(q), kFast);
   std::vector<BackendEvent> seen;
   CHECK(b->set("", "device.mute", 1.0f).error().code == Error::Code::NotConnected);
   REQUIRE(b->start());
@@ -672,7 +680,7 @@ TEST_CASE("quantum usb backend: connects, follows the front panel, refuses chang
     std::lock_guard lock(q->m);
     q->plugged = true;
   }
-  CHECK(test::waitEvent<ConnectedEvent>(*b, seen, std::chrono::seconds(5)));
+  CHECK(test::waitEvent<ConnectedEvent>(*b, seen));
 
   b->stop();
   std::lock_guard lock(q->m);
@@ -816,15 +824,15 @@ TEST_CASE("quantum usb backend: the mixer mode follows the meters, and is set") 
     std::lock_guard lock(q->m);
     q->mixerMeters(1);
   }
-  auto b = quantum::createQuantumUsbBackend({}, opener(q));
+  auto b = quantum::createQuantumUsbBackend({}, opener(q), kFast);
   std::vector<BackendEvent> seen;
   REQUIRE(b->start());
   auto connected = test::waitEvent<ConnectedEvent>(*b, seen);
   REQUIRE(connected);
   CHECK(formatValue(*connected->model.find("device.mixerMode")) == "Mixer Bypass");
-  auto modeChange = [&] {
+  auto modeChange = [&](std::chrono::milliseconds wait = 3s) {
     return test::waitEvent<ValueChangedEvent>(*b, seen, [](const ValueChangedEvent& e) { return e.paramId == "device.mixerMode"; },
-                                              3s);
+                                              wait);
   };
 
   // Set: sent as global 14 and confirmed at once; the meters then agree (the fake lights them).
@@ -868,7 +876,7 @@ TEST_CASE("quantum usb backend: the mixer mode follows the meters, and is set") 
     std::lock_guard lock(q->m);
     q->mixerMeters(5);
   }
-  CHECK_FALSE(modeChange());
+  CHECK_FALSE(modeChange(5 * kFast.mixerModeHold));
   b->stop();
 }
 
@@ -917,7 +925,7 @@ TEST_CASE("quantum usb backend: names are kept, and written at connect once ther
   std::filesystem::create_directories(dir);
   auto q = std::make_shared<FakeQuantum>();
   {
-    auto b = quantum::createQuantumUsbBackend({.stateDir = dir}, opener(q));
+    auto b = quantum::createQuantumUsbBackend({.stateDir = dir}, opener(q), kFast);
     std::vector<BackendEvent> seen;
     REQUIRE(b->start());
     REQUIRE(test::waitEvent<ConnectedEvent>(*b, seen));
@@ -943,7 +951,7 @@ TEST_CASE("quantum usb backend: names are kept, and written at connect once ther
     q->names.clear();
   }
   // The next connect writes the whole copy, every input's name.
-  auto b = quantum::createQuantumUsbBackend({.stateDir = dir}, opener(q));
+  auto b = quantum::createQuantumUsbBackend({.stateDir = dir}, opener(q), kFast);
   std::vector<BackendEvent> seen;
   REQUIRE(b->start());
   auto connected = test::waitEvent<ConnectedEvent>(*b, seen);
@@ -1057,7 +1065,7 @@ TEST_CASE("quantum usb backend: the mix is written whole once, then by change, a
     return q->gains.at({mix, source, side});
   };
   {
-    auto b = quantum::createQuantumUsbBackend({.stateDir = dir}, opener(q));
+    auto b = quantum::createQuantumUsbBackend({.stateDir = dir}, opener(q), kFast);
     std::vector<BackendEvent> seen;
     REQUIRE(b->start());
     REQUIRE(test::waitEvent<ConnectedEvent>(*b, seen));
@@ -1095,7 +1103,7 @@ TEST_CASE("quantum usb backend: the mix is written whole once, then by change, a
     q->gains.clear();
   }
   // The copy is written whole at the next connect, and the model is it.
-  auto b = quantum::createQuantumUsbBackend({.stateDir = dir}, opener(q));
+  auto b = quantum::createQuantumUsbBackend({.stateDir = dir}, opener(q), kFast);
   std::vector<BackendEvent> seen;
   REQUIRE(b->start());
   auto connected = test::waitEvent<ConnectedEvent>(*b, seen);
@@ -1112,7 +1120,7 @@ TEST_CASE("quantum usb backend: the mix is written whole once, then by change, a
 TEST_CASE("quantum usb backend: writes the LED brightness, and the status confirms it") {
   using namespace tormix;
   auto q = std::make_shared<FakeQuantum>();
-  auto b = quantum::createQuantumUsbBackend({}, opener(q));
+  auto b = quantum::createQuantumUsbBackend({}, opener(q), kFast);
   std::vector<BackendEvent> seen;
   REQUIRE(b->start());
   REQUIRE(test::waitEvent<ConnectedEvent>(*b, seen));
@@ -1300,7 +1308,7 @@ TEST_CASE("quantum usb backend: the rate follows the audio side, and stays when 
     auto d = fakeDevice(q);
     d.audio = std::make_unique<FakeAudio>(rate);
     return d;
-  });
+  }, kFast);
   std::vector<BackendEvent> seen;
   REQUIRE(b->start());
   auto connected = test::waitEvent<ConnectedEvent>(*b, seen);
@@ -1317,7 +1325,7 @@ TEST_CASE("quantum usb backend: the rate follows the audio side, and stays when 
   CHECK(std::get<std::string>(adat9->value) == "ADAT In 9 is off above 96 kHz");
 
   rate->store(0);  // audio stopped: the device keeps 192 kHz
-  CHECK_FALSE(test::waitEvent<ValueChangedEvent>(*b, seen, isRate, std::chrono::milliseconds(2500)));
+  CHECK_FALSE(test::waitEvent<ValueChangedEvent>(*b, seen, isRate, 5 * kFast.audio));
   b->stop();
 }
 

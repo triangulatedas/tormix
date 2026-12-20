@@ -29,11 +29,6 @@ namespace {
 
 using namespace std::chrono_literals;
 
-constexpr auto kPollInterval = 33ms;  // status (levels and settings) about 30 times a second
-constexpr auto kRetryInterval = 2s;   // looking for the device
-constexpr auto kAudioInterval = 1s;   // the clock and rate, from the system's audio side
-constexpr auto kMixerModeHold = 1s;   // how long the meters must show another mixer mode
-constexpr auto kMixSaveDelay = 1s;    // the mix's copy is saved this long after its last change (a fader drag)
 
 namespace global = usb::global;
 namespace input = usb::input;
@@ -592,8 +587,8 @@ namespace {
 
 class QuantumUsbBackend final : public IMixerBackend {
  public:
-  QuantumUsbBackend(BackendOptions options, UsbOpener open)
-      : options_(std::move(options)), open_(open ? std::move(open) : UsbOpener(usb::openUsb)) {}
+  QuantumUsbBackend(BackendOptions options, UsbOpener open, UsbTimings timings)
+      : options_(std::move(options)), open_(open ? std::move(open) : UsbOpener(usb::openUsb)), timings_(timings) {}
   ~QuantumUsbBackend() override { stop(); }
   QuantumUsbBackend(const QuantumUsbBackend&) = delete;
   QuantumUsbBackend& operator=(const QuantumUsbBackend&) = delete;
@@ -674,14 +669,14 @@ class QuantumUsbBackend final : public IMixerBackend {
     std::optional<usb::AudioState> audio;  // the clock and rate, when the audio side could be read
     unsigned lastRate = 0;                 // the device keeps its rate while no audio runs
     std::chrono::steady_clock::time_point lastAudioRead{};
-    // Another mixer mode the meters show, and since when (it must hold kMixerModeHold).
+    // Another mixer mode the meters show, and since when (it must hold timings_.mixerModeHold).
     std::optional<std::size_t> otherMode;
     std::chrono::steady_clock::time_point otherModeSince{};
     // The gains Tormix last wrote, while it knows the device holds them: nullopt before the
     // first write, while the mixer is bypassed, after a write failed or another program turned
     // the mixer on. Then the next write is the whole matrix.
     std::optional<std::vector<usb::Gain>> sent;
-    // When the mix changed and its copy is due to be saved (kMixSaveDelay after the last change).
+    // When the mix changed and its copy is due to be saved (timings_.mixSave after the last change).
     std::optional<std::chrono::steady_clock::time_point> mixSaveAt;
   };
   // The parameters a round of writes touched, to be confirmed by the status read after them.
@@ -797,6 +792,7 @@ class QuantumUsbBackend final : public IMixerBackend {
 
   BackendOptions options_;
   UsbOpener open_;
+  UsbTimings timings_;
   EventQueue<BackendEvent> events_;
   std::mutex m_;
   std::condition_variable_any cv_;
@@ -823,11 +819,11 @@ void QuantumUsbBackend::run(std::stop_token stop) {
       auto opened = connect();
       if (!opened) {
         problem(std::move(opened.error()));
-        if (!sleepFor(stop, kRetryInterval)) break;
+        if (!sleepFor(stop, timings_.retry)) break;
         continue;
       }
       s = std::move(*opened);
-      if (!sleepFor(stop, kPollInterval)) break;
+      if (!sleepFor(stop, timings_.poll)) break;
       continue;
     }
     const auto written = sendPending(*s);
@@ -837,16 +833,16 @@ void QuantumUsbBackend::run(std::stop_token stop) {
       // Unplugged, or someone else took it: start over.
       log(LogEvent::Level::Warn, "Quantum lost: " + status.error());
       disconnect(s, status.error());
-      if (!sleepFor(stop, kRetryInterval)) break;
+      if (!sleepFor(stop, timings_.retry)) break;
       continue;
     }
-    if (std::chrono::steady_clock::now() - s->lastAudioRead >= kAudioInterval) readAudio(*s);
+    if (std::chrono::steady_clock::now() - s->lastAudioRead >= timings_.audio) readAudio(*s);
     mergeStatus(*s, *status, written);
     followMixerMode(*s, *status);
     refreshBlockedMixes(*s);
     saveMixIfDue(*s, false);
     events_.push(MetersEvent{s->id, usbMeters(*s->layout, *status)});
-    if (!sleepFor(stop, kPollInterval)) break;
+    if (!sleepFor(stop, timings_.poll)) break;
   }
   if (s) disconnect(s, "stopped");
 }
@@ -977,7 +973,7 @@ void QuantumUsbBackend::sendMix(Session& s) {
     if (changed.empty() || sendGains(*s.client, changed)) s.sent = std::move(gains);
     else s.sent.reset();
   }
-  if (!mixed.empty() || (whole && gains)) s.mixSaveAt = std::chrono::steady_clock::now() + kMixSaveDelay;
+  if (!mixed.empty() || (whole && gains)) s.mixSaveAt = std::chrono::steady_clock::now() + timings_.mixSave;
   if (mixed.empty()) return;
   std::lock_guard lock(m_);
   for (const auto& pid : mixed)
@@ -1042,7 +1038,7 @@ void QuantumUsbBackend::followMixerMode(Session& s, const usb::Status& status) {
   } else if (s.otherMode != fits.front()) {
     s.otherMode = fits.front();
     s.otherModeSince = now;
-  } else if (now - s.otherModeSince >= kMixerModeHold) {
+  } else if (now - s.otherModeSince >= timings_.mixerModeHold) {
     p->value = enumValue(*s.otherMode, s.layout->mixerModes.size());
     s.values[p->info.id] = p->value;
     s.sent.reset();  // turned on or changed elsewhere: whoever did may have written its own mix
@@ -1066,8 +1062,8 @@ void QuantumUsbBackend::refreshBlockedMixes(Session& s) {
 
 }  // namespace
 
-std::unique_ptr<IMixerBackend> createQuantumUsbBackend(BackendOptions options, UsbOpener open) {
-  return std::make_unique<QuantumUsbBackend>(std::move(options), std::move(open));
+std::unique_ptr<IMixerBackend> createQuantumUsbBackend(BackendOptions options, UsbOpener open, UsbTimings timings) {
+  return std::make_unique<QuantumUsbBackend>(std::move(options), std::move(open), timings);
 }
 
 }  // namespace tormix::quantum

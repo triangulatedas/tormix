@@ -32,6 +32,7 @@
 // Universal Control); turning it on sends the whole matrix.
 
 #include <expected>
+#include <chrono>
 #include <functional>
 #include <map>
 #include <memory>
@@ -53,7 +54,17 @@ using UsbOpener = std::function<std::expected<usb::Device, std::string>()>;
 // "mix.main.input.N.mute" / ".solo" 0 or 1.
 using UsbMix = std::map<std::string, float, std::less<>>;
 
-[[nodiscard]] std::unique_ptr<IMixerBackend> createQuantumUsbBackend(BackendOptions options, UsbOpener open = {});
+// How often the backend looks, and how long things must hold (tests shorten them).
+struct UsbTimings {
+  std::chrono::milliseconds poll{33};           // the status (levels and settings), about 30 times a second
+  std::chrono::milliseconds retry{2000};        // looking for the device
+  std::chrono::milliseconds audio{1000};        // the clock and rate, from the system's audio side
+  std::chrono::milliseconds mixerModeHold{1000};  // how long the meters must show another mixer mode
+  std::chrono::milliseconds mixSave{1000};      // the mix's copy is saved this long after its last change
+};
+
+[[nodiscard]] std::unique_ptr<IMixerBackend> createQuantumUsbBackend(BackendOptions options, UsbOpener open = {},
+                                                                   UsbTimings timings = {});
 
 // The model of a connected device: its names, the parameters its status holds, the clock and
 // rate when its audio side was read (`audio`, with the last rate seen filled in), and the mixer
