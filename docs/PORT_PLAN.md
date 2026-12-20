@@ -721,8 +721,10 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    in destination order, each source's level already at every destination it feeds: turned
    back into the device's meter order for the backend. The driver saves settings itself.
    Read on the 18i20 (2026-12-20): firmware 1653, serial 02002675; routing, outputs, knob and
-   mix gains the same as `amixer` reads. Not yet: levels with a signal, and any write on the
-   device (built and tested with simulated controls; ask first). The driver also offers the
+   mix gains the same as `amixer` reads. The first write (2026-12-20, the user's go-ahead): dim
+   on and off with `tormix-cli set device.dim`, each confirmed and read back by `amixer`. Not
+   yet: levels with a signal, and the other writes (built and tested with simulated controls;
+   ask first, one kind at a time). The driver also offers the
    clock source ("Clock Source Clock Source"), which the backend doesn't show yet.
 8. **Quantum** (see above; investigation first, with the user). The plan, agreed 2026-12-19:
    "The Quantum HD 8 on Linux" above (USB captures of Universal Control in a Windows VM on the
