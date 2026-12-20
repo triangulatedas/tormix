@@ -487,7 +487,8 @@ DeviceModel usbDeviceModel(const usb::Device& d, const usb::StatusLayout& l, con
                            const UsbMix& copy) {
   DeviceModel m;
   m.info = DeviceInfo{.id = deviceIdFor(d), .name = d.product.empty() ? "Quantum" : d.product, .serial = d.serial,
-                      .firmware = s.firmware, .backend = "quantum"};
+                      .firmware = s.firmware, .backend = "quantum", .audioCard = d.audioId,
+                      .audioInputs = d.captureChannels, .audioOutputs = d.playbackChannels};
   m.caps = Capabilities{.preamps = true, .sends = true, .routing = false, .stereoLink = true, .meters = true,
                         .scenes = false};
   for (std::size_t i = 0; i < l.inputs.size(); ++i) {

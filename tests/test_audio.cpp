@@ -280,6 +280,21 @@ TEST_CASE("audio: inputs found by the mixer's label in the interface's channel n
   CHECK(inputsFor(ca, "S/PDIF 1/2") == std::vector<int>{12, 13});
   CHECK(inputsFor(ca, "Loopback 2") == std::vector<int>{10, 11});
   CHECK(inputsFor(ca, "ADAT 2") == std::vector<int>{15});
+  // The USB backend's labels (Linux) are the device's own names.
+  CHECK(inputsFor(ca, "ADAT In 1") == std::vector<int>{14});
+  CHECK(inputsFor(ca, "Mic / Line 7") == std::vector<int>{6});
+}
+
+TEST_CASE("audio: a sound card's channel names from its mixer backend") {
+  const auto before = tormix::audio::cardChannelNamesVersion();
+  tormix::audio::setCardChannelNames("usb-Test_Card-00", {"In 1", "ADAT In 1"}, {"Main Left", "Main Right"});
+  CHECK(tormix::audio::cardChannelNamesVersion() == before + 1);
+  tormix::audio::setCardChannelNames("usb-Test_Card-00", {"In 1", "ADAT In 1"}, {"Main Left", "Main Right"});
+  CHECK(tormix::audio::cardChannelNamesVersion() == before + 1);  // the same: nothing stale
+  tormix::audio::setCardChannelNames("", {"x"}, {});                // no card: ignored
+  CHECK(tormix::audio::cardChannelNamesVersion() == before + 1);
+  tormix::audio::setCardChannelNames("usb-Test_Card-00", {}, {});   // forgotten
+  CHECK(tormix::audio::cardChannelNamesVersion() == before + 2);
 }
 
 TEST_CASE("audio tape: a fader move ramps - the master level is the sum") {

@@ -29,6 +29,14 @@ struct SystemDevice {
 };
 // Every audio device with inputs or outputs.
 std::vector<SystemDevice> systemDevices();
+// Names for a sound card's channels, read from the device by whoever can (a mixer backend:
+// the Quantum's reads its USB descriptors), for a system that names none. Linux: PipeWire's Pro
+// Audio calls them AUX0.., and `card` is udev's ID_ID, which its node names carry
+// ("alsa_input.<card>.pro-input-0"); systemDevices() then gives these names, when their
+// counts are the device's. Empty lists forget the card. Elsewhere the system's names stay.
+void setCardChannelNames(const std::string& card, std::vector<std::string> inputs, std::vector<std::string> outputs);
+// Goes up each time setCardChannelNames() changes something: names read before are stale.
+[[nodiscard]] unsigned cardChannelNamesVersion();
 // Whether the device called `name` is the one a setting means: that name, or one containing
 // it (case ignored; a setting may hold part of it, "INTEGRA-7" for "Roland: INTEGRA-7 48kHz").
 // An ASIO driver (Windows) is named for a family: it matches a setting that holds its name

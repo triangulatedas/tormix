@@ -644,7 +644,21 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
 5. **Audio:** RtAudio's JACK back end, served by PipeWire (`pipewire-jack`), ALSA as fallback, the system backend (`backends/system`), device
    lost/driver volume, latency limit, recording and export.
    Checked at the screen on the dev machine (2026-12-19): recording and export work, with
-   the computer's own audio. The rig's interfaces are still to come.
+   the computer's own audio.
+   **The rig's interfaces (2026-12-20, Ubuntu laptop, PipeWire's JACK):** `tormix-cli audio tone`
+   into the Quantum HD 8 Pro (30 outputs, Main: outputs 1/2) and the Scarlett 18i20 USB Pro (20
+   outputs, Headphones 2: outputs 9/10), 48 kHz, 128 frames, 2.7 ms, 0 late blocks; the user heard
+   both. Recording in the app (2026-12-20): the user's mic on the HD 8's ADAT In 1, 48 kHz mono
+   float, 7 and 9 s takes with the voice in them, played back into Play 3/4 (USB 3/4 in the
+   HD 8's mixer: Tormix's pair, by design). First it said "No input of Quantum HD 8 Pro matches
+   ADAT In 1": PipeWire's Pro Audio names the channels AUX0.., where Core Audio gives the
+   device's names. Now the mixer backend's names (the Quantum's, read from its USB descriptors:
+   `DeviceInfo::audioInputs`) go to libaudio (`setCardChannelNames`, by udev's card id in
+   PipeWire's node names), which gives them to the recorder. The Scarlett's backend can't read
+   them (the kernel driver doesn't give them): its In 1-8 are found by place only.
+   **Not understood yet:** after the first take, playing it back in the loop left seven empty
+   takes (about 1 ms each, at 0:00, within 3 s); the user pressed Record once. Not seen again
+   (a second take, played in the loop: one take). Still to come: a device lost while it plays.
    **Ubuntu (2026-12-19):** Ubuntu's `pipewire-jack` puts PipeWire's libjack in
    `/usr/lib/<arch>/pipewire-0.3/jack/`, beside the real JACK's libjack (`libjack-jackd2-0`),
    which is the one that loads; Tormix found no JACK server and fell back to bare ALSA (the

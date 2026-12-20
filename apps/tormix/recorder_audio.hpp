@@ -120,7 +120,8 @@ class RecorderAudio : public midi::TapeAudio {
   double masterDb_ = 0;
   bool wanted_ = false;
   std::string device_;
-  std::vector<std::string> inputNames_;  // the device's inputs, as Core Audio names them
+  std::vector<std::string> inputNames_;  // the device's inputs, as the system (or its mixer backend) names them
+  unsigned namesVersion_ = 0;            // audio::cardChannelNamesVersion() when read
   std::map<std::string, std::string> problems_;
   std::map<std::filesystem::path, File> files_;  // by path: a file of another reel never stands in
   std::uint64_t loadedCount_ = 0;

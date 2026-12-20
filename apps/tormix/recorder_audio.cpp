@@ -1,4 +1,5 @@
 #include "recorder_audio.hpp"
+#include "tormix/audio/devices.hpp"
 #include "tormix/platform/clock.hpp"
 #include "tormix/platform/levels.hpp"
 #include "tormix/platform/text.hpp"
@@ -152,8 +153,9 @@ void RecorderAudio::update(midi::Deck& deck, const std::filesystem::path& reelFo
     published_.reset();
   }
   std::erase_if(retired_, [](const auto& f) { return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
-  if (stream.device != device_) {
+  if (stream.device != device_ || namesVersion_ != audio::cardChannelNamesVersion()) {
     device_ = stream.device;
+    namesVersion_ = audio::cardChannelNamesVersion();
     inputNames_ = device_.empty() ? std::vector<std::string>{} : audio::inputNames(device_);
   }
 

@@ -222,7 +222,11 @@ void App::update() {
   }
   // Between frames: nothing holds the old device's model now.
   if (const auto req = devices_.takeFocusRequest()) applyFocus(*req);
-  devices_.update([&](const DeviceModel& m) { layouts_.forDevice(m.info.id).ensureDefaults(m); });
+  devices_.update([&](const DeviceModel& m) {
+    layouts_.forDevice(m.info.id).ensureDefaults(m);
+    // Its audio channels by the device's own names, where the system has none (Linux).
+    audio::setCardChannelNames(m.info.audioCard, m.info.audioInputs, m.info.audioOutputs);
+  });
   {
     const auto now = std::chrono::steady_clock::now();
     midi_->setReelFolder(recorder_.reelFolder());

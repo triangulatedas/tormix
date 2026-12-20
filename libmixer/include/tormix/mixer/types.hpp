@@ -83,6 +83,11 @@ struct DeviceInfo {
   std::string serial;
   std::string firmware;
   std::string backend;   // "quantum", "mock", ...
+  // The device's own names for the channels of its audio stream, in the stream's order, and
+  // udev's id of its sound card: for systems that don't name them (Linux: PipeWire's Pro Audio
+  // calls them AUX0..). Empty when the backend can't read them.
+  std::string audioCard;
+  std::vector<std::string> audioInputs, audioOutputs;
 };
 
 struct DeviceModel {

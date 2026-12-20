@@ -16,6 +16,9 @@
 #else
 #include "rt_devices.hpp"
 #endif
+#if defined(__linux__)
+#include "pipewire_graph.hpp"
+#endif
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -30,11 +33,38 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <format>
+#include <map>
+#include <mutex>
 #include <vector>
 
 namespace tormix::audio {
+
+namespace {
+struct CardNames {
+  std::vector<std::string> inputs, outputs;
+};
+std::mutex cardNamesLock;
+std::map<std::string, CardNames, std::less<>> cardNames;
+std::atomic<unsigned> cardNamesVersion{0};
+}  // namespace
+
+void setCardChannelNames(const std::string& card, std::vector<std::string> inputs, std::vector<std::string> outputs) {
+  if (card.empty()) return;
+  std::lock_guard lock(cardNamesLock);
+  if (inputs.empty() && outputs.empty()) {
+    if (cardNames.erase(card)) ++cardNamesVersion;
+    return;
+  }
+  auto& n = cardNames[card];
+  if (n.inputs == inputs && n.outputs == outputs) return;
+  n = {std::move(inputs), std::move(outputs)};
+  ++cardNamesVersion;
+}
+
+unsigned cardChannelNamesVersion() { return cardNamesVersion.load(); }
 
 #ifdef __APPLE__
 namespace {
@@ -265,6 +295,31 @@ std::vector<SystemDevice> systemDevices() {
     d.isDefaultOutput = info.isDefaultOutput;
     out.push_back(std::move(d));
   }
+#if defined(__linux__)
+  // Names a mixer backend read from the device (setCardChannelNames), by the card in PipeWire's
+  // node names: "alsa_input.<card>.pro-input-0".
+  std::map<std::string, CardNames, std::less<>> known;
+  {
+    std::lock_guard lock(cardNamesLock);
+    known = cardNames;
+  }
+  if (known.empty()) return out;
+  const auto graph = pw::graph();
+  if (!graph) return out;
+  for (auto& d : out)
+    for (const auto& node : graph->nodes) {
+      const auto device = graph->devices.find(node.device);
+      if (node.description != d.name && (device == graph->devices.end() || device->second != d.name)) continue;
+      const bool input = node.name.starts_with("alsa_input."), output = node.name.starts_with("alsa_output.");
+      if (!input && !output) continue;
+      const auto from = node.name.find('.') + 1;
+      const auto card = std::string_view(node.name).substr(from, node.name.find('.', from) - from);
+      const auto it = known.find(card);
+      if (it == known.end()) continue;
+      if (input && it->second.inputs.size() == d.inputNames.size()) d.inputNames = it->second.inputs;
+      if (output && it->second.outputs.size() == d.outputNames.size()) d.outputNames = it->second.outputs;
+    }
+#endif
   return out;
 }
 #if defined(__linux__)
