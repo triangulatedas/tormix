@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "tormix/mixer/event_queue.hpp"
 #include "tormix/scarlett2/connection.hpp"
@@ -19,6 +20,46 @@ namespace tormix::scarlett2 {
 namespace {
 
 using namespace std::chrono_literals;
+
+// An output pair's own level, noted when it was sent to the monitor knob from here.
+struct OwnLevel {
+  int db = 0;
+  bool mute = false;
+};
+
+// The changes to send for `asked`: a pair sent to the knob takes the knob's level (as the Linux
+// driver does) and keeps it when it comes back, so its own level and mute are noted in `own` on
+// the way there and put back on the way back, right after its switch. Known only for switches
+// made here, while connected. `notes`: what was put back, to log.
+std::vector<Change> withOwnLevels(const Model& model, const DeviceState& state, const std::vector<Change>& asked,
+                                  std::map<int, OwnLevel>& own, std::vector<std::string>& notes) {
+  std::vector<Change> batch;
+  auto onKnob = state.lineKnob;  // as this batch's own switches leave it (on and off in one batch)
+  for (const auto& c : asked) {
+    batch.push_back(c);
+    if (!c.output || c.output->what != Change::Output::What::Knob) continue;
+    const int pair = c.output->pair;
+    const auto line = static_cast<std::size_t>(pair - 1) * 2;
+    if (line + 1 >= onKnob.size() || line >= state.lineVolume.size() || line >= state.lineMute.size()) continue;
+    if (c.output->on && !onKnob[line]) {
+      own[pair] = {state.lineVolume[line], state.lineMute[line]};
+    } else if (!c.output->on && onKnob[line]) {
+      if (const auto it = own.find(pair); it != own.end()) {
+        const OwnLevel level = it->second;
+        own.erase(it);
+        Change volume, mute;
+        volume.output = Change::Output{.pair = pair, .what = Change::Output::What::Volume, .db = level.db};
+        mute.output = Change::Output{.pair = pair, .what = Change::Output::What::Mute, .on = level.mute};
+        batch.push_back(volume);
+        batch.push_back(mute);
+        notes.push_back(std::format("{} off the knob, back to its own {} dB{}", outputPairName(model, pair), level.db,
+                                    level.mute ? ", muted" : ""));
+      }
+    }
+    onKnob[line] = onKnob[line + 1] = c.output->on;
+  }
+  return batch;
+}
 
 class Scarlett2Backend final : public IMixerBackend {
  public:
@@ -136,10 +177,6 @@ void Scarlett2Backend::run(std::stop_token stop) {
 
   auto lastSlow = std::chrono::steady_clock::time_point{};
   std::optional<std::chrono::steady_clock::time_point> saveAt;  // settings save due
-  struct OwnLevel {
-    int db = 0;
-    bool mute = false;
-  };
   std::map<int, OwnLevel> ownLevel;  // output pairs sent to the knob from here: their own level then
   while (true) {
     if (stop.stop_requested()) break;
@@ -203,33 +240,14 @@ void Scarlett2Backend::run(std::stop_token stop) {
     }
     if (!changes.empty()) {
       std::vector<std::string> asked;
-      std::vector<Change> batch;
-      auto knobNow = state.lineKnob;  // as this batch's own switches leave it (on and off in one batch)
+      std::vector<Change> askedChanges;
       for (auto& [pid, c] : changes) {
         asked.push_back(pid);
-        batch.push_back(c);
-        // A pair sent to the knob takes the knob's level (as the Linux driver does) and keeps it
-        // when it comes back: its own level and mute are noted on the way there and put back on
-        // the way back. Known only for switches made here, while connected.
-        if (!c.output || c.output->what != Change::Output::What::Knob) continue;
-        const auto line = static_cast<std::size_t>(c.output->pair - 1) * 2;
-        if (line + 1 >= knobNow.size() || line >= state.lineVolume.size() || line >= state.lineMute.size()) continue;
-        if (c.output->on && !knobNow[line]) {
-          ownLevel[c.output->pair] = {state.lineVolume[line], state.lineMute[line]};
-        } else if (!c.output->on && knobNow[line]) {
-          if (const auto own = ownLevel.find(c.output->pair); own != ownLevel.end()) {
-            Change volume, mute;
-            volume.output = Change::Output{.pair = c.output->pair, .what = Change::Output::What::Volume, .db = own->second.db};
-            mute.output = Change::Output{.pair = c.output->pair, .what = Change::Output::What::Mute, .on = own->second.mute};
-            batch.push_back(volume);
-            batch.push_back(mute);
-            log(LogEvent::Level::Info, std::format("Scarlett: {} off the knob, back to its own {} dB{}", outputPairName(dev->model(), c.output->pair),
-                                                   own->second.db, own->second.mute ? ", muted" : ""));
-            ownLevel.erase(own);
-          }
-        }
-        knobNow[line] = knobNow[line + 1] = c.output->on;
+        askedChanges.push_back(c);
       }
+      std::vector<std::string> notes;
+      const auto batch = withOwnLevels(dev->model(), state, askedChanges, ownLevel, notes);
+      for (const auto& n : notes) log(LogEvent::Level::Info, "Scarlett: " + n);
       std::string writeError;
       if (auto r = dev->readRouting(); !r) {
         error = "routing: " + r.error();
