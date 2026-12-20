@@ -84,60 +84,158 @@ std::vector<DeviceInfo> outputDevices() {
   return out;
 }
 
-struct Output::Impl {
-  std::unique_ptr<RtAudio> rt;  // for the API of the device it opened
-  bool asio = false;            // through ASIO (Windows): counted in rt::asioOpened()
-  long resets = 0;              // ASIO's driver resets when it opened: a new one means gone
-  Render render;
-  std::string device;
-  unsigned rate = 0;
-  unsigned frames = 0;
-  int channels = 0, inChannels = 0;
-  std::atomic<std::uint64_t> underruns{0};
-  std::atomic<unsigned> blockRate{0};  // the rate, for the audio thread
-  std::atomic<float> load{0.0f}, peakLoad{0.0f};
-  std::array<std::atomic<float>, kMaxPeakChannels> peaks{};  // per output channel, since taken
-  Latency latency;  // as the driver tells it, at open
-  // The device went away (unplugged, switched off): set by Core Audio's thread; the owner
-  // sees the stream as closed and closes it on its own thread (RtAudio is patched not to).
-  std::atomic<bool> lost{false};
-  std::uint32_t watched = 0;  // the device listened to
-#if defined(__linux__)
-  std::unique_ptr<rt::JackStream> jack;  // through PipeWire, instead of `rt`
-  unsigned extraPlay = 0, extraRecord = 0;  // what PipeWire adds beyond a block, each side (frames)
-  static void jackProcess(const float* in, float* out, unsigned frames, void* data) {
-    block(static_cast<Impl*>(data), in, out, frames, false);
-  }
-#endif
+namespace {
 
+// An open stream, however it plays: what Output asks of it besides the blocks.
+class Stream {
+ public:
+  virtual ~Stream() = default;
+  // False once its device went away (unplugged, switched off): its owner closes it.
+  [[nodiscard]] virtual bool running() const = 0;
+  [[nodiscard]] virtual unsigned frames() const = 0;  // the block now
+  [[nodiscard]] virtual std::uint64_t xruns() const { return 0; }  // late blocks the system counted
+  // Key to sound, and input to output (`inputs`: the stream records too), in ms.
+  [[nodiscard]] virtual double outputMs(unsigned rate) const = 0;
+  [[nodiscard]] virtual double throughMs(unsigned rate, bool inputs) const = 0;
+};
+
+// Through RtAudio: Core Audio, ASIO, WASAPI, ALSA.
+class RtStream final : public Stream {
+ public:
+  // `resets`: ASIO's driver resets before it opened.
+  RtStream(std::unique_ptr<RtAudio> rt, bool asio, long resets, unsigned frames)
+      : rt_(std::move(rt)), asio_(asio), resets_(resets), frames_(frames) {}
+  ~RtStream() override {
+    unwatch();
+    std::unique_lock<std::mutex> asioLock;
+    if (asio_) asioLock = rt::asioLock();
+    // Aborted, not stopped: stopStream waits (with no time limit) for the callback to play out
+    // what it holds, and a device that went away never calls back again, so it would hang the
+    // app. Closing has nothing left to play anyway.
+    if (rt_->isStreamRunning()) rt_->abortStream();
+    if (rt_->isStreamOpen()) rt_->closeStream();
+    if (asio_) rt::asioClosed();
+  }
+  RtStream(const RtStream&) = delete;
+  RtStream& operator=(const RtStream&) = delete;
+
+  RtAudio& rt() { return *rt_; }
+  void setLatency(const Latency& l) { latency_ = l; }
+
+  // Through ASIO: gone when the driver asked to be reset since it opened (switched off, rate
+  // changed). Through WASAPI: RtAudio's thread stops on the device's error, so a stream that is
+  // open but no longer running is gone too (Tormix never stops one it keeps).
+  [[nodiscard]] bool running() const override {
+    return rt_->isStreamOpen() && rt_->isStreamRunning() && !lost_.load(std::memory_order_acquire) &&
+           !(asio_ && rt::asioResets() != resets_);
+  }
+  [[nodiscard]] unsigned frames() const override { return frames_; }
+  [[nodiscard]] double outputMs(unsigned rate) const override {
+    return latency_.outputMs > 0 ? latency_.outputMs : roughMs(rate);
+  }
+  [[nodiscard]] double throughMs(unsigned rate, bool) const override {
+    return latency_.throughMs() > 0 ? latency_.throughMs() : roughMs(rate);
+  }
+
+  // Core Audio tells when the device goes; elsewhere running() finds out.
+  void watch([[maybe_unused]] std::uint32_t id) {
+#ifdef __APPLE__
+    unwatch();
+    if (id == 0) return;
+    AudioObjectPropertyAddress a{kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    if (AudioObjectAddPropertyListener(id, &a, &RtStream::alive, this) == noErr) watched_ = id;
+#endif
+  }
+
+ private:
+  // Without the driver's figures: the buffer, or what RtAudio reports if more.
+  [[nodiscard]] double roughMs(unsigned rate) const {
+    const long reported = rt_->getStreamLatency();  // frames, both sides' device latency
+    return 1000.0 * static_cast<double>(std::max<long>(reported, frames_)) / rate;
+  }
+  void unwatch() {
+#ifdef __APPLE__
+    if (watched_ == 0) return;
+    AudioObjectPropertyAddress a{kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    AudioObjectRemovePropertyListener(watched_, &a, &RtStream::alive, this);
+    watched_ = 0;
+#endif
+  }
 #ifdef __APPLE__
   static OSStatus alive(AudioObjectID id, UInt32 n, const AudioObjectPropertyAddress*, void* data) {
     UInt32 v = 1, size = sizeof(v);
     AudioObjectPropertyAddress a{kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
     if (n > 0 && (AudioObjectGetPropertyData(id, &a, 0, nullptr, &size, &v) != noErr || v == 0))
-      static_cast<Impl*>(data)->lost.store(true, std::memory_order_release);
+      static_cast<RtStream*>(data)->lost_.store(true, std::memory_order_release);
     return noErr;
   }
-  void watch(std::uint32_t id) {
-    unwatch();
-    if (id == 0) return;
-    AudioObjectPropertyAddress a{kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
-    if (AudioObjectAddPropertyListener(id, &a, &Impl::alive, this) == noErr) watched = id;
-  }
-  void unwatch() {
-    if (watched == 0) return;
-    AudioObjectPropertyAddress a{kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
-    AudioObjectRemovePropertyListener(watched, &a, &Impl::alive, this);
-    watched = 0;
-  }
-#else
-  void watch(std::uint32_t) {}
-  void unwatch() {}
+  std::uint32_t watched_ = 0;  // the device listened to
 #endif
+
+  std::unique_ptr<RtAudio> rt_;  // for the API of the device it opened
+  bool asio_ = false;            // counted in rt::asioOpened()
+  long resets_ = 0;              // ASIO's driver resets when it opened: a new one means gone
+  unsigned frames_ = 0;
+  Latency latency_;  // as the driver tells it, at open
+  // Set by Core Audio's thread when the device went away (RtAudio is patched not to close it).
+  std::atomic<bool> lost_{false};
+};
+
+#if defined(__linux__)
+// Through PipeWire: Tormix's own JACK stream (jack_stream.hpp), any block size; the latency is
+// the block now plus what PipeWire adds on each side.
+class PipeWireStream final : public Stream {
+ public:
+  PipeWireStream(std::unique_ptr<rt::JackStream> jack, unsigned extraPlay, unsigned extraRecord)
+      : jack_(std::move(jack)), extraPlay_(extraPlay), extraRecord_(extraRecord) {}
+  ~PipeWireStream() override { jack_->close(); }
+  PipeWireStream(const PipeWireStream&) = delete;
+  PipeWireStream& operator=(const PipeWireStream&) = delete;
+
+  [[nodiscard]] bool running() const override { return jack_->running(); }
+  [[nodiscard]] unsigned frames() const override { return jack_->frames(); }
+  [[nodiscard]] std::uint64_t xruns() const override { return jack_->xruns(); }
+  [[nodiscard]] double outputMs(unsigned rate) const override { return 1000.0 * (frames() + extraPlay_) / rate; }
+  [[nodiscard]] double throughMs(unsigned rate, bool inputs) const override {
+    return outputMs(rate) + (inputs ? 1000.0 * (frames() + extraRecord_) / rate : 0.0);
+  }
+
+ private:
+  std::unique_ptr<rt::JackStream> jack_;
+  unsigned extraPlay_ = 0, extraRecord_ = 0;  // frames
+};
+#endif
+
+}  // namespace
+
+struct Output::Impl {
+  std::unique_ptr<Stream> stream;
+  Render render;
+  std::string device;
+  unsigned rate = 0;
+  int channels = 0, inChannels = 0;
+  std::atomic<std::uint64_t> underruns{0};
+  std::atomic<unsigned> blockRate{0};  // the rate, for the audio thread
+  std::atomic<float> load{0.0f}, peakLoad{0.0f};
+  std::array<std::atomic<float>, kMaxPeakChannels> peaks{};  // per output channel, since taken
+
+  // Ready for a stream of `outputs` and `inputs` channels at `rate`, before it starts.
+  void begin(Render r, int outputs, int inputs, unsigned at) {
+    render = std::move(r);
+    channels = outputs;
+    inChannels = inputs;
+    underruns = 0;
+    load = 0.0f;
+    peakLoad = 0.0f;
+    blockRate = at;
+  }
 
   static int callback(void* out, void* in, unsigned frames, double, RtAudioStreamStatus status, void* data) {
     block(static_cast<Impl*>(data), static_cast<const float*>(in), static_cast<float*>(out), frames, (status & RTAUDIO_OUTPUT_UNDERFLOW) != 0);
     return 0;
+  }
+  static void pipeWireProcess(const float* in, float* out, unsigned frames, void* data) {
+    block(static_cast<Impl*>(data), in, out, frames, false);
   }
 
   // One block: `out` (interleaved, `channels`) from `in` (interleaved, `inChannels`, or nullptr).
@@ -211,38 +309,27 @@ std::expected<void, std::string> Output::openOne(int apiNumber, const std::strin
   const auto api = static_cast<RtAudio::Api>(apiNumber);
 #if defined(__linux__)
   if (api == RtAudio::UNIX_JACK) {
-    // Through PipeWire: Tormix's own JACK stream (jack_stream.hpp), any block size.
     const auto card = rt::jackCard(name);
     if (!card) return std::unexpected(std::format("no audio device \"{}\"", name));
     const bool withInputs = settings.inputs && card->inputs > 0;
     if (card->outputs == 0 && !withInputs) return std::unexpected(std::format("{} has no outputs", name));
-    impl_->render = render;
-    impl_->channels = static_cast<int>(card->outputs);
-    impl_->inChannels = withInputs ? static_cast<int>(card->inputs) : 0;
-    impl_->underruns = 0;
-    impl_->load = 0.0f;
-    impl_->peakLoad = 0.0f;
-    impl_->blockRate = card->rate;
-    auto stream = std::make_unique<rt::JackStream>();
-    if (auto r = stream->open(name, *card, impl_->channels, impl_->inChannels, settings.bufferFrames, &Impl::jackProcess, impl_.get()); !r)
+    impl_->begin(render, static_cast<int>(card->outputs), withInputs ? static_cast<int>(card->inputs) : 0, card->rate);
+    auto jack = std::make_unique<rt::JackStream>();
+    if (auto r = jack->open(name, *card, impl_->channels, impl_->inChannels, settings.bufferFrames, &Impl::pipeWireProcess, impl_.get()); !r)
       return std::unexpected(std::format("can't open {}: {}", name, r.error()));
-    impl_->jack = std::move(stream);
     impl_->device = name;
-    impl_->rate = impl_->jack->rate();
+    impl_->rate = jack->rate();
     impl_->blockRate = impl_->rate;
-    impl_->frames = impl_->jack->frames();
     const auto extra = rt::jackExtra(name);
-    impl_->extraPlay = extra ? extra->play : 0;
-    impl_->extraRecord = extra ? extra->record : 0;
-    impl_->lost = false;
+    impl_->stream = std::make_unique<PipeWireStream>(std::move(jack), extra ? extra->play : 0, extra ? extra->record : 0);
     return {};
   }
 #endif
   const bool asio = api == RtAudio::WINDOWS_ASIO;
   std::unique_lock<std::mutex> asioLock;
   if (asio) asioLock = rt::asioLock();
-  impl_->rt = rt::make(api);
-  auto& rt = *impl_->rt;
+  auto rtAudio = rt::make(api);
+  auto& rt = *rtAudio;
   // ID numbers are the RtAudio object's own: found again by name.
   unsigned id = 0;
   RtAudio::DeviceInfo info;
@@ -270,16 +357,10 @@ std::expected<void, std::string> Output::openOne(int apiNumber, const std::strin
   inParams.firstChannel = 0;
   // Through ASIO the driver's own buffer wins when this one isn't among its sizes.
   unsigned frames = settings.bufferFrames;
-  impl_->render = render;
-  impl_->channels = static_cast<int>(info.outputChannels);
   const bool withInputs = settings.inputs && info.inputChannels > 0;
-  impl_->inChannels = withInputs ? static_cast<int>(info.inputChannels) : 0;
-  impl_->underruns = 0;
-  impl_->load = 0.0f;
-  impl_->peakLoad = 0.0f;
-  impl_->blockRate = rate;
   if (info.outputChannels == 0 && !withInputs) return std::unexpected(std::format("{} has no outputs", info.name));
-  impl_->resets = rt::asioResets();
+  impl_->begin(render, static_cast<int>(info.outputChannels), withInputs ? static_cast<int>(info.inputChannels) : 0, rate);
+  const long resets = rt::asioResets();
   if (rt.openStream(info.outputChannels > 0 ? &params : nullptr, withInputs ? &inParams : nullptr, RTAUDIO_FLOAT32, rate, &frames, &Impl::callback, impl_.get(), &options) != RTAUDIO_NO_ERROR)
     return std::unexpected(std::format("can't open {}: {}", info.name, rt.getErrorText()));
   if (rt.startStream() != RTAUDIO_NO_ERROR) {
@@ -288,63 +369,34 @@ std::expected<void, std::string> Output::openOne(int apiNumber, const std::strin
     return std::unexpected(std::format("can't start {}: {}", info.name, error));
   }
   if (asio) rt::asioOpened(info);
-  impl_->asio = asio;
   impl_->device = info.name;
   impl_->rate = rt.getStreamSampleRate();
-  impl_->frames = frames;
-  impl_->latency = latencyOf(info.name, frames);
-  if (impl_->latency.outputMs <= 0 && impl_->rate > 0) {
+  auto stream = std::make_unique<RtStream>(std::move(rtAudio), asio, resets, frames);
+  auto latency = latencyOf(info.name, frames);
+  if (latency.outputMs <= 0 && impl_->rate > 0) {
     // The system can't be asked (Windows): the stream's own figures, which an ASIO driver
     // gives (its buffer included); at least a block each way.
     const double msPerFrame = 1000.0 / impl_->rate;
-    impl_->latency.outputMs = static_cast<double>(std::max<long>(rt.getStreamLatency(0), frames)) * msPerFrame;
-    if (withInputs) impl_->latency.inputMs = static_cast<double>(std::max<long>(rt.getStreamLatency(1), frames)) * msPerFrame;
+    latency.outputMs = static_cast<double>(std::max<long>(rt.getStreamLatency(0), frames)) * msPerFrame;
+    if (withInputs) latency.inputMs = static_cast<double>(std::max<long>(rt.getStreamLatency(1), frames)) * msPerFrame;
   }
-  impl_->lost = false;
-  impl_->watch(coreAudioId(info.name));
+  stream->setLatency(latency);
+  stream->watch(coreAudioId(info.name));
+  asioLock = {};  // let go first: closing a stream takes it too
+  impl_->stream = std::move(stream);
   return {};
 }
 
 void Output::close() {
-  impl_->unwatch();
-#if defined(__linux__)
-  if (impl_->jack) impl_->jack->close();
-  impl_->jack.reset();
-#endif
-  if (impl_->rt) {
-    std::unique_lock<std::mutex> asioLock;
-    if (impl_->asio) asioLock = rt::asioLock();
-    auto& rt = *impl_->rt;
-    // Aborted, not stopped: stopStream waits (with no time limit) for the callback to play out
-    // what it holds, and a device that went away (switched off, unplugged) never calls back
-    // again, so it would hang the app. Closing has nothing left to play anyway.
-    if (rt.isStreamRunning()) rt.abortStream();
-    if (rt.isStreamOpen()) rt.closeStream();
-    if (impl_->asio) rt::asioClosed();
-    impl_->asio = false;
-  }
+  impl_->stream.reset();  // stopped and closed by its destructor
   impl_->render = nullptr;
 }
 
 // A stream whose device went away counts as closed: its owner closes it (and opens again).
-// Through ASIO: when a driver asked to be reset since it opened (switched off, rate changed).
-// Through WASAPI: RtAudio's thread stops on the device's error (unplugged, switched off), so
-// a stream that is open but no longer running is gone too (Tormix never stops one it keeps).
-bool Output::isOpen() const {
-#if defined(__linux__)
-  if (impl_->jack) return impl_->jack->running();
-#endif
-  return impl_->rt && impl_->rt->isStreamOpen() && impl_->rt->isStreamRunning() &&
-         !impl_->lost.load(std::memory_order_acquire) && !(impl_->asio && rt::asioResets() != impl_->resets);
-}
+bool Output::isOpen() const { return impl_->stream && impl_->stream->running(); }
 const std::string& Output::device() const { return impl_->device; }
 unsigned Output::rate() const { return impl_->rate; }
-unsigned Output::bufferFrames() const {
-#if defined(__linux__)
-  if (impl_->jack) return impl_->jack->frames();  // the graph's block now
-#endif
-  return impl_->frames;
-}
+unsigned Output::bufferFrames() const { return impl_->stream ? impl_->stream->frames() : 0; }
 int Output::channels() const { return impl_->channels; }
 int Output::inputChannels() const { return isOpen() ? impl_->inChannels : 0; }
 
@@ -433,10 +485,7 @@ std::vector<int> inputsFor(const std::vector<std::string>& names, std::string_vi
   return out;
 }
 std::uint64_t Output::underruns() const {
-#if defined(__linux__)
-  if (impl_->jack) return impl_->underruns.load(std::memory_order_relaxed) + impl_->jack->xruns();
-#endif
-  return impl_->underruns.load(std::memory_order_relaxed);
+  return impl_->underruns.load(std::memory_order_relaxed) + (impl_->stream ? impl_->stream->xruns() : 0);
 }
 float Output::load() const { return impl_->load.load(std::memory_order_relaxed); }
 float Output::takePeakLoad() { return impl_->peakLoad.exchange(0.0f, std::memory_order_relaxed); }
@@ -447,29 +496,10 @@ std::vector<float> Output::takeChannelPeaks() const {
   return out;
 }
 
-// Without the driver's figures (other systems): the buffer, or what RtAudio reports if more.
-static double roughMs(RtAudio& rt, unsigned frames, unsigned rate) {
-  const long reported = rt.getStreamLatency();  // frames, both sides' device latency
-  return 1000.0 * static_cast<double>(std::max<long>(reported, frames)) / rate;
-}
-
-double Output::latencyMs() const {
-  if (!isOpen() || impl_->rate == 0) return 0.0;
-#if defined(__linux__)
-  if (impl_->jack) return 1000.0 * (impl_->jack->frames() + impl_->extraPlay) / impl_->rate;  // with the block now
-#endif
-  if (impl_->latency.outputMs > 0) return impl_->latency.outputMs;
-  return roughMs(*impl_->rt, impl_->frames, impl_->rate);
-}
+double Output::latencyMs() const { return isOpen() && impl_->rate > 0 ? impl_->stream->outputMs(impl_->rate) : 0.0; }
 
 double Output::throughMs() const {
-  if (!isOpen() || impl_->rate == 0) return 0.0;
-#if defined(__linux__)
-  if (impl_->jack)
-    return latencyMs() + (impl_->inChannels > 0 ? 1000.0 * (impl_->jack->frames() + impl_->extraRecord) / impl_->rate : 0.0);
-#endif
-  if (impl_->latency.throughMs() > 0) return impl_->latency.throughMs();
-  return roughMs(*impl_->rt, impl_->frames, impl_->rate);
+  return isOpen() && impl_->rate > 0 ? impl_->stream->throughMs(impl_->rate, impl_->inChannels > 0) : 0.0;
 }
 
 }  // namespace tormix::audio
