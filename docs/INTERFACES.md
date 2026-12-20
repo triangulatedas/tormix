@@ -6,9 +6,10 @@ Tormix controls an audio interface's mixer from its own window. How it does that
 |---|---|---|
 | PreSonus/Fender Quantum HD 8 | macOS, Windows: Universal Control's background service; Linux: its USB control interface, directly | the interface's own |
 | Focusrite Scarlett 18i20 2nd gen | macOS: its USB control interface, directly; Windows: Focusrite's driver; Linux: the kernel driver's controls | the interface's own, plus its routing |
+| Behringer FLOW 8 | its USB MIDI port (all systems) | the interface's own, kept by Tormix (the FLOW 8 can't be read) |
 | Any other interface | the system's audio (Core Audio, ASIO/WASAPI, PipeWire) | Tormix's software mixer |
 
-The Quantum and the Scarlett are *native* interfaces: Tormix drives the mixer inside them. Every other interface gets a
+The Quantum, the Scarlett and the FLOW 8 are *native* interfaces: Tormix drives the mixer inside them. Every other interface gets a
 mixer that runs in Tormix. Choose the interfaces in **Settings > Devices**; the device switcher in the toolbar picks the
 one on screen. Control surfaces (the X-Touch) work on the device on screen when it has a mixer.
 
@@ -68,12 +69,31 @@ Control 2 runs, Tormix lets go of the Scarlett and takes it back when the app qu
 Other Scarletts (the 6i6 and 18i8 2nd gen too) aren't native yet: they show up as plain interfaces with the software
 mixer. The protocol: [SCARLETT_PROTOCOL.md](../SCARLETT_PROTOCOL.md).
 
+## Behringer FLOW 8
+
+Its audio is class compliant: 2 channels to the computer (the main mix) and 4 from it, at 48 kHz. That is all the FLOW
+8 offers over USB, so its other inputs can't be recorded separately. Its mixer listens on its USB MIDI port, which
+Tormix uses. The FLOW 8 sends nothing back.
+
+- **Strips:** Ch 1–4, Ch 5/6, Ch 7/8 and USB/BT (the stereo channels are one strip each, as on the device), with gain
+  (not USB/BT), 48V (Ch 1–2), pan, mute and solo.
+- **Mixes:** Main, Mon 1, Mon 2, FX 1 and FX 2, each with a level and every input's send.
+- **Device settings:** per input the 4-band EQ, low cut, compressor and whether the FLOW app shows it; the 9-band EQ and
+  limiter of Main, Mon 1 and Mon 2; the Main balance; both effects' preset and parameters; the FX mute; loading one of
+  the FLOW 8's 15 snapshots.
+- **No meters, no reading back.** Tormix can't see the FLOW 8's knobs, its phone app or a loaded snapshot. It keeps
+  every value set from Tormix and sends them again each time the FLOW 8 connects. Values never set from Tormix show the
+  factory default, which the mixer may not have. Changes made on the device stay until Tormix sets that value again.
+- Names are kept by Tormix.
+
+The MIDI table: [FLOW8_MIDI.md](../FLOW8_MIDI.md).
+
 ## Any other interface
 
 ### Choosing one
 
-Settings > Devices lists **Other audio interfaces**: every device with outputs that the system has, except the Quantum
-and the Scarlett 18i20 2nd gen. Speakers and HDMI outputs are listed too. A device is used once ticked. One that is
+Settings > Devices lists **Other audio interfaces**: every device with outputs that the system has, except the Quantum,
+the Scarlett 18i20 2nd gen and the FLOW 8. Speakers and HDMI outputs are listed too. A device is used once ticked. One that is
 ticked but not plugged in stays listed, so it can be unticked.
 
 ### Channels and mixes

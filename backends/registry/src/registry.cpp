@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "tormix/flow8/flow8_backend.hpp"
 #include "tormix/mock/mock_backend.hpp"
 #include "tormix/quantum/quantum_backend.hpp"
 #include "tormix/quantum/usb_backend.hpp"
@@ -70,6 +71,13 @@ const std::vector<BackendDescriptor>& builtinBackends() {
           .create = [](BackendOptions o) { return scarlett2::createScarlett2Backend(std::move(o), focusriteRules()); },
       },
       {
+          .id = "flow8",
+          .displayName = "Behringer FLOW 8 (USB MIDI)",
+          .shortName = "FLOW 8",
+          .processRules = {},
+          .create = [](BackendOptions o) { return flow8::createFlow8Backend(std::move(o)); },
+      },
+      {
           .id = "system",
           .displayName = "Audio interface (through the system's audio, Tormix's software mixer)",
           .shortName = "Audio",
@@ -115,6 +123,7 @@ std::string_view nativeBackendOf(std::string_view name) {
   // model in scarlett2) are plain devices, so they get the software mixer meanwhile.
   if (name.contains("Quantum")) return "quantum";
   if (name.contains("Scarlett") && name.contains("18i20 USB")) return "scarlett2";
+  if (flow8::isFlow8(name)) return "flow8";
 #ifdef _WIN32
   // On Windows the Scarlett's devices carry its driver's name ("Focusrite USB ASIO",
   // "Speakers (Focusrite USB Audio)"): native when the Focusrite device plugged in is a model

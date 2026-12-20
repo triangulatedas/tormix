@@ -103,7 +103,7 @@ struct Options {
 
 void usage() {
   std::println(stderr,
-               "usage: tormix-cli [--version] <check|list|get|set|export|import|watch|meters|scenes|scene|midi|audio|plugins|scarlett|quantum|sysex> [args] [--backend quantum|scarlett2|mock|system:DEVICE] [--host H] [--port P]\n"
+               "usage: tormix-cli [--version] <check|list|get|set|export|import|watch|meters|scenes|scene|midi|audio|plugins|scarlett|quantum|sysex> [args] [--backend quantum|scarlett2|flow8|mock|system:DEVICE] [--host H] [--port P]\n"
                "       list  [--params] [--filter text]\n"
                "       get   <param>...\n"
                "       set   <param> <value>     value: 0..1, on/off, or dB (e.g. 30dB, -6dB)\n"

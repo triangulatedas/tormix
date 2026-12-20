@@ -77,6 +77,7 @@ Use a Behringer X-Touch (or any Mackie Control unit) as a real control surface: 
 
 ### Everything else
 - **Focusrite Scarlett 18i20 (2nd gen)**: routing matrix and its internal mixer, with no Focusrite app needed.
+- **Behringer FLOW 8**: its mixer over USB MIDI, including gain, 48V, EQ, compressor, sends, bus EQ and limiters, and the effects, with no phone needed.
 - **Name your ports once**: "MIDISPORT 1 B" becomes "MidiVerb 4". Tormix can take these names from Cubase's MIDI Port Setup, and write them back.
 - **Take the rig along**: one file holds the whole setup, the audio interfaces' settings too; another computer imports it, its ports matched to that computer's ([docs/RIG_TRANSFER.md](docs/RIG_TRANSFER.md)).
 - **A command-line tool** (`tormix-cli`) for scripting and testing: watch MIDI, list sounds, set mixer values.
@@ -85,7 +86,7 @@ Use a Behringer X-Touch (or any Mackie Control unit) as a real control surface: 
 
 | | Tested with |
 |---|---|
-| Audio interface mixer | Fender/PreSonus **Quantum HD 8** (on macOS and Windows through Universal Control's background service, so Universal Control must be installed; on Linux directly over USB), Focusrite **Scarlett 18i20 2nd gen** ([docs/INTERFACES.md](docs/INTERFACES.md)) |
+| Audio interface mixer | Fender/PreSonus **Quantum HD 8** (on macOS and Windows through Universal Control's background service, so Universal Control must be installed; on Linux directly over USB), Focusrite **Scarlett 18i20 2nd gen**, Behringer **FLOW 8** (over USB MIDI; Tormix can set it but not read it) ([docs/INTERFACES.md](docs/INTERFACES.md)) |
 | Audio interface (any) | any interface the computer sees, with Tormix's software mixer |
 | Control surface | Behringer **X-Touch** (built-in driver: Mackie Control with its scribble-strip colours), any Mackie Control unit, Arturia **KeyLab mkII** (DAW port, Cubase mode) |
 | Controllers | Akai **MPC Studio Mk2** (built-in profile: named controls, button and pad lights, suggested commands); any other controller's buttons, pads and pedals by MIDI learn, named with Tormix's assistant |

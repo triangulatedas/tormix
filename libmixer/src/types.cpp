@@ -141,6 +141,7 @@ std::string formatValue(const Param& p) {
         const double eng = p.info.min + static_cast<double>(*f) * (p.info.max - p.info.min);
         const bool db = p.info.units.starts_with("gain");
         if (p.info.units == "%") return std::format("{:.0f}%", eng);
+        if (p.info.units == "Hz") return std::format("{:.0f} Hz", eng);
         return std::format("{:.1f}{}", eng, db ? " dB" : "");
       }
       if (p.info.curve == Curve::Fader || p.info.curve == Curve::Volume) {
