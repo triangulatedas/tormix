@@ -137,7 +137,8 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
-  target_sources(tormix PRIVATE shell_linux.cpp plugin_window_linux.cpp)
+  target_sources(tormix PRIVATE shell_linux.cpp bus_service_linux.cpp tray_linux.cpp portal_dialog_linux.cpp
+                                window_place_linux.cpp plugin_window_linux.cpp)
   find_package(X11 REQUIRED)  # plug-in windows (VST3 on Linux draws with X11)
   target_link_libraries(tormix PRIVATE PkgConfig::SYSTEMD X11::X11)
   # The package (installer/linux/PKGBUILD): cmake --install <build> --component tormix. The
