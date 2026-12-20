@@ -6,7 +6,14 @@
 
 <p align="center"><b>One app for the whole home studio: mix, route and play your hardware without starting a DAW.</b></p>
 
+<p align="center">macOS · Linux (Ubuntu, Arch) · the PreSonus Quantum HD 8 on Linux, over USB</p>
+
 ---
+
+> **A PreSonus Quantum on Linux?** Universal Control only runs on macOS and Windows, so on Linux the
+> Quantum HD 8's built-in mixer had no app at all. Tormix talks to the HD 8 directly over USB: gain or
+> trim, 48V, pad, pan, stereo links, aux sends, mutes, solos and meters, with every channel in PipeWire.
+> No Universal Control, no Wine. [Install it on Linux](#linux)
 
 You have a keyboard, a few synths and sound modules, an audio interface with a built-in mixer, maybe a fader controller. Each device comes with its own app, its own menus and its own idea of what a "patch" is. To simply *play*, you end up opening a full DAW project just to get MIDI from the keyboard to the right synth with the right sound.
 
@@ -88,11 +95,11 @@ Other gear may well work; device-specific features need someone to add them.
 
 ## Status
 
-Tormix is a personal project, built for one real studio and growing one device at a time. It's **early (0.7.x)**: it works every day on **macOS**; on **Linux** (TriOS and Ubuntu) it runs the whole rig, interface mixers included, but hasn't been released yet; the **Windows** port compiles and seems to work but isn't finished. Where each system stands: [docs/PORT_PLAN.md](docs/PORT_PLAN.md). Things will change, and saved files may change with them until 1.0.
+Tormix is a personal project, built for one real studio and growing one device at a time. It's **early (0.8)**: it works every day on **macOS** and on **Linux** (TriOS and Ubuntu), where it runs the whole rig, interface mixers included; the **Windows** port compiles and seems to work but isn't finished. Where each system stands: [docs/PORT_PLAN.md](docs/PORT_PLAN.md). Things will change, and saved files may change with them until 1.0.
 
 ## Getting it
 
-**Download:** the Mac app (macOS 13.3 or newer, Apple Silicon) is on the [Releases page](https://github.com/triangulatedas/tormix/releases/latest). It isn't notarized by Apple yet: the release notes say how to open it the first time.
+**Download:** the Mac app (macOS 13.3 or newer, Apple Silicon) and the Linux .deb (Ubuntu 26.04 and newer, amd64) are on the [Releases page](https://github.com/triangulatedas/tormix/releases/latest). The Mac app isn't notarized by Apple yet: the release notes say how to open it the first time. On Ubuntu, the package repository below keeps Tormix up to date ([Linux](#linux)).
 
 **Build it yourself:** you need **CMake 3.28+** and a **C++23** compiler (Xcode's clang on macOS). All libraries are fetched automatically.
 
@@ -115,7 +122,7 @@ ctest --test-dir build-win -j 8
 build-win\apps\tormix\tormix.exe --backend mock
 ```
 
-**Linux (TriOS and Ubuntu 26.04+; not released yet):** Tormix runs the whole rig: the Quantum HD 8's and the Scarlett
+<a id="linux"></a>**Linux (TriOS, Arch and Ubuntu 26.04+):** Tormix runs the whole rig: the Quantum HD 8's and the Scarlett
 18i20's mixers, MIDI and the control surfaces, audio through PipeWire, VST3 plug-ins (Windows ones through yabridge),
 on KDE Plasma and GNOME ([docs/PORT_PLAN.md](docs/PORT_PLAN.md)).
 You need GCC 15+ (or Clang), CMake and Ninja, and the development files SDL3 and Tormix use.
@@ -151,8 +158,8 @@ build-linux/apps/tormix/tormix --backend mock
 
 To install Tormix on TriOS or Arch (in the app menu, with its icon), build the package from the
 last commit: `cd installer/linux && makepkg -si`. Run it again after new commits to update.
-On Ubuntu, install it from the package repository at repo.trisec.no (builds of this port, and
-each release's .deb from now on):
+On Ubuntu, install it from the package repository at repo.trisec.no, which gets each release's .deb,
+so `apt upgrade` keeps Tormix up to date:
 
 ```sh
 curl -fsSL https://repo.trisec.no/ironkey-archive-keyring.gpg | sudo tee /usr/share/keyrings/ironkey.gpg >/dev/null
