@@ -233,7 +233,28 @@ bool toggle(const char* label, bool on, ImVec2 size, ImU32 onColor) {
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, onColor);
     ImGui::PushStyleColor(ImGuiCol_Text, theme::kTextOnLit);
   }
-  const bool clicked = ImGui::Button(label, size);
+  // A label wider than the button (48V and PAD side by side on a strip): drawn smaller, to fit.
+  const char* end = label + std::strlen(label);
+  if (const char* hash = std::strstr(label, "##")) end = hash;
+  const float room = size.x - 2.0f * ImGui::GetStyle().FramePadding.x;
+  const float textW = ImGui::CalcTextSize(label, end).x;
+  bool clicked = false;
+  if (size.x <= 0.0f || textW <= room) {
+    clicked = ImGui::Button(label, size);
+  } else {
+    ImGui::PushID(label);
+    clicked = ImGui::Button("##toggle", size);
+    ImGui::PopID();
+    const float full = ImGui::GetFontSize();
+    const float px = std::max(full * 0.72f, full * room / textW);
+    const ImVec2 t = ImGui::GetFont()->CalcTextSizeA(px, FLT_MAX, 0.0f, label, end);
+    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    auto* dl = ImGui::GetWindowDrawList();
+    dl->PushClipRect(a, b, true);
+    dl->AddText(ImGui::GetFont(), px, ImVec2(a.x + (b.x - a.x - t.x) * 0.5f, a.y + (b.y - a.y - t.y) * 0.5f),
+                ImGui::GetColorU32(ImGuiCol_Text), label, end);
+    dl->PopClipRect();
+  }
   if (on) ImGui::PopStyleColor(4);
   return clicked;
 }
