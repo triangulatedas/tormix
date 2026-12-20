@@ -109,16 +109,18 @@ bool claimSingleInstance();
 #else
 inline bool claimSingleInstance() { return true; }
 #endif
+// The tray icon (macOS: in the menu bar). `rgba` is size x size; its menu has "Open Tormix" and
+// "Quit Tormix", which call these on the main thread. False when the desktop has no tray (then
+// try again later). Linux: Tormix's own StatusNotifierItem (tray_linux.cpp); elsewhere SDL's
+// (tray_sdl.cpp), which on Linux would need GTK and appindicator.
+bool showTrayIcon(const std::vector<std::uint8_t>& rgba, int size, std::function<void()> open, std::function<void()> quit);
+void hideTrayIcon();
+
 #if defined(__linux__)
 // Tormix's name on the session bus and its Wayland app id (the desktop file's name, so the
 // desktop shows Tormix's icon and name for its window).
 inline constexpr const char* kAppId = "io.github.triangulatedas.Tormix";
 
-// The tray icon: Tormix's own StatusNotifierItem (KDE's tray; SDL's tray needs GTK and
-// appindicator). `rgba` is size x size; its menu has "Open Tormix" and "Quit Tormix", which call
-// these on the main thread. False when the desktop has no tray (then try again later).
-bool showTrayIcon(const std::vector<std::uint8_t>& rgba, int size, std::function<void()> open, std::function<void()> quit);
-void hideTrayIcon();
 
 // KDE on Wayland: the window where it was. Wayland lets no program place its own window, so
 // KWin put Tormix's in the middle each time it was shown (from the tray, at a start). A KWin

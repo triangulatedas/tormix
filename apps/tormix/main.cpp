@@ -591,8 +591,7 @@ int main(int argc, char** argv) {
       tormix::desktop::showInDock(false);
       shown = false;
     };
-#if defined(__linux__)
-    // Tormix's own tray icon (platform_shell.hpp): SDL's needs GTK and appindicator.
+    // The tray icon while Tormix keeps running with its window closed (platform_shell.hpp).
     bool tray = false;
     auto updateTray = [&] {
       if (app.keepRunning() == tray) return;
@@ -601,35 +600,10 @@ int main(int argc, char** argv) {
         tray = false;
         return;
       }
-      constexpr int kTrayPx = 64;
+      constexpr int kTrayPx = 64;  // drawn at 22 points in the Mac's menu bar
       tray = tormix::desktop::showTrayIcon(tormix::desktop::logoPixels(kTrayPx, false), kTrayPx,
                                            [] { openWindow = true; }, [] { quit = true; });
     };
-#else
-    SDL_Tray* tray = nullptr;
-    auto updateTray = [&] {
-      if (app.keepRunning() == (tray != nullptr)) return;
-      if (tray) {
-        SDL_DestroyTray(tray);
-        tray = nullptr;
-        return;
-      }
-      constexpr int kTrayPx = 64;  // drawn at 22 points
-      auto pixels = tormix::desktop::logoPixels(kTrayPx, false);
-      SDL_Surface* icon = SDL_CreateSurfaceFrom(kTrayPx, kTrayPx, SDL_PIXELFORMAT_RGBA32, pixels.data(), kTrayPx * 4);
-      tray = SDL_CreateTray(icon, "Tormix");
-      if (icon) SDL_DestroySurface(icon);
-      if (!tray) return;
-      SDL_TrayMenu* menu = SDL_CreateTrayMenu(tray);
-      auto entry = [&](int at, const char* label, SDL_TrayCallback cb) {
-        SDL_TrayEntry* e = SDL_InsertTrayEntryAt(menu, at, label, SDL_TRAYENTRY_BUTTON);
-        if (e && cb) SDL_SetTrayEntryCallback(e, cb, nullptr);
-      };
-      entry(0, "Open Tormix", [](void*, SDL_TrayEntry*) { openWindow = true; });
-      entry(1, nullptr, nullptr);
-      entry(2, "Quit Tormix", [](void*, SDL_TrayEntry*) { quit = true; });
-    };
-#endif
     // Started by the login: straight to the menu bar (the notification area on Windows).
     const bool startHidden = app.keepRunning() && opts->screenshot.empty() && tormix::desktop::startedAtLogin();
     tormix::desktop::onReopen([] { openWindow = true; });
@@ -786,10 +760,8 @@ int main(int argc, char** argv) {
     keepWindowFrame();
 #if defined(__linux__)
     if (placeFromKwin) tormix::desktop::forgetWindowPlace();
-    if (tray) tormix::desktop::hideTrayIcon();
-#else
-    if (tray) SDL_DestroyTray(tray);
 #endif
+    if (tray) tormix::desktop::hideTrayIcon();
     tormix::desktop::onReopen({});
     tormix::desktop::routeAboutMenu({});  // the app goes away with this scope
     SDL_SetWindowHitTest(window, nullptr, nullptr);
