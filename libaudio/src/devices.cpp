@@ -360,7 +360,7 @@ std::string utf8(const wchar_t* w) {
 }  // namespace
 
 // The system's active audio endpoints, by name ("Main L/R (2- Quantum HD 8)"): a device that
-// is switched off or unplugged has none. Where Windows can't be asked: true, as before.
+// is switched off or unplugged has none. Where Windows can't be asked: true (taken as there).
 bool systemDevicePresent(std::string_view setting) {
   constexpr PROPERTYKEY kFriendlyName{{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
   const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);  // already set up another way: usable all the same

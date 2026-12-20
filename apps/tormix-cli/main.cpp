@@ -1691,7 +1691,7 @@ int cmdQuantumProbe(const Options& o) {
       for (std::size_t i = 0; i < s->inputMeters.size(); ++i) {
         const float v = s->inputMeters[i];
         if (!(v > 0.0f)) continue;
-        line += std::format("  {} {:.0f}", i + 1, 20.0 * std::log10(static_cast<double>(v)));
+        line += std::format("  {} {:.0f}", i + 1, tormix::platform::gainToDb(static_cast<double>(v)));
       }
       std::println("{}", line.empty() ? "  (silence)" : line);
       std::this_thread::sleep_for(500ms);

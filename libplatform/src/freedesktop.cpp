@@ -12,7 +12,6 @@
 #include <cctype>
 #include <cerrno>
 #include <cstdlib>
-#include <ctime>
 #include <format>
 #include <system_error>
 
@@ -66,14 +65,7 @@ fs::path mountPoint(const fs::path& p, dev_t dev) {
   return at;
 }
 
-std::string deletionDate() {
-  const std::time_t now = std::time(nullptr);
-  std::tm local{};
-  localtime_r(&now, &local);
-  char buf[32];
-  std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%S", &local);
-  return buf;
-}
+std::string deletionDate() { return localTime("%Y-%m-%dT%H:%M:%S"); }
 
 std::string reason(int err) { return std::generic_category().message(err); }
 

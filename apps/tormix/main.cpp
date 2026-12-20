@@ -451,8 +451,8 @@ int main(int argc, char** argv) {
     std::println(stderr, "SDL_Init failed: {}", SDL_GetError());
     return 1;
   }
-  // OpenGL 3.2 core everywhere: the oldest core profile (asking for 3.0 core, as before off the
-  // Mac, is no profile at all). macOS also wants it forward compatible.
+  // OpenGL 3.2 core everywhere: the oldest core profile (3.0 core is no profile at all).
+  // macOS also wants it forward compatible.
   const char* glsl = "#version 150";
 #if defined(__APPLE__)
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);

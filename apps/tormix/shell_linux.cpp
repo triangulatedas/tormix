@@ -275,7 +275,7 @@ void adoptLoginEntry() {
   if (ec || exe != fs::path(TORMIX_INSTALLED_EXE) || !startsAtLogin()) return;
   const auto file = autostartFile();
   const auto now = platform::readFile(file).value_or(std::string{});
-  // Best effort: an entry not taken over keeps starting the build it names, as before.
+  // Best effort: an entry not taken over keeps starting the build it names.
   if (const std::string entry = loginEntry(exe); now != entry) (void)platform::writeFileAtomic(file, entry);
 }
 

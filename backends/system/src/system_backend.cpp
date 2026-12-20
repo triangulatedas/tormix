@@ -614,7 +614,7 @@ class SystemBackend final : public IMixerBackend {
     const auto level = [](int n) { return std::format("mix.main.input.{}.level", n); };
     const auto mute = [](int n) { return std::format("mix.main.input.{}.mute", n); };
     if (const auto v = audio::computer::takeVolumeChange()) {
-      const float pos = v->linear <= 0.0f ? 0.0f : static_cast<float>(dbToFader(20.0 * std::log10(v->linear)));
+      const float pos = v->linear <= 0.0f ? 0.0f : static_cast<float>(dbToFader(platform::gainToDb(static_cast<double>(v->linear))));
       std::scoped_lock lock(mutex_);
       if (!model_) return;
       for (const int n : {first, second}) {
