@@ -83,6 +83,8 @@ class SoftSynths {
   [[nodiscard]] std::string streamDevice() const { return rack_.output().isOpen() ? rack_.output().device() : std::string{}; }
   [[nodiscard]] int streamInputs() const { return rack_.output().inputChannels(); }
   [[nodiscard]] int streamChannels() const { return rack_.output().isOpen() ? rack_.output().channels() : 0; }
+  // Each output channel's peak since the last call (audio::Output::takeChannelPeaks).
+  [[nodiscard]] std::vector<float> takeOutputPeaks() { return rack_.output().takeChannelPeaks(); }
   void detach(midi::Engine& engine);  // before the engine goes
 
   // A copy of an instrument for an export (docs/EXPORT.md, "Master"): loaded offline at

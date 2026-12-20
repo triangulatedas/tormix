@@ -771,8 +771,18 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    then 0). Line output volume (2026-12-20): Line 3/4 (not on the knob) from -14 to -17 dB and
    back, both lines, confirmed and read back (raw 113, 110, 113). Routing (2026-12-20): To
    computer 18 from ADAT 8 to Off and back (raw 18, 0, 18), only that destination written, the
-   other outputs' routing the same afterwards. Not yet: mute, standalone and the knob switch
-   (built and tested with simulated controls; ask first). Clock source (2026-12-20):
+   other outputs' routing the same afterwards. Mute, standalone and the knob switch
+   (2026-12-20, the user's go-ahead): standalone on/off/on, monitor mute off/on/off, Line 3/4's
+   knob switch off/on/off, each confirmed and read back by `amixer`. The knob switch has a side
+   effect on Linux: the driver sets the outputs' own level to the knob's when they go to the
+   knob, and keeps it when they come back (Line 3/4 came back at -35 dB, not -14; set back by
+   hand). Now the backend notes a pair's own level and mute when Tormix sends it to the knob and
+   puts them back when it comes off (every system: the planner copies the knob's level as the
+   driver does). Known only for switches made through Tormix while connected.
+   Shown since (2026-12-20): Settings > Audio says which playback pair Tormix plays into ("Into:
+   Playback 3/4"), and the playback strips of the interface Tormix plays through meter Tormix's
+   own output (`Output::takeChannelPeaks`), which the Scarlett 2nd gen can't meter for a pair
+   no output takes. Clock source (2026-12-20):
    the driver's USB clock selector ("Clock Source Clock Source", its choices as the device
    names them) is the parameter `device.clockSource`, as the Quantum's, a setting that goes
    into exports; read on the 18i20: ADAT, locked. Over direct USB (macOS, Windows) the system's
@@ -855,11 +865,22 @@ Then Windows 11, same order (build, shell, MIDI via Windows MIDI Services, ASIO/
 HWND plug-in windows, Quantum via Universal Control for Windows, Scarlett via the
 Focusrite driver's own channel: direct USB is not possible there).
 
-## Open questions
+## Questions settled (2026-12-20)
 
-- Desktop session: KDE Plasma on Wayland (TriOS). Plug-in windows need XWayland; check
-  they sit well next to Tormix's Wayland window.
-- Audio path: JACK through PipeWire proposed (all of an interface's channels, low latency,
-  shared with the DAW); not confirmed yet.
-- Package format: a PKGBUILD (decided 2026-12-19); TriOS may ship it later.
-- How the repo gets to the rig's TriOS machine (the GitHub remote, as here?).
+- Desktop session: KDE Plasma on Wayland (TriOS) and GNOME on Wayland (Ubuntu 26.04) both work;
+  plug-in windows run in XWayland beside Tormix's Wayland window (checked on both).
+- Audio path: JACK through PipeWire (`pipewire-jack`), with each interface in PipeWire's Pro
+  Audio profile (WirePlumber rules in the package for the Quantum and the Scarletts): all
+  channels, 2.7 ms at 128 frames, shared with other programs.
+- Packages: a PKGBUILD for TriOS and a .deb for Ubuntu (repo.trisec.no); releases from main.
+- The rig machine: the Ubuntu laptop took the rig parts (2026-12-20), from the GitHub remote.
+
+## Left on Linux (2026-12-20)
+
+- Merging `port/linux` into main: when the user says so.
+- Parked by the user: which module sits on which ESI/MIDISPORT port; Steinberg's plug-ins in
+  Wine; the Mac rig's export and import (the user's).
+- Seen once, not understood: seven empty audio takes after the first recording (step 5).
+- The Quantum: auto gain and the input link not tried on the device; the HD 2 when it comes.
+- The Scarlett's inputs other than In 1-8 can't be recorded by name on Linux (the kernel driver
+  gives no channel names; its routing could name them).

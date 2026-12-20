@@ -535,10 +535,29 @@ void App::drawReturnStrip(surface::DeviceLayout& layout, const Mix& mix, float h
 }
 
 std::optional<ui::MeterView> App::meterView(const std::string& id) {
-  const auto level = session().meter(id);
-  if (!level) return std::nullopt;
+  auto level = session().meter(id);
   const auto& m = session().model();
+  // A playback channel of the interface Tormix plays through: Tormix's own level there too,
+  // which the device may not meter (a Scarlett's playback that no output takes).
+  if (const auto own = ownPlaybackLevel(id)) level = std::max(level.value_or(0.0f), *own);
+  if (!level) return std::nullopt;
   return meters_.smooth((m ? m->info.id : std::string{}) + "/" + id, *level);  // per device
+}
+
+std::optional<float> App::ownPlaybackLevel(const std::string& meterId) const {
+  const auto& m = session().model();
+  if (!m || outputPeaks_.empty() || m->info.id != midi_->streamMixer() || !meterId.starts_with("input.")) return std::nullopt;
+  int number = 0;
+  const auto digits = std::string_view(meterId).substr(6);
+  if (std::from_chars(digits.data(), digits.data() + digits.size(), number).ec != std::errc{}) return std::nullopt;
+  // The k-th playback channel is the stream's k-th output.
+  std::size_t k = 0;
+  for (const auto& ch : m->inputs) {
+    if (ch.kind != ChannelKind::Playback) continue;
+    if (ch.number == number) return k < outputPeaks_.size() ? std::optional<float>(outputPeaks_[k]) : std::nullopt;
+    ++k;
+  }
+  return std::nullopt;
 }
 
 std::optional<App::StripFader> App::stripFader(const char* id, const std::string& levelId, float w, float valueH, ImU32 accent,

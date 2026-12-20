@@ -438,6 +438,7 @@ Plan planChanges(const Model& m, const DeviceState& state, std::span<const Chang
     plan.save = true;
   };
   auto s16 = [](int db) { return static_cast<std::uint32_t>(static_cast<std::uint16_t>(static_cast<std::int16_t>(db))); };
+  auto knob = state.lineKnob;  // as this batch's own knob switches leave it
 
   for (const auto& ch : changes) {
     if (ch.route && static_cast<std::size_t>(ch.route->first) < routing.size()) {
@@ -456,7 +457,7 @@ Plan planChanges(const Model& m, const DeviceState& state, std::span<const Chang
     if (ch.output) {
       const auto& o = *ch.output;
       const auto left = static_cast<std::uint32_t>((o.pair - 1) * 2);
-      if (o.what == Change::Output::What::Volume && outputsRead && state.lineKnob[left]) {
+      if (o.what == Change::Output::What::Volume && outputsRead && knob[left]) {
         plan.errors.push_back(std::format("{} follows the monitor knob: turn that off to set its volume here",
                                           outputPairName(m, o.pair)));
       } else {
@@ -473,6 +474,7 @@ Plan planChanges(const Model& m, const DeviceState& state, std::span<const Chang
               config(c.lineOutVolume + line * 2, 2, s16(state.knobDb), activate::LineOuts);
               config(c.muteSwitch + line, 1, state.mute ? 1 : 0, activate::LineOuts);
               config(c.swHwSwitch + line, 1, o.on ? 1 : 0, activate::SwHw);
+              if (line < knob.size()) knob[line] = o.on;
               break;
           }
         }

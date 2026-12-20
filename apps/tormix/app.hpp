@@ -168,6 +168,7 @@ class App {
   };
   std::optional<RigImport> rigImport_;
   bool askRigImport_ = false;
+  std::vector<float> outputPeaks_;  // Tormix's own output, per channel, this frame (linear)
   std::pair<std::string, std::string> streamMixerFor_;  // the stream device and device ids it was found for
   std::filesystem::path pendingRigImport_;
   // When status_ last changed (ImGui time): a new message shows in every view for a while,
@@ -222,6 +223,8 @@ class App {
   void drawPreamp(const Channel& ch, float width, const Channel* partner = nullptr);
   // An analog input with a working preamp (gain, 48V, pad). The Quantum's line inputs have a
   // preamp value that does nothing (preampactive off): they get the trim, as in Universal Control.
+  // Tormix's own level on a playback channel of the interface it plays through ("input.N"), if it is one.
+  [[nodiscard]] std::optional<float> ownPlaybackLevel(const std::string& meterId) const;
   [[nodiscard]] bool hasPreamp(int number, ChannelKind kind);
   // A trim that works: the Quantum reports one on its ADAT inputs too, but there it does
   // nothing (greyed out in Universal Control); only its analog inputs have one.

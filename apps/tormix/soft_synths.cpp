@@ -548,6 +548,23 @@ bool SoftSynths::drawAudioSettings(midi::Rig& rig, const AudioTarget& target) {
     ImGui::SetTooltip("The audio device the software instruments play into.\n"
                       "Tormix uses it at the rate it already runs at (set in Universal Control or the DAW)");
 
+  // Which of its playback pairs Tormix's own sound arrives on (MidiView::instrumentsPair): the
+  // interface's routing or mixer decides where that is heard, which Tormix can't see.
+  label("Into");
+  {
+    const int channels = streamChannels();
+    const int pair = !rig.instruments.empty() ? rig.instruments.front().outputPair : channels > 0 && channels < 4 ? 0 : 2;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(std::format("Playback {}/{}", pair + 1, pair + 2).c_str());
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("%s", rig.instruments.empty()
+                                  ? "Where the recorder's playback and the click arrive on the interface.\n"
+                                    "Hear it by sending that pair to an output: in the interface's mixer\n"
+                                    "(the Quantum: its USB channel) or its routing (the Scarlett: Routing page)."
+                                  : "Where the first instrument plays, and with it the recorder's playback and\n"
+                                    "the click; each instrument's own pair is under Instruments.");
+  }
+
   // Buffer: how many samples the audio thread makes at a time.
   label("Buffer");
   static constexpr std::array kFrames{32, 64, 128, 256, 512};

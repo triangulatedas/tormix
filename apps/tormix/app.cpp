@@ -243,6 +243,7 @@ void App::update() {
           if (const auto& m = d.session->model(); m && audio::isInterface(device, m->info.name, m->info.serial)) mixer = m->info.id;
         midi_->setStreamMixer(std::move(mixer));
       }
+      outputPeaks_ = midi_->takeOutputPeaks();
     }
     midi_->setLoopbacks(loopbacks_.connect(recorder_.surfaceTracks(), midi_->instrumentsPair(), devices_,
                                            [this](MixerSession& s, std::string_view id, ParamValue v) { return setParam(s, id, v); }));

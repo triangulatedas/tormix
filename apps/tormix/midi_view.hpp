@@ -116,6 +116,8 @@ class MidiView {
   void setLoopbacks(std::map<std::string, RecorderAudio::Stream::Loopback> l) { loopbacks_ = std::move(l); }
   // The mixer device whose interface the audio stream is open on ("" = none known).
   void setStreamMixer(std::string id) { streamMixer_ = std::move(id); }
+  [[nodiscard]] const std::string& streamMixer() const { return streamMixer_; }
+  [[nodiscard]] std::vector<float> takeOutputPeaks() { return soft_.takeOutputPeaks(); }
   [[nodiscard]] std::string streamDevice() const { return soft_.streamDevice(); }
   [[nodiscard]] double instrumentsLevelDb() const { return rig_.audio.levelDb; }  // Settings > Audio
   // The USB pair Tormix's instruments play into (0-based first channel: 2 = USB 3/4). Without

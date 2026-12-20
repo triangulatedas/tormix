@@ -12,6 +12,8 @@
 #endif
 
 #include <algorithm>
+#include <cmath>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -94,6 +96,7 @@ struct Output::Impl {
   std::atomic<std::uint64_t> underruns{0};
   std::atomic<unsigned> blockRate{0};  // the rate, for the audio thread
   std::atomic<float> load{0.0f}, peakLoad{0.0f};
+  std::array<std::atomic<float>, kMaxPeakChannels> peaks{};  // per output channel, since taken
   Latency latency;  // as the driver tells it, at open
   // The device went away (unplugged, switched off): set by Core Audio's thread; the owner
   // sees the stream as closed and closes it on its own thread (RtAudio is patched not to).
@@ -144,6 +147,15 @@ struct Output::Impl {
     if (underflow) self->underruns.fetch_add(1, std::memory_order_relaxed);
     if (buf) std::memset(buf, 0, sizeof(float) * frames * static_cast<unsigned>(self->channels));
     if (self->render) self->render(in, in ? self->inChannels : 0, buf, self->channels, static_cast<int>(frames));
+    if (buf) {
+      const int n = std::min(self->channels, kMaxPeakChannels);
+      for (int ch = 0; ch < n; ++ch) {
+        float p = 0.0f;
+        for (unsigned f = 0; f < frames; ++f) p = std::max(p, std::abs(buf[f * static_cast<unsigned>(self->channels) + static_cast<unsigned>(ch)]));
+        auto& slot = self->peaks[static_cast<std::size_t>(ch)];
+        if (p > slot.load(std::memory_order_relaxed)) slot.store(p, std::memory_order_relaxed);
+      }
+    }
     // The block's share of its own time; late when over all of it (and the device didn't say so).
     const unsigned rate = self->blockRate.load(std::memory_order_relaxed);
     if (rate > 0 && frames > 0) {
@@ -428,6 +440,12 @@ std::uint64_t Output::underruns() const {
 }
 float Output::load() const { return impl_->load.load(std::memory_order_relaxed); }
 float Output::takePeakLoad() { return impl_->peakLoad.exchange(0.0f, std::memory_order_relaxed); }
+std::vector<float> Output::takeChannelPeaks() const {
+  const int n = std::min(isOpen() ? impl_->channels : 0, kMaxPeakChannels);
+  std::vector<float> out(static_cast<std::size_t>(std::max(0, n)));
+  for (std::size_t ch = 0; ch < out.size(); ++ch) out[ch] = impl_->peaks[ch].exchange(0.0f, std::memory_order_relaxed);
+  return out;
+}
 
 // Without the driver's figures (other systems): the buffer, or what RtAudio reports if more.
 static double roughMs(RtAudio& rt, unsigned frames, unsigned rate) {

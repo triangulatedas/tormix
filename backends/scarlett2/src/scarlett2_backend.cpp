@@ -136,6 +136,11 @@ void Scarlett2Backend::run(std::stop_token stop) {
 
   auto lastSlow = std::chrono::steady_clock::time_point{};
   std::optional<std::chrono::steady_clock::time_point> saveAt;  // settings save due
+  struct OwnLevel {
+    int db = 0;
+    bool mute = false;
+  };
+  std::map<int, OwnLevel> ownLevel;  // output pairs sent to the knob from here: their own level then
   while (true) {
     if (stop.stop_requested()) break;
     const auto now = std::chrono::steady_clock::now();
@@ -199,9 +204,31 @@ void Scarlett2Backend::run(std::stop_token stop) {
     if (!changes.empty()) {
       std::vector<std::string> asked;
       std::vector<Change> batch;
+      auto knobNow = state.lineKnob;  // as this batch's own switches leave it (on and off in one batch)
       for (auto& [pid, c] : changes) {
         asked.push_back(pid);
         batch.push_back(c);
+        // A pair sent to the knob takes the knob's level (as the Linux driver does) and keeps it
+        // when it comes back: its own level and mute are noted on the way there and put back on
+        // the way back. Known only for switches made here, while connected.
+        if (!c.output || c.output->what != Change::Output::What::Knob) continue;
+        const auto line = static_cast<std::size_t>(c.output->pair - 1) * 2;
+        if (line + 1 >= knobNow.size() || line >= state.lineVolume.size() || line >= state.lineMute.size()) continue;
+        if (c.output->on && !knobNow[line]) {
+          ownLevel[c.output->pair] = {state.lineVolume[line], state.lineMute[line]};
+        } else if (!c.output->on && knobNow[line]) {
+          if (const auto own = ownLevel.find(c.output->pair); own != ownLevel.end()) {
+            Change volume, mute;
+            volume.output = Change::Output{.pair = c.output->pair, .what = Change::Output::What::Volume, .db = own->second.db};
+            mute.output = Change::Output{.pair = c.output->pair, .what = Change::Output::What::Mute, .on = own->second.mute};
+            batch.push_back(volume);
+            batch.push_back(mute);
+            log(LogEvent::Level::Info, std::format("Scarlett: {} off the knob, back to its own {} dB{}", outputPairName(dev->model(), c.output->pair),
+                                                   own->second.db, own->second.mute ? ", muted" : ""));
+            ownLevel.erase(own);
+          }
+        }
+        knobNow[line] = knobNow[line + 1] = c.output->on;
       }
       std::string writeError;
       if (auto r = dev->readRouting(); !r) {
@@ -235,6 +262,7 @@ void Scarlett2Backend::run(std::stop_token stop) {
       // Unplugged, or someone else took it: start over.
       log(LogEvent::Level::Warn, "Scarlett lost: " + error);
       saveAt.reset();  // a save due was for the device as it was; whatever comes next reads afresh
+      ownLevel.clear();  // likewise the levels noted
       close(error);
       if (!sleepFor(stop, 2s)) break;
       continue;

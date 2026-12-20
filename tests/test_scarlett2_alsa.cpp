@@ -85,6 +85,12 @@ struct FakeControls final : AlsaControls {
     if (it == controls.end()) return std::unexpected(std::format("no control \"{}\"", name));
     std::ranges::fill(it->second.values, value);
     writes.emplace_back(std::string(name), value);
+    // As the driver: a line switched to the knob takes the knob's level.
+    if (name.starts_with("Line Out ") && name.ends_with("Volume Control Playback Enum") && value == 1) {
+      const auto line = std::string(name.substr(9, 2));
+      for (auto& [n, c] : controls)
+        if (n.starts_with("Line " + line) && n.ends_with("Playback Volume")) std::ranges::fill(c.values, at("Master HW Playback Volume"));
+    }
     return {};
   }
   std::vector<std::string> items(std::string_view name) override {
@@ -257,6 +263,40 @@ TEST_CASE("scarlett2 backend: through the driver's controls") {
       *backend, seen, [](const ValueChangedEvent& e) { return e.paramId == "output.2.volume"; });
   REQUIRE(changed);
   CHECK(f->at("Line 03 Playback Volume") == 127);
+  backend->stop();
+}
+
+TEST_CASE("scarlett2 backend: off the knob again, a pair gets back the level it had") {
+  FakeControls* f = nullptr;
+  auto backend = createScarlett2Backend({}, {}, ConnectionOpener([&f]() -> std::expected<std::unique_ptr<Connection>, std::string> {
+                                          auto controls = std::make_unique<FakeControls>();
+                                          controls->at("Line 03 Playback Volume") = 113;  // -14 dB, its own; the knob at -36
+                                          controls->at("Line 04 Playback Volume") = 113;
+                                          f = controls.get();
+                                          return connectAlsa(std::move(controls), m18i20(), "02002675");
+                                        }),
+                                        std::chrono::milliseconds(50));
+  REQUIRE(backend->start());
+  std::vector<BackendEvent> seen;
+  REQUIRE(test::waitEvent<ConnectedEvent>(*backend, seen));
+  auto knob = [&](bool on) {
+    REQUIRE(backend->set("", "output.2.knob", on ? 1.0f : 0.0f));
+    REQUIRE(test::waitEvent<ValueChangedEvent>(*backend, seen, [&](const ValueChangedEvent& e) {
+      return e.paramId == "output.2.knob" && std::get<float>(e.value) == (on ? 1.0f : 0.0f);
+    }));
+  };
+  knob(true);
+  CHECK(f->at("Line 03 Playback Volume") == 91);  // the knob's, as the driver does
+  knob(false);
+  CHECK(f->at("Line Out 03 Volume Control Playback Enum") == 0);
+  CHECK(f->at("Line 03 Playback Volume") == 113);  // its own again
+  CHECK(f->at("Line 04 Playback Volume") == 113);
+  CHECK(f->at("Line 03 Mute Playback Switch") == 0);
+  // On and off at once (one batch, as a quick double click): back to its own level all the same.
+  REQUIRE(backend->set("", "output.2.knob", 1.0f));
+  REQUIRE(backend->set("", "output.2.knob", 0.0f));
+  REQUIRE(test::waitEvent<LogEvent>(*backend, seen, [](const LogEvent& e) { return e.message.contains("back to its own -14 dB"); }));
+  CHECK(f->at("Line 03 Playback Volume") == 113);
   backend->stop();
 }
 
