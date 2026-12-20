@@ -3,6 +3,7 @@
 #if defined(__linux__)
 
 #include "tormix/platform/paths.hpp"
+#include "tormix/platform/text.hpp"
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -39,14 +40,11 @@ std::string uriToPath(std::string_view uri) {
   constexpr std::string_view kFile = "file://";
   if (!uri.starts_with(kFile)) return {};
   uri.remove_prefix(kFile.size());
-  auto hex = [](char c) {
-    return std::isdigit(static_cast<unsigned char>(c)) ? c - '0' : std::tolower(static_cast<unsigned char>(c)) - 'a' + 10;
-  };
   std::string out;
   for (std::size_t i = 0; i < uri.size(); ++i) {
-    if (uri[i] == '%' && i + 2 < uri.size() && std::isxdigit(static_cast<unsigned char>(uri[i + 1])) &&
-        std::isxdigit(static_cast<unsigned char>(uri[i + 2]))) {
-      out += static_cast<char>(hex(uri[i + 1]) * 16 + hex(uri[i + 2]));
+    const auto byte = uri[i] == '%' && i + 2 < uri.size() ? parseUnsigned(uri.substr(i + 1, 2), 16) : std::nullopt;
+    if (byte) {
+      out += static_cast<char>(*byte);
       i += 2;
     } else {
       out += uri[i];

@@ -1,6 +1,7 @@
 #pragma once
 // Small ASCII text helpers (names, ids, matching).
 
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -14,6 +15,10 @@ namespace tormix::platform {
 
 // Whether `text` contains `part`, ignoring ASCII case. An empty `part` is contained.
 [[nodiscard]] bool containsNoCase(std::string_view text, std::string_view part);
+
+// All of `text` as a number in `base` (2..36): digits only, no sign, prefix or spaces;
+// nullopt otherwise ("" and "12x" included) and when it doesn't fit.
+[[nodiscard]] std::optional<unsigned long> parseUnsigned(std::string_view text, int base = 10);
 
 // Whether `a` and `b` are equal, ignoring ASCII case.
 [[nodiscard]] bool equalsNoCase(std::string_view a, std::string_view b);
