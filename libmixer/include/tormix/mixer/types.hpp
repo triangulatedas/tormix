@@ -102,7 +102,17 @@ struct DeviceModel {
 
   // After "input.N.name" or "mix.<id>.name" changed: update Channel::userLabel / Mix::label.
   void refreshLabel(std::string_view paramId);
+
+  // After "<id>.blockedChoices" changed (choices of <id> the device won't take now, a text with
+  // one line per choice: the reason, or empty): update <id>'s enumBlocked. For limits that
+  // change while connected (the sample rate); fixed ones are enumBlocked from the start.
+  void refreshBlockedChoices(std::string_view paramId);
 };
+
+inline constexpr std::string_view kBlockedChoicesSuffix = ".blockedChoices";
+// The text for a "<id>.blockedChoices" parameter: one reason per choice ("" = it can be chosen),
+// "" when none is blocked.
+[[nodiscard]] std::string blockedChoicesText(const std::vector<std::string>& reasons);
 
 // Odd/even neighbour of a channel: 1<->2, 3<->4, ...
 [[nodiscard]] constexpr int pairNeighbour(int channel) { return channel % 2 == 1 ? channel + 1 : channel - 1; }

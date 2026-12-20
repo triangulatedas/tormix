@@ -250,8 +250,9 @@ Sent as Universal Control sends them, one message per change, each answered by a
 status read shows the value. Tried on the HD 8 (2026-12-19), each changed and put back, read back
 from the status each time: LED brightness, dim amount, mute button mode, main and phones volumes,
 phones 1/2 and S/PDIF sources, mute, dim, speaker switching (mode, then id 6 = 1 as the service
-does) and the speakers, In 5 trim, In 7 gain, In 3 HPF, In 5 pad. Not tried on the device: 48V,
-auto gain (it sets the gain itself), the link.
+does) and the speakers, In 5 trim, In 7 gain, In 3 HPF, In 5 pad. 48V (2026-12-20, In 1, a jack
+plugged in, the user's go-ahead): on and off, the status showed In 1 and In 2 (linked) both
+change. Not tried on the device: auto gain (it sets the gain itself), the link.
 - **The mix** (`mprm`): Tormix keeps faders, pans, mutes, solos, sends and masters, and sends the
   gains a change makes (the whole matrix the first time, after the mixer is turned on, and at
   every connect once it holds the mix; none while bypassed).

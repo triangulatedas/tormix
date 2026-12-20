@@ -195,6 +195,21 @@ std::vector<Param> audioParams(const usb::Device& d, const usb::StatusLayout& l,
     }
     if (why) out.push_back(text(std::format("input.{}.blocked", i + 1), *why));
   }
+  // The mixes the rate turns off, as choices of the phones' and S/PDIF's sources.
+  const auto mixes = usb::mixNames(l, d.captureChannels, d.playbackChannels);
+  std::vector<std::string> mixBlocked(mixes.size());
+  for (std::size_t k = 0; k < l.mixes.size() && k < mixes.size(); ++k)
+    for (const auto& limit : l.rateLimits) {
+      const auto& first = l.mixes[k];
+      const bool off = std::ranges::any_of(limit.off, [&](const auto& c) { return c.capture == first.capture && c.index == first.index; });
+      if (off && a.rate > limit.aboveHz && mixBlocked[k].empty())
+        mixBlocked[k] = std::format("{} is off above {}", mixes[k], rateText(limit.aboveHz));
+    }
+  out.push_back(text("device.phones1_src.blockedChoices", blockedChoicesText(mixBlocked)));
+  out.push_back(text("device.phones2_src.blockedChoices", blockedChoicesText(mixBlocked)));
+  auto spdif = mixBlocked;
+  spdif.emplace_back();  // "S/PDIF Out": its own input, never off
+  out.push_back(text("device.spdifSource.blockedChoices", blockedChoicesText(spdif)));
   return out;
 }
 
@@ -366,6 +381,9 @@ std::expected<std::vector<usb::Message>, std::string> usbWrite(const DeviceModel
     return std::unexpected(std::format("'{}' is read-only: Tormix doesn't write it to the Quantum", paramId));
   if (const auto* b = m.find(std::format("{}.blocked", paramId)))
     if (const auto* why = std::get_if<std::string>(&b->value); why && !why->empty()) return std::unexpected(*why);
+  if (const auto* f = std::get_if<float>(&value); f && p->info.kind == ParamKind::Enum)
+    if (const auto i = enumIndex(*f, p->info.enumLabels.size()); i && *i < p->info.enumBlocked.size() && !p->info.enumBlocked[*i].empty())
+      return std::unexpected(p->info.enumBlocked[*i]);
   if (const auto in = inputSetting(paramId); in && in->second == "name") {
     // "" is the name Universal Control gives the input.
     const auto* name = std::get_if<std::string>(&value);
@@ -497,6 +515,7 @@ DeviceModel usbDeviceModel(const usb::Device& d, const usb::StatusLayout& l, con
     auto p = choice("device.mixerMode", std::move(labels), static_cast<std::int32_t>(fits.front()));
     p->info.readOnly = false;
     m.params.insert_or_assign(p->info.id, std::move(*p));
+    for (auto& [id, why] : usbMixBlocked(l, fits.front())) m.params.insert_or_assign(id, text(id, std::move(why)));
   }
   // Inputs that are always a pair (S/PDIF, the computer's): linked, and it can't be changed.
   for (std::size_t i = 0; i < l.inputs.size(); ++i)
@@ -505,6 +524,7 @@ DeviceModel usbDeviceModel(const usb::Device& d, const usb::StatusLayout& l, con
       m.params.insert_or_assign(id, makeParam(id, ParamKind::Toggle, 1.0f));
     }
   m.refreshStereoPairs();
+  for (const auto& [id, p] : m.params) m.refreshBlockedChoices(id);
   // The mix: Tormix's copy, or Universal Control's default where it has none.
   for (const auto& [id, v] : usbFullMix(m, l, copy)) {
     Param p = isLevel(id) ? level(id, kFaderFloorDb, 10.0, "gain", Curve::Fader, usbMixToModel(id, v))
@@ -513,6 +533,26 @@ DeviceModel usbDeviceModel(const usb::Device& d, const usb::StatusLayout& l, con
     m.params.insert_or_assign(id, std::move(p));
   }
   return m;
+}
+
+std::vector<std::pair<std::string, std::string>> usbMixBlocked(const usb::StatusLayout& l, std::optional<std::size_t> mode) {
+  std::vector<std::pair<std::string, std::string>> out;
+  const auto* now = mode && *mode < l.mixerModes.size() ? &l.mixerModes[*mode] : nullptr;
+  for (std::size_t k = 0; k < l.mixes.size(); ++k) {
+    std::string why;
+    if (now && !now->bypass && std::ranges::contains(now->silentMixes, static_cast<std::uint8_t>(k))) {
+      // A mode that feeds it, to say where to look.
+      const auto feeds = std::ranges::find_if(l.mixerModes, [&](const usb::StatusLayout::MixerMode& x) {
+        return !x.bypass && !std::ranges::contains(x.silentMixes, static_cast<std::uint8_t>(k));
+      });
+      why = feeds == l.mixerModes.end()
+                ? std::format("The mixer doesn't feed it in {}", now->label)
+                : std::format("The mixer doesn't feed it in {}: Mixer mode {} does (its sends are kept)", now->label,
+                              feeds->label);
+    }
+    out.emplace_back(std::format("mix.{}.blocked", k == 0 ? std::string("main") : std::format("aux{}", k)), std::move(why));
+  }
+  return out;
 }
 
 std::vector<std::pair<std::string, ParamValue>> usbValues(const usb::Device& d, const usb::StatusLayout& l,
@@ -929,6 +969,7 @@ void QuantumUsbBackend::run(std::stop_token stop) {
         if (it == values.end() || (it->second == v && !confirm.contains(pid))) continue;  // only parameters in the snapshot
         it->second = v;
         if (auto* p = model_.find(pid)) p->value = v;
+        model_.refreshBlockedChoices(pid);
         events_.push(ValueChangedEvent{id, pid, std::move(v)});
       }
       for (const auto& pid : confirm) {
@@ -965,6 +1006,18 @@ void QuantumUsbBackend::run(std::stop_token stop) {
         sent.reset();  // turned on or changed elsewhere: whoever did may have written its own mix
         events_.push(ValueChangedEvent{id, p->info.id, p->value});
         otherMode.reset();
+      }
+    }
+    {
+      // The mixes the mixer mode doesn't feed, after it changed (set here, or followed above).
+      std::lock_guard lock(m_);
+      const auto* mode = model_.find("device.mixerMode");
+      for (auto& [pid, why] : usbMixBlocked(*layout, mode ? enumIndex(*mode) : std::nullopt)) {
+        auto it = values.find(pid);
+        if (it == values.end() || it->second == ParamValue{why}) continue;
+        it->second = why;
+        if (auto* p = model_.find(pid)) p->value = why;
+        events_.push(ValueChangedEvent{id, pid, std::move(why)});
       }
     }
     events_.push(MetersEvent{id, usbMeters(*layout, *status)});

@@ -99,6 +99,11 @@ using UsbMix = std::map<std::string, float, std::less<>>;
 
 // "48 kHz", "44.1 kHz"; for 0, that it isn't known yet.
 [[nodiscard]] std::string rateText(unsigned hz);
+// "mix.<id>.blocked" for every mix: why the mixer doesn't feed it in mixer mode `mode` (an index
+// into layout.mixerModes), or "" when it does. In Analog Out the ADAT Out mixes are silent;
+// their sends are kept for when they play again.
+[[nodiscard]] std::vector<std::pair<std::string, std::string>> usbMixBlocked(const usb::StatusLayout& l,
+                                                                           std::optional<std::size_t> mode);
 // "input.N" in the layout's input order; the output meters as the layout names them:
 // "mix.main.l"/".r", "mix.auxK.l"/".r", the S/PDIF output "output.spdif.l"/".r" (all 0 while the
 // mixer is off), any the layout doesn't name "x.meter.<index>".

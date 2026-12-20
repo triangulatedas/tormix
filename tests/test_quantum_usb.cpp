@@ -1182,6 +1182,81 @@ TEST_CASE("quantum usb model: clock, rate, and the channels off above 96 kHz") {
   CHECK(m.find("input.19.blocked") == nullptr);
 }
 
+TEST_CASE("quantum usb model: the phones' and S/PDIF's ADAT Out 9-16 choices off above 96 kHz") {
+  auto q = std::make_shared<FakeQuantum>();
+  const auto d = fakeDevice(q);
+  const auto* l = findLayout(0x0210);
+  REQUIRE(l != nullptr);
+  auto s = parseStatus(q->status, *l);
+  REQUIRE(s);
+  AudioState a{.clocks = {"Internal"}, .clock = 0, .clockValid = {true}, .rate = 48000};
+  auto m = tormix::quantum::usbDeviceModel(d, *l, *s, a);
+  const auto* phones = m.find("device.phones1_src");
+  REQUIRE(phones != nullptr);
+  CHECK(phones->info.enumBlocked.empty());
+  const auto labels = phones->info.enumLabels;
+  const auto at = [&](std::string_view name) {
+    return static_cast<std::size_t>(std::ranges::find(labels, name) - labels.begin());
+  };
+  REQUIRE(at("ADAT Out 9/10") < labels.size());
+  REQUIRE(at("ADAT Out 15/16") < labels.size());
+
+  a.rate = 192000;
+  m = tormix::quantum::usbDeviceModel(d, *l, *s, a);
+  for (const auto* id : {"device.phones1_src", "device.phones2_src", "device.spdifSource"}) {
+    const auto& info = m.find(id)->info;
+    INFO(id);
+    REQUIRE(info.enumBlocked.size() == info.enumLabels.size());
+    CHECK(info.enumBlocked[at("ADAT Out 9/10")] == "ADAT Out 9/10 is off above 96 kHz");
+    CHECK(info.enumBlocked[at("ADAT Out 15/16")] == "ADAT Out 15/16 is off above 96 kHz");
+    CHECK(info.enumBlocked[at("ADAT Out 7/8")].empty());
+    CHECK(info.enumBlocked[0].empty());  // Main
+  }
+  CHECK(m.find("device.spdifSource")->info.enumBlocked.back().empty());  // S/PDIF Out
+  // Refused when chosen, with the reason.
+  const auto why = tormix::quantum::usbWrite(m, *l, "device.phones1_src", tormix::enumValue(at("ADAT Out 9/10"), labels.size()));
+  REQUIRE_FALSE(why);
+  CHECK(why.error() == "ADAT Out 9/10 is off above 96 kHz");
+  CHECK(tormix::quantum::usbWrite(m, *l, "device.phones1_src", tormix::enumValue(at("ADAT Out 7/8"), labels.size())));
+
+  // The rate goes back down while connected: the value changes, and a model that follows the
+  // values (a session) frees the choices again.
+  a.rate = 48000;
+  for (const auto& [id, v] : tormix::quantum::usbValues(d, *l, *s, a))
+    if (auto* p = m.find(id)) {
+      p->value = v;
+      m.refreshBlockedChoices(id);
+    }
+  CHECK(m.find("device.phones1_src")->info.enumBlocked.empty());
+}
+
+TEST_CASE("quantum usb model: the mixes the mixer mode doesn't feed") {
+  const auto* l = findLayout(0x0210);
+  REQUIRE(l != nullptr);
+  auto why = [&](std::optional<std::size_t> mode, std::string_view id) {
+    for (const auto& [pid, text] : tormix::quantum::usbMixBlocked(*l, mode))
+      if (pid == id) return text;
+    FAIL("no " << id);
+    return std::string{};
+  };
+  // Modes by index: 0 Mixer Bypass, 1 Analog + ADAT, 2 Analog Out.
+  REQUIRE(l->mixerModes.size() == 3);
+  CHECK(tormix::quantum::usbMixBlocked(*l, 1).size() == l->mixes.size());
+  for (std::size_t k = 0; k < l->mixes.size(); ++k) {
+    const auto id = k == 0 ? std::string("mix.main.blocked") : std::format("mix.aux{}.blocked", k);
+    CHECK(why(1, id).empty());
+    CHECK(why(0, id).empty());  // bypass: the app says the mixer is off, for every strip
+    CHECK(why(std::nullopt, id).empty());
+  }
+  // Analog Out: the ADAT Out mixes (5..12) only.
+  CHECK(why(2, "mix.aux5.blocked") ==
+        "The mixer doesn't feed it in Analog Out: Mixer mode Analog + ADAT does (its sends are kept)");
+  CHECK_FALSE(why(2, "mix.aux12.blocked").empty());
+  CHECK(why(2, "mix.aux4.blocked").empty());
+  CHECK(why(2, "mix.aux13.blocked").empty());
+  CHECK(why(2, "mix.main.blocked").empty());
+}
+
 namespace {
 struct FakeAudio final : AudioSide {
   std::shared_ptr<std::atomic<unsigned>> rate;

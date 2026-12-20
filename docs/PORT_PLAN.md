@@ -401,8 +401,12 @@ Rules between settings (done 2026-12-19): a setting the device ignores right now
 `<id>.blocked` text, the reason or "" (as `input.N.blocked`); the settings page greys it out and
 shows why. From the layout's `settingRules`: on the HD 8 `device.mainOutVolumeLink.blocked` while
 speaker switching is on (checked live). ADAT 9–16 above 96 kHz: the inputs via `input.N.blocked`;
-the ADAT Out 9/10..15/16 choices of the phones and S/PDIF sources come with the writes (a
-choice blocked by the rate needs the value, not the static `enumBlocked`).
+the ADAT Out 9/10..15/16 choices of the phones and S/PDIF sources (2026-12-20) via
+`<id>.blockedChoices`, a read-only text the backend updates like any value (one reason per
+choice); the session (`DeviceModel::refreshBlockedChoices`) turns it into the setting's
+`enumBlocked`, so the settings page greys them out when the rate goes above 96 kHz and frees
+them when it comes back down. Choosing one is refused, with the reason, by the session and by
+the backend.
 Writes, one kind at a time with the user's go-ahead, each read back on the device, the mix last
 (it overwrites the calibrated matrix):
 - LED brightness (done 2026-12-19): `device.ledBrightness` is writable; `SetP Appl` section 0
@@ -413,7 +417,8 @@ Writes, one kind at a time with the user's go-ahead, each read back on the devic
   (`usbWritable`, `usbWrite`). set() builds the messages from the model's current values and
   refuses what the device wouldn't take (greyed out, A off in "A - A + B", speakers with switching
   off, auto gain off). Tried on the HD 8, each changed and put back (QUANTUM_USB_PROTOCOL.md,
-  "Writes from Tormix"); 48V, auto gain and the link not tried on the device.
+  "Writes from Tormix"); 48V tried 2026-12-20 (In 1, a jack; In 1/2 linked, both followed);
+  auto gain and the link not tried on the device.
 - Mixer mode (2026-12-19): `device.mixerMode` (Mixer Bypass / Analog + ADAT / Analog Out, global
   14). Not in the status, but the output meters show it (QUANTUM_USB_PROTOCOL.md, "Global
   settings"): read on every status read, followed once another mode has held for a second;
@@ -422,6 +427,12 @@ Writes, one kind at a time with the user's go-ahead, each read back on the devic
   computer, so only the device knows its state.
   Turning the mixer on sends the mode alone; Universal Control also sends the whole gain matrix
   then, which waits for the mix writes.
+  Switched live by the user in the app (2026-12-20): the HD 8 took each mode and Tormix kept it
+  (the meters didn't pull it back). In Analog Out (Universal Control's "Sends") the ADAT Out
+  mixes are silent: each mix has a read-only `mix.<id>.blocked` that follows the mode, and the
+  mix picker greys those out ("not fed now", the reason on hover) and the aux master strip shows
+  the warning mark. Not hidden: their sends are kept and play again in Analog + ADAT. The inputs
+  (ADAT In, S/PDIF In) stay in the mixer in every mode.
 - Input names (2026-12-19): `input.N.name` (all 36), `SetP Appl` section 1 `St32` id 0, cut to 31
   bytes on a character boundary; "" is Universal Control's name ("In  1", "ADAT  3": its spacing,
   in the layout). The HD 8 can't tell them, so the computer holds them, as Universal Control
@@ -791,10 +802,10 @@ Ubuntu smoke test (2026-12-19), in an ubuntu:26.04 container on the Ubuntu 26.04
 (GNOME 50 on Wayland): builds with GCC 15.2, all 358 tests pass (ALSA and PipeWire reachable),
 and the app's mixer and recorder draw on GNOME (screenshot mode, own window buttons, ~110 fps).
 One warning only Ubuntu showed (its GCC turns on `_FORTIFY_SOURCE`: `(void)` doesn't silence
-`write()`'s unused result; `(void)!` does). Not yet tried on GNOME: the open dialog,
-notifications, plug-in windows and their scale. Works on Ubuntu's GNOME (2026-12-20): the tray
-(the icon in the top bar, AppIndicator extension; its menu), and the save dialog (Export rig:
-the rig, 40 MIDI ports, the HD 8's 758 and the 18i20's 490 settings in one file).
+`write()`'s unused result; `(void)!` does). Works on Ubuntu's GNOME (2026-12-20): the tray
+(the icon in the top bar, AppIndicator extension; its menu), the save dialog (Export rig: the
+rig, 40 MIDI ports, the HD 8's 758 and the 18i20's 490 settings in one file), the open dialog
+(Import rig), notifications and plug-in windows (checked by the user).
 
 Where the work happens (2026-12-18): steps 1–3, and what can be tried without the rig in 5
 and 6 (the computer's own audio, native plug-ins), on the Linux dev machine (TriOS, no rig).

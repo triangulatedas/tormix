@@ -92,6 +92,12 @@ std::string blockedWhy(const MixerSession& ses, std::initializer_list<int> chann
       if (const auto* s = std::get_if<std::string>(&p->value); s && !s->empty()) return *s;
   return {};
 }
+// Why the mixer doesn't feed a mix right now ("" = it does): its read-only mix.<id>.blocked.
+std::string mixBlockedWhy(const MixerSession& ses, const std::string& mixId) {
+  if (const auto* p = ses.param(std::format("mix.{}.blocked", mixId)))
+    if (const auto* s = std::get_if<std::string>(&p->value)) return *s;
+  return {};
+}
 // A warning triangle at the right of a strip's header, the reason on hover.
 void blockedMark(ImVec2 headerPos, float width, const std::string& why) {
   auto* dl = ImGui::GetWindowDrawList();
@@ -203,13 +209,25 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
     popupBelowItem();
     if (ImGui::BeginPopup("##mixlist")) {
       caption("FADERS CONTROL");
-      for (const auto* mix : faderMixes)
-        if (ui::dropItem(std::format("##fm{}", mix->id).c_str(), layout.mixLabelFor(*mix),
-                         mix->hardwareLabel == layout.mixLabelFor(*mix) ? std::string{} : mix->hardwareLabel, mix->id == layout.mix, 0,
-                         swatchOf(*mix))) {
+      for (const auto* mix : faderMixes) {
+        // A mix the mixer doesn't feed now (the Quantum's ADAT Out mixes in Analog Out): greyed,
+        // still choosable, as its sends are kept.
+        const auto why = mixBlockedWhy(session(), mix->id);
+        if (!why.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        const bool picked = ui::dropItem(std::format("##fm{}", mix->id).c_str(), layout.mixLabelFor(*mix),
+                                         !why.empty() ? std::string("not fed now")
+                                         : mix->hardwareLabel == layout.mixLabelFor(*mix) ? std::string{}
+                                                                                           : mix->hardwareLabel,
+                                         mix->id == layout.mix, 0, swatchOf(*mix));
+        if (!why.empty()) {
+          ImGui::PopStyleColor();
+          if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", why.c_str());
+        }
+        if (picked) {
           showMix(layout, mix->id);
           ImGui::CloseCurrentPopup();
         }
+      }
       ImGui::Separator();
       if (ImGui::BeginMenu("Aux mixes you use")) {
         ImGui::TextDisabled("Each gets a place here, a send knob on every channel and an aux master strip");
@@ -217,10 +235,16 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
         for (const auto& mix : m.mixes) {
           if (mix.id == "main") continue;
           bool use = layout.activeRoutes.contains(mix.id);
+          const auto why = mixBlockedWhy(session(), mix.id);
+          if (!why.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
           if (ImGui::Checkbox(std::format("{}##{}", mixTitle(mix), mix.id).c_str(), &use)) {
             if (use) layout.activeRoutes.insert(mix.id);
             else layout.activeRoutes.erase(mix.id);
             markLayoutDirty();
+          }
+          if (!why.empty()) {
+            ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", why.c_str());
           }
         }
         ImGui::EndMenu();
@@ -913,6 +937,7 @@ void App::drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, floa
   const ImVec2 hp = stripHeader(w, colors.header, label, colors.text, sub, colors.subText);
   headerMenu("##mixmenu", hp, w, mix != m.mixes.end() ? mix->hardwareLabel : layout.mix, {"mix." + layout.mix + ".name"},
              {"mix." + layout.mix + ".color"});
+  if (const auto why = mixBlockedWhy(session(), layout.mix); !why.empty()) blockedMark(hp, w, why);
 
   const std::string base = "mix." + layout.mix;
   ImGui::BeginDisabled(mixerBypassed(session()));
