@@ -8,6 +8,7 @@
 #include <mutex>
 #include <string_view>
 
+#include "recent.hpp"
 #include "tormix/platform/text.hpp"
 
 namespace tormix::audio::pw {
@@ -129,7 +130,9 @@ std::string nameInJson(std::string_view json) {
   return end == std::string_view::npos ? std::string{} : std::string(json.substr(at + 1, end - at - 1));
 }
 
-std::optional<Graph> graph() {
+namespace {
+
+std::optional<Graph> graphNow() {
   init();
   Look look;
   look.loop = pw_main_loop_new(nullptr);
@@ -158,6 +161,13 @@ std::optional<Graph> graph() {
   if (context) pw_context_destroy(context);
   pw_main_loop_destroy(look.loop);
   return out;
+}
+
+}  // namespace
+
+std::optional<Graph> graph() {
+  static Recent<std::optional<Graph>> recent(kKeepLook);
+  return recent.get(graphNow);
 }
 
 }  // namespace tormix::audio::pw

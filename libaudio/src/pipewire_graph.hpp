@@ -38,7 +38,8 @@ struct Graph {
   [[nodiscard]] bool belongsTo(const Node& node, std::string_view device) const;
 };
 
-// Asked anew each time (a few milliseconds); nothing when PipeWire isn't running or doesn't answer.
+// At most kKeepLook old (a look is a connection and a few milliseconds); nothing when PipeWire
+// isn't running or doesn't answer.
 std::optional<Graph> graph();
 // Keys of PipeWire's "default" metadata (on PW_ID_CORE); their values are nameJson()'s.
 inline constexpr const char* kDefaultSinkKey = "default.audio.sink";                // the output in use

@@ -1,5 +1,6 @@
 #include "tormix/audio/computer_sound.hpp"
 
+#include <memory>
 #include <mutex>
 #include <utility>
 
@@ -54,8 +55,17 @@ struct Sink {
   std::optional<Volume> interfaceVolume;
 };
 
+void destroy(Sink* s);
+struct DestroySink {
+  void operator()(Sink* s) const { destroy(s); }
+};
+using SinkPtr = std::unique_ptr<Sink, DestroySink>;
+
+// Making or taking away the output, one at a time. Making it takes PipeWire a few round trips,
+// so it is done holding this, not `mutex`, which the device list asks (replacedDefault()).
+std::mutex opening;
 std::mutex mutex;
-Sink* sink = nullptr;  // under `mutex`
+SinkPtr sink;  // under `mutex`
 
 int onProperty(void* data, std::uint32_t subject, const char* key, const char*, const char* value) {
   auto& s = *static_cast<Sink*>(data);
@@ -199,18 +209,19 @@ void destroy(Sink* s) {
 }
 
 bool openSink(const std::string& device, const std::string& interfaceNode) {
-  std::scoped_lock lock(mutex);
-  if (sink) return sink->device == device;
+  std::scoped_lock one(opening);
+  {
+    std::scoped_lock lock(mutex);
+    if (sink) return sink->device == device;
+  }
   pw::init();
-  auto* s = new Sink;
+  SinkPtr owned(new Sink);
+  Sink* s = owned.get();  // the listeners' data: it stays where it is
   s->device = device;
   s->interfaceNode = interfaceNode;
   s->loop = pw_thread_loop_new("tormix-computer", nullptr);
   if (s->loop) s->context = pw::makeContext(pw_thread_loop_get_loop(s->loop));
-  if (!s->context || pw_thread_loop_start(s->loop) != 0) {
-    destroy(s);
-    return false;
-  }
+  if (!s->context || pw_thread_loop_start(s->loop) != 0) return false;
   pw_thread_loop_lock(s->loop);
   s->core = pw::connect(s->context);
   bool ok = false;
@@ -249,19 +260,16 @@ bool openSink(const std::string& device, const std::string& interfaceNode) {
     }
   }
   pw_thread_loop_unlock(s->loop);
-  if (!ok) {
-    destroy(s);
-    return false;
-  }
-  sink = s;
+  if (!ok) return false;
+  std::scoped_lock lock(mutex);
+  sink = std::move(owned);
   return true;
 }
 
 }  // namespace
 
 bool open(const std::string& device) {
-  // The interface's own output node: the sink whose JACK client Tormix plays to. Looked up
-  // before `mutex` is taken: the device list asks replacedDefault(), which takes it.
+  // The interface's own output node: the sink whose JACK client Tormix plays to.
   std::string interfaceNode;
   if (const auto card = rt::jackCard(device); card && !card->play.empty())
     if (const auto graph = pw::graph())
@@ -274,15 +282,14 @@ bool open(const std::string& device) {
 }
 
 void close(const std::string& device) {
-  Sink* s = nullptr;
+  std::scoped_lock one(opening);
+  SinkPtr s;
   {
     std::scoped_lock lock(mutex);
     if (!sink || sink->device != device) return;
-    s = sink;
-    sink = nullptr;
+    s = std::move(sink);
   }
-  destroy(s);
-}
+}  // destroyed here, `mutex` free: taking it away waits for PipeWire too
 
 std::string device() {
   std::scoped_lock lock(mutex);

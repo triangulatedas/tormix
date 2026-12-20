@@ -5,6 +5,7 @@
 #include <jack/jack.h>
 
 #include "pipewire_graph.hpp"
+#include "recent.hpp"
 #include "tormix/audio/computer_sound.hpp"
 #endif
 
@@ -159,7 +160,7 @@ struct JackLook {
 
 // The devices on the JACK side, or nothing when no JACK server (PipeWire's) runs. Only physical
 // ports count: apps (a browser, Tormix itself), filters and monitor ports aren't devices.
-std::optional<JackLook> lookJack() {
+std::optional<JackLook> lookJackNow() {
   static std::once_flag quiet;
   std::call_once(quiet, [] {
     jack_set_error_function([](const char*) {});  // "cannot connect to server" when there is none
@@ -253,6 +254,12 @@ std::optional<JackLook> lookJack() {
 }
 
 }  // namespace
+
+// lookJackNow(), at most kKeepLook old.
+std::optional<JackLook> lookJack() {
+  static Recent<std::optional<JackLook>> recent(kKeepLook);
+  return recent.get(lookJackNow);
+}
 
 std::string jackClientPattern(const std::string& client) {
   std::string out = "^";
