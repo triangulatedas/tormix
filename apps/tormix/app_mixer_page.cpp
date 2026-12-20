@@ -48,6 +48,17 @@ constexpr ImU32 kPadColor = theme::kStatePad;
 constexpr ImU32 kLinkColor = theme::kStateLink;
 constexpr ImU32 kSoftLinkColor = theme::kStateSoftlink;
 
+// Whether a trim input (no preamp in the path) has 48V and PAD too, as the Quantum HD 8's do.
+// Then each strip has a row for those and a row for the linked meters, so the rows line up.
+bool trimHasPhantom(const MixerSession& s) {
+  const auto& m = s.model();
+  if (!m) return false;
+  return std::ranges::any_of(m->inputs, [&](const Channel& ch) {
+    const std::string in = std::format("input.{}", ch.number);
+    return s.param(in + ".trim") && s.param(in + ".phantom") && s.param(in + ".pad");
+  });
+}
+
 // A strip: a bordered child window, its body tinted when `body` is set.
 void beginStrip(const char* id, ImVec2 size, std::optional<ImU32> body) {
   if (body) ImGui::PushStyleColor(ImGuiCol_ChildBg, *body);
@@ -193,6 +204,26 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
   const bool hasMixes = !m.mixes.empty();  // a device without a mixer (an interface's routing only)
   for (const auto& mix : m.mixes)  // main, the chosen aux mixes, and whatever is shown right now
     if (mix.id == "main" || layout.activeRoutes.contains(mix.id) || mix.id == layout.mix) faderMixes.push_back(&mix);
+  // The aux mixes to use: each gets a send knob on every channel and an aux master strip.
+  auto auxChecklist = [&] {
+    ImGui::TextDisabled("Each gets a place here, a send knob on every channel and an aux master strip");
+    ImGui::Separator();
+    for (const auto& mix : m.mixes) {
+      if (mix.id == "main") continue;
+      bool use = layout.activeRoutes.contains(mix.id);
+      const auto why = mixBlockedWhy(session(), mix.id);
+      if (!why.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+      if (ImGui::Checkbox(std::format("{}##{}", mixTitle(mix), mix.id).c_str(), &use)) {
+        if (use) layout.activeRoutes.insert(mix.id);
+        else layout.activeRoutes.erase(mix.id);
+        markLayoutDirty();
+      }
+      if (!why.empty()) {
+        ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", why.c_str());
+      }
+    }
+  };
   if (hasMixes) {
     // One dropdown: the mix the faders control, then the aux mixes you use; the list of
     // aux mixes to use is in it too.
@@ -201,8 +232,7 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
     const auto curIt = std::ranges::find(m.mixes, layout.mix, &Mix::id);
     const Mix* cur = curIt != m.mixes.end() ? &*curIt : faderMixes.front();
     auto swatchOf = [&](const Mix& mix) { return mix.id == "main" ? theme::kControlOn : mixColor(mix.id); };
-    if (ui::dropButton("##mixdrop", cur->label, w, {ui::Icon::Fader, 0, swatchOf(*cur), 0}) || std::exchange(openRoutes_, false))
-      ImGui::OpenPopup("##mixlist");
+    if (ui::dropButton("##mixdrop", cur->label, w, {ui::Icon::Fader, 0, swatchOf(*cur), 0})) ImGui::OpenPopup("##mixlist");
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip(cur->id == "main" ? "Faders control the main mix" : "Faders control the sends to %s  (G toggles)",
                         mixTitle(*cur).c_str());
@@ -230,25 +260,16 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
       }
       ImGui::Separator();
       if (ImGui::BeginMenu("Aux mixes you use")) {
-        ImGui::TextDisabled("Each gets a place here, a send knob on every channel and an aux master strip");
-        ImGui::Separator();
-        for (const auto& mix : m.mixes) {
-          if (mix.id == "main") continue;
-          bool use = layout.activeRoutes.contains(mix.id);
-          const auto why = mixBlockedWhy(session(), mix.id);
-          if (!why.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-          if (ImGui::Checkbox(std::format("{}##{}", mixTitle(mix), mix.id).c_str(), &use)) {
-            if (use) layout.activeRoutes.insert(mix.id);
-            else layout.activeRoutes.erase(mix.id);
-            markLayoutDirty();
-          }
-          if (!why.empty()) {
-            ImGui::PopStyleColor();
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", why.c_str());
-          }
-        }
+        auxChecklist();
         ImGui::EndMenu();
       }
+      ImGui::EndPopup();
+    }
+    // The same checklist on its own, where a strip's SENDS asked for it (at the mouse).
+    if (std::exchange(openRoutes_, false)) ImGui::OpenPopup("##auxmixes");
+    if (ImGui::BeginPopup("##auxmixes")) {
+      caption("AUX MIXES YOU USE");
+      auxChecklist();
       ImGui::EndPopup();
     }
     tb.endGroup();
@@ -461,6 +482,12 @@ void App::drawSends(const DeviceModel& m, const surface::DeviceLayout& layout, i
   ImGui::Dummy(ImVec2(0, 4));
   Inset panel(w);
   caption("SENDS", w);
+  // The caption opens the list of aux mixes, so sends can be added and removed after the first.
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    ImGui::SetTooltip("Click: choose the aux mixes that get a send knob");
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) openRoutes_ = true;
+  }
   if (routes.empty()) {
     ImGui::PushID("pickroutes");
     if (ImGui::Button("Choose...", ImVec2(w, 0))) openRoutes_ = true;
@@ -496,7 +523,7 @@ void App::drawSends(const DeviceModel& m, const surface::DeviceLayout& layout, i
         changed = true;
       }
       if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s send: %s  (double-click = off)", layout.mixLabelFor(mix).c_str(), formatValue(*p).c_str());
+        ImGui::SetTooltip("%s send: %s  (double-click = off)", layout.mixLabelFor(mix).c_str(), shownValue(*p).c_str());
       linkedFloat(m, layout, id, changed, v);
     } else {
       ImGui::Dummy(ImVec2(col, d + ImGui::GetTextLineHeight()));
@@ -578,7 +605,7 @@ void App::busFader(const char* id, const std::string& base, float w, ImU32 accen
   const std::array meterIds{base + ".l", base + ".r"};
   if (const auto f = stripFader(id, levelId, w, ImGui::GetTextLineHeightWithSpacing(), accent, meterIds)) {
     floatControl(levelId, f->changed, f->value);
-    centeredText(formatValue(*f->param), w);
+    centeredText(shownValue(*f->param), w);
   }
 }
 
@@ -603,11 +630,13 @@ void App::drawPreamp(const Channel& ch, float w, const Channel* partner) {
   const std::string in = std::format("input.{}", ch.number);
   const float d = std::min(w, 46.0f);
   if (const auto& m = session().model(); m && !m->caps.preamps && !session().param(in + ".trim")) return;  // nothing to show
+  const bool twoRows = trimHasPhantom(session());  // 48V/PAD and the linked meters, each in its own row
+  auto blankRow = [&] { ImGui::Dummy(ImVec2(w, ImGui::GetFrameHeight())); };
   ImGui::BeginGroup();
   ImGui::PushID(ch.number);
   if (hasPreamp(ch.number, ch.kind)) {
     float g = session().getFloat(in + ".gain").value_or(0.0f);
-    const auto text = formatValue(*session().param(in + ".gain"));
+    const auto text = shownValue(*session().param(in + ".gain"));
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (w - d) * 0.5f);
     const bool changed = ui::knob("gain", &g, d, text.c_str());
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Preamp gain, 0 to +75 dB");
@@ -616,10 +645,11 @@ void App::drawPreamp(const Channel& ch, float w, const Channel* partner) {
     toggleControl(in + ".phantom", "48V", half, kPhantomColor);
     ImGui::SameLine();
     toggleControl(in + ".pad", "PAD", half, kPadColor);
+    if (twoRows) drawLinkMeters(ch, partner, w);
   } else if (const auto* tp = session().param(in + ".trim"); tp && hasTrim(ch.number, ch.kind)) {
     // Line inputs without a preamp: trim, -12..+12 dB around 0 dB.
     float t = session().getFloat(in + ".trim").value_or(0.5f);
-    const auto text = formatValue(*tp);
+    const auto text = shownValue(*tp);
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (w - d) * 0.5f);
     bool changed = ui::knob("trim", &t, d, text.c_str(), 0, true, 0.5f);
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
@@ -635,12 +665,15 @@ void App::drawPreamp(const Channel& ch, float w, const Channel* partner) {
       toggleControl(in + ".phantom", "48V", half, kPhantomColor);
       ImGui::SameLine();
       toggleControl(in + ".pad", "PAD", half, kPadColor);
+    } else if (twoRows) {
+      blankRow();
     }
     drawLinkMeters(ch, partner, w);
   } else {
     // No working trim (digital inputs): the knob's room, then the meters of the device that
     // feeds it (the Scarlett behind ADAT), lined up with the preamps.
     ImGui::Dummy(ImVec2(w, d + ImGui::GetTextLineHeight()));
+    if (twoRows) blankRow();
     drawLinkMeters(ch, partner, w);
   }
   ImGui::PopID();
@@ -830,7 +863,7 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
     if (!blocked.empty()) {
       blockedValue(blocked, w);
     } else {
-      centeredText(outOfMixer ? std::string("not in mix") : formatValue(*f->param), w, outOfMixer ? theme::kTextMuted : 0u);
+      centeredText(outOfMixer ? std::string("not in mix") : shownValue(*f->param), w, outOfMixer ? theme::kTextMuted : 0u);
       if (outOfMixer && ImGui::IsItemHovered()) ImGui::SetTooltip("Not in the mixer: moving the fader adds it");
     }
   } else {
@@ -938,10 +971,10 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
     if (!blocked.empty()) {
       blockedValue(blocked, w);
     } else if (std::abs(vb - v) > 0.002f) {
-      centeredText(std::format("{} | {:.3f}", formatValue(*f->param), vb), w, theme::kValueMismatch);
+      centeredText(std::format("{} | {:.3f}", shownValue(*f->param), vb), w, theme::kValueMismatch);
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("L and R levels differ; moving the fader sets both");
     } else {
-      centeredText(formatValue(*f->param), w);
+      centeredText(shownValue(*f->param), w);
     }
   }
   faderPanel.end();
@@ -1002,7 +1035,7 @@ void App::volumeKnob(const std::string& id, const char* label, float w) {
   centeredText(label, w, theme::kMasterText);
   float v = session().getFloat(id).value_or(0.0f);
   const float d = std::min(w, 44.0f);
-  const auto text = formatValue(*p);
+  const auto text = shownValue(*p);
   ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (w - d) * 0.5f);
   const bool changed = ui::knob(id.c_str(), &v, d, text.c_str());
   floatControl(id, changed, v);
@@ -1270,7 +1303,7 @@ void App::drawLinkMeters(const Channel& ch, const Channel* partner, float w) {
     y += barH + gap;
     const std::string out = param && !param->info.label.empty() ? param->info.label : l.paramId;
     tip += off ? std::format("\n  {}: nothing routed to it", out)
-               : std::format("\n  {} -> {}: {}", formatValue(*param), out,
+               : std::format("\n  {} -> {}: {}", shownValue(*param), out,
                              v.db <= ui::kMeterFloorDb ? std::string("silent") : std::format("{:.0f} dBFS", v.db));
   }
   ImGui::InvisibleButton("##linkmeter", ImVec2(w + markW, h));

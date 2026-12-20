@@ -163,7 +163,7 @@ void App::drawHardwarePrefs(std::size_t device) {
       ImGui::BeginDisabled(blocked);
       if (p->info.readOnly) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(formatValue(*p).c_str());
+        ImGui::TextUnformatted(shownValue(*p).c_str());
       } else if (p->info.kind == ParamKind::Enum) {
         enumCombo(id, -1);
       } else if (p->info.kind == ParamKind::Toggle) {
@@ -171,7 +171,7 @@ void App::drawHardwarePrefs(std::size_t device) {
         if (ImGui::Checkbox("##v", &b)) setParam(id, b ? 1.0f : 0.0f);
       } else {
         float v = session().getFloat(id).value_or(0.0f);
-        std::string text = formatValue(*p);  // shown on the slider; '%' must be doubled for ImGui
+        std::string text = shownValue(*p);  // shown on the slider; '%' must be doubled for ImGui
         for (std::size_t i = text.find('%'); i != std::string::npos; i = text.find('%', i + 2)) text.insert(i, "%");
         ImGui::SetNextItemWidth(-1);
         const bool changed = ImGui::SliderFloat("##v", &v, 0.0f, 1.0f, text.c_str());
