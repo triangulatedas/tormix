@@ -136,13 +136,16 @@ void forgetWindowPlace();
 void raiseWindow(SDL_Window* window);
 #endif
 
-// "Start at login" (macOS: a login item; Windows: the user's Run key, with --at-login).
+// "Start at login" (macOS: a login item; Windows: the user's Run key, Linux: an autostart
+// entry; those two start it with --at-login, which main.cpp reads).
 bool startsAtLogin();
 // "" when done, else why not (e.g. it waits for approval in System Settings).
 std::string setStartAtLogin(bool on);
-// Tormix was started by the login (macOS: within the first two minutes of it; Windows: by
-// the Run key, which starts it with --at-login).
+#ifdef __APPLE__
+// Tormix was started by the login: within the first two minutes of it (a login item is started
+// without arguments).
 bool startedAtLogin();
+#endif
 
 // The save dialog: where to write a file (`extension` without the dot; "" for a folder, e.g.
 // stems), starting in `folder` with `name`. "" when the user cancelled. Asks itself before

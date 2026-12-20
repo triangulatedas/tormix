@@ -298,16 +298,4 @@ std::string setStartAtLogin(bool on) {
   return "";
 }
 
-bool startedAtLogin() {
-  const auto all = platform::readFile("/proc/self/cmdline").value_or(std::string{});
-  // NUL-separated arguments; the first is the program.
-  std::size_t at = all.find('\0');
-  while (at != std::string::npos && at + 1 < all.size()) {
-    const std::size_t end = all.find('\0', at + 1);
-    if (std::string_view(all).substr(at + 1, end - at - 1) == kAtLogin) return true;
-    at = end;
-  }
-  return false;
-}
-
 }  // namespace tormix::desktop

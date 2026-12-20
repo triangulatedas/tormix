@@ -84,6 +84,7 @@ struct Options {
   std::filesystem::path importRig;       // --import-rig FILE: the rig import window, its ports matched
   bool instruments = false;       // --instruments: start with the Instruments page open
   bool addDevice = false;         // --add-device: ... and its "Add a sound list" window
+  bool atLogin = false;           // --at-login: the login started it (Windows' Run key, Linux's autostart)
 };
 
 // The macOS icon set (icon_16x16.png ... icon_512x512@2x.png) from the logo.
@@ -199,7 +200,7 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
     else if (a == "--import-rig" && hasValue) o.importRig = argv[++i];
     else if (a == "--instruments") o.instruments = true;
     else if (a == "--add-device") o.addDevice = true;
-    else if (a == "--at-login") {}  // Windows: the login started it (the shell's startedAtLogin reads it)
+    else if (a == "--at-login") o.atLogin = true;
     else return std::nullopt;
   }
   return o;
@@ -604,8 +605,13 @@ int main(int argc, char** argv) {
       tray = tormix::desktop::showTrayIcon(tormix::desktop::logoPixels(kTrayPx, false), kTrayPx,
                                            [] { openWindow = true; }, [] { quit = true; });
     };
-    // Started by the login: straight to the menu bar (the notification area on Windows).
-    const bool startHidden = app.keepRunning() && opts->screenshot.empty() && tormix::desktop::startedAtLogin();
+    // Started by the login: straight to the menu bar (macOS) or the tray.
+#ifdef __APPLE__
+    const bool atLogin = opts->atLogin || tormix::desktop::startedAtLogin();
+#else
+    const bool atLogin = opts->atLogin;
+#endif
+    const bool startHidden = app.keepRunning() && opts->screenshot.empty() && atLogin;
     tormix::desktop::onReopen([] { openWindow = true; });
     // Where the window was last time (not for screenshots: those keep the default size).
     const bool keepFrame = opts->screenshot.empty();
