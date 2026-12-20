@@ -1,8 +1,8 @@
-name: Linux packages
+name: Packages
 
-# Builds Tormix's .deb for Ubuntu 26.04 and newer (amd64) and its pacman package for TriOS and
-# Arch (x86_64) and, on a version tag, attaches them to that tag's GitHub Release, beside the Mac
-# app (which is uploaded by hand). The updater at repo.trisec.no adds the latest release's .debs
+# Builds Tormix's .deb for Ubuntu 26.04 and newer (amd64), its pacman package for TriOS and Arch
+# (x86_64) and the Mac app (Apple Silicon, signed ad hoc, not notarized) and, on a version tag,
+# attaches them to that tag's GitHub Release. The updater at repo.trisec.no adds the latest release's .debs
 # to its APT repo and its .pkg.tar.zst to the [triangulated] pacman repo, as for ironkey
 # (infra_config/repo.trisec.no). Trigger: push a tag like v0.7.3, or run it by hand
 # (workflow_dispatch) for a build only, as an artifact.
@@ -37,7 +37,7 @@ jobs:
             libwayland-dev wayland-protocols libdecor-0-dev libgl-dev libegl-dev libdbus-1-dev \
             libsystemd-dev libpipewire-0.3-dev libjack-jackd2-dev zlib1g-dev pipewire-jack
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0   # all of it, with the tags: the version is the tag and the commit count
           persist-credentials: false
@@ -61,7 +61,7 @@ jobs:
         run: $AS_BUILDER cpack -G DEB
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: deb-amd64
           path: build/packages/*.deb
@@ -84,7 +84,7 @@ jobs:
             alsa-lib gcc-libs glibc libglvnd libpipewire libx11 pipewire-jack systemd-libs zlib \
             libdecor libxcursor libxext libxfixes libxi libxkbcommon libxrandr libxss wayland
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -102,21 +102,53 @@ jobs:
             bash -c 'cd installer/linux && makepkg --noconfirm'
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: arch-x86_64
           path: installer/linux/*.pkg.tar.zst
 
+  # The Mac app, zipped as the release notes name it: Tormix-0.8.0-macOS-arm64.zip (by hand:
+  # Tormix-0.8.0-3-gabc1234-macOS-arm64.zip). Signed ad hoc by the build, as on any Mac.
+  mac:
+    name: macOS app (arm64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # the tags: the version
+          persist-credentials: false
+
+      - name: Tools
+        run: xcodebuild -version && cmake --version
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -j "$(sysctl -n hw.ncpu)"
+
+      - name: Zip Tormix.app
+        run: |
+          version=$(git describe --tags --match 'v[0-9]*')
+          ditto -c -k --keepParent build/apps/tormix/Tormix.app "Tormix-${version#v}-macOS-arm64.zip"
+          shasum -a 256 Tormix-*-macOS-arm64.zip
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: mac-arm64
+          path: Tormix-*-macOS-arm64.zip
+
   # A version tag's packages on its Release: only for a tag on main (releases are made from main).
   release:
     name: attach to Release
-    needs: [deb, arch]
+    needs: [deb, arch, mac]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -126,14 +158,15 @@ jobs:
             echo "::error::$GITHUB_REF_NAME is not on main: not released"
             exit 1
           }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
-          pattern: '{deb-amd64,arch-x86_64}'
+          pattern: '{deb-amd64,arch-x86_64,mac-arm64}'
           merge-multiple: true
           path: packages
       - name: Attach to Release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2.6.2
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3  # v3.1.0
         with:
           files: |
             packages/*.deb
             packages/*.pkg.tar.zst
+            packages/*-macOS-arm64.zip
