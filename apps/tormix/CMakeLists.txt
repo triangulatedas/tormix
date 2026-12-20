@@ -47,6 +47,7 @@ add_executable(tormix MACOSX_BUNDLE
   app.cpp
   app_commands.cpp
   app_devices_page.cpp
+  app_cabling.cpp
   app_rig_transfer.cpp
   app_mixer_page.cpp
   app_recorder.cpp

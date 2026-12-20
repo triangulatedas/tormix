@@ -3,6 +3,7 @@
 // toggle parameter's state, a device's page and its settings rows.
 
 #include <cctype>
+#include <charconv>
 #include <format>
 #include <optional>
 #include <string>
@@ -12,6 +13,7 @@
 
 #include <imgui.h>
 
+#include "tormix/mixer/device_settings.hpp"
 #include "tormix/mixer/session.hpp"
 #include "tormix/mixer/soft_model.hpp"
 #include "tormix/surface/layout.hpp"
@@ -139,6 +141,30 @@ inline std::vector<std::pair<std::string, std::string>> settingRows(const Device
 
 // A parameter as a person reads it, from the device's own labels: "LED brightness",
 // "Mic / Line 1 gain", "Main: USB 1 level", "Out 3/4 master". The id when nothing names it.
+// "route.adat.10" -> 10, for ordering numbered params; 0 when there is no number.
+inline int trailingNumber(std::string_view id) {
+  const auto dot = id.find_last_of('.');
+  int n = 0;
+  if (dot != std::string_view::npos) std::from_chars(id.data() + dot + 1, id.data() + id.size(), n);
+  return n;
+}
+
+// An import's changes written to the device (Settings > Devices, Import rig): how many went, and
+// the first that didn't ("" when all did). Straight to the session, the mix too while the mixer
+// is off: the device has it when it's turned on.
+struct ImportWritten {
+  std::size_t done = 0;
+  std::string failed;
+};
+inline ImportWritten writeImport(MixerSession& session, const ImportPlan& plan) {
+  ImportWritten out;
+  for (const auto& c : plan.changes) {
+    if (auto r = session.set(c.id, c.value); r) ++out.done;
+    else if (out.failed.empty()) out.failed = std::format("{}: {}", c.id, r.error().message);
+  }
+  return out;
+}
+
 inline std::string settingName(const DeviceModel& m, std::string_view id) {
   for (const auto& [rowId, label] : settingRows(m))
     if (rowId == id) return label;

@@ -216,10 +216,9 @@ void App::drawRigTransfer() {
       result = std::format("Rig imported from {}", imp.file);
       for (const auto& [at, plan] : writes) {
         auto& session = *devices_[at].session;
-        std::size_t done = 0;
-        for (const auto& c : plan.changes)
-          if (session.set(c.id, c.value)) ++done;
-        result += std::format("; {} of {} settings written to the {}", done, plan.changes.size(), session.model()->info.name);
+        const auto w = writeImport(session, plan);
+        result += std::format("; {} of {} settings written to the {}{}", w.done, plan.changes.size(), session.model()->info.name,
+                              w.failed.empty() ? "" : std::format(" ({})", w.failed));
       }
     }
     status_ = std::move(result);

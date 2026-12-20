@@ -51,6 +51,8 @@ struct ImGuiWindow;  // imgui_internal.h
 namespace tormix::desktop {
 
 class MidiView;
+struct RigBox;      // app_cabling.cpp
+struct RigNameRow;
 
 class App {
  public:
@@ -301,25 +303,37 @@ class App {
   // ---- app_devices_page.cpp: the device switcher, Settings > Devices, a device's settings, routing ----
   void drawDeviceSwitcher(Toolbar& tb);
   void drawDevicesPopup();
-  void drawAddGear();  // "+ Other gear..." under Devices
+  void drawInterfaceChoice();  // which interfaces Tormix mixes for
   void drawHardwarePrefs(std::size_t device);
   void drawSettingsTransfer(const DeviceModel& model);
-  void drawRigTransfer();  // Settings > General  // export and import, on the page above
+  void drawRigTransfer();  // Settings > General, app_rig_transfer.cpp: export and import
   // A device without a mixer (an interface that only routes): a routing matrix, sources
   // (with levels) across, outputs down, a lit cell where they connect. Instead of strips.
   void drawRouterView(const DeviceModel& m, float height);
   std::vector<audio::SystemDevice> systemDevices_;  // the devices list: every interface that plays, read now and then
   double systemDevicesAt_ = -10.0;
+  std::array<char, 32> sourceRename_{};      // a routing source's name being typed
+  std::set<std::string> matrixShown_;        // source groups shown besides inputs ("Playback", "Mix")
+  std::pair<int, int> matrixHover_{-1, -1};  // row, source of the cell under the mouse last frame
+
+  // ---- app_cabling.cpp: Settings > Devices, the devices and gear cabled together ----
+  void drawCabling();
+  std::vector<RigBox> rigBoxes(const std::vector<std::size_t>& sessions);
+  float layOutRig(std::vector<RigBox>& boxes, ImVec2 origin);  // its height
+  void drawRigBox(const RigBox& b);
+  void drawRigNames(const RigBox& b);
+  void renameInRig(std::size_t device, const RigNameRow& row, const std::string& typed);
+  void drawCables(std::vector<RigBox>& boxes);
+  void drawGearMenu();
+  void drawCableMenu();
+  void drawAddGear();  // "+ Other gear..."
   std::array<char, 48> gearName_{};
   int gearOutput_ = 0, gearCount_ = 8;
   std::string gearEditing_;
   std::optional<std::pair<std::string, std::string>> cableDrag_;  // a cable being drawn: backend, output prefix
   std::size_t cableEditing_ = 0;                                  // the cable whose menu is open
-  std::array<char, 32> sourceRename_{};                           // a routing source's name being typed
-  std::set<std::string> openRigSections_;                         // "backend/Inputs" ... folded out in the devices picture
+  std::set<std::string> openRigSections_;                         // "backend/Inputs" ... folded out in the picture
   std::map<std::string, std::array<char, 48>> rigNameBufs_;       // their name fields, by "backend/port"
-  std::set<std::string> matrixShown_;        // source groups shown besides inputs ("Playback", "Mix")
-  std::pair<int, int> matrixHover_{-1, -1};  // row, source of the cell under the mouse last frame
 
   // ---- app_settings.cpp: the Settings window ----
   void drawPrefsWindow();
