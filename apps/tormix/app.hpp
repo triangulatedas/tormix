@@ -306,7 +306,14 @@ class App {
   void drawInterfaceChoice();  // which interfaces Tormix mixes for
   void drawHardwarePrefs(std::size_t device);
   void drawSettingsTransfer(const DeviceModel& model);
-  void drawRigTransfer();  // Settings > General, app_rig_transfer.cpp: export and import
+  void exportSettingsTo(const DeviceModel& model, std::string path);
+  // Settings > General, app_rig_transfer.cpp: export and import, the import's ports and audio
+  // interfaces (those to write to, by session), and the import done.
+  void drawRigTransfer();
+  void exportRigTo(std::string path);
+  void drawRigPorts(RigImport& imp);
+  std::vector<std::pair<std::size_t, ImportPlan>> drawRigDevices(RigImport& imp);
+  void finishRigImport(const RigImport& imp, const std::vector<std::pair<std::size_t, ImportPlan>>& writes);
   // A device without a mixer (an interface that only routes): a routing matrix, sources
   // (with levels) across, outputs down, a lit cell where they connect. Instead of strips.
   void drawRouterView(const DeviceModel& m, float height);

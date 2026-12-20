@@ -55,22 +55,23 @@ void App::importRig(const std::filesystem::path& file) {
   if (!showPrefs_ || prefsPage_ != Prefs::General) openPrefs(Prefs::General);
 }
 
+void App::exportRigTo(std::string path) {
+  if (!path.ends_with(".json")) path += ".json";
+  auto t = midi_->exportRig();
+  for (const auto& d : devices_)
+    if (const auto& m = d.session->model(); m && d.session->connected()) t.devices.push_back(settingsJson(captureSettings(*m)));
+  if (auto r = platform::writeFileAtomic(path, midi::rigTransferJson(t)); r)
+    status_ = std::format("The rig saved in {}: {} tracks, {} performances, {} files, {} audio interface{}",
+                          std::filesystem::path(path).filename().string(), t.rig.tracks.size(), t.rig.performances.size(),
+                          t.files.size(), t.devices.size(), t.devices.size() == 1 ? "" : "s");
+  else
+    status_ = std::format("Saving the rig failed: {}", r.error());
+}
+
 void App::drawRigTransfer() {
   ImGui::Dummy(ImVec2(0, 8));
   caption("RIG");
-  if (auto path = exportRig_.take()) {
-    if (!path->ends_with(".json")) *path += ".json";
-    auto t = midi_->exportRig();
-    for (std::size_t i = 0; i < devices_.size(); ++i)
-      if (const auto& m = devices_[i].session->model(); m && devices_[i].session->connected())
-        t.devices.push_back(settingsJson(captureSettings(*m)));
-    if (auto r = platform::writeFileAtomic(*path, midi::rigTransferJson(t)); r)
-      status_ = std::format("The rig saved in {}: {} tracks, {} performances, {} files, {} audio interface{}",
-                            std::filesystem::path(*path).filename().string(), t.rig.tracks.size(), t.rig.performances.size(),
-                            t.files.size(), t.devices.size(), t.devices.size() == 1 ? "" : "s");
-    else
-      status_ = std::format("Saving the rig failed: {}", r.error());
-  }
+  if (auto path = exportRig_.take()) exportRigTo(std::move(*path));
   if (const auto path = importRig_.take()) importRig(*path);
   ImGui::TextDisabled("The whole setup in one file, to carry it to another computer: tracks, performances,\n"
                       "port names and sound lists, and the settings of the audio interfaces connected.");
@@ -101,8 +102,29 @@ void App::drawRigTransfer() {
     ImGui::TextDisabled("Exported%s%s", t.system.empty() ? "" : std::format(" on {}", t.system).c_str(),
                         t.exported.empty() ? "" : std::format(", {}", t.exported).c_str());
   if (t.bare) ImGui::TextDisabled("A plain rig.json: no sound files, ports or audio interface settings in it");
+  drawRigPorts(imp);
+  const auto writes = drawRigDevices(imp);
 
-  // The ports: the file's, and the one here each becomes.
+  ImGui::Dummy(ImVec2(0, 4));
+  ImGui::TextDisabled("Replaces this computer's MIDI setup; this computer's audio output settings stay.\n"
+                      "The rig as it was is kept as \"rig before import.json\" in the settings folder.");
+  ImGui::Dummy(ImVec2(0, 4));
+  if (ImGui::Button("Import", ImVec2(120, 0))) {
+    finishRigImport(imp, writes);
+    rigImport_.reset();
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("Cancel", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+    rigImport_.reset();
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::EndPopup();
+}
+
+// The file's ports, and the one here each becomes (the user may choose another).
+void App::drawRigPorts(RigImport& imp) {
+  const auto& t = imp.transfer;
   ImGui::Dummy(ImVec2(0, 4));
   caption("MIDI PORTS");
   const float rowH = ImGui::GetFrameHeightWithSpacing();
@@ -158,79 +180,62 @@ void App::drawRigTransfer() {
     }
     ImGui::EndTable();
   }
-  std::size_t unmapped = 0;
-  for (const auto& m : imp.matches) unmapped += m.to ? 0 : 1;
-  if (unmapped) ImGui::TextDisabled("%zu not mapped: kept under the file's names", unmapped);
+  const auto unmapped = std::ranges::count_if(imp.matches, [](const midi::PortMatch& m) { return !m.to; });
+  if (unmapped) ImGui::TextDisabled("%zu not mapped: kept under the file's names", static_cast<std::size_t>(unmapped));
+}
 
-  // The audio interfaces' settings.
-  std::vector<std::pair<std::size_t, ImportPlan>> writes;  // session, plan
-  if (!imp.devices.empty()) {
-    ImGui::Dummy(ImVec2(0, 4));
-    caption("AUDIO INTERFACES");
-    int i = 0;
-    for (auto& d : imp.devices) {
-      ImGui::PushID(i++);
-      const auto& from = d.settings.device;
-      const auto at = connectedDevice(devices_, from);
-      if (!at) {
-        bool off = false;
-        ImGui::BeginDisabled();
-        ImGui::Checkbox(std::format("{}: not connected, left out", from.name.empty() ? "a device" : from.name).c_str(), &off);
-        ImGui::EndDisabled();
-      } else {
-        const auto& model = *devices_[*at].session->model();
-        auto plan = planImport(model, d.settings);
-        const std::string label = plan.changes.empty()
-                                      ? std::format("{}: already has these settings", model.info.name)
-                                      : std::format("{}: {} settings to write ({} the same)", model.info.name,
-                                                    plan.changes.size(), plan.same);
-        if (plan.changes.empty()) ImGui::BeginDisabled();
-        ImGui::Checkbox(label.c_str(), &d.write);
-        if (plan.changes.empty()) ImGui::EndDisabled();
-        if (ImGui::IsItemHovered() && !plan.changes.empty()) {
-          std::string what;
-          for (std::size_t k = 0; k < plan.changes.size() && k < 16; ++k)
-            what += std::format("{}{}: {} -> {}", k ? "\n" : "", settingName(model, plan.changes[k].id),
-                                plan.changes[k].from.empty() ? "none" : plan.changes[k].from,
-                                plan.changes[k].to.empty() ? "none" : plan.changes[k].to);
-          if (plan.changes.size() > 16) what += std::format("\n... and {} more", plan.changes.size() - 16);
-          ImGui::SetTooltip("%s", what.c_str());
-        }
-        if (d.write && !plan.changes.empty()) writes.emplace_back(*at, std::move(plan));
-      }
-      ImGui::PopID();
-    }
-  }
-
+// The file's audio interface settings: a checkbox for each connected here, with what it would
+// change. Returns the ones checked, with their plans.
+std::vector<std::pair<std::size_t, ImportPlan>> App::drawRigDevices(RigImport& imp) {
+  std::vector<std::pair<std::size_t, ImportPlan>> writes;
+  if (imp.devices.empty()) return writes;
   ImGui::Dummy(ImVec2(0, 4));
-  ImGui::TextDisabled("Replaces this computer's MIDI setup; this computer's audio output settings stay.\n"
-                      "The rig as it was is kept as \"rig before import.json\" in the settings folder.");
-  ImGui::Dummy(ImVec2(0, 4));
-  if (ImGui::Button("Import", ImVec2(120, 0))) {
-    midi::Rig rig = t.rig;
-    midi::applyPortMatches(rig, imp.matches);
-    std::string result;
-    if (auto r = midi_->importRig(std::move(rig), t.files); !r) {
-      result = std::format("Rig not imported: {}", r.error());
+  caption("AUDIO INTERFACES");
+  int i = 0;
+  for (auto& d : imp.devices) {
+    ImGui::PushID(i++);
+    const auto& from = d.settings.device;
+    if (const auto at = connectedDevice(devices_, from); !at) {
+      bool off = false;
+      ImGui::BeginDisabled();
+      ImGui::Checkbox(std::format("{}: not connected, left out", from.name.empty() ? "a device" : from.name).c_str(), &off);
+      ImGui::EndDisabled();
     } else {
-      result = std::format("Rig imported from {}", imp.file);
-      for (const auto& [at, plan] : writes) {
-        auto& session = *devices_[at].session;
-        const auto w = writeImport(session, plan);
-        result += std::format("; {} of {} settings written to the {}{}", w.done, plan.changes.size(), session.model()->info.name,
-                              w.failed.empty() ? "" : std::format(" ({})", w.failed));
-      }
+      const auto& model = *devices_[*at].session->model();
+      auto plan = planImport(model, d.settings);
+      const bool none = plan.changes.empty();
+      const std::string label = none ? std::format("{}: already has these settings", model.info.name)
+                                     : std::format("{}: {} settings to write ({} the same)", model.info.name,
+                                                   plan.changes.size(), plan.same);
+      ImGui::BeginDisabled(none);
+      ImGui::Checkbox(label.c_str(), &d.write);
+      ImGui::EndDisabled();
+      if (ImGui::IsItemHovered() && !none)
+        ImGui::SetTooltip("%s", briefList(plan.changes, 16, [&](const SettingChange& c) {
+                                  return std::format("{}: {} -> {}", settingName(model, c.id), c.from.empty() ? "none" : c.from,
+                                                     c.to.empty() ? "none" : c.to);
+                                }).c_str());
+      if (d.write && !none) writes.emplace_back(*at, std::move(plan));
     }
-    status_ = std::move(result);
-    rigImport_.reset();
-    ImGui::CloseCurrentPopup();
+    ImGui::PopID();
   }
-  ImGui::SameLine();
-  if (ImGui::Button("Cancel", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-    rigImport_.reset();
-    ImGui::CloseCurrentPopup();
+  return writes;
+}
+
+void App::finishRigImport(const RigImport& imp, const std::vector<std::pair<std::size_t, ImportPlan>>& writes) {
+  midi::Rig rig = imp.transfer.rig;
+  midi::applyPortMatches(rig, imp.matches);
+  if (auto r = midi_->importRig(std::move(rig), imp.transfer.files); !r) {
+    status_ = std::format("Rig not imported: {}", r.error());
+    return;
   }
-  ImGui::EndPopup();
+  status_ = std::format("Rig imported from {}", imp.file);
+  for (const auto& [at, plan] : writes) {
+    auto& session = *devices_[at].session;
+    const auto w = writeImport(session, plan);
+    status_ += std::format("; {} of {} settings written to the {}{}", w.done, plan.changes.size(), session.model()->info.name,
+                           w.failed.empty() ? "" : std::format(" ({})", w.failed));
+  }
 }
 
 }  // namespace tormix::desktop

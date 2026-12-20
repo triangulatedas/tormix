@@ -61,6 +61,48 @@ std::string sourceFamily(const std::string& label) {
   return sp == std::string::npos ? label : label.substr(0, sp);
 }
 
+// What an import writes to the device of `model`: the changes in a table (now, from the file),
+// and how many are left out, why in the tooltip.
+void drawImportPlan(const DeviceModel& model, const ImportPlan& plan) {
+  if (plan.changes.empty()) {
+    ImGui::Text("The %s already has these settings (%zu the same).", model.info.name.c_str(), plan.same);
+  } else {
+    ImGui::Text("Writes %zu to the %s (%zu the same):", plan.changes.size(), model.info.name.c_str(), plan.same);
+    const float rowH = ImGui::GetTextLineHeightWithSpacing();
+    const float h = std::min(static_cast<float>(plan.changes.size()) + 1.0f, 14.0f) * rowH + ImGui::GetStyle().CellPadding.y * 2;
+    if (ImGui::BeginTable("##changes", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit,
+                          ImVec2(ImGui::GetFontSize() * 34, h))) {
+      ImGui::TableSetupScrollFreeze(0, 1);
+      ImGui::TableSetupColumn("Setting");
+      ImGui::TableSetupColumn("Now");
+      ImGui::TableSetupColumn("From the file");
+      ImGui::TableHeadersRow();
+      auto value = [](const std::string& v) {
+        if (v.empty()) ImGui::TextDisabled("none");
+        else ImGui::TextUnformatted(v.c_str());
+      };
+      for (const auto& c : plan.changes) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(settingName(model, c.id).c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", c.id.c_str());
+        ImGui::TableNextColumn();
+        value(c.from);
+        ImGui::TableNextColumn();
+        value(c.to);
+      }
+      ImGui::EndTable();
+    }
+  }
+  if (!plan.skipped.empty()) {
+    ImGui::TextDisabled("%zu left out", plan.skipped.size());
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("%s", briefList(plan.skipped, 20, [&](const SettingSkipped& k) {
+                                return std::format("{}: {}", settingName(model, k.id), k.why);
+                              }).c_str());
+  }
+}
+
 }  // namespace
 
 void App::drawHardwarePrefs(std::size_t device) {
@@ -165,17 +207,19 @@ void App::importSettings(const std::filesystem::path& file) {
   }
 }
 
+void App::exportSettingsTo(const DeviceModel& model, std::string path) {
+  if (!path.ends_with(".json")) path += ".json";
+  const auto settings = captureSettings(model);
+  if (auto r = platform::writeFileAtomic(path, settingsJson(settings)); r)
+    status_ = std::format("{} settings of the {} saved in {}", settings.values.size(), model.info.name,
+                          std::filesystem::path(path).filename().string());
+  else
+    status_ = std::format("Saving the settings failed: {}", r.error());
+}
+
 void App::drawSettingsTransfer(const DeviceModel& model) {
   static constexpr std::array<SDL_DialogFileFilter, 2> kFilter{{{"Tormix device settings", "json"}, {"All files", "*"}}};
-  if (auto path = exportSettings_.take()) {
-    if (!path->ends_with(".json")) *path += ".json";
-    const auto settings = captureSettings(model);
-    if (auto r = platform::writeFileAtomic(*path, settingsJson(settings)); r)
-      status_ = std::format("{} settings of the {} saved in {}", settings.values.size(), model.info.name,
-                            std::filesystem::path(*path).filename().string());
-    else
-      status_ = std::format("Saving the settings failed: {}", r.error());
-  }
+  if (auto path = exportSettings_.take()) exportSettingsTo(model, std::move(*path));
   if (const auto path = importSettings_.take()) importSettings(*path);
   ImGui::SameLine();
   if (ImGui::SmallButton("Export settings...")) exportSettings_.save(kFilter);
@@ -205,46 +249,7 @@ void App::drawSettingsTransfer(const DeviceModel& model) {
   if (from.name != model.info.name)
     ImGui::TextDisabled("Into a %s: what it has no such setting for is left out", model.info.name.c_str());
   ImGui::Dummy(ImVec2(0, 4));
-  if (plan.changes.empty()) {
-    ImGui::Text("The %s already has these settings (%zu the same).", model.info.name.c_str(), plan.same);
-  } else {
-    ImGui::Text("Writes %zu to the %s (%zu the same):", plan.changes.size(), model.info.name.c_str(), plan.same);
-    const float rowH = ImGui::GetTextLineHeightWithSpacing();
-    const float h = std::min(static_cast<float>(plan.changes.size()) + 1.0f, 14.0f) * rowH + ImGui::GetStyle().CellPadding.y * 2;
-    if (ImGui::BeginTable("##changes", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit,
-                          ImVec2(ImGui::GetFontSize() * 34, h))) {
-      ImGui::TableSetupScrollFreeze(0, 1);
-      ImGui::TableSetupColumn("Setting");
-      ImGui::TableSetupColumn("Now");
-      ImGui::TableSetupColumn("From the file");
-      ImGui::TableHeadersRow();
-      auto value = [](const std::string& v) {
-        if (v.empty()) ImGui::TextDisabled("none");
-        else ImGui::TextUnformatted(v.c_str());
-      };
-      for (const auto& c : plan.changes) {
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(settingName(model, c.id).c_str());
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", c.id.c_str());
-        ImGui::TableNextColumn();
-        value(c.from);
-        ImGui::TableNextColumn();
-        value(c.to);
-      }
-      ImGui::EndTable();
-    }
-  }
-  if (!plan.skipped.empty()) {
-    ImGui::TextDisabled("%zu left out", plan.skipped.size());
-    if (ImGui::IsItemHovered()) {
-      std::string why;
-      for (std::size_t i = 0; i < plan.skipped.size() && i < 20; ++i)
-        why += std::format("{}{}: {}", i ? "\n" : "", settingName(model, plan.skipped[i].id), plan.skipped[i].why);
-      if (plan.skipped.size() > 20) why += std::format("\n... and {} more", plan.skipped.size() - 20);
-      ImGui::SetTooltip("%s", why.c_str());
-    }
-  }
+  drawImportPlan(model, plan);
   ImGui::Dummy(ImVec2(0, 4));
   // Fixed labels; the count is in the line above the list. Nothing to change: only Close.
   const bool nothing = plan.changes.empty();

@@ -165,6 +165,15 @@ inline ImportWritten writeImport(MixerSession& session, const ImportPlan& plan) 
   return out;
 }
 
+// Up to `limit` lines, one per item as `line` gives it, then "... and N more": for a tooltip.
+template <class T, class Line>
+std::string briefList(const std::vector<T>& items, std::size_t limit, Line line) {
+  std::string out;
+  for (std::size_t i = 0; i < items.size() && i < limit; ++i) out += (i ? "\n" : "") + line(items[i]);
+  if (items.size() > limit) out += std::format("\n... and {} more", items.size() - limit);
+  return out;
+}
+
 inline std::string settingName(const DeviceModel& m, std::string_view id) {
   for (const auto& [rowId, label] : settingRows(m))
     if (rowId == id) return label;
