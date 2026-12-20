@@ -726,6 +726,12 @@ Tried with Ardour 9.11 (Flatpak), 2026-12-19: Tormix saw it ("Paused for Ardour"
    yet: levels with a signal, and the other writes (built and tested with simulated controls;
    ask first, one kind at a time). The driver also offers the
    clock source ("Clock Source Clock Source"), which the backend doesn't show yet.
+   **Rig export and import (2026-12-20):** the user's rig is set up on the Mac, so the whole
+   rig moves in one file (docs/RIG_TRANSFER.md): MIDI setup, its files, the connected ports
+   and every audio interface's settings. Ports are matched across systems (same name, similar
+   name, same place on the device; the user corrects the rest or leaves them not mapped). On
+   Linux, USB MIDI ports are named as macOS names them ("X-Touch INT"). Next: export on the
+   Mac (needs this branch's build there) and import here.
 8. **Quantum** (see above; investigation first, with the user). The plan, agreed 2026-12-19:
    "The Quantum HD 8 on Linux" above (USB captures of Universal Control in a Windows VM on the
    Ubuntu laptop).

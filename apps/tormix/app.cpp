@@ -238,6 +238,8 @@ void App::update() {
   }
   midi_->setScreen(recorderView() ? std::optional(recorderScreen()) : midiView() ? std::nullopt : std::optional(mixerScreen()));
   midi_->update();
+  // A rig to import from the command line: once the MIDI ports are known, to match them.
+  if (!pendingRigImport_.empty() && midi_->started()) importRig(std::exchange(pendingRigImport_, {}));
   midi_->setAudioTarget(devices_.audioTarget());
   // Who has the devices: a running DAW takes the controller and the MIDI routing (unless
   // the user switched that off, or took over).

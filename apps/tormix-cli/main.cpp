@@ -46,6 +46,7 @@
 #include "tormix/midi/backups.hpp"
 #include "tormix/midi/cubase.hpp"
 #include "tormix/midi/engine.hpp"
+#include "tormix/midi/rig_transfer.hpp"
 #include "tormix/midi/integra.hpp"
 #include "tormix/midi/ports.hpp"
 #include "tormix/midi/rig_file.hpp"
@@ -131,6 +132,11 @@ void usage() {
                "       midi cubase export [--rig FILE]\n"
                "                                  what writing the rig's port names into Cubase would change\n"
                "                                  (dry run; the app writes them: MIDI page > Port names)\n"
+               "       midi rig export FILE [--rig FILE]\n"
+               "                                  the rig, its files and the connected ports in one file (the app's\n"
+               "                                  Settings > General > Export rig adds the audio interfaces' settings)\n"
+               "       midi rig import FILE         how a rig file's ports match the connected ones (dry run; the app\n"
+               "                                  imports it: Settings > General > Import rig)\n"
                "       midi integra                 which expansions are loaded in the INTEGRA-7 (asks it; read-only)\n"
                "       midi integra sets            its Studio Set names and the loaded one's parts (read-only)\n"
                "       midi send --out NAME BYTES   one message (hex bytes, e.g. B0 52 02) to one output\n"
@@ -1388,6 +1394,63 @@ int cmdMidiIntegraSets(const Options& o) {
   return 0;
 }
 
+// The rig (with its files and the connected ports) into a file, as the app's Export rig makes
+// it, without the audio interfaces' settings (the app adds them; `export` makes one device's).
+int cmdMidiRigExport(const Options& o) {
+  using namespace tormix::midi;
+  if (o.args.size() < 3) return usage(), 2;
+  const auto file = o.rigFile.empty() ? tormix::platform::prefDir() / "rig.json" : std::filesystem::path(o.rigFile);
+  auto rig = loadRig(file);
+  if (!rig) {
+    std::println(stderr, "{}", rig.error());
+    return 1;
+  }
+  Ports ports;
+  RigTransfer t;
+  t.exported = std::format("{:%FT%TZ}", std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
+  t.system = systemName();
+  t.rig = std::move(*rig);
+  t.files = rigFiles(t.rig, file.parent_path());
+  t.ports = ports.inputs();
+  for (auto& p : ports.outputs()) t.ports.push_back(std::move(p));
+  if (auto w = tormix::platform::writeFileAtomic(o.args[2], rigTransferJson(t)); !w) {
+    std::println(stderr, "{}: {}", o.args[2], w.error());
+    return 1;
+  }
+  std::println("{}: {} tracks, {} performances, {} files, {} ports", o.args[2], t.rig.tracks.size(), t.rig.performances.size(),
+               t.files.size(), t.ports.size());
+  return 0;
+}
+
+// What importing a rig file would do: its ports matched to the connected ones (dry run; the
+// app imports: Settings > General > Import rig).
+int cmdMidiRigImport(const Options& o) {
+  using namespace tormix::midi;
+  if (o.args.size() < 3) return usage(), 2;
+  auto t = tormix::platform::readFile(o.args[2]).and_then(parseRigTransfer);
+  if (!t) {
+    std::println(stderr, "{}: {}", o.args[2], t.error());
+    return 1;
+  }
+  std::println("{}{}: {} tracks, {} performances, {} files, {} audio interface{}", o.args[2],
+               t->system.empty() ? "" : std::format(" (from {})", t->system), t->rig.tracks.size(),
+               t->rig.performances.size(), t->files.size(), t->devices.size(), t->devices.size() == 1 ? "" : "s");
+  Ports ports;
+  const auto matches = matchPorts(*t, ports.inputs(), ports.outputs());
+  for (const auto& m : matches) {
+    const auto named = t->rig.portName(m.direction, m.from);
+    std::println("  {:<3} {:<34} -> {}{}", m.direction == Direction::In ? "in" : "out",
+                 named.empty() ? m.from.label() : std::format("{} ({})", m.from.label(), named),
+                 m.to ? m.to->label() : "not mapped",
+                 m.how == PortMatch::How::Similar ? "   (similar: check)" : "");
+  }
+  for (const auto& d : t->devices)
+    if (auto s = tormix::parseSettings(d))
+      std::println("  audio interface {}{}: {} settings", s->device.name, s->device.serial.empty() ? "" : " " + s->device.serial,
+                   s->values.size());
+  return 0;
+}
+
 int cmdMidi(const Options& o) {
   const std::string sub = o.args.empty() ? "" : o.args[0];
   if (sub == "ports") return cmdMidiPorts(o);
@@ -1401,6 +1464,8 @@ int cmdMidi(const Options& o) {
   if (sub == "library") return cmdMidiLibrary();
   if (sub == "soundfile") return cmdMidiSoundFile(o);
   if (sub == "cubase") return o.args.size() > 1 && o.args[1] == "export" ? cmdMidiCubaseExport(o) : cmdMidiCubase();
+  if (sub == "rig" && o.args.size() > 1 && o.args[1] == "export") return cmdMidiRigExport(o);
+  if (sub == "rig" && o.args.size() > 1 && o.args[1] == "import") return cmdMidiRigImport(o);
   if (sub == "integra") return o.args.size() > 1 && o.args[1] == "sets" ? cmdMidiIntegraSets(o) : cmdMidiIntegra(o);
   return usage(), 2;
 }

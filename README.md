@@ -71,6 +71,7 @@ Use a Behringer X-Touch (or any Mackie Control unit) as a real control surface: 
 ### Everything else
 - **Focusrite Scarlett 18i20 (2nd gen)**: routing matrix and its internal mixer, straight over USB.
 - **Name your ports once**: "MIDISPORT 1 B" becomes "MidiVerb 4". Tormix can take these names from Cubase's MIDI Port Setup, and write them back.
+- **Take the rig along**: one file holds the whole setup, the audio interfaces' settings too; another computer imports it, its ports matched to that computer's ([docs/RIG_TRANSFER.md](docs/RIG_TRANSFER.md)).
 - **A command-line tool** (`tormix-cli`) for scripting and testing: watch MIDI, list sounds, set mixer values.
 
 ## Supported hardware

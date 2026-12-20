@@ -258,6 +258,34 @@ void MidiView::saveUiPrefs() {
   (void)platform::writeFileAtomic(f, text);  // only view preferences: nothing to tell when it fails
 }
 
+midi::RigTransfer MidiView::exportRig() const {
+  midi::RigTransfer t;
+  t.exported = std::format("{:%FT%TZ}", std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
+  t.system = midi::systemName();
+  t.rig = rig_;
+  t.files = midi::rigFiles(rig_, settingsDir());
+  t.ports = engine_.inputs();
+  t.ports.insert(t.ports.end(), engine_.outputs().begin(), engine_.outputs().end());
+  return t;
+}
+
+std::expected<void, std::string> MidiView::importRig(midi::Rig rig, const std::map<std::string, std::string>& files) {
+  if (rigFile_.empty()) return std::unexpected("there is no settings folder to put the rig in");
+  // The rig as it was, in case the import wasn't wanted.
+  if (std::filesystem::exists(rigFile_))
+    if (auto w = platform::writeFileAtomic(rigFile_.parent_path() / "rig before import.json", midi::rigToJson(rig_)); !w)
+      return std::unexpected(std::format("the rig as it was could not be kept: {}", w.error()));
+  if (auto w = midi::writeRigFiles(files, settingsDir()); !w) return std::unexpected(w.error());
+  rig.audio = rig_.audio;  // this computer's audio device and latency, not the other's
+  rig.profiles = loadInstruments();
+  if (!rig.group(midi::kAllInputs)) rig.groups.insert(rig.groups.begin(), midi::defaultAllGroup(engine_.inputs()));
+  engine_.setRig(std::move(rig));
+  rig_ = engine_.rig();
+  rigLoadFailed_ = false;
+  save();
+  return {};
+}
+
 void MidiView::save() {
   dirty_ = false;
   if (rigFile_.empty()) return;

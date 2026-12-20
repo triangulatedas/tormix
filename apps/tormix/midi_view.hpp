@@ -28,6 +28,7 @@
 #include "soft_synths.hpp"
 #include "sysex_tool.hpp"
 #include "tormix/midi/rig.hpp"
+#include "tormix/midi/rig_transfer.hpp"
 #include "tormix/midi/screen.hpp"
 #include "tormix/surface/xtouch.hpp"
 #include "ui_common.hpp"
@@ -132,6 +133,16 @@ class MidiView {
   // again: the reel's own check shows what differs), and putting a reel's copy of
   // the tracks back (the performance shows as changed), with its instruments' sounds.
   [[nodiscard]] const midi::Rig& rig() const { return rig_; }
+  [[nodiscard]] bool started() const { return started_; }  // the ports are open, the rig applied
+  // The MIDI ports connected now.
+  [[nodiscard]] const std::vector<midi::PortInfo>& midiInputs() const { return engine_.inputs(); }
+  [[nodiscard]] const std::vector<midi::PortInfo>& midiOutputs() const { return engine_.outputs(); }
+  // The rig with its files and the connected ports, for a rig export (rig_transfer.hpp).
+  [[nodiscard]] midi::RigTransfer exportRig() const;
+  // Replaces the rig with an imported one (its ports already matched to the ones here) and
+  // writes its files into the settings folder. This computer's audio settings stay. The rig
+  // as it was is kept as "rig before import.json".
+  std::expected<void, std::string> importRig(midi::Rig rig, const std::map<std::string, std::string>& files);
   bool recallByName(const std::string& name);
   // The selected track, and selecting only that one (the recorder selects the same track).
   [[nodiscard]] const std::string& selectedTrackId() const { return selected_; }

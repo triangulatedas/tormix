@@ -264,6 +264,7 @@ void App::drawGeneralPrefs() {
     ++i;
   }
   if (ImGui::Checkbox("Show the frame rate (fps) in the status bar", &layouts_.showFps)) markLayoutDirty();
+  drawRigTransfer();
 }
 
 void App::drawPrefsWindow() {

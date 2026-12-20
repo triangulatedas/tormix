@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "tormix/midi/rig_file.hpp"
+#include "tormix/midi/rig_transfer.hpp"
 #include "tormix/mixer/device_settings.hpp"
 #include "tormix/mixer/session.hpp"
 #include "tormix/surface/calibration.hpp"
@@ -93,6 +94,9 @@ class App {
   void openSysex();
   // A device settings file to import: the focused device's settings page asks what it changes.
   void importSettings(const std::filesystem::path& file);
+  // Opens a rig file's import window (Settings > General): its ports matched to the ones here.
+  void importRig(const std::filesystem::path& file);
+  void importRigLater(std::filesystem::path file) { pendingRigImport_ = std::move(file); }  // once MIDI has started
   void openInstruments();
   void openAddDevice();
   // For a window without a system title bar: is (x, y) (points, window coordinates) on an empty
@@ -150,6 +154,21 @@ class App {
   std::optional<DeviceSettings> importing_;
   std::string importingFile_;
   bool askImport_ = false;
+  // The whole rig in a file (Settings > General, app_rig_transfer.cpp).
+  FileDialog exportRig_, importRig_;
+  struct RigImport {
+    std::string file;
+    midi::RigTransfer transfer;
+    std::vector<midi::PortMatch> matches;  // the user may change where each goes
+    struct Device {
+      DeviceSettings settings;
+      bool write = true;
+    };
+    std::vector<Device> devices;
+  };
+  std::optional<RigImport> rigImport_;
+  bool askRigImport_ = false;
+  std::filesystem::path pendingRigImport_;
   // When status_ last changed (ImGui time): a new message shows in every view for a while,
   // since many come from actions that don't belong to the view shown (reel links, slots).
   std::string statusSeen_;
@@ -280,7 +299,8 @@ class App {
   void drawDevicesPopup();
   void drawAddGear();  // "+ Other gear..." under Devices
   void drawHardwarePrefs(std::size_t device);
-  void drawSettingsTransfer(const DeviceModel& model);  // export and import, on the page above
+  void drawSettingsTransfer(const DeviceModel& model);
+  void drawRigTransfer();  // Settings > General  // export and import, on the page above
   // A device without a mixer (an interface that only routes): a routing matrix, sources
   // (with levels) across, outputs down, a lit cell where they connect. Instead of strips.
   void drawRouterView(const DeviceModel& m, float height);

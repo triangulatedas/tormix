@@ -200,9 +200,15 @@ bool isOwnPort(const libremidi::port_information& p) {
 // Display name, with stray spaces trimmed (the MIDISPORT 2x2 reports "MIDISPORT 2x2 Anniv A ").
 // WinMM: the system's own name; libremidi's display name adds a counter ("X-Touch 1"), and
 // ports with the same name are numbered here (number()).
+// ALSA: named as macOS names it, so a rig carries over between computers: the kernel puts the
+// card's name before the port's own ("X-Touch X-TOUCH_INT"), macOS makes "X-Touch INT" of it.
 std::string portName(const libremidi::port_information& p) {
   const bool raw = p.api == libremidi::API::WINDOWS_MM || p.display_name.empty();
-  return std::string(platform::trim(raw ? p.port_name : p.display_name));
+  std::string name(platform::trim(raw ? p.port_name : p.display_name));
+  if (p.api == libremidi::API::ALSA_SEQ && !p.device_name.empty() && name.size() > p.device_name.size() + 1 &&
+      name.starts_with(p.device_name) && name[p.device_name.size()] == ' ')
+    name = devicePortName(p.device_name, std::string_view(name).substr(p.device_name.size() + 1));
+  return name;
 }
 
 // A real device rather than a software port. WinMM doesn't say; its one software port in a

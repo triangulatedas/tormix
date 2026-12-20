@@ -2,7 +2,7 @@
 //
 //   tormix [--backend mock|quantum] [--host H] [--port P] [--layout file.json]
 //               [--rig file.json] [--view mixer|midi|recorder] [--screenshot out.png [--frames N]] [--no-midi] [--about] [--export] [--sysex] [--instruments]
-//               [--import-settings FILE]
+//               [--import-settings FILE] [--import-rig FILE]
 //   tormix --version
 //   tormix --write-icons Tormix.iconset   (the app icon as PNGs; then: iconutil -c icns Tormix.iconset)
 //   tormix --write-ico Tormix.ico          (the Windows icon)
@@ -81,6 +81,7 @@ struct Options {
   std::string track;            // --track NAME: select the recorder's track NAME (screenshots)
   bool sysex = false;             // --sysex: start with the SysEx utility open
   std::filesystem::path importSettings;  // --import-settings FILE: what the file would change on the device
+  std::filesystem::path importRig;       // --import-rig FILE: the rig import window, its ports matched
   bool instruments = false;       // --instruments: start with the Instruments page open
   bool addDevice = false;         // --add-device: ... and its "Add a sound list" window
 };
@@ -195,6 +196,7 @@ std::optional<Options> parseArgs(std::span<char*> argv) {
     else if (a == "--settings") o.settings = hasValue && !std::string_view(argv[i + 1]).starts_with('-') ? argv[++i] : "general";
     else if (a == "--sysex") o.sysex = true;
     else if (a == "--import-settings" && hasValue) o.importSettings = argv[++i];
+    else if (a == "--import-rig" && hasValue) o.importRig = argv[++i];
     else if (a == "--instruments") o.instruments = true;
     else if (a == "--add-device") o.addDevice = true;
     else if (a == "--at-login") {}  // Windows: the login started it (the shell's startedAtLogin reads it)
@@ -539,6 +541,7 @@ int main(int argc, char** argv) {
     }
     if (opts->sysex) app.openSysex();
     if (!opts->importSettings.empty()) app.importSettings(opts->importSettings);
+    if (!opts->importRig.empty()) app.importRigLater(opts->importRig);
     if (opts->instruments) app.openInstruments();
     if (opts->addDevice) app.openAddDevice();
     tormix::desktop::routeAboutMenu([&app] { app.openAbout(); });

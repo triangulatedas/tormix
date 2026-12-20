@@ -15,6 +15,7 @@ add_executable(tormix_tests
   test_audio.cpp
   test_midi_router.cpp
   test_midi_rig.cpp
+  test_rig_transfer.cpp
   test_midi_ports.cpp
   test_xtouch.cpp
   test_scarlett2.cpp
