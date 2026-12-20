@@ -263,8 +263,9 @@ void App::drawSettingsTransfer(const DeviceModel& model) {
     }
   }
   ImGui::Dummy(ImVec2(0, 4));
-  ImGui::BeginDisabled(plan.changes.empty());
-  if (ImGui::Button(std::format("Write {}", plan.changes.size()).c_str(), ImVec2(120, 0))) {
+  // Fixed labels; the count is in the line above the list. Nothing to change: only Close.
+  const bool nothing = plan.changes.empty();
+  if (!nothing && ImGui::Button("Write", ImVec2(120, 0))) {
     // Straight to the session, the mix too while the mixer is off: the device has it when it's
     // turned on.
     std::size_t done = 0;
@@ -280,9 +281,8 @@ void App::drawSettingsTransfer(const DeviceModel& model) {
     importing_.reset();
     ImGui::CloseCurrentPopup();
   }
-  ImGui::EndDisabled();
-  ImGui::SameLine();
-  if (ImGui::Button("Cancel", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+  if (!nothing) ImGui::SameLine();
+  if (ImGui::Button(nothing ? "Close" : "Cancel", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
     importing_.reset();
     ImGui::CloseCurrentPopup();
   }
