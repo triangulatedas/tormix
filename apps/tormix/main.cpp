@@ -574,9 +574,15 @@ int main(int argc, char** argv) {
     // controller; its icon in the menu bar opens the window again or quits.
     static bool openWindow = false, quit = false;
     bool shown = false;
+    // Shown, or brought back from the taskbar and to the front.
     auto show = [&] {
+#if defined(__linux__)
+      tormix::desktop::raiseWindow(window);
+#else
       SDL_ShowWindow(window);
+      if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(window);
       SDL_RaiseWindow(window);
+#endif
       tormix::desktop::showInDock(true);
       shown = true;
     };
@@ -705,14 +711,7 @@ int main(int argc, char** argv) {
         for (int b = 0; b < 3; ++b)
           if (imio.MouseDown[b] && !(real & kMask[static_cast<std::size_t>(b)])) imio.AddMouseButtonEvent(b, false);
       }
-      if (std::exchange(openWindow, false)) {
-        // Opened again: shown, or brought back from the taskbar and to the front.
-        if (!shown) show();
-        else {
-          if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(window);
-          SDL_RaiseWindow(window);
-        }
-      }
+      if (std::exchange(openWindow, false)) show();  // opened again
       // Not drawn (closed, or in the Dock): the rest goes on, at about 100 updates a second.
       if (!shown || (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) {
         app.update();

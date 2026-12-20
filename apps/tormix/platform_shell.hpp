@@ -127,6 +127,11 @@ void hideTrayIcon();
 bool keepWindowPlace(std::optional<std::pair<int, int>> at, std::function<void(int x, int y)> moved);
 // At the end: the script taken away.
 void forgetWindowPlace();
+
+// The window shown, brought back from the taskbar and to the front. GNOME on Wayland allows that
+// only with the token the desktop gave for the click (the tray, a notification, a second start);
+// without one, as far as SDL can.
+void raiseWindow(SDL_Window* window);
 #endif
 
 // "Start at login" (macOS: a login item; Windows: the user's Run key, with --at-login).

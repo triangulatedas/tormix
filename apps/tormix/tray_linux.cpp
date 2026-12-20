@@ -3,6 +3,7 @@
 
 #include <cerrno>
 #include <chrono>
+#include <mutex>
 #include <string_view>
 
 #include "platform_shell.hpp"
@@ -48,6 +49,18 @@ int itemActivate(sd_bus_message* m, void* self, sd_bus_error*) {
   return sd_bus_reply_method_return(m, "");
 }
 
+// The desktop's token for the click it is about to pass on (Activate, a menu entry).
+int itemActivationToken(sd_bus_message* m, void* self, sd_bus_error*) {
+  const char* token = nullptr;
+  if (int r = sd_bus_message_read(m, "s", &token); r < 0) return r;
+  auto* s = static_cast<Service*>(self);
+  {
+    std::lock_guard lock(s->mutex);
+    s->activationToken = token;
+  }
+  return sd_bus_reply_method_return(m, "");
+}
+
 const sd_bus_vtable kItemVtable[] = {
     SD_BUS_VTABLE_START(0),
     SD_BUS_PROPERTY("Category", "s", itemProperty, 0, SD_BUS_VTABLE_PROPERTY_CONST),
@@ -64,6 +77,7 @@ const sd_bus_vtable kItemVtable[] = {
     SD_BUS_METHOD("SecondaryActivate", "ii", "", itemActivate, SD_BUS_VTABLE_UNPRIVILEGED),
     SD_BUS_METHOD("ContextMenu", "ii", "", nothing, SD_BUS_VTABLE_UNPRIVILEGED),
     SD_BUS_METHOD("Scroll", "is", "", nothing, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("ProvideXdgActivationToken", "s", "", itemActivationToken, SD_BUS_VTABLE_UNPRIVILEGED),
     SD_BUS_SIGNAL("NewIcon", "", 0),
     SD_BUS_SIGNAL("NewTitle", "", 0),
     SD_BUS_SIGNAL("NewToolTip", "", 0),

@@ -29,6 +29,17 @@ int actionInvoked(sd_bus_message* m, void* self, sd_bus_error*) {
   return 0;
 }
 
+// The token for a click on a notification (it comes just before ActionInvoked): for raiseWindow().
+int notificationToken(sd_bus_message* m, void* self, sd_bus_error*) {
+  auto* s = static_cast<Service*>(self);
+  std::uint32_t id = 0;
+  const char* token = nullptr;
+  if (sd_bus_message_read(m, "us", &id, &token) < 0 || !s->notifications.contains(id)) return 0;
+  std::lock_guard lock(s->mutex);
+  s->activationToken = token;
+  return 0;
+}
+
 // A deadline of sd-bus's (CLOCK_MONOTONIC, microseconds) as poll()'s timeout; -1 for none.
 int pollTimeout(std::uint64_t until) {
   if (until == UINT64_MAX) return -1;
@@ -103,6 +114,8 @@ void Service::run(std::stop_token stop) {
     // Floating slot: it goes with the connection. Without it a click on a notification does nothing.
     (void)sd_bus_match_signal(bus, nullptr, "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
                               "org.freedesktop.Notifications", "ActionInvoked", actionInvoked, this);
+    (void)sd_bus_match_signal(bus, nullptr, "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                              "org.freedesktop.Notifications", "ActivationToken", notificationToken, this);
   }
   while (!stop.stop_requested()) {
     std::vector<std::function<void()>> work;

@@ -14,8 +14,10 @@
 
 #include <cerrno>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -48,8 +50,35 @@ std::string notificationIcon() {
   return path;
 }
 
+// The desktop's or the second Tormix's go-ahead to bring the window forward, from the platform
+// data (a{sv}, next in `m`): for raiseWindow().
+void keepActivationToken(Service* s, sd_bus_message* m) {
+  if (sd_bus_message_enter_container(m, 'a', "{sv}") <= 0) return;
+  while (sd_bus_message_enter_container(m, 'e', "sv") > 0) {
+    const char* key = nullptr;
+    const char* token = nullptr;
+    if (sd_bus_message_read(m, "s", &key) < 0) return;
+    if (std::string_view(key) == "activation-token" && sd_bus_message_read(m, "v", "s", &token) > 0) {
+      std::lock_guard lock(s->mutex);
+      s->activationToken = token;
+    } else if (sd_bus_message_skip(m, "v") < 0) {
+      return;
+    }
+    if (sd_bus_message_exit_container(m) < 0) return;
+  }
+}
+
 int appActivate(sd_bus_message* m, void* self, sd_bus_error*) {
-  static_cast<Service*>(self)->runOnMain(&Service::reopen);
+  auto* s = static_cast<Service*>(self);
+  keepActivationToken(s, m);
+  s->runOnMain(&Service::reopen);
+  return sd_bus_reply_method_return(m, "");
+}
+
+int appOpen(sd_bus_message* m, void* self, sd_bus_error*) {
+  auto* s = static_cast<Service*>(self);
+  if (sd_bus_message_skip(m, "as") >= 0) keepActivationToken(s, m);
+  s->runOnMain(&Service::reopen);
   return sd_bus_reply_method_return(m, "");
 }
 
@@ -57,7 +86,7 @@ int appActivate(sd_bus_message* m, void* self, sd_bus_error*) {
 const sd_bus_vtable kAppVtable[] = {
     SD_BUS_VTABLE_START(0),
     SD_BUS_METHOD("Activate", "a{sv}", "", appActivate, SD_BUS_VTABLE_UNPRIVILEGED),
-    SD_BUS_METHOD("Open", "asa{sv}", "", appActivate, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("Open", "asa{sv}", "", appOpen, SD_BUS_VTABLE_UNPRIVILEGED),
     SD_BUS_METHOD("ActivateAction", "sava{sv}", "", nothing, SD_BUS_VTABLE_UNPRIVILEGED),
     SD_BUS_VTABLE_END,
 };
@@ -176,9 +205,15 @@ bool claimSingleInstance() {
       return true;
     }
     if (r != -EEXIST) return true;
-    // One runs already: it shows its window, this one goes.
+    // One runs already: it shows its window, this one goes. The token the desktop started this
+    // one with goes along: with it the other may come to the front (GNOME on Wayland).
+    const char* token = std::getenv("XDG_ACTIVATION_TOKEN");
     sd_bus_error error = SD_BUS_ERROR_NULL;
-    sd_bus_call_method(s.bus, kAppId, kAppPath, "org.freedesktop.Application", "Activate", &error, nullptr, "a{sv}", 0);
+    if (token && *token)
+      sd_bus_call_method(s.bus, kAppId, kAppPath, "org.freedesktop.Application", "Activate", &error, nullptr, "a{sv}",
+                         1, "activation-token", "s", token);
+    else
+      sd_bus_call_method(s.bus, kAppId, kAppPath, "org.freedesktop.Application", "Activate", &error, nullptr, "a{sv}", 0);
     sd_bus_error_free(&error);
     return false;
   });

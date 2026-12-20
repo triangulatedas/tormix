@@ -11,7 +11,6 @@
 
 #include <systemd/sd-bus.h>
 
-#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <future>
@@ -57,6 +56,9 @@ struct Service {
   std::mutex mutex;  // queue, children and the app's callbacks
   std::function<void()> reopen, trayOpen, trayQuit;
   std::function<void(int, int)> windowMoved;
+  // The desktop's go-ahead to bring the window forward (xdg-activation), for the click that asked
+  // for it: kept until raiseWindow() spends it.
+  std::string activationToken;
 
   // The bus thread's only.
   sd_bus* bus = nullptr;      // the name, notifications, the file manager, KWin

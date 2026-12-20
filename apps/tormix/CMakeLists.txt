@@ -141,6 +141,22 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
                                 window_place_linux.cpp plugin_window_linux.cpp)
   find_package(X11 REQUIRED)  # plug-in windows (VST3 on Linux draws with X11)
   target_link_libraries(tormix PRIVATE PkgConfig::SYSTEMD X11::X11)
+  # The window brought forward on Wayland (activation_linux.cpp): xdg-activation, the protocol's
+  # client code made by wayland-scanner. Linked before SDL (static), whose own copy then stays out.
+  pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
+  pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
+  find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
+  set(activation_xml "${WAYLAND_PROTOCOLS_DIR}/staging/xdg-activation/xdg-activation-v1.xml")
+  set(activation_out "${CMAKE_CURRENT_BINARY_DIR}/generated/xdg-activation-v1")
+  add_custom_command(
+    OUTPUT "${activation_out}-client-protocol.h" "${activation_out}-protocol.c"
+    COMMAND ${WAYLAND_SCANNER} client-header "${activation_xml}" "${activation_out}-client-protocol.h"
+    COMMAND ${WAYLAND_SCANNER} private-code "${activation_xml}" "${activation_out}-protocol.c"
+    DEPENDS "${activation_xml}"
+    VERBATIM)
+  target_sources(tormix PRIVATE activation_linux.cpp "${activation_out}-client-protocol.h" "${activation_out}-protocol.c")
+  set_source_files_properties("${activation_out}-protocol.c" PROPERTIES COMPILE_OPTIONS "-w")  # generated
+  target_link_libraries(tormix PRIVATE PkgConfig::WAYLAND_CLIENT)
   # The package (installer/linux/PKGBUILD): cmake --install <build> --component tormix. The
   # dependencies' own install rules (headers, static libraries) are left out that way.
   include(GNUInstallDirs)
