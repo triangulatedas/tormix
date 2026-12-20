@@ -267,12 +267,20 @@ void Service::run() {
     for (auto& f : work) f();
     std::vector<pollfd> fds{{wake, POLLIN, 0}};
     std::uint64_t until = UINT64_MAX;
-    for (sd_bus* b : {bus, trayBus}) {
-      if (!b) continue;
-      while (sd_bus_process(b, nullptr) > 0) {}
-      fds.push_back({sd_bus_get_fd(b), static_cast<short>(sd_bus_get_events(b)), 0});
+    for (sd_bus** b : {&bus, &trayBus}) {
+      if (!*b) continue;
+      int r = 0;
+      while ((r = sd_bus_process(*b, nullptr)) > 0) {}
+      // A broken connection (the session bus went away): its fd would poll as hung up at once,
+      // round after round. Without it the features that use it do without; the tray's is
+      // opened again when the tray is next asked for.
+      if (r < 0) {
+        *b = sd_bus_close_unref(*b);
+        continue;
+      }
+      fds.push_back({sd_bus_get_fd(*b), static_cast<short>(sd_bus_get_events(*b)), 0});
       std::uint64_t t = UINT64_MAX;
-      if (sd_bus_get_timeout(b, &t) >= 0) until = std::min(until, t);
+      if (sd_bus_get_timeout(*b, &t) >= 0) until = std::min(until, t);
     }
     int ms = -1;
     if (until != UINT64_MAX) {
