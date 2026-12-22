@@ -70,7 +70,7 @@ S/PDIF 1–2, ADAT 1–16, USB 1–10).
 | 1 | int | mute button mode | 0 Mute, 1 Dim |
 | 2 | float | main out volume, dB | −18.48 … −16.85 |
 | 3 | float | dim amount, dB | −10.0 … −10.39 |
-| 4 | int | what the main encoder controls (`mainOutVolumeLink`) | 0 None, 1 All, 2 1-2, 3 1-4, 4 1-6, 5 1-8, 6 All + ADAT |
+| 4 | int | what the main encoder controls (`mainOutVolumeLink`) | 0 None, 1 1-2, 2 1-4, 3 1-6, 4 1-8, 5 All, 6 All + ADAT (corrected 2026-12-22, below) |
 | 5 | int | speaker switching | 0 Off, 26 A - B, 30 A - A + B |
 | 6 | int | speakers on, **bits** | 1 A, 2 B, 3 A+B (0 with switching off) |
 | 7 | float | phones 1, dB | −24.87 … −27.85 |
@@ -84,6 +84,10 @@ S/PDIF 1–2, ADAT 1–16, USB 1–10).
 The labels are ucdaemon's (PROTOCOL.md, "Monitor section"), matched by their order; the values seen
 fit them.
 
+**The main encoder's values** aren't in the menu's order (None, All, 1-2, 1-4, 1-6, 1-8, All + ADAT). Picked
+from the top, Universal Control sent 0, 5, 1, 2, 3, 4, 6 (capture 09); on the HD 2 its screen showed "1-2"
+at 1 and "All + ADAT" at 6. Until 2026-12-22 Tormix labelled 1-5 as All, 1-2, 1-4, 1-6, 1-8.
+
 **The mixer mode shows in the output meters** (it isn't in the status, and GetP can't read it). In
 the captures, every mode change: bypass (1) puts all 32 output meters at exactly 0; Analog + ADAT
 (3) has every mix playing (at least the noise floor, about −169 dBFS); Analog Out (5) silences
@@ -94,14 +98,14 @@ noise floor and the meters tell the modes apart. Tormix reads the mode from the 
 status read and keeps nothing between connects (the interface is used from more than one
 computer). Read this way on the HD 8 (2026-12-19): Analog + ADAT, every mix at about −169 dBFS. Turning the mixer on (to 3 or 5) makes the service send the whole gain matrix; to 1, none.
 After every sample-rate or clock change the service sends ids 8, 10, 4 and 11 again; at 192 kHz it
-changed the main encoder from 6 (All + ADAT) to 5 (1-8) and left it there.
+changed the main encoder from 6 (All + ADAT) to 5 (All) and left it there.
 
 ## Rules between settings (Universal Control's; Tormix follows them)
 - **Speaker switching on (id 5 ≠ 0) disables the main encoder (id 4).** Universal Control greys the
   setting out; the service sends nothing for id 4, which keeps its value. Likely because the knob then
   follows the active speakers (A/B) instead of a fixed set of outputs (not confirmed).
 - **Above 96 kHz, ADAT 9–16 are disabled** (the user, from Universal Control). Going to 192 kHz the
-  service also moved the main encoder from 6 (All + ADAT) to 5 (1-8), and didn't move it back at 48 kHz.
+  service also moved the main encoder from 6 (All + ADAT) to 5 (All), and didn't move it back at 48 kHz.
 
 Tormix keeps these in the model's table (`StatusLayout::settingRules`, `rateLimits`) and says so with
 a read-only `<id>.blocked` text: the reason, or "" when the setting is free.
@@ -297,7 +301,100 @@ sent and plays it.
 
 ## Not seen yet
 - The speaker A/B bits' meaning in each switching mode.
-- Universal Control's "Device Mode" setting: greyed out on the HD 8 (it can't be changed here). Perhaps
-  for other Quantum HD models. A **Quantum HD 2** is on order (2026-12-19): map it the same way when it
-  comes (its product id, interfaces, channel counts, which settings and mixes it has, Device Mode).
+- Universal Control's "Device Mode" setting: greyed out on the HD 8, and on the HD 2 (firmware 3.03, where
+  it shows "Full"; 2026-12-22). From search results on the Quantum HD software manual (not checked on
+  the units): it is the unit's own "Mobile Mode", chosen on the unit (hold the knob for its Settings
+  screen). "Off", for macOS, Windows and iOS, has no limits; the Android modes give fewer channels (2 inputs on
+  the HD 2, 8 on the HD 8). "Full" is probably "Off" **(guess)**.
 
+## Quantum HD 2, PreSonus firmware 1.64
+Read on Linux 2026-12-22, before Universal Control updated it; nothing written to it. Readings and
+tools (not in git): `captures/quantum-usb/hd2-presonus-fw1.64/`.
+- USB **`194f:060d`** ("PreSonus", "Quantum HD 2"), bcdDevice 1.64. Interfaces as the HD 8's: 0-4 audio
+  and MIDI, 5 control (bulk 0x01 / 0x81), 6 DFU (its descriptor: download only, no upload).
+- **24 channels each way.** In: Instrument / Mic / Line 1-2, Loopback 1-2 (stereo), S/PDIF, ADAT 1-16.
+  Out: Main, Output 3-4, Reamp 1-2, S/PDIF, ADAT 1-16. Clocks: Internal, S/PDIF, ADAT (no Wordclock).
+- **The channel count follows the rate**, one altsetting each: 24 at 44.1/48 kHz, 16 at 96, 8 at 192
+  (capture tested; 88.2 and 176.4 follow from the packet sizes). ALSA lists every rate for all three,
+  but opening another combination fails.
+- **Same protocol:** vendor requests answer `01 00` and 2048 twice, and `GetP Appl QUSt` works. The
+  answer is as long as the request's body; the status fills the first 670 bytes. No firmware string.
+
+Status bytes. The firmware leaves its struct's padding as the request had it, so a request filled with
+`A5` shows which bytes it writes:
+
+| byte | what |
+|---|---|
+| 0-255 | meters f32 linear: 0 and 4 are In 1 and 2 (confirmed); the others 0 so far, not known |
+| 256 | dim/mute; 2 = mute (confirmed at the device) |
+| 260 | main volume f32 dB (confirmed) |
+| 264 | dim amount f32, -10 **(guess)** |
+| 268 | phones volume f32 dB (confirmed) |
+| 272 | never written |
+| 276, 280 | 0, not known |
+| 284 | LED brightness, 100 **(guess)** |
+| 288 | In 1, In 2: records of 24 bytes (below), room for 8; bytes written: 0-8, 12-14, 16-21 |
+| 480 | 16 records of 12 bytes: ADAT 1-16 **(guess)**; bytes written: 0-3, 8-9 |
+
+Per input (288 + 24 x ch), from the buttons and knobs on the unit:
+
+| offset | what |
+|---|---|
+| +0 | gain f32 dB, in 0.5 dB steps; 0 to 11 seen (both inputs) |
+| +8 | 48V (In 2, on and off) |
+| +16, +20 | auto gain: both went to 1 at the Auto button and back to 0 1.1 s later (In 2); which is the state and which the switch isn't known |
+
+The Input 1 / Input 2 select buttons show nowhere in the status. Nothing arrived on the "Control" MIDI
+port for any button or knob. The volume knobs step through the same dB values as the HD 8's.
+
+**An input with nothing plugged in seems to be off:** until line cables went in (16:47:07 In 2, 16:47:10
+In 1, by the meters), captures were exact digital silence, the meters exactly 0, and presses of 48V,
+Auto and Input 1/2 changed nothing in the status, while the volume knobs and mute worked. No settings
+byte changed when the cables went in, so a meter that isn't 0 is the only sign of a plug found so far.
+Seen once; not tried by unplugging, nor with a microphone on XLR.
+
+## Quantum HD 2, Fender firmware 3.03
+From the recording of the update and the 35 s after it (Universal Control in the VM, 2026-12-22):
+- USB **`1ed8:020c`**, bcdDevice 3.03; firmware string "v3.03.112204", the same as the HD 8's.
+- **The status has the HD 8's layout**, not 1.64's: 724 bytes, main volume at 284, dim amount 288, phones 1
+  296, main encoder 304, LED 316, firmware 320. In 1 and 2 are meters 0 and 1. The input records (348 +
+  19 x ch) were all 0 in this recording, so their offsets aren't checked on the HD 2 yet.
+- **24 inputs in section 1:** In 1-2, S/PDIF 1-2, ADAT 1-16, USB 1-4 (the names Universal Control sends).
+  All but S/PDIF and USB get ids 1-5 and 10; only In 1-2 get 6 (auto gain).
+- **At connect** the service reads the status, then writes globals 0-3, 5-7, 14, 15 and every input's name and
+  settings, as on the HD 8. Never ids 4 (main encoder), 8-11 (phones sources, phones 2, S/PDIF source).
+  The mixer mode was 1 (bypass), so no gains were sent.
+- **The gain matrix keeps the HD 8's numbers, with gaps** (the whole matrix, sent when the mixer was turned
+  on: 10 packets, 576 gains): sources 0-1 In, 8-9 S/PDIF, 10-13 USB 1-4, 20-35 ADAT; mixes 0 Main, 1 Out
+  3/4, 5-12 ADAT Out, 13-14 Loopback. No mixes 2-4, and none for Reamp. Section 1 has no gaps (0-23).
+  Default mix: USB 1/2 into Main, USB 3/4 into Out 3/4, 0 dB.
+- **Output meters** keep the HD 8's places: with the mixer on, those of mixes 2-4 (160-183) read 0, the rest
+  the noise floor.
+- After turning the mixer on (id 14 = 3) the service wrote ids 8 = 0, 4 = 1 and 11 = 0.
+- **Settings in Universal Control:** Sends (Analog Out, Analog + ADAT), Main Encoder, Speaker Switching, HP1
+  Source, S/PDIF Source, Mute Button, Dim Amount, LED Brightness. One phones output. Main Encoder
+  has None 0, All 5, 1-2 1, All + ADAT 6 ("All" from the menu's order **(guess)**). HP1 and S/PDIF sources are mix
+  numbers (1, 5, 6, 12, 13, 14 sent; S/PDIF Out 15). Speaker switching, mute button, dim and LED as the HD 8.
+- Choosing None for the main encoder also sent mute on (id 0 = 2).
+- **Channels by rate** as 1.64: altsettings of 24, 16 and 8. Which ones go is taken to be the last: ADAT 9-16
+  above 48 kHz, all of ADAT above 96 **(guess)**.
+- **Input records** as the HD 8's: gain at 348, HPF +11 and pad +12 (In 1, from Universal Control).
+- **Input meters keep the HD 8's places**, gaps included: a tone on USB 1 (Linux) showed on meter 26, In 1-2 are
+  0 and 1; S/PDIF at 8-9 and ADAT at 10-25 follow from that **(guess)**.
+- **Bypass isn't "all output meters 0" while audio plays** (tried on Linux, mode written 3, 5, 1): with a tone on USB
+  1 in bypass, Main left and Loopback 1 left show it and the others read exactly 0; with the mixer on, every
+  mix the mode feeds shows at least its noise floor. Tormix takes it as bypass when at least half of the
+  always-fed mixes' sides read 0. Not tried on the HD 8.
+- After the VM gave it back the mixer was off, though the service had left it on. Why isn't known.
+
+## Firmware update (HD 2, 1.64 to 3.03, recorded 2026-12-22)
+USB DFU 1.1 with one vendor step. Recorded only; Tormix does none of this. The firmware is Fender's: the
+copy in `captures/` must not go into git or a release.
+1. `DETACH` (`0x21`, request 0, `wValue` 2000) to interface 6. The device re-enumerates as **`194f:060e`
+   "Quantum HD 2 BOOTLOADER"**, one DFU interface (0) with three altsettings, the first "DFU Target:
+   Application", the last "DFU Target: DeviceConfig"; altsetting 0 is used.
+2. Vendor OUT `0x41`, request `0xD1`, 60 bytes: `3c 00 01 00 de ad be e1 "TL#IMG#M"...`, a header for the image
+   (fields not worked out). Then vendor IN `0xC1`, request `0xD2`, 4 bytes: 0.
+3. `DNLOAD` blocks of 4096 from `wValue` 0, a `GETSTATUS` after each until dfuDNLOAD-IDLE; the first took
+   30 s (erasing, **(guess)**), the rest 10 s. 2 258 684 bytes in 552 blocks, then an empty block.
+4. `DETACH` to interface 0; after about 5 s it comes back as `1ed8:020c`.

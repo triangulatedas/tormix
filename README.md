@@ -6,7 +6,7 @@
 
 <p align="center"><b>One app for the whole home studio: mix, route and play your hardware without starting a DAW.</b></p>
 
-<p align="center">macOS · Linux (Ubuntu, Arch) · the PreSonus Quantum HD 8 on Linux, over USB</p>
+<p align="center">macOS · Linux (Ubuntu, Arch) · the PreSonus Quantum HD 8 and HD 2 on Linux, over USB</p>
 
 ---
 

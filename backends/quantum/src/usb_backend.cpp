@@ -108,7 +108,12 @@ std::vector<Param> statusParams(const usb::Device& d, const usb::StatusLayout& l
       case global::kMuteButton: add(choice("device.muteButtonMode", labels(usb::kMuteButtonLabels), g.i)); break;
       case global::kMainOut: add(level("device.mainOutVolume", kFaderFloorDb, 0.0, "gain", Curve::Volume, static_cast<float>(dbToVolume(g.f)))); break;
       case global::kDimAmount: add(level("device.dimLevel", -30.0, 0.0, "gain", Curve::Linear, linear(g.f, -30.0, 0.0))); break;
-      case global::kMainEncoder: add(choice("device.mainOutVolumeLink", labels(usb::kMainEncoderLabels), g.i)); break;
+      case global::kMainEncoder: {
+        std::vector<std::string> choices;
+        for (const auto& c : l.mainEncoder) choices.push_back(c.label);
+        add(choice("device.mainOutVolumeLink", std::move(choices), usb::mainEncoderIndex(l, g.i)));
+        break;
+      }
       case global::kSpeakerMode: {
         const auto it = std::ranges::find(usb::kSpeakerModes, g.i);
         if (it != usb::kSpeakerModes.end())
@@ -122,13 +127,13 @@ std::vector<Param> statusParams(const usb::Device& d, const usb::StatusLayout& l
         break;
       case global::kPhones1: add(level("device.phones1_volume", kFaderFloorDb, 0.0, "gain", Curve::Volume, static_cast<float>(dbToVolume(g.f)))); break;
       case global::kPhones2: add(level("device.phones2_volume", kFaderFloorDb, 0.0, "gain", Curve::Volume, static_cast<float>(dbToVolume(g.f)))); break;
-      case global::kPhones1Source: add(choice("device.phones1_src", mixes, g.i)); break;
-      case global::kPhones2Source: add(choice("device.phones2_src", mixes, g.i)); break;
+      case global::kPhones1Source: add(choice("device.phones1_src", mixes, usb::mixIndex(l, g.i))); break;
+      case global::kPhones2Source: add(choice("device.phones2_src", mixes, usb::mixIndex(l, g.i))); break;
       case global::kSpdifSource: {
         auto sources = mixes;
         sources.emplace_back(usb::kSpdifOwnLabel);
         add(choice("device.spdifSource", std::move(sources),
-                   g.i == usb::kSpdifOwnSource ? static_cast<std::int32_t>(mixes.size()) : g.i));
+                   g.i == usb::kSpdifOwnSource ? static_cast<std::int32_t>(mixes.size()) : usb::mixIndex(l, g.i)));
         break;
       }
       case global::kLedBrightness: add(level("device.ledBrightness", 0.0, 100.0, "%", Curve::Linear, linear(g.i, 0.0, 100.0))); break;
@@ -206,7 +211,8 @@ std::vector<Param> audioParams(const usb::Device& d, const usb::StatusLayout& l,
         mixBlocked[k] = std::format("{} is off above {}", mixes[k], rateText(limit.aboveHz));
     }
   out.push_back(text("device.phones1_src.blockedChoices", blockedChoicesText(mixBlocked)));
-  out.push_back(text("device.phones2_src.blockedChoices", blockedChoicesText(mixBlocked)));
+  if (std::ranges::contains(l.globals, global::kPhones2Source, &usb::StatusLayout::Global::id))
+    out.push_back(text("device.phones2_src.blockedChoices", blockedChoicesText(mixBlocked)));
   auto spdif = mixBlocked;
   spdif.emplace_back();  // "S/PDIF Out": its own input, never off
   out.push_back(text("device.spdifSource.blockedChoices", blockedChoicesText(spdif)));
@@ -338,7 +344,7 @@ std::vector<usb::Gain> usbMixGains(const DeviceModel& m, const usb::StatusLayout
   for (std::size_t n = 1; n <= inputs; ++n) anySolo = anySolo || on(get(mainId(n, "solo"), 0));
   std::vector<usb::Gain> out;
   out.reserve(m.mixes.size() * inputs * 2);
-  for (std::size_t k = 0; k < m.mixes.size(); ++k) {
+  for (std::size_t k = 0; k < std::min(m.mixes.size(), l.mixNumbers.size()); ++k) {
     const float master = get(masterId(k), 0.0f);
     for (std::size_t n = 1; n <= inputs; ++n) {
       const bool off = on(get(mainId(n, "mute"), 0)) || (k == 0 && anySolo && !on(get(mainId(n, "solo"), 0)));
@@ -347,7 +353,7 @@ std::vector<usb::Gain> usbMixGains(const DeviceModel& m, const usb::StatusLayout
       for (std::uint8_t side = 0; side < 2; ++side) {
         const auto p = panDb(pan, side);
         const float db = off || !p ? usb::kGainOff : std::max(usb::kGainOff, level + *p + master);
-        out.push_back({.source = l.inputs[n - 1].mixSource, .mix = static_cast<std::uint8_t>(k), .side = side, .db = db});
+        out.push_back({.source = l.inputs[n - 1].mixSource, .mix = l.mixNumbers[k], .side = side, .db = db});
       }
     }
   }
@@ -425,7 +431,7 @@ std::expected<std::vector<usb::Message>, std::string> usbWrite(const DeviceModel
   } else if (paramId == "device.dimLevel") {
     out.push_back(setFloat(kSectionGlobal, 0, global::kDimAmount, scaled));
   } else if (paramId == "device.mainOutVolumeLink") {
-    out.push_back(setInt(kSectionGlobal, 0, global::kMainEncoder, idx));
+    out.push_back(setInt(kSectionGlobal, 0, global::kMainEncoder, l.mainEncoder[std::min<std::size_t>(index.value_or(0), l.mainEncoder.size() - 1)].value));
   } else if (paramId == "device.speakerSelectMode") {
     // As Universal Control: the mode, then the speakers it starts with (A; none when off).
     const auto& modes = usb::kSpeakerModes;
@@ -446,11 +452,14 @@ std::expected<std::vector<usb::Message>, std::string> usbWrite(const DeviceModel
     } else bits = on(v) ? 3 : 1;
     out.push_back(setInt(kSectionGlobal, 0, global::kSpeakers, bits));
   } else if (paramId == "device.phones1_src" || paramId == "device.phones2_src") {
-    out.push_back(setInt(kSectionGlobal, 0, paramId == "device.phones1_src" ? global::kPhones1Source : global::kPhones2Source, idx));
+    if (!index || *index >= l.mixNumbers.size()) return std::unexpected(std::string("not a mix"));
+    out.push_back(setInt(kSectionGlobal, 0, paramId == "device.phones1_src" ? global::kPhones1Source : global::kPhones2Source,
+                         l.mixNumbers[*index]));
   } else if (paramId == "device.spdifSource") {
     // The last choice is the S/PDIF output's own channels; the others are mixes by number.
-    const bool own = index && *index + 1 == p->info.enumLabels.size();
-    out.push_back(setInt(kSectionGlobal, 0, global::kSpdifSource, own ? usb::kSpdifOwnSource : idx));
+    if (!index || *index > l.mixNumbers.size()) return std::unexpected(std::string("not a mix"));
+    out.push_back(setInt(kSectionGlobal, 0, global::kSpdifSource,
+                         *index == l.mixNumbers.size() ? usb::kSpdifOwnSource : l.mixNumbers[*index]));
   } else if (paramId == "device.mixerMode") {
     if (!index || *index >= l.mixerModes.size()) return std::unexpected(std::string("not a mixer mode"));
     out.push_back(setInt(kSectionGlobal, 0, global::kMixerMode, l.mixerModes[*index].value));
@@ -575,7 +584,8 @@ std::vector<MeterLevel> usbMeters(const usb::StatusLayout& l, const usb::Status&
     std::string base;
     if (pair < l.outputMeterPairs.size()) {
       const auto& p = l.outputMeterPairs[pair];
-      base = p.spdif ? std::string("output.spdif") : "mix." + mixId(p.mix);
+      if (p.spdif) base = "output.spdif";
+      else if (p.mix < l.mixes.size()) base = "mix." + mixId(p.mix);
     }
     out.push_back({base.empty() ? std::format("x.meter.{}", s.inputMeters.size() + i) : base + (i % 2 ? ".r" : ".l"),
                    std::clamp(s.outputMeters[i], 0.0f, 1.0f)});

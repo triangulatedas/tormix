@@ -76,7 +76,6 @@ inline constexpr std::uint32_t kPhantom = 10;
 // The choices of the globals that are one, in the device's order, as Universal Control
 // names them; speaker switching's values in the order of its labels.
 inline constexpr std::array<std::string_view, 2> kMuteButtonLabels{"Mute", "Dim"};
-inline constexpr std::array<std::string_view, 7> kMainEncoderLabels{"None", "All", "1-2", "1-4", "1-6", "1-8", "All + ADAT"};
 inline constexpr std::array<std::string_view, 3> kSpeakerModeLabels{"Off", "A - B", "A - A + B"};
 inline constexpr std::array<std::int32_t, 3> kSpeakerModes{0, 26, 30};
 // The S/PDIF output's source that is no mix: the S/PDIF input passed through.
@@ -142,6 +141,8 @@ struct StatusLayout {
   std::uint16_t productId = 0;
   std::size_t size = 0;  // the status body's length
   std::size_t inputMeterCount = 0;
+  // Where each input's meter is, for a model whose meters leave gaps; empty: one after the other.
+  std::vector<std::uint8_t> inputMeterPlaces;
   std::size_t outputMeterOffset = 0;
   std::size_t outputMeterCount = 0;
   struct Global {
@@ -161,9 +162,18 @@ struct StatusLayout {
     bool capture = false;
     std::uint8_t index = 0;
   };
-  // The mixes by number (mprm's mix byte, the phones' and S/PDIF's source): the first of the
-  // channel pair each one feeds.
+  // The mixes in the device's order: the first of the channel pair each one feeds. Elsewhere in
+  // this table a mix is its place in this list.
   std::vector<ChannelRef> mixes;
+  // Each mix's number on the wire (mprm's mix byte, the phones' and S/PDIF's source). A model
+  // with fewer outputs leaves gaps in the numbers.
+  std::vector<std::uint8_t> mixNumbers;
+  // What the main encoder (global 4) can control: the values this model takes, in their order.
+  struct Choice {
+    std::int32_t value = 0;
+    std::string label;
+  };
+  std::vector<Choice> mainEncoder;
   // The mixer's inputs in section 1's order, which is also the input meters' order: the
   // channel each one is. Only the order is kept here, not names or counts of the device's own.
   enum class Source : std::uint8_t { Analog, Digital, Computer };
@@ -187,11 +197,12 @@ struct StatusLayout {
   // or the S/PDIF output (0 while it plays its own channels, not a mix).
   struct MeterPair {
     bool spdif = false;
-    std::uint8_t mix = 0;
+    std::uint8_t mix = 0;  // kNoMix: a mix this model doesn't have
   };
+  static constexpr std::uint8_t kNoMix = 0xff;
   std::vector<MeterPair> outputMeterPairs;
   // The mixer modes (global 14) in the order Universal Control lists them. The device doesn't
-  // report its mode, but its output meters show it: all read 0 in the bypass mode, and in a mode
+  // report its mode, but its output meters show it: those without audio read 0 in the bypass mode, and in a mode
   // with `silentMixes` those mixes' meters read 0 while the others play.
   struct MixerMode {
     std::int32_t value = 0;
@@ -217,6 +228,10 @@ struct StatusLayout {
   std::vector<SettingRule> settingRules;
 };
 [[nodiscard]] const StatusLayout* findLayout(std::uint16_t productId);
+// Where the mix with this number is in layout.mixes, and the main encoder's choice with this
+// value in layout.mainEncoder; -1 when the model has none.
+[[nodiscard]] std::int32_t mixIndex(const StatusLayout& layout, std::int32_t number);
+[[nodiscard]] std::int32_t mainEncoderIndex(const StatusLayout& layout, std::int32_t value);
 
 struct InputState {
   float gain = 0.0f;  // dB
@@ -245,9 +260,10 @@ struct Status {
   std::vector<InputState> inputs;
 };
 [[nodiscard]] std::expected<Status, std::string> parseStatus(std::span<const std::uint8_t> body, const StatusLayout& layout);
-// The mixer modes (indexes into layout.mixerModes) the status's output meters fit, the most
-// specific first: the bypass mode when no mix plays, else the modes whose silent mixes are all
-// silent. A mix with every source off reads 0 too, so more than one can fit.
+// The mixer modes (indexes into layout.mixerModes) the status's output meters fit, the likeliest
+// first: bypass when at least half of the mixes every other mode feeds read exactly 0, then the
+// modes whose silent mixes are all silent, the most specific first. A mix with every source off
+// reads 0 too, and audio plays in bypass, so more than one can fit; none but bypass when all are 0.
 [[nodiscard]] std::vector<std::size_t> mixerModesFromMeters(const StatusLayout& layout, const Status& status);
 
 // A channel pair's name from its two channel names: "Main Left" + "Main Right" -> "Main",
@@ -256,7 +272,7 @@ struct Status {
 // A channel's name ("" when the device has fewer).
 [[nodiscard]] std::string channelName(const StatusLayout::ChannelRef& c, const std::vector<std::string>& capture,
                                       const std::vector<std::string>& playback);
-// The mixes' names, in mix-number order, from the device's channel names.
+// The mixes' names, in layout.mixes' order, from the device's channel names.
 [[nodiscard]] std::vector<std::string> mixNames(const StatusLayout& layout, const std::vector<std::string>& capture,
                                                 const std::vector<std::string>& playback);
 
@@ -264,8 +280,8 @@ struct Status {
 [[nodiscard]] std::string_view globalName(std::uint32_t id);
 [[nodiscard]] std::string_view inputSettingName(std::uint32_t id);
 // A global's value as text: a choice's label ("Analog + ADAT" for mixer mode 3), a level in
-// dB, else the number. `mixNames` names mix numbers (phones and S/PDIF sources are mixes);
-// `layout` the mixer modes.
+// dB, else the number. `mixNames` names layout.mixes (phones and S/PDIF sources are mixes);
+// `layout` the mixes' numbers, the main encoder's choices and the mixer modes.
 [[nodiscard]] std::string globalValueText(const GlobalValue& v, const std::vector<std::string>& mixNames,
                                           const StatusLayout& layout);
 

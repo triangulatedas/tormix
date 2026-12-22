@@ -5,6 +5,7 @@ Tormix controls an audio interface's mixer from its own window. How it does that
 | Interface | How Tormix reaches it | Mixer in Tormix |
 |---|---|---|
 | PreSonus/Fender Quantum HD 8 | macOS, Windows: Universal Control's background service; Linux: its USB control interface, directly | the interface's own |
+| PreSonus/Fender Quantum HD 2 | Linux: its USB control interface, directly | the interface's own |
 | Focusrite Scarlett 18i20 2nd gen | macOS: its USB control interface, directly; Windows: Focusrite's driver; Linux: the kernel driver's controls | the interface's own, plus its routing |
 | Behringer FLOW 8 | its USB MIDI port (all systems) | the interface's own, kept by Tormix (the FLOW 8 can't be read) |
 | Any other interface | the system's audio (Core Audio, ASIO/WASAPI, PipeWire) | Tormix's software mixer |
@@ -41,6 +42,11 @@ The protocol, as observed: [PROTOCOL.md](../PROTOCOL.md).
 device reports its settings, preamps and meters, but can't tell its input names or its mix: Tormix keeps those (in its
 `Devices` folder) and writes them whenever it connects, as Universal Control does. Its mixer mode is read from its
 meters. It has no scenes there, and Universal Control has none for the HD 8 either.
+
+### Quantum HD 2 (Linux)
+The same, with the channels the HD 2 has: In 1-2, S/PDIF 1-2, ADAT 1-16 and USB 1-4; mixes for Main, Output 3/4, ADAT Out
+and Loopback 1-2; one phones output. It needs firmware 3.03 (Universal Control installs it); with the older PreSonus
+firmware its settings aren't read. The unit has fewer channels at higher sample rates: 16 above 48 kHz, 8 above 96 kHz.
 
 ## Focusrite Scarlett 18i20 2nd gen
 

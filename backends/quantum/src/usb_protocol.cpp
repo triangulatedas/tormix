@@ -188,20 +188,22 @@ std::expected<Setting, std::string> parseSetting(const Message& m) {
 // ---- status ----
 
 namespace {
+// `count` inputs in a row: channels from `first`, gain matrix sources from `mixSource`.
+void addInputs(std::vector<StatusLayout::Input>& in, bool capture, int first, int count, StatusLayout::Source kind,
+               std::string_view name, int mixSource, bool pair) {
+  for (int i = 0; i < count; ++i)
+    in.push_back({{capture, static_cast<std::uint8_t>(first + i)}, kind, std::format("{}  {}", name, i + 1),
+                  static_cast<std::uint8_t>(mixSource + i), pair});
+}
 std::vector<StatusLayout::Input> hd8Inputs() {
   using S = StatusLayout::Source;
   std::vector<StatusLayout::Input> in;
   // The names as Universal Control writes them at connect (capture 01). The gain matrix numbers
   // its sources In, S/PDIF, USB, ADAT (captures 05, 07, 12); S/PDIF and USB are always pairs.
-  auto add = [&](bool capture, int first, int count, S kind, std::string_view name, int mixSource, bool pair) {
-    for (int i = 0; i < count; ++i)
-      in.push_back({{capture, static_cast<std::uint8_t>(first + i)}, kind, std::format("{}  {}", name, i + 1),
-                    static_cast<std::uint8_t>(mixSource + i), pair});
-  };
-  add(true, 0, 8, S::Analog, "In", 0, false);
-  add(true, 12, 2, S::Digital, "S/PDIF", 8, true);
-  add(true, 14, 16, S::Digital, "ADAT", 20, false);
-  add(false, 0, 10, S::Computer, "USB", 10, true);
+  addInputs(in, true, 0, 8, S::Analog, "In", 0, false);
+  addInputs(in, true, 12, 2, S::Digital, "S/PDIF", 8, true);
+  addInputs(in, true, 14, 16, S::Digital, "ADAT", 20, false);
+  addInputs(in, false, 0, 10, S::Computer, "USB", 10, true);
   return in;
 }
 // Universal Control's mix when the mixer is turned on (capture 04): USB 1/2 into Main, 3/4 into
@@ -219,6 +221,24 @@ std::vector<StatusLayout::MeterPair> hd8OutputMeters() {
   for (std::uint8_t k = 0; k < 15; ++k) out.push_back({.spdif = false, .mix = k});
   out.push_back({.spdif = true, .mix = 0});
   return out;
+}
+std::vector<StatusLayout::Input> hd2Inputs() {
+  using S = StatusLayout::Source;
+  std::vector<StatusLayout::Input> in;
+  addInputs(in, true, 0, 2, S::Analog, "In", 0, false);
+  addInputs(in, true, 6, 2, S::Digital, "S/PDIF", 8, true);
+  addInputs(in, true, 8, 16, S::Digital, "ADAT", 20, false);
+  addInputs(in, false, 0, 4, S::Computer, "USB", 10, true);
+  return in;
+}
+// The HD 2's ADAT In and Out (capture and playback 8..23) from the `from`th on, off above a rate.
+StatusLayout::RateLimit adatOff(unsigned aboveHz, std::uint8_t from) {
+  StatusLayout::RateLimit r{.aboveHz = aboveHz};
+  for (std::uint8_t i = from; i < 16; ++i) {
+    r.off.push_back({true, static_cast<std::uint8_t>(8 + i)});
+    r.off.push_back({false, static_cast<std::uint8_t>(8 + i)});
+  }
+  return r;
 }
 StatusLayout::RateLimit hd8AdatAbove96k() {
   StatusLayout::RateLimit r{.aboveHz = 96000};
@@ -250,6 +270,10 @@ const StatusLayout* findLayout(std::uint16_t productId) {
       // Loopback 1, 2 (capture 8..11).
       .mixes = {{false, 0}, {false, 2}, {false, 4}, {false, 6}, {false, 8}, {false, 14}, {false, 16}, {false, 18},
                 {false, 20}, {false, 22}, {false, 24}, {false, 26}, {false, 28}, {true, 8}, {true, 10}},
+      .mixNumbers = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14},
+      // Universal Control's menu (None, All, 1-2 .. 1-8, All + ADAT), picked from the top, sent
+      // 0, 5, 1, 2, 3, 4, 6 (capture 09).
+      .mainEncoder = {{0, "None"}, {1, "1-2"}, {2, "1-4"}, {3, "1-6"}, {4, "1-8"}, {5, "All"}, {6, "All + ADAT"}},
       // In 1-8 (capture 0..7), S/PDIF 1-2 (capture 12, 13), ADAT 1-16 (capture 14..29), the
       // computer's 1-10 (playback 0..9).
       .inputs = hd8Inputs(),
@@ -267,32 +291,91 @@ const StatusLayout* findLayout(std::uint16_t productId) {
       // Speaker switching on (5 isn't 0): the main encoder (4) is greyed out and keeps its value.
       .settingRules = {{.setting = 4, .when = 5, .whenOff = 0, .why = "Off while speaker switching is on"}},
   };
-  return productId == hd8.productId ? &hd8 : nullptr;
+  // Quantum HD 2, firmware 3.03 (captured 2026-12-22): the HD 8's status and numbers, without
+  // the channels it doesn't have.
+  static const StatusLayout hd2 = [] {
+    StatusLayout l = hd8;
+    l.productId = 0x020c;
+    l.inputMeterCount = 24;
+    // In 1-2, S/PDIF, ADAT, USB 1-4 at the HD 8's places (a tone on USB 1 showed on meter 26).
+    l.inputMeterPlaces = {0, 1};
+    for (std::uint8_t i = 8; i < 30; ++i) l.inputMeterPlaces.push_back(i);
+    std::erase_if(l.globals, [](const auto& g) { return g.id == global::kPhones2 || g.id == global::kPhones2Source; });
+    l.inputCount = 2;
+    // Main, Output 3/4 (playback 0, 2), ADAT Out 1/2 .. 15/16 (playback 8..23), Loopback 1, 2
+    // (capture 2..5); no mixes 2-4.
+    l.mixes = {{false, 0},  {false, 2},  {false, 8},  {false, 10}, {false, 12}, {false, 14},
+               {false, 16}, {false, 18}, {false, 20}, {false, 22}, {true, 2},   {true, 4}};
+    l.mixNumbers = {0, 1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14};
+    // Universal Control's menu, picked from the top, sent 0, 5, 1, 6.
+    l.mainEncoder = {{0, "None"}, {1, "1-2"}, {5, "All"}, {6, "All + ADAT"}};
+    l.inputs = hd2Inputs();
+    // USB 1/2 into Main, 3/4 into Output 3/4.
+    l.defaultSends = {{.input = 20, .mix = 0}, {.input = 21, .mix = 0}, {.input = 22, .mix = 1}, {.input = 23, .mix = 1}};
+    // The meters keep the HD 8's places; those of the mixes it doesn't have read 0.
+    for (auto& p : l.outputMeterPairs)
+      if (!p.spdif) {
+        const auto at = mixIndex(l, p.mix);
+        p.mix = at < 0 ? StatusLayout::kNoMix : static_cast<std::uint8_t>(at);
+      }
+    for (auto& mode : l.mixerModes)
+      if (!mode.silentMixes.empty()) mode.silentMixes = {2, 3, 4, 5, 6, 7, 8, 9};  // ADAT Out
+    // Fewer channels at higher rates (its altsettings: 24, 16, 8): the last ones, ADAT.
+    l.rateLimits = {adatOff(48000, 8), adatOff(96000, 0)};
+    return l;
+  }();
+  for (const auto* l : {&hd8, &hd2})
+    if (l->productId == productId) return l;
+  return nullptr;
+}
+
+std::int32_t mixIndex(const StatusLayout& l, std::int32_t number) {
+  const auto at = std::ranges::find(l.mixNumbers, number);
+  return at == l.mixNumbers.end() ? -1 : static_cast<std::int32_t>(at - l.mixNumbers.begin());
+}
+
+std::int32_t mainEncoderIndex(const StatusLayout& l, std::int32_t value) {
+  const auto at = std::ranges::find(l.mainEncoder, value, &StatusLayout::Choice::value);
+  return at == l.mainEncoder.end() ? -1 : static_cast<std::int32_t>(at - l.mainEncoder.begin());
 }
 
 std::vector<std::size_t> mixerModesFromMeters(const StatusLayout& l, const Status& s) {
   std::vector<bool> playing(l.mixes.size(), false);
+  auto silentSomewhere = [&](std::uint8_t mix) {
+    return std::ranges::any_of(l.mixerModes, [&](const auto& mode) { return std::ranges::contains(mode.silentMixes, mix); });
+  };
+  std::size_t fed = 0, zero = 0;  // sides of the mixes every mode but bypass feeds
   for (std::size_t p = 0; p < l.outputMeterPairs.size() && 2 * p + 1 < s.outputMeters.size(); ++p) {
     const auto& pair = l.outputMeterPairs[p];
     if (pair.spdif || pair.mix >= playing.size()) continue;
-    if (s.outputMeters[2 * p] > 0.0f || s.outputMeters[2 * p + 1] > 0.0f) playing[pair.mix] = true;
+    const bool left = s.outputMeters[2 * p] > 0.0f, right = s.outputMeters[2 * p + 1] > 0.0f;
+    if (left || right) playing[pair.mix] = true;
+    if (silentSomewhere(pair.mix)) continue;
+    fed += 2;
+    zero += (left ? 0u : 1u) + (right ? 0u : 1u);
   }
-  const bool any = std::ranges::find(playing, true) != playing.end();
+  const bool any = std::ranges::contains(playing, true);
+  // A mixer that is on puts at least its noise floor on every mix it feeds. In bypass a channel
+  // without audio reads exactly 0, also while others play.
+  const bool bypass = !any || 2 * zero >= fed;
   std::vector<std::size_t> out;
   for (std::size_t i = 0; i < l.mixerModes.size(); ++i) {
     const auto& mode = l.mixerModes[i];
-    if (mode.bypass != !any) continue;
+    if (mode.bypass ? !bypass : !any) continue;
     if (std::ranges::all_of(mode.silentMixes, [&](std::uint8_t m) { return m >= playing.size() || !playing[m]; }))
       out.push_back(i);
   }
-  std::ranges::stable_sort(out, std::greater{}, [&](std::size_t i) { return l.mixerModes[i].silentMixes.size(); });
+  std::ranges::stable_sort(out, std::greater{}, [&](std::size_t i) {
+    return std::pair(l.mixerModes[i].bypass, l.mixerModes[i].silentMixes.size());
+  });
   return out;
 }
 
 std::expected<Status, std::string> parseStatus(std::span<const std::uint8_t> b, const StatusLayout& l) {
   if (b.size() < l.size) return std::unexpected(std::format("status of {} bytes, expected {}", b.size(), l.size));
   Status s;
-  for (std::size_t i = 0; i < l.inputMeterCount; ++i) s.inputMeters.push_back(readFloat(b, 4 * i));
+  for (std::size_t i = 0; i < l.inputMeterCount; ++i) 
+    s.inputMeters.push_back(readFloat(b, 4 * (i < l.inputMeterPlaces.size() ? l.inputMeterPlaces[i] : i)));
   for (std::size_t i = 0; i < l.outputMeterCount; ++i) s.outputMeters.push_back(readFloat(b, l.outputMeterOffset + 4 * i));
   for (const auto& g : l.globals) {
     GlobalValue v{g.id, g.isFloat};
@@ -391,7 +474,8 @@ std::string globalValueText(const GlobalValue& v, const std::vector<std::string>
     return i >= 0 && static_cast<std::size_t>(i) < labels.size() ? std::string(labels[static_cast<std::size_t>(i)]) : std::to_string(i);
   };
   auto mix = [&]() -> std::string {
-    return i >= 0 && static_cast<std::size_t>(i) < mixNames.size() ? mixNames[static_cast<std::size_t>(i)] : std::to_string(i);
+    const auto at = mixIndex(layout, i);
+    return at >= 0 && static_cast<std::size_t>(at) < mixNames.size() ? mixNames[static_cast<std::size_t>(at)] : std::to_string(i);
   };
   switch (v.id) {
     case global::kDimMute: {
@@ -401,7 +485,10 @@ std::string globalValueText(const GlobalValue& v, const std::vector<std::string>
       return t;
     }
     case global::kMuteButton: return pick(kMuteButtonLabels);
-    case global::kMainEncoder: return pick(kMainEncoderLabels);
+    case global::kMainEncoder: {
+      const auto at = mainEncoderIndex(layout, i);
+      return at < 0 ? std::to_string(i) : layout.mainEncoder[static_cast<std::size_t>(at)].label;
+    }
     case global::kSpeakerMode: {
       const auto at = std::ranges::find(kSpeakerModes, i);
       return at == kSpeakerModes.end() ? std::to_string(i) : std::string(kSpeakerModeLabels[static_cast<std::size_t>(at - kSpeakerModes.begin())]);

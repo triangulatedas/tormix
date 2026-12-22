@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <deque>
 #include <filesystem>
@@ -8,6 +9,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <set>
 #include <tuple>
 #include <utility>
 #include <mutex>
@@ -438,7 +440,7 @@ struct FakeQuantum {
     status[at::kMuteButton] = 1;        // Dim
     putFloat(status, at::kPhones1, -27.85f);
     putFloat(status, at::kPhones2, -96.0f);
-    status[at::kMainEncoder] = 5;       // 1-8
+    status[at::kMainEncoder] = 5;       // All
     status[at::kSpeakerSwitching] = 26; // A - B
     status[at::kSpeaker] = 1;           // A
     status[at::kLed] = 60;
@@ -585,7 +587,7 @@ TEST_CASE_FIXTURE(Hd8, "quantum usb model: names from the device, settings from 
   CHECK(tormix::volumeToDb(value(m, "device.mainOutVolume")) == doctest::Approx(-16.85).epsilon(0.01));
   CHECK(tormix::formatValue(*m.find("device.dimLevel")) == "-10.0 dB");
   CHECK(tormix::formatValue(*m.find("device.muteButtonMode")) == "Dim");
-  CHECK(tormix::formatValue(*m.find("device.mainOutVolumeLink")) == "1-8");
+  CHECK(tormix::formatValue(*m.find("device.mainOutVolumeLink")) == "All");
   CHECK(tormix::formatValue(*m.find("device.speakerSelectMode")) == "A - B");
   CHECK(value(m, "device.speakerA") == 1.0f);
   CHECK(value(m, "device.speakerB") == 0.0f);
@@ -628,6 +630,112 @@ TEST_CASE_FIXTURE(Hd8, "quantum usb model: names from the device, settings from 
   for (std::size_t k = 0; k < m.mixes.size(); ++k) CHECK(meters[36 + 2 * k].id == std::format("mix.{}.l", m.mixes[k].id));
 }
 
+TEST_CASE("quantum usb: the main encoder's values, as Universal Control sends them") {
+  // Universal Control's menu picked from the top: HD 8 capture 09, HD 2 on 2026-12-22.
+  auto label = [](std::uint16_t product, std::int32_t v) {
+    return globalValueText({4, false, v}, {}, *findLayout(product));
+  };
+  const std::vector<std::pair<std::int32_t, std::string>> hd8 = {{0, "None"}, {5, "All"}, {1, "1-2"}, {2, "1-4"},
+                                                                 {3, "1-6"},  {4, "1-8"}, {6, "All + ADAT"}};
+  for (const auto& [v, name] : hd8) CHECK(label(0x0210, v) == name);
+  const std::vector<std::pair<std::int32_t, std::string>> hd2 = {{0, "None"}, {5, "All"}, {1, "1-2"}, {6, "All + ADAT"}};
+  for (const auto& [v, name] : hd2) CHECK(label(0x020c, v) == name);
+  CHECK(label(0x020c, 3) == "3");  // not one of the HD 2's
+}
+
+TEST_CASE("quantum usb model: the HD 2, whose mix numbers have gaps") {
+  auto q = std::make_shared<FakeQuantum>();
+  Device d = fakeDevice(q);
+  d.productId = 0x020c;
+  d.product = "Quantum HD 2";
+  d.captureChannels = {"Instrument / Mic / Line 1", "Instrument / Mic / Line 2", "Loopback 1 Left", "Loopback 1 Right",
+                       "Loopback 2 Left", "Loopback 2 Right", "SPDIF In Left", "SPDIF In Right"};
+  d.playbackChannels = {"Main Left", "Main Right", "Output 3", "Output 4", "Reamp 1", "Reamp 2", "SPDIF Out Left", "SPDIF Out Right"};
+  for (int i = 1; i <= 16; ++i) {
+    d.captureChannels.push_back(std::format("ADAT In {}", i));
+    d.playbackChannels.push_back(std::format("ADAT Out {}", i));
+  }
+  const auto* l = findLayout(0x020c);
+  REQUIRE(l != nullptr);
+  q->status[at::kSpeakerSwitching] = 0;
+  q->status[at::kMainEncoder] = 1;
+  putFloat(q->status, 4 * 26, 0.003f);  // a tone on USB 1
+  q->status[336] = 5;  // phones 1 source: ADAT Out 1/2
+  // Mixer on: the mixes it has play (pairs 2-4 stay 0).
+  for (std::size_t pair = 0; pair < 16; ++pair)
+    for (std::size_t side = 0; side < 2; ++side)
+      if (pair < 2 || pair > 4) putFloat(q->status, 144 + 8 * pair + 4 * side, 8.5e-11f);  // the noise floor
+  auto s = parseStatus(q->status, *l);
+  REQUIRE(s);
+  auto m = tormix::quantum::usbDeviceModel(d, *l, *s, std::nullopt);
+
+  REQUIRE(m.inputs.size() == 24);
+  CHECK(m.inputs[1].hardwareLabel == "Instrument / Mic / Line 2");
+  CHECK(m.inputs[2].hardwareLabel == "SPDIF In Left");
+  CHECK(m.inputs[4].hardwareLabel == "ADAT In 1");
+  CHECK(m.inputs[19].hardwareLabel == "ADAT In 16");
+  CHECK(m.inputs[20].hardwareLabel == "USB Main Left");
+  CHECK(m.find("input.2.gain") != nullptr);
+  CHECK(m.find("input.3.gain") == nullptr);
+  REQUIRE(m.mixes.size() == 12);
+  CHECK(m.mixes[1].label == "Output 3/4");
+  CHECK(m.mixes[2].label == "ADAT Out 1/2");
+  CHECK(m.mixes[11].label == "Loopback 2");
+  CHECK(m.find("device.phones2_volume") == nullptr);
+  CHECK(m.find("device.phones2_src") == nullptr);
+  CHECK(tormix::formatValue(*m.find("device.mainOutVolumeLink")) == "1-2");
+  CHECK(tormix::formatValue(*m.find("device.phones1_src")) == "ADAT Out 1/2");
+  CHECK(tormix::formatValue(*m.find("device.mixerMode")) == "Analog + ADAT");
+
+  // Choices go out as the device numbers them (recorded from Universal Control).
+  auto sent = [&](std::string_view id, std::size_t choice) {
+    const auto w = tormix::quantum::usbWrite(m, *l, id, tormix::enumValue(choice, m.find(id)->info.enumLabels.size()));
+    REQUIRE_MESSAGE(w.has_value(), id);
+    return parseSetting(w->front())->i;
+  };
+  CHECK(sent("device.phones1_src", 1) == 1);
+  CHECK(sent("device.phones1_src", 2) == 5);
+  CHECK(sent("device.phones1_src", 9) == 12);
+  CHECK(sent("device.phones1_src", 11) == 14);
+  CHECK(sent("device.spdifSource", 2) == 5);
+  CHECK(sent("device.spdifSource", 12) == 15);  // S/PDIF Out
+  CHECK(sent("device.mainOutVolumeLink", 2) == 5);
+  CHECK(sent("device.mainOutVolumeLink", 3) == 6);
+
+  // The matrix Universal Control sent when the mixer was turned on: 576 gains, four of them 0 dB.
+  const auto gains = tormix::quantum::usbMixGains(m, *l, tormix::quantum::usbFullMix(m, *l, {}));
+  CHECK(gains.size() == 576);
+  std::set<int> mixes, sources;
+  std::set<std::tuple<int, int, int>> open;
+  for (const auto& g : gains) {
+    mixes.insert(g.mix);
+    sources.insert(g.source);
+    if (g.db > -90.0f) open.insert({g.mix, g.source, g.side});
+  }
+  CHECK(mixes == std::set<int>{0, 1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14});
+  CHECK(sources.size() == 24);
+  CHECK(*sources.rbegin() == 35);
+  CHECK(open == std::set<std::tuple<int, int, int>>{{0, 10, 0}, {0, 11, 1}, {1, 12, 0}, {1, 13, 1}});
+
+  REQUIRE(s->inputMeters.size() == 24);
+  CHECK(s->inputMeters[20] == 0.003f);  // USB 1
+  CHECK(s->inputMeters[19] == 0.0f);
+  std::set<std::string> meters;
+  for (const auto& x : tormix::quantum::usbMeters(*l, *s)) meters.insert(x.id);
+  for (const auto& mix : m.mixes) CHECK(meters.contains(std::format("mix.{}.l", mix.id)));
+  CHECK_FALSE(meters.contains("mix.aux255.l"));
+
+  // ADAT 9-16 off above 48 kHz, all of ADAT above 96.
+  auto why = [&](unsigned rate, std::string_view id) {
+    const auto at = tormix::quantum::usbDeviceModel(d, *l, *s, AudioState{.rate = rate});
+    return std::get<std::string>(at.find(id)->value);
+  };
+  CHECK(why(48000, "input.13.blocked").empty());
+  CHECK_FALSE(why(96000, "input.13.blocked").empty());
+  CHECK(why(96000, "input.5.blocked").empty());
+  CHECK_FALSE(why(192000, "input.5.blocked").empty());
+}
+
 TEST_CASE_FIXTURE(Hd8, "quantum usb model: the main encoder is off while speaker switching is on") {
   auto blockedIn = [&](const std::vector<std::pair<std::string, tormix::ParamValue>>& values) {
     const auto it = std::ranges::find(values, std::string("device.mainOutVolumeLink.blocked"),
@@ -644,7 +752,7 @@ TEST_CASE_FIXTURE(Hd8, "quantum usb model: the main encoder is off while speaker
   CHECK(p->info.readOnly);
   CHECK(p->info.label.empty());  // not a row of its own in the settings
   CHECK(std::get<std::string>(p->value) == "Off while speaker switching is on");
-  CHECK(tormix::formatValue(*m.find("device.mainOutVolumeLink")) == "1-8");  // its value is kept
+  CHECK(tormix::formatValue(*m.find("device.mainOutVolumeLink")) == "All");  // its value is kept
   CHECK(m.find("device.speakerSelectMode.blocked") == nullptr);  // no rule for the others
 
   q->status[at::kSpeakerSwitching] = 30;  // A - A + B
@@ -816,6 +924,22 @@ TEST_CASE("quantum usb: the mixer mode, from the output meters") {
   // The ADAT mixes silent: Analog Out, or Analog + ADAT with nothing sent to them.
   q.mixerMeters(5);
   CHECK(mixerModesFromMeters(*l, read()) == std::vector<std::size_t>{2, 1});
+
+  // Bypass with music on USB 1/2: Main and Loopback 1 show it, the rest read exactly 0 (HD 2,
+  // 2026-12-22). A mixer already known to be on still fits: its mixes can be off.
+  for (const std::uint16_t product : std::array<std::uint16_t, 2>{0x0210, 0x020c}) {
+    const auto* layout = findLayout(product);
+    auto pairs = [&](std::initializer_list<std::size_t> on) {
+      FakeQuantum f;
+      for (auto pair : on)
+        for (std::size_t side = 0; side < 2; ++side) putFloat(f.status, 144 + 8 * pair + 4 * side, 0.003f);
+      return mixerModesFromMeters(*layout, *parseStatus(f.status, *layout));
+    };
+    CHECK(pairs({}) == std::vector<std::size_t>{0});
+    CHECK(pairs({0, 13}) == std::vector<std::size_t>{0, 2, 1});
+    CHECK(pairs({0, 1, 2, 3, 4, 13, 14, 15}) == std::vector<std::size_t>{2, 1});
+    CHECK(pairs({0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}) == std::vector<std::size_t>{1});
+  }
 
   // In the model: an enum with the modes' labels, writable, sent as global 14; the most
   // specific mode where two fit.
