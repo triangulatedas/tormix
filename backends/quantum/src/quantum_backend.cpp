@@ -57,8 +57,10 @@ std::string subscribeJson() {
 
 class QuantumBackend final : public IMixerBackend {
  public:
-  QuantumBackend(BackendOptions options, std::chrono::milliseconds announcementWait)
-      : options_(std::move(options)), announcementWait_(announcementWait) {
+  QuantumBackend(BackendOptions options, std::chrono::milliseconds announcementWait,
+                 std::function<bool(const std::string&)> devicePresent)
+      : options_(std::move(options)), announcementWait_(announcementWait), devicePresent_(std::move(devicePresent)) {
+    if (!devicePresent_) devicePresent_ = [](const std::string& name) { return audio::systemDevicePresent(name); };
     portGiven_ = options_.port != 0;  // --port: that one only
     if (!portGiven_) options_.port = ucnet::kDefaultPort;
   }
@@ -244,7 +246,7 @@ class QuantumBackend final : public IMixerBackend {
     int absent = 0;
     bool heldBack = false;
     const auto connectedAt = Clock::now();
-    const auto present = [&](const std::string& name) { return audio::systemDevicePresent(name); };
+    const auto& present = devicePresent_;
 
     while (!st.stop_requested()) {
       auto n = tcp->recv(buf, 10ms);
@@ -453,6 +455,7 @@ class QuantumBackend final : public IMixerBackend {
 
   BackendOptions options_;  // its port: the one ucdaemon was last found on (the backend thread only)
   const std::chrono::milliseconds announcementWait_;
+  std::function<bool(const std::string&)> devicePresent_;  // the backend thread only
   bool portGiven_ = false;
   // The Quantum's mixer endpoint in ucdaemon, as last announced (the commands read it too).
   std::atomic<std::uint8_t> mixerEp_{ucnet::kEndpointMixer};
@@ -468,8 +471,9 @@ class QuantumBackend final : public IMixerBackend {
 
 }  // namespace
 
-std::unique_ptr<IMixerBackend> createQuantumBackend(BackendOptions options, std::chrono::milliseconds announcementWait) {
-  return std::make_unique<QuantumBackend>(std::move(options), announcementWait);
+std::unique_ptr<IMixerBackend> createQuantumBackend(BackendOptions options, std::chrono::milliseconds announcementWait,
+                                                    std::function<bool(const std::string&)> devicePresent) {
+  return std::make_unique<QuantumBackend>(std::move(options), announcementWait, std::move(devicePresent));
 }
 
 }  // namespace tormix::quantum

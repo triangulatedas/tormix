@@ -1,5 +1,6 @@
 // The Quantum backend against a fake ucdaemon on 127.0.0.1: a TCP listener that speaks UCNET
 // (tormix/quantum/ucnet.hpp builds and splits its packets) and a UDP socket for the meters.
+#include <atomic>
 #include <doctest/doctest.h>
 
 #include <chrono>
@@ -196,7 +197,8 @@ float pvValue(const ucnet::Packet& p) { return ucnet::parseParamValue(p)->value;
 
 TEST_CASE("quantum backend: connects to ucdaemon, reads the model, sends and receives values") {
   FakeDaemon daemon;
-  auto backend = quantum::createQuantumBackend({.host = "127.0.0.1", .port = daemon.port()});
+  auto backend = quantum::createQuantumBackend({.host = "127.0.0.1", .port = daemon.port()}, 4s,
+                                               [](const std::string&) { return true; });
   CHECK(backend->name() == "quantum");
   {
     const auto r = backend->set("", "mix.main.input.1.level", 0.5f);
@@ -321,6 +323,25 @@ TEST_CASE("quantum backend: connects to ucdaemon, reads the model, sends and rec
   const auto before = Clock::now();
   backend->stop();  // also while it waits to reconnect
   CHECK(Clock::now() - before < 1s);
+}
+
+TEST_CASE("quantum backend: a Quantum the system's audio devices don't have is held back") {
+  FakeDaemon daemon;
+  std::atomic<bool> asked = false;
+  auto backend = quantum::createQuantumBackend({.host = "127.0.0.1", .port = daemon.port()}, 4s, [&](const std::string& name) {
+    if (name == "Quantum HD 8") asked = true;
+    return false;
+  });
+  REQUIRE(backend->start());
+  REQUIRE(daemon.accept(3s));
+  daemon.sendJson({{"id", "UpdateDevices"},
+                   {"deviceList", {{{"serialNumber", "SN1"}, {"name", "Quantum HD 8"}, {"installedVersion", "1.2"}}}}});
+  daemon.sendJson(nlohmann::json::parse(kSynchronize));
+  std::vector<BackendEvent> seen;
+  CHECK(waitEvent<LogEvent>(*backend, seen, [](const LogEvent& e) { return e.message.contains("switched off?"); }));
+  CHECK_FALSE(waitEvent<ConnectedEvent>(*backend, seen, 200ms));
+  CHECK(asked);
+  backend->stop();
 }
 
 TEST_CASE("quantum backend: nobody listening is a warning, and it keeps trying") {
