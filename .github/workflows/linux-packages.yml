@@ -123,7 +123,9 @@ jobs:
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build
-        run: cmake --build build --parallel
+        # The number matters: without one, make starts every compile it can at once (98 of them), and
+        # those took the runner 30-37 minutes (out of memory, most likely).
+        run: cmake --build build --parallel "$(sysctl -n hw.ncpu)"
       - name: Test
         run: ctest --test-dir build --output-on-failure -j "$(sysctl -n hw.ncpu)"
 
