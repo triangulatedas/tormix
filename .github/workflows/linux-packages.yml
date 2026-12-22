@@ -2,7 +2,9 @@ name: Packages
 
 # Builds Tormix's .deb for Ubuntu 26.04 and newer (amd64), its pacman package for TriOS and Arch
 # (x86_64) and the Mac app (Apple Silicon, signed ad hoc, not notarized) and, on a version tag,
-# attaches them to that tag's GitHub Release. The updater at repo.trisec.no adds the latest release's .debs
+# attaches them to that tag's GitHub Release. The Linux packages don't wait for the Mac app: it is
+# added when it is ready, and the release does without it when its build fails or GitHub has no
+# Mac free (then "Re-run failed jobs", or a zip attached by hand). The updater at repo.trisec.no adds the latest release's .debs
 # to its APT repo and its .pkg.tar.zst to the [triangulated] pacman repo, as for ironkey
 # (infra_config/repo.trisec.no). Trigger: push a tag like v0.7.3, or run it by hand
 # (workflow_dispatch) for a build only, as an artifact.
@@ -12,7 +14,7 @@ on:
   workflow_dispatch:
 
 # Read only: the build runs third-party code (FetchContent, their builds, the tests). Only the
-# release job, which builds nothing, may write.
+# release jobs, which build nothing, may write.
 permissions:
   contents: read
 
@@ -141,10 +143,10 @@ jobs:
           name: mac-arm64
           path: Tormix-*-macOS-arm64.zip
 
-  # A version tag's packages on its Release: only for a tag on main (releases are made from main).
+  # A version tag's Linux packages on its Release: only for a tag on main (releases are made from main).
   release:
     name: attach to Release
-    needs: [deb, arch, mac]
+    needs: [deb, arch]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
@@ -162,7 +164,7 @@ jobs:
           }
       - uses: actions/download-artifact@v8
         with:
-          pattern: '{deb-amd64,arch-x86_64,mac-arm64}'
+          pattern: '{deb-amd64,arch-x86_64}'
           merge-multiple: true
           path: packages
       - name: Attach to Release
@@ -171,4 +173,22 @@ jobs:
           files: |
             packages/*.deb
             packages/*.pkg.tar.zst
-            packages/*-macOS-arm64.zip
+
+  # The Mac app on the same Release, once there is one ("release" has checked the tag).
+  release-mac:
+    name: attach the Mac app
+    needs: [release, mac]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: mac-arm64
+          path: packages
+      - name: Attach to Release
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3  # v3.1.0
+        with:
+          files: packages/*-macOS-arm64.zip
+          overwrite_files: false   # one attached by hand stays
