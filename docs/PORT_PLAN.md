@@ -296,7 +296,6 @@ port in Cubase 14 on Windows once, to check `UserName` is written as on the Mac;
 above; signing.
 
 **Linux:**
-- Merging `port/linux` into main, when the user says so.
 - The Quantum: auto gain and the input link on the device; the HD 2 when it comes (mapped like
   the HD 8, from the device).
 - A device lost while it plays.
