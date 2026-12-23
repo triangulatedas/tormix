@@ -6,14 +6,15 @@
 
 <p align="center"><b>One app for the whole home studio: mix, route and play your hardware without starting a DAW.</b></p>
 
-<p align="center">macOS · Linux (Ubuntu, Arch) · the PreSonus Quantum HD 8 and HD 2 on Linux, over USB</p>
+<p align="center">macOS · Linux (Ubuntu, Arch) · PreSonus Quantum HD 8 and HD 2, on Linux directly over USB</p>
 
 ---
 
 > **A PreSonus Quantum on Linux?** Universal Control only runs on macOS and Windows, so on Linux the
-> Quantum HD 8's built-in mixer had no app at all. Tormix talks to the HD 8 directly over USB: gain or
+> built-in mixers of the Quantum HD 8 and HD 2 had no app at all. Tormix talks to them directly over USB: gain or
 > trim, 48V, pad, pan, stereo links, aux sends, mutes, solos and meters, with every channel in PipeWire.
-> No Universal Control, no Wine. [Install it on Linux](#linux)
+> No Universal Control, no Wine. (An HD 2 with firmware older than 3.03 must first be updated once with Universal
+> Control, on a Mac or Windows PC.) [Install it on Linux](#linux)
 
 You have a keyboard, a few synths and sound modules, an audio interface with a built-in mixer, maybe a fader controller. Each device comes with its own app, its own menus and its own idea of what a "patch" is. To simply *play*, you end up opening a full DAW project just to get MIDI from the keyboard to the right synth with the right sound.
 
@@ -86,7 +87,7 @@ Use a Behringer X-Touch (or any Mackie Control unit) as a real control surface: 
 
 | | Tested with |
 |---|---|
-| Audio interface mixer | Fender/PreSonus **Quantum HD 8** (on macOS and Windows through Universal Control's background service, so Universal Control must be installed; on Linux directly over USB), Focusrite **Scarlett 18i20 2nd gen**, Behringer **FLOW 8** (over USB MIDI; Tormix can set it but not read it) ([docs/INTERFACES.md](docs/INTERFACES.md)) |
+| Audio interface mixer | Fender/PreSonus **Quantum HD 8** and **HD 2** (on macOS and Windows through Universal Control's background service, so Universal Control must be installed; on Linux directly over USB, the HD 2 with firmware 3.03), Focusrite **Scarlett 18i20 2nd gen**, Behringer **FLOW 8** (over USB MIDI; Tormix can set it but not read it) ([docs/INTERFACES.md](docs/INTERFACES.md)) |
 | Audio interface (any) | any interface the computer sees, with Tormix's software mixer |
 | Control surface | Behringer **X-Touch** (built-in driver: Mackie Control with its scribble-strip colours), any Mackie Control unit, Arturia **KeyLab mkII** (DAW port, Cubase mode) |
 | Controllers | Akai **MPC Studio Mk2** (built-in profile: named controls, button and pad lights, suggested commands); any other controller's buttons, pads and pedals by MIDI learn, named with Tormix's assistant |
@@ -100,7 +101,7 @@ Tormix is a personal project, built for one real studio and growing one device a
 
 ## Getting it
 
-**Download:** the Mac app (macOS 13.3 or newer, Apple Silicon) and the Linux .deb (Ubuntu 26.04 and newer, amd64) are on the [Releases page](https://github.com/triangulatedas/tormix/releases/latest). The Mac app isn't notarized by Apple yet: the release notes say how to open it the first time. On Ubuntu, the package repository below keeps Tormix up to date ([Linux](#linux)).
+**Download:** the Linux packages (.deb for Ubuntu 26.04 and newer, and one for Arch, both 64-bit Intel/AMD) are on the [Releases page](https://github.com/triangulatedas/tormix/releases/latest). The Mac app (macOS 13.3 or newer, Apple Silicon) is coming to repo.trisec.no; until then, build it yourself as below. On Ubuntu, the package repository below keeps Tormix up to date ([Linux](#linux)).
 
 **Build it yourself:** you need **CMake 3.28+** and a **C++23** compiler (Xcode's clang on macOS). All libraries are fetched automatically.
 
