@@ -169,6 +169,9 @@ tokens).
   record at 2.7 ms with 128 frames. For the Quantum, `tormix-quantum-pairs@.service` (started by
   udev, stopped with the device) makes a stereo node per channel pair, named from the device's
   channel names.
+  The HD 2 has its 24 channels at 44.1 and 48 kHz only, so the rules keep it at those rates and
+  PipeWire converts the others (2026-12-23): a program at 96 kHz made it silent until
+  its profile was set again.
 - **Channel names:** PipeWire's Pro Audio names channels AUX0..; the Quantum's backend reads the
   real ones from its USB descriptors and gives them to libaudio (`setCardChannelNames`), so the
   recorder finds "ADAT In 1". The Scarlett's kernel driver gives none: its In 1-8 are found by

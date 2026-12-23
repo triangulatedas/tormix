@@ -47,6 +47,7 @@ meters. It has no scenes there, and Universal Control has none for the HD 8 eith
 The same, with the channels the HD 2 has: In 1-2, S/PDIF 1-2, ADAT 1-16 and USB 1-4; mixes for Main, Output 3/4, ADAT Out
 and Loopback 1-2; one phones output. It needs firmware 3.03 (Universal Control installs it); with the older PreSonus
 firmware its settings aren't read. The unit has fewer channels at higher sample rates: 16 above 48 kHz, 8 above 96 kHz.
+In PipeWire it stays at 44.1 or 48 kHz, with all 24 channels; programs at other rates are converted.
 
 ## Focusrite Scarlett 18i20 2nd gen
 
