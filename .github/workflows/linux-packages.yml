@@ -1,20 +1,18 @@
 name: Packages
 
-# Builds Tormix's .deb for Ubuntu 26.04 and newer (amd64), its pacman package for TriOS and Arch
-# (x86_64) and the Mac app (Apple Silicon, signed ad hoc, not notarized) and, on a version tag,
-# attaches them to that tag's GitHub Release. The Linux packages don't wait for the Mac app: it is
-# added when it is ready, and the release does without it when its build fails or GitHub has no
-# Mac free (then "Re-run failed jobs", or a zip attached by hand). The updater at repo.trisec.no adds the latest release's .debs
-# to its APT repo and its .pkg.tar.zst to the [triangulated] pacman repo, as for ironkey
-# (infra_config/repo.trisec.no). Trigger: push a tag like v0.7.3, or run it by hand
-# (workflow_dispatch) for a build only, as an artifact.
+# Builds Tormix's .deb for Ubuntu 26.04 and newer (amd64) and its pacman package for TriOS and Arch
+# (x86_64) and, on a version tag, attaches them to that tag's GitHub Release. The Mac app isn't built
+# here. The updater at repo.trisec.no adds the latest release's .debs to its APT repo and its
+# .pkg.tar.zst to the [triangulated] pacman repo, as for ironkey (infra_config/repo.trisec.no).
+# Trigger: push a tag like v0.7.3, or run it by hand (workflow_dispatch) for a build only, as an
+# artifact.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
 
 # Read only: the build runs third-party code (FetchContent, their builds, the tests). Only the
-# release jobs, which build nothing, may write.
+# release job, which builds nothing, may write.
 permissions:
   contents: read
 
@@ -109,40 +107,6 @@ jobs:
           name: arch-x86_64
           path: installer/linux/*.pkg.tar.zst
 
-  # The Mac app, zipped as the release notes name it: Tormix-0.8.0-macOS-arm64.zip (by hand:
-  # Tormix-0.8.0-3-gabc1234-macOS-arm64.zip). Signed ad hoc by the build, as on any Mac.
-  mac:
-    name: macOS app (arm64)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0   # the tags: the version
-          persist-credentials: false
-
-      - name: Tools
-        run: xcodebuild -version && cmake --version
-      - name: Configure
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
-      - name: Build
-        # The number matters: without one, make starts every compile it can at once (98 of them), and
-        # those took the runner 30-37 minutes (out of memory, most likely).
-        run: cmake --build build --parallel "$(sysctl -n hw.ncpu)"
-      - name: Test
-        run: ctest --test-dir build --output-on-failure -j "$(sysctl -n hw.ncpu)"
-
-      - name: Zip Tormix.app
-        run: |
-          version=$(git describe --tags --match 'v[0-9]*')
-          ditto -c -k --keepParent build/apps/tormix/Tormix.app "Tormix-${version#v}-macOS-arm64.zip"
-          shasum -a 256 Tormix-*-macOS-arm64.zip
-
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: mac-arm64
-          path: Tormix-*-macOS-arm64.zip
-
   # A version tag's Linux packages on its Release: only for a tag on main (releases are made from main).
   release:
     name: attach to Release
@@ -173,22 +137,3 @@ jobs:
           files: |
             packages/*.deb
             packages/*.pkg.tar.zst
-
-  # The Mac app on the same Release, once there is one ("release" has checked the tag).
-  release-mac:
-    name: attach the Mac app
-    needs: [release, mac]
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: mac-arm64
-          path: packages
-      - name: Attach to Release
-        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3  # v3.1.0
-        with:
-          files: packages/*-macOS-arm64.zip
-          overwrite_files: false   # one attached by hand stays
