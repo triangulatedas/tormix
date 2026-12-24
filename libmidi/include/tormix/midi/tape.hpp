@@ -326,7 +326,8 @@ class Tape {
   // what it had plays on). An audio track's mark counts from the next take.
   void setRecord(const std::string& track, bool on, double now);
   void setArmed(bool on, double now);
-  // Undo and redo: every take and every edit.
+  // Undo and redo: every take and every edit. What the tracks hold goes back, and a removed track;
+  // the mix, marks and view choices stay as they are now, and so do tracks added since.
   bool undo(double now, std::vector<TapeOut>& out);
   bool redo(double now, std::vector<TapeOut>& out);
   [[nodiscard]] bool canUndo() const { return !undo_.empty(); }
@@ -438,8 +439,17 @@ class Tape {
   std::map<std::pair<std::string, int>, std::array<int, 3>> programs_;
   std::map<std::pair<std::string, int>, std::pair<int, int>> banks_;  // bank select seen, before its program
   void chase(const TapeTrack& t, std::vector<TapeOut>& out);
-  std::vector<std::vector<TapeTrack>> undo_, redo_;
-  std::optional<std::vector<TapeTrack>> beforeTake_;  // the tape when Record was pressed
+  struct Step {
+    std::vector<TapeTrack> tracks;  // before it (in redo_: after it)
+    std::string removed;            // the track it removed ("" = none)
+    double quarters = 0;            // it moved the reel later by this many quarter notes
+  };
+  std::vector<Step> undo_, redo_;
+  // Undoes (dir -1) or redoes (1) a step; returns the one that takes it back.
+  Step apply(Step step, int dir);
+  double takeQuarters_ = 0;  // how far the take being recorded has moved the reel
+  // The tempo changes and the loop range later by `quarters` (or earlier: negative).
+  void shiftMap(double quarters);
   // Tracks marked or unmarked during the take: where their part of it starts and ends.
   struct Span {
     double begin = -1e300, end = 1e300;
@@ -454,7 +464,7 @@ class Tape {
   void placeInClip(TapeTrack& t, TapeTake& k, int lane);
   std::pair<std::string, int> lastTake_;
 
-  void saveUndo(std::vector<TapeTrack> before);
+  void saveUndo(std::vector<TapeTrack> before, std::string removed = {}, double quarters = 0);
   TapeTake* findTake(const std::string& track, int take, TapeTrack** t = nullptr);
   static bool recordable(const Message& m);
   std::vector<TapeEvent>* takeFor(const std::string& track);

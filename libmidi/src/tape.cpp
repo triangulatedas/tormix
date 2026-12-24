@@ -6,6 +6,7 @@
 #include <map>
 #include <format>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <utility>
 
@@ -26,6 +27,18 @@ void shiftTake(TapeTake& k, double by) {
   k.fileStart += by;
   for (auto& e : k.events) e.time += by;
 }
+
+void shiftTracks(std::vector<TapeTrack>& tracks, double by) {
+  for (auto& t : tracks) {
+    for (auto& k : t.takes) shiftTake(k, by);
+    for (auto& e : t.events) e.time += by;
+  }
+}
+
+// The reel moves by whole bars of its first tempo: in quarter notes, so that a move can be taken
+// back after the tempo changed.
+double barQuarters(const TapeTempo& t) { return t.beats * 4.0 / t.unit; }
+double quarterSeconds(double quarters, const TapeTempo& t) { return quarters * 60.0 / t.bpm; }
 
 // Where take `k` of `t` shows: its span, minus what later takes cover.
 // Where a take silences the older ones under it: all of its span (replace), or only where it
@@ -246,7 +259,7 @@ TapeTrack& Tape::ensure(const std::string& id) {
 void Tape::remove(const std::string& id) {
   auto before = tracks_;
   if (std::erase_if(tracks_, [&](const TapeTrack& t) { return t.id == id; }) == 0) return;
-  saveUndo(std::move(before));  // its files stay: undo brings it back
+  saveUndo(std::move(before), id);  // its files stay: undo brings it back
   ++version_;
 }
 
@@ -586,7 +599,7 @@ void Tape::record(double now, std::vector<TapeOut>& out) {
 
   // Where the take goes: back in time, where it was played, ending where the tape is. When
   // that reaches before 0:00, the whole reel moves later to make room.
-  beforeTake_ = tracks_;
+  takeQuarters_ = 0;
   const double caught = now - from;
   takeStart_ = pos - caught;
   if (takeStart_ < 0) {
@@ -628,19 +641,26 @@ void Tape::record(double now, std::vector<TapeOut>& out) {
 double Tape::shiftReel(double need) {
   // Whole bars: what was played to the click stays on its beats (the grid starts at 0:00).
   const double bar = tempo_.barSeconds(0.0);
-  const int bars = std::max(1, static_cast<int>(std::ceil(need / bar - 1e-9)));
-  const double by = bars * bar;
-  for (auto& c : tempo_.changes) c.bar += bars;  // tempo changes stay on their music
-  for (auto& t : tracks_) {
-    for (auto& k : t.takes) shiftTake(k, by);
-    for (auto& e : t.events) e.time += by;
-  }
-  // The loop range stays on the music it was set on (the tempo grid starts at 0:00 and can't).
-  if (markers_.range()) {
-    markers_.left += by;
-    markers_.right += by;
-  }
+  const double quarters = std::max(1.0, std::ceil(need / bar - 1e-9)) * barQuarters(tempo_);
+  const double by = quarterSeconds(quarters, tempo_);
+  shiftTracks(tracks_, by);
+  shiftMap(quarters);
+  takeQuarters_ += quarters;
   return by;
+}
+
+void Tape::shiftMap(double quarters) {
+  if (quarters == 0) return;
+  // Tempo changes stay on their music.
+  const int bars = static_cast<int>(std::lround(quarters / barQuarters(tempo_)));
+  for (auto& c : tempo_.changes) c.bar += bars;
+  std::erase_if(tempo_.changes, [](const TempoMark& c) { return c.bar < 2; });
+  // So does the loop range (the tempo grid starts at 0:00 and can't).
+  if (markers_.range()) {
+    const double by = quarterSeconds(quarters, tempo_);
+    markers_.left = std::max(0.0, markers_.left + by);
+    markers_.right = std::max(0.0, markers_.right + by);
+  }
 }
 
 void Tape::startAudio(double at, std::optional<double> caughtFrom) {
@@ -650,8 +670,6 @@ void Tape::startAudio(double at, std::optional<double> caughtFrom) {
 void Tape::finishTake(double now, std::optional<double> endAt) {
   if (!recording_) return;
   recording_ = false;
-  auto before = beforeTake_ ? std::move(*beforeTake_) : tracks_;
-  beforeTake_.reset();
   bool any = false;
   // Notes played in a pre-roll that started before 0:00: the whole reel moves later, by whole bars.
   double earliest = 0;
@@ -667,7 +685,11 @@ void Tape::finishTake(double now, std::optional<double> endAt) {
     startPos_ += by;
     played_ += by;  // the playhead with it: nothing it has played comes again
   }
-  const double takeEnd = endAt ? *endAt : position(now);
+  // The tape without this take, for undo.
+  const double quarters = std::exchange(takeQuarters_, 0.0);
+  auto before = tracks_;
+  if (quarters != 0) shiftTracks(before, -quarterSeconds(quarters, tempo_));
+  const double takeEnd = endAt ? *endAt + shifted : position(now);
   for (auto& [id, events] : take_) {
     if (events.empty()) continue;
     auto& t = ensure(id);
@@ -720,8 +742,7 @@ void Tape::finishTake(double now, std::optional<double> endAt) {
   spans_.clear();
   recTracks_.clear();
   recAudio_.clear();
-  if (any) saveUndo(std::move(before));
-  else if (before != tracks_) saveUndo(std::move(before));  // the reel moved, nothing recorded
+  if (any || quarters != 0) saveUndo(std::move(before), {}, quarters);  // the reel can have moved with nothing recorded
   ++version_;
 }
 
@@ -732,43 +753,65 @@ void Tape::changeTempo(const TapeTempo& t) {
   ++version_;
   if (from.sameGrid(to)) return;
   const auto move = [&](double x) { return to.timeOfQuarter(from.quarterAt(x)); };
-  const auto moveTracks = [&](std::vector<TapeTrack>& tracks) {
+  // `off`: how many quarter notes earlier than the tape now `tracks` are (undo: before the reel moved).
+  const auto moveTracks = [&](std::vector<TapeTrack>& tracks, double off = 0) {
+    const double was = quarterSeconds(off, from), is = quarterSeconds(off, to);
+    const auto place = [&](double x) { return move(x + was) - is; };
     for (auto& tr : tracks) {
       if (tr.audio) continue;
       for (auto& tk : tr.takes) {
         if (!tk.file.empty()) continue;
-        tk.begin = move(tk.begin);
-        tk.end = move(tk.end);
-        tk.pre = move(tk.pre);
-        for (auto& e : tk.events) e.time = move(e.time);
+        tk.begin = place(tk.begin);
+        tk.end = place(tk.end);
+        tk.pre = place(tk.pre);
+        for (auto& e : tk.events) e.time = place(e.time);
       }
       flatten(tr);
     }
   };
   moveTracks(tracks_);
-  for (auto& u : undo_) moveTracks(u);
-  for (auto& r : redo_) moveTracks(r);
-  if (beforeTake_) moveTracks(*beforeTake_);
+  double off = recording_ ? takeQuarters_ : 0.0;
+  for (auto& u : std::views::reverse(undo_)) moveTracks(u.tracks, off += u.quarters);
+  off = 0;
+  for (auto& r : std::views::reverse(redo_)) moveTracks(r.tracks, off -= r.quarters);
   if (markers_.range() || markers_.left > 0 || markers_.right > 0) {
     markers_.left = move(markers_.left);
     markers_.right = move(markers_.right);
   }
 }
 
-void Tape::saveUndo(std::vector<TapeTrack> before) {
-  undo_.push_back(std::move(before));
+void Tape::saveUndo(std::vector<TapeTrack> before, std::string removed, double quarters) {
+  // An edit while recording: undone after the take is, when the reel is back where it was.
+  if (recording_ && takeQuarters_ != 0) shiftTracks(before, -quarterSeconds(takeQuarters_, tempo_));
+  undo_.push_back({std::move(before), std::move(removed), quarters});
   if (undo_.size() > 100) undo_.erase(undo_.begin());
   redo_.clear();
+}
+
+Tape::Step Tape::apply(Step step, int dir) {
+  Step back{tracks_, step.removed, step.quarters};
+  for (auto& t : tracks_) {
+    const auto it = std::ranges::find(step.tracks, t.id, &TapeTrack::id);
+    t.takes = it == step.tracks.end() ? std::vector<TapeTake>{} : std::move(it->takes);
+    t.events = it == step.tracks.end() ? std::vector<TapeEvent>{} : std::move(it->events);
+  }
+  if (!step.removed.empty() && dir > 0) {
+    std::erase_if(tracks_, [&](const TapeTrack& t) { return t.id == step.removed; });
+  } else if (!step.removed.empty() && !track(step.removed)) {
+    if (const auto it = std::ranges::find(step.tracks, step.removed, &TapeTrack::id); it != step.tracks.end())
+      tracks_.insert(tracks_.begin() + std::min(it - step.tracks.begin(), std::ssize(tracks_)), std::move(*it));
+  }
+  shiftMap(dir * step.quarters);
+  ++version_;
+  return back;
 }
 
 bool Tape::undo(double now, std::vector<TapeOut>& out) {
   if (recording_) finishTake(now);
   if (undo_.empty()) return false;
   releaseAll(out);
-  redo_.push_back(std::move(tracks_));
-  tracks_ = std::move(undo_.back());
+  redo_.push_back(apply(std::move(undo_.back()), -1));
   undo_.pop_back();
-  ++version_;
   return true;
 }
 
@@ -776,10 +819,8 @@ bool Tape::redo(double now, std::vector<TapeOut>& out) {
   if (recording_) finishTake(now);
   if (redo_.empty()) return false;
   releaseAll(out);
-  undo_.push_back(std::move(tracks_));
-  tracks_ = std::move(redo_.back());
+  undo_.push_back(apply(std::move(redo_.back()), 1));
   redo_.pop_back();
-  ++version_;
   return true;
 }
 
@@ -1522,18 +1563,21 @@ void Tape::advance(double now, std::vector<TapeOut>& out) {
     playUpTo(markers_.right - 1e-9, out);
     releaseAll(out);
     // The audio side goes round first, so the next take's audio starts at the left marker.
-    if (audio_) {
+    auto goRound = [&] {
+      if (!audio_) return;
       toldPlaying_ = true;
       toldPos_ = markers_.left;
       toldWall_ = now - over;
       audio_->clock(true, markers_.left, now - over);
-    }
+    };
+    goRound();
     if (recording_) {
       // This pass is a take; the next one starts at once, on the same tracks.
       auto tracks = recTracks_;
       auto audio = recAudio_;
+      const double left = markers_.left;
       finishTake(now, markers_.right);
-      beforeTake_ = tracks_;
+      if (markers_.left != left) goRound();  // the reel moved, for notes before 0:00, and the loop with it
       recTracks_ = std::move(tracks);
       recAudio_ = std::move(audio);
       startAudio(markers_.left);

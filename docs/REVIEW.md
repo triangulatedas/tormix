@@ -29,9 +29,9 @@ the thread sanitizer finds one race, in a test's fixture (`tests/test_scarlett2_
 - [x] 13. **R** A sounding tape note hangs when its track is muted, recorded over, or its take deleted or moved (`libmidi/src/tape.cpp:1363`). **T** Also when a DAW pauses the engine (`libmidi/src/engine.cpp:298, 393`).
 - [x] 14. **R** A gap in the audio stream while recording isn't filled: what follows is early (`libaudio/src/audio_tape.cpp:609`). **T** A new sample rate keeps the old one in the file.
 - [x] 15. **R** Silence for a slow disk goes before the audio still queued (`libaudio/src/audio_tape.cpp:545`).
-- [ ] 16. **R** Undo reverts mix and view settings and removes tracks added since; it doesn't restore tempo changes and markers a take shifted (`libmidi/src/tape.cpp:762`).
-- [ ] 17. **R** Loop recording with a pre-roll before 0:00 cuts the first pass short (`libmidi/src/tape.cpp:1503`).
-- [ ] 18. **R** Notes hidden by trimming come back at 0:00 after save and load (`libmidi/src/reel.cpp:66`).
+- [x] 16. **R** Undo reverts mix and view settings and removes tracks added since; it doesn't restore tempo changes and markers a take shifted (`libmidi/src/tape.cpp:762`).
+- [x] 17. **R** Loop recording with a pre-roll before 0:00 cuts the first pass short (`libmidi/src/tape.cpp:1503`).
+- [x] 18. **R** Notes hidden by trimming come back at 0:00 after save and load (`libmidi/src/reel.cpp:66`).
 - [ ] 19. **R** Copy, paste and combine get note ends wrong after a cut or trim (`libmidi/src/tape.cpp:1046, 1108`).
 - [ ] 20. **R** A third take brings back controls the second replaced (`libmidi/src/tape.cpp:184`).
 - [ ] 21. **R** MIDI clock stops after slowing down and bursts after speeding up (`libmidi/src/midi_clock.cpp:35`).

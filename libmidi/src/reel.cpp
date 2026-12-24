@@ -272,10 +272,17 @@ std::expected<void, std::string> saveReel(const fs::path& dir, const std::vector
       j["file"] = *file;
       json takes = json::array();
       for (const auto& k : t.takes) {
-        auto kf = write(std::format("{} take {}", base, k.id), k.events);
+        // Notes trimming hides can be before 0:00 (the take was moved): a MIDI file has no such
+        // times, so the file starts there.
+        double starts = 0;
+        for (const auto& e : k.events) starts = std::min(starts, std::floor(e.time * 1000.0) / 1000.0);
+        auto events = k.events;
+        for (auto& e : events) e.time -= starts;
+        auto kf = write(std::format("{} take {}", base, k.id), events);
         if (!kf) return std::unexpected(kf.error());
         takes.push_back({{"id", k.id}, {"begin", onGrid(k.begin)}, {"end", onGrid(k.end)}, {"pre", onGrid(k.pre)}, {"file", *kf},
                          {"clip", k.clip}, {"lane", k.lane}, {"overdub", k.overdub}});
+        if (starts < 0) takes.back()["fileStart"] = starts;
       }
       if (!takes.empty()) j["takes"] = std::move(takes);
     }
@@ -384,6 +391,9 @@ std::expected<Reel, std::string> readReel(const fs::path& dir) {
           continue;
         }
         take.events = std::move(*events);
+        // Where the file starts on the tape: before 0:00 for a take with notes hidden there.
+        for (auto& e : take.events) e.time += take.fileStart;
+        take.fileStart = 0;
       }
       t.takes.push_back(std::move(take));
     }

@@ -179,7 +179,7 @@ Settings > Commands.
 | Cut | razor click on a take, or C at the playhead (the selected take, else every take there) |
 | Delete | Backspace or Delete: the selected clip or take, or the notes in the selected segments |
 | Set as comp | right-click a take: it becomes the clip, its other takes are deleted |
-| Undo / redo | Cmd+Z / Cmd+Shift+Z: every take and edit, while the reel is open |
+| Undo / redo | Cmd+Z / Cmd+Shift+Z: every take and edit, while the reel is open. The mix, mutes and tracks added since stay |
 
 Dragged edges snap to other takes, the markers, the playhead and 0:00 (and to beats or bars in
 bars mode). Hold Cmd for no snapping.

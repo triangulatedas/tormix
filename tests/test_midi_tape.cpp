@@ -1823,3 +1823,128 @@ TEST_CASE("tape: a new take replaces the notes and pedals under it, and only the
   CHECK(has(Message::noteOn(1, 64, 100)));
   CHECK(has(Message::pitchBend(1, -3000)));
 }
+
+TEST_CASE("undo: takes go back - the mix, marks and tracks added since stay") {
+  Tape tape;
+  tape.ensure("piano").record = true;
+  std::vector<TapeOut> out;
+  tape.record(0.0, out);
+  tape.input("piano", Message::noteOn(1, 60, 100), 1.0);
+  tape.input("piano", Message::noteOff(1, 60), 2.0);
+  tape.pause(3.0, out);
+  REQUIRE(tape.moveTake("piano", tape.track("piano")->takes[0].id, 1.0));
+  auto& p = *tape.track("piano");
+  p.mute = true;
+  p.volumeDb = -9;
+  tape.ensure("in:1").audio = true;
+  REQUIRE(tape.undo(4.0, out));
+  CHECK(tape.track("piano")->events[0].time == doctest::Approx(1.0));
+  CHECK(tape.track("piano")->mute);
+  CHECK(tape.track("piano")->volumeDb == -9);
+  CHECK(tape.track("in:1"));
+  REQUIRE(tape.undo(4.0, out));
+  CHECK(tape.track("piano")->takes.empty());
+  REQUIRE(tape.redo(4.0, out));
+  REQUIRE(tape.redo(4.0, out));
+  CHECK(tape.track("piano")->events[0].time == doctest::Approx(2.0));
+  CHECK(tape.track("piano")->mute);
+  // A removed track comes back where it was, with what it held; redo removes it again.
+  tape.remove("piano");
+  REQUIRE(tape.undo(4.0, out));
+  CHECK(tape.tracks()[0].id == "piano");
+  CHECK(tape.tracks()[0].takes.size() == 1);
+  CHECK(tape.tracks()[0].volumeDb == -9);
+  REQUIRE(tape.redo(4.0, out));
+  CHECK_FALSE(tape.track("piano"));
+  CHECK(tape.track("in:1"));
+}
+
+TEST_CASE("undo: a take that moved the reel takes its tempo changes and loop back too, also in another tempo") {
+  Tape tape;  // 120: a bar is 2 s
+  auto tempo = tape.tempo();
+  tempo.changes = {{5, 90, 4, 4}};
+  tape.setTempo(tempo);
+  TapeTrack old;
+  old.id = "old";
+  old.takes.push_back({.id = 90, .begin = 0, .end = 4, .events = {{2.0, Message::noteOn(1, 40, 90)}, {3.0, Message::noteOff(1, 40)}}});
+  flatten(old);
+  TapeTrack piano;
+  piano.id = "piano";
+  piano.record = true;
+  tape.setTracks({old, piano});
+  tape.setMarkers({2, 6, false});
+  tape.setPreRoll(4);
+  std::vector<TapeOut> out;
+  tape.locate(0, 0, out);
+  tape.record(0.0, out);
+  tape.input("piano", Message::noteOn(1, 60, 100), 1.0);  // at -3 s: the reel moves 2 bars
+  tape.input("piano", Message::noteOff(1, 60), 2.0);
+  tape.pause(6.0, out);
+  REQUIRE(tape.tempo().changes[0].bar == 7);
+  REQUIRE(tape.markers().left == doctest::Approx(6.0));
+  REQUIRE(tape.track("old")->events[0].time == doctest::Approx(6.0));
+  REQUIRE(tape.undo(7.0, out));
+  CHECK(tape.tempo().changes[0].bar == 5);
+  CHECK(tape.markers().left == doctest::Approx(2.0));
+  CHECK(tape.markers().right == doctest::Approx(6.0));
+  CHECK(tape.track("old")->events[0].time == doctest::Approx(2.0));
+  REQUIRE(tape.redo(7.0, out));
+  CHECK(tape.tempo().changes[0].bar == 7);
+  CHECK(tape.track("old")->events[0].time == doctest::Approx(6.0));
+  // Half the tempo in between: the old note was on bar 2, and is again.
+  auto t60 = tape.tempo();
+  t60.bpm = 60;
+  tape.changeTempo(t60);
+  CHECK(tape.track("old")->events[0].time == doctest::Approx(12.0));
+  REQUIRE(tape.undo(7.0, out));
+  CHECK(tape.track("old")->events[0].time == doctest::Approx(4.0));
+  CHECK(tape.markers().left == doctest::Approx(4.0));
+}
+
+TEST_CASE("loop recording: a pre-roll with notes before 0:00 leaves the first pass whole") {
+  Tape tape;
+  FakeAudio audio;
+  tape.setAudio(&audio);
+  tape.ensure("piano").record = true;
+  tape.setMarkers({0, 8, true});
+  tape.setPreRoll(4);
+  std::vector<TapeOut> out;
+  tape.locate(0, 0, out);
+  tape.record(0.0, out);
+  tape.input("piano", Message::noteOn(1, 40, 99), 1.0);  // at -3 s
+  tape.input("piano", Message::noteOff(1, 40), 1.5);
+  tape.input("piano", Message::noteOn(1, 60, 99), 11.0);  // at 7 s
+  tape.input("piano", Message::noteOff(1, 60), 11.5);
+  playUntil(tape, 11.9, 12.1);  // round the loop
+  REQUIRE(tape.track("piano")->takes.size() == 1);
+  CHECK(tape.markers().left == doctest::Approx(4.0));
+  CHECK(tape.markers().right == doctest::Approx(12.0));
+  const auto& k = tape.track("piano")->takes[0];
+  CHECK(k.end == doctest::Approx(12.0));
+  CHECK(tape.track("piano")->events.size() == 4);  // both notes play
+  CHECK(tape.position(12.1) == doctest::Approx(4.1).epsilon(0.01));
+}
+
+TEST_CASE("reel: notes hidden before 0:00 are still hidden there after saving and loading") {
+  const auto dir = tormix::test::tempPath("tormix-test-reel-before-zero");
+  std::filesystem::remove_all(dir);
+  Tape tape;
+  TapeTrack t;
+  t.id = "piano";
+  t.takes.push_back({.id = 1, .begin = 5, .end = 8, .events = {{4.0, Message::noteOn(1, 50, 100)}, {4.5, Message::noteOff(1, 50)},
+                     {6.0, Message::noteOn(1, 60, 100)}, {7.0, Message::noteOff(1, 60)}}, .clip = 1});
+  flatten(t);
+  tape.setTracks({t});
+  REQUIRE(tape.moveTake("piano", 1, -5.0));
+  REQUIRE(tape.track("piano")->events.size() == 2);
+  REQUIRE(saveReel(dir, tape.tracks(), [](const std::string&) { return std::string("Piano"); }));
+  const auto back = loadReel(dir);
+  REQUIRE(back);
+  CHECK(back->tracks[0].events == tape.track("piano")->events);
+  const auto& events = back->tracks[0].takes[0].events;
+  REQUIRE(events.size() == 4);
+  CHECK(events[0].time == doctest::Approx(-1.0));
+  CHECK(events[2].time == doctest::Approx(1.0));
+  CHECK(back->tracks[0].takes[0].fileStart == 0);
+  std::filesystem::remove_all(dir);
+}
