@@ -768,6 +768,55 @@ TEST_CASE("loudness: to a target, the limiter only where peaks pass -1 dBTP") {
   CHECK(*m.after == doctest::Approx(-23.0).epsilon(0.004));
 }
 
+TEST_CASE("audio tape: an interrupted stream leaves silence in its place - a new rate doesn't change the take's") {
+  const auto dir = tormix::test::tempPath("tormix-test-audio-tape-gap");
+  std::filesystem::remove_all(dir);
+  static std::atomic<double> clock{100.0};
+  std::string error;
+  {
+    AudioTape tape;
+    tape.useClock(+[] { return clock.load(); });
+    tape.setStream(1000, 0.0);
+    tape.setFolder(dir);
+    tape.setSources({{.track = "vox", .name = "Vocal", .inputs = {0, 1}}});
+    tape.setClock(true, 0.0, clock);
+    tape.start({"vox"});
+    auto run = [&](int blocks, int frames, double rate, float level) {
+      std::vector<float> in(2 * static_cast<std::size_t>(frames), level), out(in.size());
+      for (int b = 0; b < blocks; ++b) {
+        clock = clock + frames / rate;
+        tape.process(in.data(), 2, out.data(), 2, frames);
+      }
+    };
+    run(100, 10, 1000, 0.25f);
+    clock = clock + 0.03;  // a block a little late: nothing is missing
+    run(1, 10, 1000, 0.25f);
+    clock = clock - 0.03;
+    run(99, 10, 1000, 0.25f);
+    clock = clock + 3.0;  // gone for 3 s
+    tape.setStream(2000, 0.0);
+    run(100, 20, 2000, 0.5f);
+    REQUIRE(tape.stop().size() == 1);
+    clock = clock + 2.0;
+    for (int i = 0; i < 400 && error.empty(); ++i) {
+      for (const auto& f : tape.takeFinished()) error = f.error;
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+  }
+  CHECK(error.contains("3.0 s of silence where the audio stream was interrupted"));
+  const auto sound = loadWav(dir / "Vocal-1.wav");
+  REQUIRE(sound);
+  CHECK(sound->rate == 1000);
+  CHECK(sound->channels == 2);
+  CHECK(std::abs(static_cast<double>(sound->frames()) - 6000) <= 35);  // 2 s, 3 s of silence, 1 s
+  CHECK(sound->samples[2 * 1990] == 0.25f);
+  CHECK(sound->samples[2 * 2010] == 0.0f);
+  CHECK(sound->samples[2 * 4950] == 0.0f);
+  CHECK(sound->samples[2 * 5050] == 0.5f);
+  CHECK(sound->samples[2 * 5050 + 1] == 0.5f);
+  std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("audio tape: closing the tape while recording keeps everything in the file") {
   const auto dir = tormix::test::tempPath("tormix-test-audio-tape-quit");
   std::filesystem::remove_all(dir);

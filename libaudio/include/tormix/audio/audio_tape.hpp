@@ -137,8 +137,8 @@ class AudioTape {
   // An input meter per source (0..1, the peak since the last call).
   float takeLevel(const std::string& track);
   // Takes written and closed since the last call (their files can be loaded now). `error`:
-  // what went wrong (the file couldn't be written, or silence fills a stretch the disk was too
-  // slow for); empty when all is well.
+  // what went wrong (the file couldn't be written, silence fills a stretch the disk was too slow
+  // for or the stream was interrupted, its rate changed); empty when all is well.
   struct Finished {
     std::filesystem::path path;
     std::string error;

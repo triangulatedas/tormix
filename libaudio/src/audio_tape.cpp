@@ -188,21 +188,41 @@ std::vector<float> peaks(const Sound& sound, double perSecond) {
 
 // ---------------------------------------------------------------------------------------------
 
-// One producer (the audio thread), one consumer (the writer thread).
+// One producer (the audio thread), one consumer (the writer thread). What is missing (no room
+// for it, or the stream was interrupted) keeps its place: silence of that length goes there.
 struct AudioTape::Ring {
   explicit Ring(std::size_t size) : buf(size) {}
+  struct Gap {
+    std::size_t at = 0;         // before the sample with this number
+    std::uint64_t samples = 0;  // of silence
+  };
   std::vector<float> buf;
   std::atomic<std::size_t> head{0}, tail{0};  // written, read (never wrap: they only grow)
-  std::atomic<std::uint64_t> dropped{0};
-  bool push(const float* v, std::size_t n) {
+  std::array<Gap, 64> gaps;
+  std::atomic<std::size_t> gapHead{0}, gapTail{0};  // as head and tail
+  std::atomic<std::uint64_t> missing{0};  // samples missing after head, not yet in `gaps`
+  std::atomic<std::uint64_t> dropped{0}, interrupted{0};  // in all: no room, no stream
+  void push(const float* v, std::size_t n) {
     const auto h = head.load(std::memory_order_relaxed);
-    if (h - tail.load(std::memory_order_acquire) + n > buf.size()) {
+    const auto lost = missing.load(std::memory_order_relaxed);
+    const auto g = gapHead.load(std::memory_order_relaxed);
+    if (h - tail.load(std::memory_order_acquire) + n > buf.size() ||
+        (lost > 0 && g - gapTail.load(std::memory_order_acquire) == gaps.size())) {
       dropped.fetch_add(n, std::memory_order_relaxed);
-      return false;
+      missing.store(lost + n, std::memory_order_release);
+      return;
+    }
+    if (lost > 0) {  // the gap first: a reader that sees what follows it sees the gap
+      gaps[g % gaps.size()] = {h, lost};
+      gapHead.store(g + 1, std::memory_order_release);
+      missing.store(0, std::memory_order_relaxed);
     }
     for (std::size_t i = 0; i < n; ++i) buf[(h + i) % buf.size()] = v[i];
     head.store(h + n, std::memory_order_release);
-    return true;
+  }
+  void interrupt(std::uint64_t n) {
+    interrupted.fetch_add(n, std::memory_order_relaxed);
+    missing.fetch_add(n, std::memory_order_release);
   }
 };
 
@@ -240,9 +260,16 @@ struct AudioTape::Writer {
   unsigned rate = 48000;
   std::atomic<double> firstPos{NAN};  // the tape time of its first sample (the audio thread)
   Ring ring;
+  // The audio thread's: where its first block was on the tape, the frames since then (at the
+  // file's rate), and when its last block ended.
+  double tapeFrom = 0, lastWall = 0;
+  std::uint64_t taken = 0;
+  // The stream's rate changed: read between its frames, so the file keeps its own rate.
+  double between = 0;
+  std::array<float, 2> before{};
+  std::atomic<bool> rateChanged{false};
   std::FILE* file = nullptr;          // the writer thread's
   std::uint64_t written = 0;          // samples
-  std::uint64_t silenced = 0;         // samples of silence written for what the ring dropped
   std::string error;                  // the writer thread's: what went wrong with the file
   std::atomic<bool> closing{false};
   std::uint64_t closeAfter = 0;       // blocks: the audio thread has left it by then
@@ -540,26 +567,34 @@ bool AudioTape::serviceWriter(Writer& w, std::vector<float>& chunk, bool leaving
     }
   }
   auto& r = w.ring;
-  for (;;) {
-    // Blocks the audio thread couldn't hand over (the disk too slow for a while): silence in
-    // their place, so what follows stays in time; the user is told.
-    if (const auto dropped = r.dropped.load(std::memory_order_acquire); dropped > w.silenced) {
-      std::fill(chunk.begin(), chunk.end(), 0.0f);
-      for (auto n = dropped - w.silenced; n > 0;) {
-        const auto k = std::min<std::uint64_t>(n, chunk.size());
-        put(chunk.data(), static_cast<std::size_t>(k));
-        n -= k;
-      }
-      w.silenced = dropped;
+  auto silence = [&](std::uint64_t samples) {
+    std::ranges::fill(chunk, 0.0f);
+    for (auto n = samples; n > 0;) {
+      const auto k = std::min<std::uint64_t>(n, chunk.size());
+      put(chunk.data(), static_cast<std::size_t>(k));
+      n -= k;
     }
+  };
+  for (;;) {
     const auto tail = r.tail.load(std::memory_order_relaxed);
-    const auto n = std::min(r.head.load(std::memory_order_acquire) - tail, chunk.size());
+    auto n = std::min(r.head.load(std::memory_order_acquire) - tail, chunk.size());
+    // What is missing: silence in its place, so what follows stays in time.
+    if (const auto g = r.gapTail.load(std::memory_order_relaxed); g != r.gapHead.load(std::memory_order_acquire)) {
+      const auto gap = r.gaps[g % r.gaps.size()];
+      if (gap.at == tail) {
+        silence(gap.samples);
+        r.gapTail.store(g + 1, std::memory_order_release);
+        continue;
+      }
+      n = std::min(n, gap.at - tail);
+    }
     if (n == 0) break;
     for (std::size_t i = 0; i < n; ++i) chunk[i] = r.buf[(tail + i) % r.buf.size()];
     r.tail.store(tail + n, std::memory_order_release);
     put(chunk.data(), n);
   }
   if (!left || r.head.load(std::memory_order_acquire) != r.tail.load()) return false;
+  silence(r.missing.exchange(0, std::memory_order_acq_rel));  // missing up to the end
   if (w.file) {
     const auto bytes = w.written * 4;
     bool ok = (bytes & 1) == 0 || std::fputc(0, w.file) != EOF;
@@ -573,9 +608,15 @@ bool AudioTape::serviceWriter(Writer& w, std::vector<float>& chunk, bool leaving
       fail("nothing recorded, no sound came in");
     }
   }
-  if (w.silenced > 0 && w.error.empty())
-    w.error = std::format("{}: {:.1f} s of silence where the disk was too slow", w.path.filename().string(),
-                          static_cast<double>(w.silenced) / w.channels / w.rate);
+  // Written, but not as it was played: the user is told.
+  if (w.error.empty()) {
+    const auto seconds = [&](const std::atomic<std::uint64_t>& samples) {
+      return static_cast<double>(samples.load(std::memory_order_relaxed)) / w.channels / w.rate;
+    };
+    if (const auto lost = seconds(r.interrupted); lost > 0) fail(std::format("{:.1f} s of silence where the audio stream was interrupted", lost));
+    else if (const auto slow = seconds(r.dropped); slow > 0) fail(std::format("{:.1f} s of silence where the disk was too slow", slow));
+    else if (w.rateChanged.load(std::memory_order_relaxed)) fail("the audio interface changed its sample rate while recording");
+  }
   return true;
 }
 
@@ -645,13 +686,39 @@ void AudioTape::process(const float* in, int inChannels, float* out, int channel
         writer->preFrom = preHead - caught;
         writer->preTo = preHead;
         writer->preReady.store(true, std::memory_order_release);
+        writer->tapeFrom = pos;
         writer->firstPos.store(pos - static_cast<double>(caught) / rate, std::memory_order_release);
       }
-      float frame[2];
+      // Nothing came for a while (the stream stopped and opened again, the input was gone, the
+      // computer hung): that much is missing. Blocks a little late are only late, and the tape's
+      // small steps to follow the clock are no gap.
+      const auto ch = static_cast<std::size_t>(writer->channels);
+      const double wall = now_.load()();
+      if (writer->taken > 0 && wall - writer->lastWall > std::max(0.05, 5 * dur))
+        if (const double missing = pos - writer->tapeFrom - static_cast<double>(writer->taken) / writer->rate; missing > 0.025) {
+          const auto lost = static_cast<std::uint64_t>(std::llround(missing * writer->rate));
+          writer->ring.interrupt(lost * ch);
+          writer->taken += lost;
+        }
+      writer->lastWall = wall;
+      const double step = rate / writer->rate;  // 1, unless the stream's rate changed
+      if (step != 1) writer->rateChanged.store(true, std::memory_order_relaxed);
       for (int f = 0; f < frames; ++f) {
-        frame[0] = buf[f * stride + input.a];
-        if (writer->channels == 2) frame[1] = input.b >= 0 ? buf[f * stride + input.b] : frame[0];
-        writer->ring.push(frame, static_cast<std::size_t>(writer->channels));
+        std::array<float, 2> frame{buf[f * stride + input.a], 0};
+        frame[1] = input.b >= 0 ? buf[f * stride + input.b] : frame[0];
+        if (step == 1) {
+          writer->ring.push(frame.data(), ch);
+          ++writer->taken;
+          continue;
+        }
+        for (; writer->between < 1; writer->between += step) {
+          const auto t = static_cast<float>(writer->between);
+          const std::array<float, 2> v{std::lerp(writer->before[0], frame[0], t), std::lerp(writer->before[1], frame[1], t)};
+          writer->ring.push(v.data(), ch);
+          ++writer->taken;
+        }
+        writer->between -= 1;
+        writer->before = frame;
       }
     }
   }

@@ -280,8 +280,9 @@ seconds belong to the app, not the reel, and stay in the toolbar.
   instruments' output pair, with each track's volume and pan and the tape's master.
 - Recordings are shifted by the stream's input latency so overdubs line up with what you
   heard. Each piece fades in and out over 5 ms so take borders don't click.
-- A take is one 32-bit float WAV at the interface's rate. If the disk is too slow, the gap is
-  filled with silence and the status line says so.
+- A take is one 32-bit float WAV at the interface's rate. If the disk is too slow or
+  the audio stream is interrupted, silence fills the gap, so what follows stays in time, and the
+  status line says so. A take keeps its rate when the interface's changes while recording.
 
 ## Reels on disk
 
