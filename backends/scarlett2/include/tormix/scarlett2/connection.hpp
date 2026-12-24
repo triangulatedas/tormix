@@ -28,6 +28,8 @@ class Connection {
   virtual std::expected<std::vector<std::uint32_t>, std::string> readMeters() = 0;
 
   // Sends a plan (planChanges); stops at the first failure and says what failed.
+  // The mixes' gains go before the routing: a source comes into the mixer at its own level, not at the
+  // one its input had.
   virtual std::expected<void, std::string> apply(const Plan& plan) = 0;
   // Keeps the settings over power-off (the backend calls it a while after the last change).
   virtual std::expected<void, std::string> save() = 0;

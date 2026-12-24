@@ -42,18 +42,18 @@ the thread sanitizer finds one race, in a test's fixture (`tests/test_scarlett2_
 
 ## 3. Mixer and backends
 
-- [ ] 26. **R** Quantum over USB: stereo pairs are stale after a link or unlink (`backends/quantum/src/usb_backend.cpp:626`).
-- [ ] 27. **T** Notepad-8FX: the feedback guard is lifted even when the USB command failed, as it always does on Linux (`backends/system/src/system_backend.cpp:442`).
-- [ ] 28. **R** Settings import loses pans when a link changes, and writes the speakers before the speaker mode (`libmixer/src/device_settings.cpp`).
-- [ ] 29. **R** CLI `set` and `import --write` confirm FLOW 8 changes never sent; **T** likewise the system backend's hardware values.
-- [ ] 30. **T** Scarlett: letting go for Focusrite Control keeps `saveAt` and `ownLevel` (`backends/scarlett2/src/scarlett2_backend.cpp:186`).
-- [ ] 31. **T** Quantum over UCNET follows any device's announcement: two Quantums reconnect forever (`backends/quantum/src/quantum_backend.cpp:186, 255`). **P** Another computer's daemon too.
-- [ ] 32. **T** Unreadable backend state files are overwritten without `platform::keepAside`.
-- [ ] 33. **P** macOS: SIGPIPE when ucdaemon closes the connection (`libmixer/src/net.cpp:162`).
-- [ ] 34. **T** UCNET and Scarlett `set()` differ from the contract in `backend.hpp`.
-- [ ] 35. **T** Scarlett writes routing before the mix gains: a short burst at the old gains (not measured).
-- [ ] 36. **T** System: a volume change can jump back for up to 1 s (`check()` runs before `flushHardware()`).
-- [ ] 37. **P** Quantum USB: no rate or clock until reconnect if ALSA's card comes later than the control interface.
+- [x] 26. **R** Quantum over USB: stereo pairs are stale after a link or unlink (`backends/quantum/src/usb_backend.cpp:626`).
+- [x] 27. **T** Notepad-8FX: the feedback guard is lifted even when the USB command failed, as it always does on Linux (`backends/system/src/system_backend.cpp:442`).
+- [x] 28. **R** Settings import loses pans when a link changes, and writes the speakers before the speaker mode (`libmixer/src/device_settings.cpp`).
+- [x] 29. **R** CLI `set` and `import --write` confirm FLOW 8 changes never sent; **T** likewise the system backend's hardware values.
+- [x] 30. **T** Scarlett: letting go for Focusrite Control keeps `saveAt` and `ownLevel` (`backends/scarlett2/src/scarlett2_backend.cpp:186`).
+- [x] 31. **T** Quantum over UCNET follows any device's announcement: two Quantums reconnect forever (`backends/quantum/src/quantum_backend.cpp:186, 255`). **P** Another computer's daemon too.
+- [x] 32. **T** Unreadable backend state files are overwritten without `platform::keepAside`.
+- [x] 33. **P** macOS: SIGPIPE when ucdaemon closes the connection (`libmixer/src/net.cpp:162`).
+- [x] 34. **T** UCNET and Scarlett `set()` differ from the contract in `backend.hpp`.
+- [x] 35. **T** Scarlett writes routing before the mix gains: a short burst at the old gains (not measured).
+- [x] 36. **T** System: a volume change can jump back for up to 1 s (`check()` runs before `flushHardware()`).
+- [x] 37. **P** Quantum USB: no rate or clock until reconnect if ALSA's card comes later than the control interface.
 
 ## 4. App and controllers
 

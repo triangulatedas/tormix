@@ -1,4 +1,6 @@
 #include <doctest/doctest.h>
+#include "tormix/platform/files.hpp"
+#include <cmath>
 
 #include <atomic>
 #include <filesystem>
@@ -159,5 +161,48 @@ TEST_CASE("flow8: sets are sent, kept, and sent again at the next connect") {
   CHECK(std::get<float>(c->model.find("mix.main.input.2.mute")->value) == 1.0f);
   CHECK(waitSent(*sim, 1) == std::vector<Bytes>{{0xB1, 5, 127}});
   b->stop();
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("flow8: a value is confirmed once it is sent, not before") {
+  auto sim = std::make_shared<SimState>();
+  std::vector<BackendEvent> seen;
+  auto b = createFlow8Backend({}, simOpener(sim), kFast);
+  REQUIRE(b->start());
+  REQUIRE(test::waitEvent<ConnectedEvent>(*b, seen));
+  for (int i = 0; i < 20; ++i) {
+    CAPTURE(i);
+    REQUIRE(b->set("", "input.1.gain", static_cast<float>(i) / 20.0f + 0.01f));
+    REQUIRE(test::waitEvent<ValueChangedEvent>(*b, seen, [](const auto& e) { return e.paramId == "input.1.gain"; }));
+    CHECK_FALSE(sim->take().empty());
+  }
+  CHECK(b->set("", "input.1.gain", std::nanf("")).error().code == Error::Code::InvalidArgument);
+  b->stop();
+}
+
+TEST_CASE("flow8: a copy that can't be read is kept aside, not overwritten") {
+  const auto dir = test::tempPath("flow8-broken");
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  std::vector<BackendEvent> seen;
+  auto sim = std::make_shared<SimState>();
+  {
+    auto b = createFlow8Backend(BackendOptions{.stateDir = dir}, simOpener(sim), kFast);
+    REQUIRE(b->start());
+    REQUIRE(test::waitEvent<ConnectedEvent>(*b, seen));
+    REQUIRE(b->set("", "input.1.gain", 0.5f));
+    b->stop();
+  }
+  std::filesystem::path file;
+  for (const auto& e : std::filesystem::directory_iterator(dir)) file = e.path();
+  REQUIRE_FALSE(file.empty());
+  REQUIRE(platform::writeFileAtomic(file, "{\"values\": {\"input.1"));
+  auto b = createFlow8Backend(BackendOptions{.stateDir = dir}, simOpener(sim), kFast);
+  REQUIRE(b->start());
+  REQUIRE(test::waitEvent<ConnectedEvent>(*b, seen));
+  b->stop();
+  auto bad = file;
+  bad += ".bad";
+  CHECK(platform::readFile(bad).value_or("") == "{\"values\": {\"input.1");
   std::filesystem::remove_all(dir);
 }

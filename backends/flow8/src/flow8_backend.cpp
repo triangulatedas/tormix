@@ -221,8 +221,10 @@ class Flow8Backend final : public IMixerBackend {
       saveAt_ = std::chrono::steady_clock::now() + timings_.save;
     }
     if (id.ends_with(".name")) model_.refreshLabel(id);
-    events_.push(ValueChangedEvent{std::string(kDeviceId), id, *checked});
-    for (auto& m : *messages) queue_.push_back(std::move(m));
+    // The FLOW 8 answers nothing: sent is confirmed (at once for what stays in Tormix).
+    if (messages->empty()) events_.push(ValueChangedEvent{std::string(kDeviceId), id, *checked});
+    for (auto& m : *messages) queue_.push_back({std::move(m), {}});
+    if (!messages->empty()) queue_.back().confirms = id;
     wake_.notify_all();
     return {};
   }
@@ -237,14 +239,12 @@ class Flow8Backend final : public IMixerBackend {
   }
 
   // Tormix's copy: {"values": {id: number or text}}. Only ids the model has, of their kind.
-  [[nodiscard]] Values load() const {
+  [[nodiscard]] Values load() {
     Values out;
-    const auto file = stateFile();
-    if (file.empty()) return out;
-    const auto text = platform::readFile(file);
-    if (!text) return out;
-    const auto root = nlohmann::json::parse(*text, nullptr, false);
-    if (!root.is_object() || !root.contains("values") || !root["values"].is_object()) return out;
+    std::string unreadable;
+    const auto root = platform::readJsonObject<nlohmann::json>(stateFile(), unreadable);
+    if (!unreadable.empty()) log(LogEvent::Level::Warn, "FLOW 8: " + unreadable);
+    if (!root.contains("values") || !root["values"].is_object()) return out;
     for (const auto& [stored, v] : root["values"].items()) {
       std::string id = stored;
       if (id.starts_with("device.fx") && id.size() > 11) id = std::format("mix.fx{}.fx.{}", id[9], id.substr(11));  // the first build kept them as device.fxN.*
@@ -301,7 +301,8 @@ class Flow8Backend final : public IMixerBackend {
         connected_ = true;
         queue_.clear();
         for (const auto& [id, v] : values_)
-          if (auto m = flow8Messages(id, v)) std::ranges::move(*m, std::back_inserter(queue_));
+          if (auto m = flow8Messages(id, v))
+            for (auto& x : *m) queue_.push_back({std::move(x), {}});
         events_.push(ConnectedEvent{model_});
         log(LogEvent::Level::Info, std::format("FLOW 8 connected: sending the {} values set from Tormix", values_.size()));
         nextCheck = clock::now() + timings_.check;
@@ -324,10 +325,12 @@ class Flow8Backend final : public IMixerBackend {
         auto message = std::move(queue_.front());
         queue_.pop_front();
         lock.unlock();
-        const bool sent = link->send(message);
+        const bool sent = link->send(message.bytes);
         std::this_thread::sleep_for(timings_.gap);
         lock.lock();
         if (!sent) log(LogEvent::Level::Warn, "FLOW 8: a MIDI message could not be sent");
+        else if (const auto* p = message.confirms.empty() ? nullptr : model_.find(message.confirms))
+          events_.push(ValueChangedEvent{std::string(kDeviceId), message.confirms, p->value});  // the newest, also when more follow
         continue;
       }
       auto until = nextCheck;
@@ -346,7 +349,11 @@ class Flow8Backend final : public IMixerBackend {
   bool connected_ = false;
   DeviceModel model_;
   Values values_;
-  std::deque<Bytes> queue_;
+  struct Outgoing {
+    Bytes bytes;
+    std::string confirms;  // the parameter that is set once this is sent; "" none
+  };
+  std::deque<Outgoing> queue_;
   std::optional<std::chrono::steady_clock::time_point> saveAt_;
   EventQueue<BackendEvent> events_;
 };

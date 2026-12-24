@@ -3,8 +3,12 @@
 // hand or hold another program's text. Works with json and ordered_json; includes neither, so
 // libplatform doesn't depend on the library.
 
+#include <filesystem>
+#include <format>
 #include <string>
 #include <string_view>
+
+#include "tormix/platform/files.hpp"
 
 namespace tormix::platform {
 
@@ -31,6 +35,21 @@ template <class Json>
 template <class Json>
 [[nodiscard]] std::string jsonText(const Json& j, int indent = 2) {
   return j.dump(indent, ' ', false, Json::error_handler_t::replace);
+}
+
+// The object in a file Tormix keeps for itself; an empty one when there is no file yet. A file
+// that holds something else is moved aside (keepAside), so the next save doesn't overwrite it, and
+// `problem` says so for the log.
+template <class Json>
+[[nodiscard]] Json readJsonObject(const std::filesystem::path& file, std::string& problem) {
+  const auto text = file.empty() ? std::unexpected(std::string{}) : readFile(file);
+  if (!text) return Json::object();
+  auto root = Json::parse(*text, nullptr, false);
+  if (root.is_object()) return root;
+  const auto kept = keepAside(file);
+  problem = kept.empty() ? std::format("{} can't be read", file.string())
+                         : std::format("{} can't be read: kept as {}", file.string(), kept.filename().string());
+  return Json::object();
 }
 
 }  // namespace tormix::platform

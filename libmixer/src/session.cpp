@@ -6,8 +6,6 @@ namespace tormix {
 
 namespace {
 constexpr std::size_t kMaxLog = 200;
-
-bool isLinkParam(std::string_view id) { return id.starts_with("input.") && id.ends_with(".link"); }
 }  // namespace
 
 MixerSession::MixerSession(std::unique_ptr<IMixerBackend> backend) : backend_(std::move(backend)) {}

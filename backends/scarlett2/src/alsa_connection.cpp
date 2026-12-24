@@ -176,6 +176,12 @@ class AlsaConnection final : public Connection {
   }
 
   std::expected<void, std::string> apply(const Plan& plan) override {
+    for (const auto& [mix, gains] : plan.mixes)
+      for (std::size_t in = 0; in < gains.size(); ++in) {
+        const auto name = mixControl(mix, static_cast<int>(in));
+        const double target = gains[in] == 0 ? kMixMinDb : std::max(kMixMinDb, mixValueToDb(gains[in]));
+        if (auto w = writeDb(name, target); !w) return w;
+      }
     if (plan.routing) {
       auto now = readRouting();
       if (!now) return std::unexpected(now.error());
@@ -188,12 +194,6 @@ class AlsaConnection final : public Connection {
         if (auto w = choose(destinationControl(*dest), sourceItem(*src)); !w) return w;
       }
     }
-    for (const auto& [mix, gains] : plan.mixes)
-      for (std::size_t in = 0; in < gains.size(); ++in) {
-        const auto name = mixControl(mix, static_cast<int>(in));
-        const double target = gains[in] == 0 ? kMixMinDb : std::max(kMixMinDb, mixValueToDb(gains[in]));
-        if (auto w = writeDb(name, target); !w) return w;
-      }
     // Which lines follow the knob once the plan's switches are made: the driver makes such a
     // line's volume and mute the knob's itself, and doesn't take them.
     std::vector<bool> follows;

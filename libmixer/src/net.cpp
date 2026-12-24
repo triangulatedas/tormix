@@ -117,6 +117,11 @@ std::expected<TcpSocket, Error> TcpSocket::connect(const std::string& host, std:
       continue;
     }
     TcpSocket sock{static_cast<Handle>(fd)};
+#if defined(SO_NOSIGPIPE)
+    // macOS has no MSG_NOSIGNAL: writing to a connection the other end closed is an error, not a signal.
+    const int noSignal = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, sizeof(noSignal));
+#endif
     setNonBlocking(fd, true);
     const int rc = ::connect(fd, ai->ai_addr, static_cast<socklen_t>(ai->ai_addrlen));
     bool connected = rc == 0;
@@ -184,6 +189,35 @@ std::expected<UdpSocket, Error> UdpSocket::bindLoopback() {
   if (getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len) != 0) return std::unexpected(ioError("getsockname"));
   sock.port_ = ntohs(addr.sin_port);
   return sock;
+}
+
+namespace {
+// Whether `address` is this computer's: only then can a socket be bound to it.
+bool isThisComputer(sockaddr_in address) {
+  auto fd = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (fd == static_cast<decltype(fd)>(-1)) return false;
+  address.sin_port = 0;
+  const bool own = ::bind(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0;
+  closeHandle(fd);
+  return own;
+}
+}  // namespace
+
+std::expected<std::size_t, Error> UdpSocket::recvLocal(std::span<std::byte> buffer, std::chrono::milliseconds timeout) {
+  if (!valid()) return std::unexpected(Error{Error::Code::NotConnected, "socket closed"});
+  const int ready = pollOne(fd_, POLLIN, static_cast<int>(timeout.count()));
+  if (ready < 0) return std::unexpected(ioError("poll"));
+  if (ready == 0) return 0;
+  sockaddr_in from{};
+  socklen_t len = sizeof(from);
+#if defined(_WIN32)
+  const int n = ::recvfrom(static_cast<SOCKET>(fd_), reinterpret_cast<char*>(buffer.data()), static_cast<int>(buffer.size()), 0,
+                           reinterpret_cast<sockaddr*>(&from), &len);
+#else
+  const auto n = ::recvfrom(fd_, buffer.data(), buffer.size(), 0, reinterpret_cast<sockaddr*>(&from), &len);
+#endif
+  if (n < 0) return std::unexpected(ioError("recvfrom"));
+  return isThisComputer(from) ? static_cast<std::size_t>(n) : 0;
 }
 
 std::expected<UdpSocket, Error> UdpSocket::bindShared(std::uint16_t port) {

@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -76,6 +77,8 @@ struct Device {
   std::vector<std::string> playbackChannels;  // what it takes from the computer
   std::vector<ClockInfo> clocks;
   std::unique_ptr<AudioSide> audio;  // null when the system's audio side isn't found
+  // Looks for it again (null: still not there). Its sound card can come after the control interface.
+  std::function<std::unique_ptr<AudioSide>()> findAudio;
 };
 
 // Opens the first connected Fender or PreSonus device that has a control interface (a vendor

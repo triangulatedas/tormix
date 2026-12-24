@@ -135,6 +135,8 @@ inline constexpr std::string_view kBlockedChoicesSuffix = ".blockedChoices";
 [[nodiscard]] std::string toString(const ParamValue& v);
 // Normalized value -> engineering text ("+32.0 dB"), falls back to the normalized value.
 [[nodiscard]] std::string formatValue(const Param& p);
+// "input.N.link": it changes which channels are stereo pairs (DeviceModel::refreshStereoPairs).
+[[nodiscard]] inline bool isLinkParam(std::string_view id) { return id.starts_with("input.") && id.ends_with(".link"); }
 // The value is of the parameter's kind: text for Text and Color, a number for the others.
 bool valueFits(const ParamInfo& info, const ParamValue& value);
 

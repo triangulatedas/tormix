@@ -57,6 +57,8 @@ class UdpSocket : public Socket {
   // `port` on every address, shared with other programs listening there (announcements).
   static std::expected<UdpSocket, Error> bindShared(std::uint16_t port);
   [[nodiscard]] std::uint16_t port() const { return port_; }
+  // As recv(), but a datagram another computer sent is thrown away (0 bytes).
+  std::expected<std::size_t, Error> recvLocal(std::span<std::byte> buffer, std::chrono::milliseconds timeout);
 
  private:
   using Socket::Socket;

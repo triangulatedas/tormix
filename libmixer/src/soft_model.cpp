@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <format>
 
 namespace tormix {
@@ -35,7 +36,10 @@ std::expected<ParamValue, Error> checkSet(const DeviceModel& m, std::string_view
   if (!p) return std::unexpected(Error{Error::Code::NotFound, std::format("unknown parameter '{}'", paramId)});
   if (p->info.readOnly) return std::unexpected(Error{Error::Code::InvalidArgument, "parameter is read-only"});
   if (!valueFits(p->info, value)) return std::unexpected(Error{Error::Code::InvalidArgument, "a value of another kind"});
-  if (auto* f = std::get_if<float>(&value)) value = std::clamp(*f, 0.0f, 1.0f);
+  if (const auto* f = std::get_if<float>(&value)) {
+    if (!std::isfinite(*f)) return std::unexpected(Error{Error::Code::InvalidArgument, "not a number"});
+    value = std::clamp(*f, 0.0f, 1.0f);
+  }
   return value;
 }
 

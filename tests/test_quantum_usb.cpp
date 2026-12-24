@@ -1564,3 +1564,62 @@ TEST_CASE("quantum usb: the clock from the sound card's controls") {
   CHECK(without.clocks.empty());
   CHECK(without.clock == -1);
 }
+
+TEST_CASE("quantum usb backend: an unlinked pair's channels are on their own") {
+  using namespace tormix;
+  auto q = std::make_shared<FakeQuantum>();
+  {
+    std::lock_guard lock(q->m);
+    q->mixerMeters(3);  // the mixer on
+  }
+  auto b = quantum::createQuantumUsbBackend({}, opener(q), kFast);
+  std::vector<BackendEvent> seen;
+  REQUIRE(b->start());
+  REQUIRE(test::waitEvent<ConnectedEvent>(*b, seen));
+  {
+    std::lock_guard lock(q->m);  // unlinked on the device
+    q->status[at::input(0) + at::kLinked] = 0;
+    q->status[at::input(1) + at::kLinked] = 0;
+  }
+  REQUIRE(test::waitEvent<ValueChangedEvent>(*b, seen, [](const auto& e) { return e.paramId == "input.2.link"; }));
+  REQUIRE(b->set("", "mix.main.input.1.level", 0.4f));
+  REQUIRE(b->set("", "mix.main.input.3.level", 0.4f));
+  bool partnerMoved = false;
+  REQUIRE(test::waitEvent<ValueChangedEvent>(*b, seen, [&](const auto& e) {
+    partnerMoved = partnerMoved || e.paramId == "mix.main.input.2.level";
+    return e.paramId == "mix.main.input.3.level";
+  }));
+  CHECK_FALSE(partnerMoved);
+  b->stop();
+}
+
+TEST_CASE("quantum usb backend: a sound card that comes later brings the clock and the rate") {
+  using namespace tormix;
+  struct Card final : quantum::usb::AudioSide {
+    std::expected<AudioState, std::string> read() override { return AudioState{.rate = 48000}; }
+  };
+  auto q = std::make_shared<FakeQuantum>();
+  auto there = std::make_shared<std::atomic<bool>>(false);
+  auto open = [first = opener(q), there]() {
+    auto d = first();
+    if (!d) return d;
+    d->audio = *there ? std::make_unique<Card>() : nullptr;
+    d->findAudio = [there]() -> std::unique_ptr<quantum::usb::AudioSide> {
+      return *there ? std::make_unique<Card>() : nullptr;
+    };
+    return d;
+  };
+  auto timings = kFast;
+  timings.audio = std::chrono::milliseconds(5);
+  auto b = quantum::createQuantumUsbBackend({}, open, timings);
+  std::vector<BackendEvent> seen;
+  REQUIRE(b->start());
+  auto connected = test::waitEvent<ConnectedEvent>(*b, seen);
+  REQUIRE(connected);
+  CHECK(connected->model.find("device.sampleRate") == nullptr);
+  *there = true;
+  connected = test::waitEvent<ConnectedEvent>(*b, seen);
+  REQUIRE(connected);
+  CHECK(connected->model.find("device.sampleRate") != nullptr);
+  b->stop();
+}

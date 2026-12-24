@@ -19,6 +19,7 @@
 
 #include "tormix/audio/devices.hpp"
 #include "tormix/mixer/event_queue.hpp"
+#include "tormix/mixer/soft_model.hpp"
 #include "tormix/platform/net.hpp"
 #include "tormix/quantum/model.hpp"
 #include "tormix/quantum/ucnet.hpp"
@@ -82,13 +83,17 @@ class QuantumBackend final : public IMixerBackend {
   }
 
   std::expected<void, Error> set(std::string_view deviceId, std::string_view paramId, ParamValue value) override {
+    std::scoped_lock lock(mutex_);
+    if (deviceId_.empty()) return std::unexpected(Error{Error::Code::NotConnected, "no device"});
+    auto checked = checkSet(known_, deviceId, paramId, std::move(value));
+    if (!checked) return std::unexpected(checked.error());
     auto native = nativeFromCanonical(paramId);
     if (!native) return std::unexpected(Error{Error::Code::NotFound, std::format("unknown parameter '{}'", paramId)});
     std::optional<ucnet::Packet> packet;
-    if (const auto* f = std::get_if<float>(&value)) {
-      packet = ucnet::makeParamValue(kClientMixer, mixerEp_.load(), *native, std::clamp(*f, 0.0f, 1.0f));
+    if (const auto* f = std::get_if<float>(&*checked)) {
+      packet = ucnet::makeParamValue(kClientMixer, mixerEp_.load(), *native, *f);
     } else {
-      const auto& text = std::get<std::string>(value);
+      const auto& text = std::get<std::string>(*checked);
       if (native->ends_with("/color")) {  // colors travel as "#RRGGBB" (or "" for none) and go out as PC
         auto abgr = colorToDevice(text);
         if (!abgr) return std::unexpected(Error{Error::Code::InvalidArgument, "color must be #RRGGBB or empty"});
@@ -97,10 +102,6 @@ class QuantumBackend final : public IMixerBackend {
         packet = ucnet::makeStringValue(kClientMixer, mixerEp_.load(), *native, text);
       }
     }
-    std::scoped_lock lock(mutex_);
-    if (deviceId_.empty()) return std::unexpected(Error{Error::Code::NotConnected, "no device"});
-    if (deviceId != deviceId_ && !deviceId.empty())
-      return std::unexpected(Error{Error::Code::NotFound, std::format("unknown device '{}'", deviceId)});
     outgoing_.push_back(std::move(*packet));
     return {};
   }
@@ -170,12 +171,16 @@ class QuantumBackend final : public IMixerBackend {
     }
   }
 
+  [[nodiscard]] bool onThisComputer() const { return options_.host == "localhost" || options_.host.starts_with("127."); }
+
   // The next announcement from ucdaemon on `udp` (waiting up to `wait`); nullopt when none came.
-  static std::optional<ucnet::Announcement> announcement(platform::UdpSocket& udp, std::chrono::milliseconds wait, std::stop_token st) {
+  // One from another computer says nothing about the ucdaemon here.
+  std::optional<ucnet::Announcement> announcement(platform::UdpSocket& udp, std::chrono::milliseconds wait, std::stop_token st) const {
     std::array<std::byte, 2048> buf{};
     const auto until = Clock::now() + wait;
     do {
-      auto n = udp.recv(buf, std::min<std::chrono::milliseconds>(wait, 200ms));
+      const auto once = std::min<std::chrono::milliseconds>(wait, 200ms);
+      auto n = onThisComputer() ? udp.recvLocal(buf, once) : udp.recv(buf, once);
       if (!n) return std::nullopt;
       if (*n > 0)
         if (auto a = ucnet::parseAnnouncement(std::span(buf.data(), *n))) return a;
@@ -197,6 +202,19 @@ class QuantumBackend final : public IMixerBackend {
       moved = true;
     }
     return moved;
+  }
+
+  // Whether `a` tells of a move, not of a second Quantum. ucdaemon announces each device every few
+  // seconds: while the one used here (`working`) is still announced, another one is another device's;
+  // when that one comes twice (`others`: those heard since) with nothing of ours between, ours is gone.
+  [[nodiscard]] bool movedTo(const ucnet::Announcement& a, bool working, std::vector<ucnet::Announcement>& others) const {
+    if (a.port == options_.port && a.mixer == mixerEp_.load()) {
+      others.clear();
+      return false;
+    }
+    if (!working || std::ranges::find(others, a) != others.end()) return true;
+    others.push_back(a);
+    return false;
   }
 
   // One connection lifetime; returns the reason it ended.
@@ -247,12 +265,13 @@ class QuantumBackend final : public IMixerBackend {
     bool heldBack = false;
     const auto connectedAt = Clock::now();
     const auto& present = devicePresent_;
+    std::vector<ucnet::Announcement> others;  // movedTo()
 
     while (!st.stop_requested()) {
       auto n = tcp->recv(buf, 10ms);
       if (!n) return n.error().message;
       if (discovery)
-        if (const auto a = announcement(*discovery, 0ms, st); a && follow(*a))
+        if (const auto a = announcement(*discovery, 0ms, st); a && movedTo(*a, model.has_value(), others) && follow(*a))
           return std::format("ucdaemon moved the Quantum (port {}, mixer {:#04x}): connecting there", options_.port, mixerEp_.load());
       decoder.feed(std::span(buf.data(), *n));
 
@@ -279,7 +298,7 @@ class QuantumBackend final : public IMixerBackend {
               // ucdaemon runs on when the Quantum is switched off or unplugged: the device leaves
               // its list then, and comes back to it. Gone: this connection ends (the app shows it
               // lost and connects again). Back: connect again, the subscription brings its state.
-              auto listed = parseDeviceInfo(msg);
+              auto listed = parseDeviceInfo(msg, model ? model->info.id : std::string{});
               if (model && (!listed || listed->id != model->info.id))
                 return std::format("{} is gone (switched off or unplugged)", model->info.name);
               if (!model && listed && listedEmpty) return std::format("{} is back", listed->name);
@@ -376,7 +395,7 @@ class QuantumBackend final : public IMixerBackend {
           log(LogEvent::Level::Error, built.error().message);
         } else {
           model = std::move(*built);
-          setDevice(model->info.id);
+          setDevice(*model);
           events_.push(ConnectedEvent{*model});
           std::scoped_lock lock(mutex_);
           queueSceneListLocked();
@@ -431,15 +450,21 @@ class QuantumBackend final : public IMixerBackend {
     return "stopped";
   }
 
-  static std::optional<DeviceInfo> parseDeviceInfo(const json& msg) {
+  static std::string deviceIdOf(const json& device) {
+    const auto serial = device.value("serialNumber", std::string{});
+    return "quantum-" + (serial.empty() ? std::string{"0"} : serial);
+  }
+  // The device `id` in ucdaemon's list, else the first.
+  static std::optional<DeviceInfo> parseDeviceInfo(const json& msg, const std::string& id) {
     const auto list = msg.value("deviceList", json::array());
     if (list.empty()) return std::nullopt;
-    const auto& d = list.front();  // TODO: several UCNET devices -> several mixer endpoints
+    const auto it = std::ranges::find_if(list, [&](const json& x) { return deviceIdOf(x) == id; });
+    const auto& d = it != list.end() ? *it : list.front();  // TODO: several UCNET devices -> several mixer endpoints
     DeviceInfo info;
     info.serial = d.value("serialNumber", std::string{});
     info.name = d.value("name", std::string{"Quantum"});
     info.firmware = d.value("installedVersion", std::string{});
-    info.id = "quantum-" + (info.serial.empty() ? std::string{"0"} : info.serial);
+    info.id = deviceIdOf(d);
     info.backend = "quantum";
     return info;
   }
@@ -448,9 +473,10 @@ class QuantumBackend final : public IMixerBackend {
     std::scoped_lock lock(mutex_);
     return deviceId_;
   }
-  void setDevice(std::string id) {
+  void setDevice(const DeviceModel& model) {
     std::scoped_lock lock(mutex_);
-    deviceId_ = std::move(id);
+    deviceId_ = model.info.id;
+    known_ = model;
   }
 
   BackendOptions options_;  // its port: the one ucdaemon was last found on (the backend thread only)
@@ -466,6 +492,7 @@ class QuantumBackend final : public IMixerBackend {
   std::uint16_t nextFileRequest_ = 1;           // guarded by mutex_
   std::set<std::uint16_t> sceneListRequests_;   // guarded by mutex_
   std::string deviceId_;                        // guarded by mutex_
+  DeviceModel known_;                           // guarded by mutex_: its parameters, for set(); not their values
   std::jthread thread_;                         // last: joins before members above are destroyed
 };
 

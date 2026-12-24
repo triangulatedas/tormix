@@ -69,10 +69,10 @@ class UsbConnection final : public Connection {
   std::expected<void, std::string> apply(const Plan& plan) override {
     if (plan.clockSource) return std::unexpected("the clock is set through the system's audio driver here");
     Writes on(client_);
-    if (plan.routing)
-      if (auto w = client_.setRouting(*plan.routing); !w) return w;
     for (const auto& [mix, gains] : plan.mixes)
       if (auto w = client_.setMix(mix, gains); !w) return w;
+    if (plan.routing)
+      if (auto w = client_.setRouting(*plan.routing); !w) return w;
     for (const auto& cfg : plan.configs)
       if (auto w = client_.setConfig(cfg.offset, cfg.size, cfg.value, cfg.activate); !w) return w;
     if (plan.standalone)

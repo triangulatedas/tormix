@@ -4,9 +4,11 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <set>
 
 #include <nlohmann/json.hpp>
 
+#include "tormix/mixer/soft_model.hpp"
 #include "tormix/platform/json.hpp"
 
 namespace tormix {
@@ -73,12 +75,21 @@ bool sameValue(const Param& p, const ParamValue& v) {
   }
 }
 
+constexpr std::string_view kSpeakerMode = "device.speakerSelectMode";
+bool speaker(std::string_view id) { return id == "device.speakerA" || id == "device.speakerB"; }
+
 // Device settings first (they decide what else the device takes), then links (a link pans
-// its pair), then the rest.
-int writeRank(std::string_view id) {
-  if (id.starts_with("device.")) return 0;
-  if (id.ends_with(".link")) return 1;
-  return 2;
+// its pair), then the rest. Speaker switching is turned off before the other device settings and
+// on after them (some can't be set while it is on), then the speakers (the mode chooses them anew).
+int writeRank(const SettingChange& c) {
+  if (c.id == kSpeakerMode) {
+    const auto* f = std::get_if<float>(&c.value);
+    return f && *f <= 0.0f ? 0 : 2;
+  }
+  if (speaker(c.id)) return 3;
+  if (c.id.starts_with("device.")) return 1;
+  if (c.id.ends_with(".link")) return 4;
+  return 5;
 }
 
 std::string shown(const Param& p, const ParamValue& v) {
@@ -140,6 +151,7 @@ std::expected<DeviceSettings, std::string> parseSettings(std::string_view text) 
 
 ImportPlan planImport(const DeviceModel& m, const DeviceSettings& s, std::string_view filter) {
   ImportPlan plan;
+  std::vector<SettingChange> same;  // what the device has already, but a change may take away
   for (const auto& [id, v] : s.values) {
     if (!filter.empty() && id.find(filter) == std::string::npos) continue;
     const auto* p = m.find(id);
@@ -158,11 +170,35 @@ ImportPlan planImport(const DeviceModel& m, const DeviceSettings& s, std::string
     }
     if (sameValue(*p, *value)) {
       ++plan.same;
+      if (id.ends_with(".pan") || speaker(id)) same.push_back({id, *value, formatValue(*p), shown(*p, *value)});
       continue;
     }
     plan.changes.push_back({id, *value, formatValue(*p), shown(*p, *value)});
   }
-  std::ranges::stable_sort(plan.changes, {}, [](const SettingChange& c) { return writeRank(c.id); });
+  // Linking or unlinking pans the pair, and a speaker mode starts with its own speakers: what the file
+  // has there is written after it, also where the device has it now.
+  std::set<int> panned;
+  bool modeChanges = false;
+  const auto* mode = m.find(kSpeakerMode);
+  const auto* modeNow = mode ? std::get_if<float>(&mode->value) : nullptr;
+  bool switching = modeNow && *modeNow > 0.0f;
+  for (const auto& c : plan.changes) {
+    if (const auto in = splitInputParam(c.id); in && in->prefix.empty() && in->rest == "link") {
+      panned.insert(in->channel);
+      panned.insert(pairNeighbour(in->channel));
+    } else if (const auto* f = std::get_if<float>(&c.value); f && c.id == kSpeakerMode) {
+      modeChanges = true;
+      switching = *f > 0.0f;
+    }
+  }
+  for (auto& c : same) {
+    const auto in = splitInputParam(c.id);
+    if (speaker(c.id) ? !modeChanges : !in || !panned.contains(in->channel)) continue;
+    plan.changes.push_back(std::move(c));
+    --plan.same;
+  }
+  if (mode && !switching) std::erase_if(plan.changes, [](const SettingChange& c) { return speaker(c.id); });
+  std::ranges::stable_sort(plan.changes, {}, writeRank);
   return plan;
 }
 

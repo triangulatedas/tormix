@@ -474,7 +474,7 @@ int cmdSet(const Options& o) {
     std::println("{}: {} -> setting \"{}\"", id, tormix::formatValue(*p), o.args[1]);
   } else {
     auto v = parseValue(*p, o.args[1]);
-    if (!v || *v < 0.0f || *v > 1.0f) {
+    if (!v || !(*v >= 0.0f && *v <= 1.0f)) {  // also not a number
       std::println(stderr, "invalid value '{}' (use {}0..1, on/off{})", o.args[1],
                    p->info.kind == tormix::ParamKind::Enum ? "a choice's name, " : "",
                    p->info.curve == tormix::Curve::Fader || p->info.curve == tormix::Curve::Volume ? ", or e.g. -6dB"

@@ -651,6 +651,7 @@ class QuantumUsbBackend final : public IMixerBackend {
     else pending_.emplace_back(std::string(paramId), std::move(*messages));
     p->value = std::move(value);
     // Linking pans the pair apart, unlinking centres it (pairedChanges), as Universal Control.
+    if (isLinkParam(paramId)) model_.refreshStereoPairs();
     if (const auto in = inputSetting(paramId); in && in->second == "link")
       for (auto& [id, v] : pairedChanges(model_, paramId, p->value).writes)
         if (id.ends_with(".pan") && model_.find(id)) setMix(id, std::get<float>(v));
@@ -735,15 +736,13 @@ class QuantumUsbBackend final : public IMixerBackend {
     std::optional<std::vector<std::string>> names;  // by input, "" = Universal Control's; nullopt: no copy
     std::optional<UsbMix> mix;
   };
-  [[nodiscard]] nlohmann::ordered_json loadJson(const std::string& deviceId) const {
-    const auto file = stateFile(deviceId);
-    if (file.empty()) return nlohmann::ordered_json::object();
-    const auto text = platform::readFile(file);  // none yet: an empty copy
-    if (!text) return nlohmann::ordered_json::object();
-    auto root = nlohmann::ordered_json::parse(*text, nullptr, false);
-    return root.is_object() ? root : nlohmann::ordered_json::object();
+  [[nodiscard]] nlohmann::ordered_json loadJson(const std::string& deviceId) {
+    std::string unreadable;
+    auto root = platform::readJsonObject<nlohmann::ordered_json>(stateFile(deviceId), unreadable);
+    if (!unreadable.empty()) log(LogEvent::Level::Warn, "Quantum: " + unreadable);
+    return root;
   }
-  [[nodiscard]] Copy loadCopy(const std::string& deviceId, std::size_t inputs) const {
+  [[nodiscard]] Copy loadCopy(const std::string& deviceId, std::size_t inputs) {
     const auto root = loadJson(deviceId);
     Copy copy;
     if (const auto it = root.find("inputNames"); it != root.end() && it->is_object()) {
@@ -847,7 +846,14 @@ void QuantumUsbBackend::run(std::stop_token stop) {
       if (!sleepFor(stop, timings_.retry)) break;
       continue;
     }
-    if (std::chrono::steady_clock::now() - s->lastAudioRead >= timings_.audio) readAudio(*s);
+    if (std::chrono::steady_clock::now() - s->lastAudioRead >= timings_.audio) {
+      const bool cardMissing = !s->dev.audio;
+      readAudio(*s);
+      if (cardMissing && s->audio) {  // the model has no clock and rate: made anew, with them
+        disconnect(s, "its sound card is there now");
+        continue;
+      }
+    }
     mergeStatus(*s, *status, written);
     followMixerMode(*s, *status);
     refreshBlockedMixes(*s);
@@ -929,6 +935,7 @@ void QuantumUsbBackend::disconnect(std::optional<Session>& s, std::string reason
 // Reads the audio side into s.audio; a failed read keeps what was read before.
 void QuantumUsbBackend::readAudio(Session& s) {
   s.lastAudioRead = std::chrono::steady_clock::now();
+  if (!s.dev.audio && s.dev.findAudio) s.dev.audio = s.dev.findAudio();
   if (!s.dev.audio) return;
   auto a = s.dev.audio->read();
   if (!a) {
@@ -1009,12 +1016,14 @@ void QuantumUsbBackend::saveMixIfDue(Session& s, bool now) {
 // asked for, confirmed or put back.
 void QuantumUsbBackend::mergeStatus(Session& s, const usb::Status& status, const Written& written) {
   std::lock_guard lock(m_);
+  bool linksChanged = std::ranges::any_of(written.confirm, isLinkParam);
   for (auto& [pid, v] : usbValues(s.dev, *s.layout, status, s.audio)) {
     auto it = s.values.find(pid);
     if (it == s.values.end() || (it->second == v && !written.confirm.contains(pid))) continue;  // only parameters in the snapshot
     it->second = v;
     if (auto* p = model_.find(pid)) p->value = v;
     model_.refreshBlockedChoices(pid);
+    linksChanged = linksChanged || isLinkParam(pid);
     events_.push(ValueChangedEvent{s.id, pid, std::move(v)});
   }
   for (const auto& pid : written.confirm) {
@@ -1031,6 +1040,7 @@ void QuantumUsbBackend::mergeStatus(Session& s, const usb::Status& status, const
       events_.push(ValueChangedEvent{s.id, pid, p->value});
     }
   }
+  if (linksChanged) model_.refreshStereoPairs();
   if (std::ranges::any_of(written.confirm,
                           [&](const std::string& pid) { return pid.ends_with(".name") && !written.failed.contains(pid); }))
     saveNames(s.id, model_, s.layout->inputs.size());

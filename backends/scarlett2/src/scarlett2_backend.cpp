@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "tormix/mixer/event_queue.hpp"
+#include "tormix/mixer/soft_model.hpp"
 #include "tormix/scarlett2/connection.hpp"
 #include "tormix/scarlett2/device_model.hpp"
 
@@ -92,9 +93,10 @@ class Scarlett2Backend final : public IMixerBackend {
 
   std::expected<void, Error> set(std::string_view deviceId, std::string_view paramId, ParamValue value) override {
     std::lock_guard lock(m_);
-    if (!model_ || (!deviceId.empty() && deviceId != deviceId_))
-      return std::unexpected(Error{Error::Code::NotConnected, "the Scarlett isn't connected"});
-    auto change = changeFor(*model_, paramId, value);
+    if (!model_) return std::unexpected(Error{Error::Code::NotConnected, "the Scarlett isn't connected"});
+    auto checked = checkSet(known_, deviceId, paramId, std::move(value));
+    if (!checked) return std::unexpected(checked.error());
+    auto change = changeFor(*model_, paramId, *checked);
     if (!change) return std::unexpected(Error{Error::Code::InvalidArgument, change.error()});
     pending_.emplace_back(std::string(paramId), *change);
     cv_.notify_all();
@@ -132,7 +134,7 @@ class Scarlett2Backend final : public IMixerBackend {
   std::jthread thread_;
   // Shared with set(): the connected device and changes waiting to be sent.
   const Model* model_ = nullptr;
-  std::string deviceId_;
+  DeviceModel known_;  // its parameters, for set(); not their values
   std::vector<std::pair<std::string, Change>> pending_;
 };
 
@@ -147,7 +149,13 @@ void Scarlett2Backend::run(std::stop_token stop) {
     if (text != lastProblem) log(LogEvent::Level::Warn, text);
     lastProblem = std::move(text);
   };
+  auto lastSlow = std::chrono::steady_clock::time_point{};
+  std::optional<std::chrono::steady_clock::time_point> saveAt;  // settings save due
+  std::map<int, OwnLevel> ownLevel;  // output pairs sent to the knob from here: their own level then
   auto close = [&](std::string reason) {
+    // Both are about the device as it was; whatever comes next reads afresh.
+    saveAt.reset();
+    ownLevel.clear();
     dev.reset();
     std::vector<std::pair<std::string, Change>> dropped;
     {
@@ -175,9 +183,6 @@ void Scarlett2Backend::run(std::stop_token stop) {
     if (auto w = dev->save(); !w) log(LogEvent::Level::Error, "Scarlett: saving settings failed: " + w.error());
   };
 
-  auto lastSlow = std::chrono::steady_clock::time_point{};
-  std::optional<std::chrono::steady_clock::time_point> saveAt;  // settings save due
-  std::map<int, OwnLevel> ownLevel;  // output pairs sent to the knob from here: their own level then
   while (true) {
     if (stop.stop_requested()) break;
     const auto now = std::chrono::steady_clock::now();
@@ -185,6 +190,7 @@ void Scarlett2Backend::run(std::stop_token stop) {
 
     if (slow) {
       if (auto h = holder(); !h.empty()) {
+        if (dev && saveAt) save();  // a change made just before is kept over power-off all the same
         if (dev) close(std::format("{} is running; Tormix lets go of the Scarlett until it quits", h));
         problem(std::format("{} is running: the Scarlett is left to it", h));
         lastSlow = now;
@@ -214,7 +220,7 @@ void Scarlett2Backend::run(std::stop_token stop) {
       {
         std::lock_guard lock(m_);
         model_ = &dev->model();
-        deviceId_ = id;
+        known_ = model;
       }
       lastProblem.clear();
       log(LogEvent::Level::Info, std::format("connected to {} (firmware {})", dev->model().name, dev->firmware()));
@@ -279,8 +285,6 @@ void Scarlett2Backend::run(std::stop_token stop) {
     if (!error.empty()) {
       // Unplugged, or someone else took it: start over.
       log(LogEvent::Level::Warn, "Scarlett lost: " + error);
-      saveAt.reset();  // a save due was for the device as it was; whatever comes next reads afresh
-      ownLevel.clear();  // likewise the levels noted
       close(error);
       if (!sleepFor(stop, 2s)) break;
       continue;

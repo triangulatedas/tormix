@@ -512,7 +512,8 @@ TEST_CASE("scarlett2 backend: connects, routes, confirms, and reports a lost dev
   // Read-only and unknown parameters are refused at once.
   CHECK_FALSE(backend->set("scarlett2-TEST1", "device.clock.locked", 0.0f));
   CHECK_FALSE(backend->set("scarlett2-TEST1", "input.1.gain", 0.5f));
-  CHECK_FALSE(backend->set("other-device", "route.adat.1", 0.0f));
+  CHECK(backend->set("other-device", "route.adat.1", 0.0f).error().code == Error::Code::NotFound);
+  CHECK(backend->set("", "no.such.param", 0.0f).error().code == Error::Code::NotFound);
 
   // Unplugged: disconnected; set() refused until it is back.
   {
@@ -520,7 +521,7 @@ TEST_CASE("scarlett2 backend: connects, routes, confirms, and reports a lost dev
     sim->unplugged = true;
   }
   REQUIRE(evs.until([](const BackendEvent& e) { return std::holds_alternative<DisconnectedEvent>(e); }));
-  CHECK_FALSE(backend->set("scarlett2-TEST1", "route.adat.1", 0.0f));
+  CHECK(backend->set("scarlett2-TEST1", "route.adat.1", 0.0f).error().code == Error::Code::NotConnected);
   backend->stop();
 }
 

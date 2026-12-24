@@ -249,11 +249,16 @@ std::expected<Device, std::string> readDevice(const Candidate& c, int fd) {
                         .internal = clock.internal,
                         .name = readString(fd, clock.nameIndex, lang)});
   }
-  if (a.interfaceNumber >= 0)
+  if (a.interfaceNumber >= 0) {
+    d.findAudio = [sysfs = c.sysfs, number = a.interfaceNumber]() -> std::unique_ptr<AudioSide> {
+      const auto card = mixer::cardOfUsbInterface(sysfs, number);
+      return card ? std::make_unique<AlsaSide>(card->number) : nullptr;
+    };
     if (const auto card = mixer::cardOfUsbInterface(c.sysfs, a.interfaceNumber)) {
       d.audio = std::make_unique<AlsaSide>(card->number);
       d.audioId = udevProperty(card->sysfs, "ID_ID");
     }
+  }
   return d;
 }
 

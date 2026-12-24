@@ -115,3 +115,38 @@ TEST_CASE("device settings: values the device won't take are left out, with why"
   CHECK(parseSettings(R"({"format": "Tormix device settings", "version": 1, "values": {"a": [1]}})").error() ==
         "a: not a value");
 }
+
+namespace {
+std::vector<std::string> ids(const ImportPlan& plan) {
+  std::vector<std::string> out;
+  for (const auto& c : plan.changes) out.push_back(c.id);
+  return out;
+}
+}  // namespace
+
+TEST_CASE("device settings: a link that changes writes the pair's pans again, after it") {
+  auto from = model("A1");
+  from.params.at("input.1.link").value = 1.0f;  // and the pan where it is on the other one
+  const auto plan = planImport(model("B2"), captureSettings(from));
+  CHECK(ids(plan) == std::vector<std::string>{"input.1.link", "mix.main.input.1.pan"});
+  CHECK(plan.same == 4);
+}
+
+TEST_CASE("device settings: speaker switching off goes first, on goes last, then the speakers") {
+  auto box = [](float mode, float a, float b, float link) {
+    auto m = model("Q");
+    addParam(m, "device.speakerSelectMode", ParamKind::Enum, mode);
+    m.params.at("device.speakerSelectMode").info.enumLabels = {"Off", "A - B", "A - A + B"};
+    addParam(m, "device.speakerA", ParamKind::Toggle, a);
+    addParam(m, "device.speakerB", ParamKind::Toggle, b);
+    addParam(m, "device.mainOutVolumeLink", ParamKind::Toggle, link);
+    return m;
+  };
+  // On: the setting it blocks before it, the speakers after it (B is as here, but the mode starts with A).
+  auto plan = planImport(box(0.0f, 0, 1, 0), captureSettings(box(0.5f, 0, 1, 1)));
+  CHECK(ids(plan) == std::vector<std::string>{"device.mainOutVolumeLink", "device.speakerSelectMode", "device.speakerA",
+                                              "device.speakerB"});
+  // Off: before the setting it blocks; it has no speakers to choose.
+  plan = planImport(box(0.5f, 0, 1, 0), captureSettings(box(0.0f, 0, 0, 1)));
+  CHECK(ids(plan) == std::vector<std::string>{"device.speakerSelectMode", "device.mainOutVolumeLink"});
+}
