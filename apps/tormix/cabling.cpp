@@ -1,4 +1,4 @@
-// App: Settings > Devices, "CABLED TOGETHER": a picture of the devices and other gear, each a box
+// Settings > Devices, "CABLED TOGETHER": a picture of the devices and other gear, each a box
 // with its output groups as jacks on the right edge and its input groups on the left, a cable for
 // each link, and its channels by name below. Drag from an output to an input to connect; click a
 // cable to change or remove it.
@@ -20,7 +20,7 @@
 
 #include "tormix/backends/registry.hpp"
 #include "tormix/platform/text.hpp"
-#include "app.hpp"
+#include "cabling.hpp"
 #include "app_parts.hpp"
 #include "ui_common.hpp"
 #include "widgets.hpp"
@@ -200,7 +200,7 @@ RigBox* findBox(std::vector<RigBox>& boxes, const std::string& backend) {
 
 }  // namespace
 
-std::vector<RigBox> App::rigBoxes(const std::vector<std::size_t>& shown) {
+std::vector<RigBox> Cabling::rigBoxes(const std::vector<std::size_t>& shown) {
   std::vector<RigBox> boxes;
   for (const auto i : shown) {
     const auto& d = devices_[i];
@@ -221,7 +221,7 @@ std::vector<RigBox> App::rigBoxes(const std::vector<std::size_t>& shown) {
   return boxes;
 }
 
-float App::layOutRig(std::vector<RigBox>& boxes, ImVec2 origin) {
+float Cabling::layOutRig(std::vector<RigBox>& boxes, ImVec2 origin) {
   // Senders stacked in a left column, the others in a right one: cables run left to right
   // through the gap.
   auto sends = [&](const RigBox& b) { return std::ranges::any_of(layouts_.links, [&](const auto& l) { return l.from == b.backend; }); };
@@ -248,7 +248,7 @@ float App::layOutRig(std::vector<RigBox>& boxes, ImVec2 origin) {
   return std::max(colY[0], colY[1]) - origin.y;
 }
 
-void App::drawCabling() {
+void Cabling::draw() {
   std::vector<std::size_t> shown;
   for (std::size_t i = 0; i < devices_.size(); ++i)
     if (devices_[i].session->model()) shown.push_back(i);
@@ -273,7 +273,7 @@ void App::drawCabling() {
   ImGui::Dummy(ImVec2(0, 0));
 }
 
-void App::drawRigBox(const RigBox& b) {
+void Cabling::drawRigBox(const RigBox& b) {
   auto* dl = ImGui::GetWindowDrawList();
   const float headH = ImGui::GetFrameHeight() + 10.0f;
   dl->AddRectFilled(b.a, b.b, theme::kSurfaceCard, theme::kRadiusCard);
@@ -308,7 +308,7 @@ void App::drawRigBox(const RigBox& b) {
   if (!b.sections.empty()) drawRigNames(b);
 }
 
-void App::drawRigNames(const RigBox& b) {
+void Cabling::drawRigNames(const RigBox& b) {
   // Its channels by name, in sections that fold out; click a name to rename it.
   auto* dl = ImGui::GetWindowDrawList();
   float y = b.a.y + b.jacksBottom;
@@ -360,7 +360,7 @@ void App::drawRigNames(const RigBox& b) {
   }
 }
 
-void App::renameInRig(std::size_t device, const RigNameRow& r, const std::string& typed) {
+void Cabling::renameInRig(std::size_t device, const RigNameRow& r, const std::string& typed) {
   // Into the device when it stores names (a pair gets "Name L" and "Name R", like the strips
   // write it); else Tormix keeps the name (the Scarlett 2nd gen stores none). The port's own
   // name (or nothing) means no name of its own.
@@ -380,7 +380,7 @@ void App::renameInRig(std::size_t device, const RigNameRow& r, const std::string
   }
 }
 
-void App::drawCables(std::vector<RigBox>& boxes) {
+void Cabling::drawCables(std::vector<RigBox>& boxes) {
   auto* dl = ImGui::GetWindowDrawList();
   const ImVec2 mouse = ImGui::GetIO().MousePos;
   // The cables, and where the input they land on starts.
@@ -442,7 +442,7 @@ void App::drawCables(std::vector<RigBox>& boxes) {
   }
 }
 
-void App::drawGearMenu() {
+void Cabling::drawGearMenu() {
   if (!ImGui::BeginPopup("##gearedit")) return;
   if (auto it = std::ranges::find(layouts_.gear, gearEditing_, &surface::OtherGear::id); it != layouts_.gear.end()) {
     ImGui::SetNextItemWidth(200);
@@ -461,7 +461,7 @@ void App::drawGearMenu() {
   ImGui::EndPopup();
 }
 
-void App::drawCableMenu() {
+void Cabling::drawCableMenu() {
   if (!ImGui::BeginPopup("##cable")) return;
   if (cableEditing_ < layouts_.links.size()) {
     auto shortName = [](const std::string& id) {
@@ -491,7 +491,7 @@ void App::drawCableMenu() {
   ImGui::EndPopup();
 }
 
-void App::drawAddGear() {
+void Cabling::drawAddGear() {
   if (ImGui::Button("+  Other gear...")) {
     gearName_.fill('\0');
     gearOutput_ = 0;

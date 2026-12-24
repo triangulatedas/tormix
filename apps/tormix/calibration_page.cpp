@@ -10,7 +10,7 @@
 #include <format>
 #include <numbers>
 
-#include "app.hpp"
+#include "calibration_page.hpp"
 #include "tormix/platform/text.hpp"
 #include "tormix/platform/levels.hpp"
 #include "midi_view.hpp"
@@ -145,7 +145,7 @@ bool editText(const char* id, const char* hint, std::string& text, float width) 
 }
 }  // namespace
 
-std::vector<surface::HandKnob> App::suggestedKnobs(const std::string& backend, const DeviceModel& m, const Channel& ch,
+std::vector<surface::HandKnob> CalibrationPage::suggestedKnobs(const std::string& backend, const DeviceModel& m, const Channel& ch,
                                                    const std::string& instrument) const {
   std::vector<surface::HandKnob> out;
   // Through a link: the Scarlett input its ADAT output carries, or the gear's channel.
@@ -212,12 +212,12 @@ void openNamePopup(std::array<char, 48>& name, const std::string& start) {
 
 }  // namespace
 
-struct App::DeviceLevelList {
+struct CalibrationPage::DeviceLevelList {
   std::vector<MidiView::MidiLevel> list;
 };
 
 // A row of the inputs table: an input or stereo pair, and what sets its level.
-struct App::CalibrationRow {
+struct CalibrationPage::CalibrationRow {
   const Channel* ch = nullptr;
   const Channel* partner = nullptr;   // a stereo pair's second half
   std::vector<const Channel*> chans;  // ch, and the partner
@@ -235,7 +235,7 @@ struct App::CalibrationRow {
   std::vector<Knob> knobs;
 };
 
-std::string App::calibrationDevice(const Calibration* cal) const {
+std::string CalibrationPage::calibrationDevice(const Calibration* cal) const {
   std::string backend = cal ? cal->device : std::string{};
   if (backend.empty())
     for (const auto& d : devices_)
@@ -246,7 +246,7 @@ std::string App::calibrationDevice(const Calibration* cal) const {
   return backend;
 }
 
-void App::drawCalibrationPrefs() {
+void CalibrationPage::draw() {
   auto& cals = layouts_.calibrations;
   if (calIndex_ >= cals.size()) calIndex_ = cals.empty() ? 0 : cals.size() - 1;
   Calibration* cal = cals.empty() ? nullptr : &cals[calIndex_];
@@ -255,7 +255,7 @@ void App::drawCalibrationPrefs() {
   MixerSession* s = devices_.sessionFor(backend);
   const DeviceModel* m = s && s->model() ? &*s->model() : nullptr;
   if (ImGui::IsWindowAppearing() || calReadAt_ < 0 || ImGui::GetTime() - calReadAt_ > 5.0) {  // turned on the device?
-    midi_->readMidiLevels();
+    midi_.readMidiLevels();
     calReadAt_ = ImGui::GetTime();
   }
 
@@ -268,7 +268,7 @@ void App::drawCalibrationPrefs() {
   drawCalibrationPicker(cal, backend, s, m);
   const bool ready = cal && m;
   const auto diff = ready ? surface::differences(*cal, *s) : std::vector<surface::LevelChange>{};
-  const auto mdiff = ready ? midiLevelDiffs(*midi_, *cal) : std::vector<std::pair<std::string, int>>{};
+  const auto mdiff = ready ? midiLevelDiffs(midi_, *cal) : std::vector<std::pair<std::string, int>>{};
   drawCalibrationActions(cal, backend, s, m, diff, mdiff);
 
   if (!m) {
@@ -280,7 +280,7 @@ void App::drawCalibrationPrefs() {
   drawCalibrationTable(cal, backend, *s, *m, diff);
 }
 
-void App::drawCalibrationPicker(Calibration*& cal, const std::string& backend, MixerSession* s, const DeviceModel* m) {
+void CalibrationPage::drawCalibrationPicker(Calibration*& cal, const std::string& backend, MixerSession* s, const DeviceModel* m) {
   auto& cals = layouts_.calibrations;
   // Which calibration, and what to do with it.
   if (ui::dropButton("##calpick", cal ? cal->name : std::string("None yet"), 180, {.icon = ui::Icon::Calibrate}))
@@ -302,7 +302,7 @@ void App::drawCalibrationPicker(Calibration*& cal, const std::string& backend, M
       for (const auto& in : cal->inputs) c.inputs.push_back({.number = in.number, .targetDb = in.targetDb});
       c.knobs = cal->knobs;
     }
-    cals.push_back(captureCalibration(*midi_, *s, *m, c));
+    cals.push_back(captureCalibration(midi_, *s, *m, c));
     calIndex_ = cals.size() - 1;
     cal = &cals.back();
     markLayoutDirty();
@@ -311,14 +311,14 @@ void App::drawCalibrationPicker(Calibration*& cal, const std::string& backend, M
   }
 }
 
-void App::drawCalibrationActions(Calibration*& cal, const std::string& backend, MixerSession* s, const DeviceModel* m,
+void CalibrationPage::drawCalibrationActions(Calibration*& cal, const std::string& backend, MixerSession* s, const DeviceModel* m,
                                  const std::vector<surface::LevelChange>& diff,
                                  const std::vector<std::pair<std::string, int>>& mdiff) {
   auto& cals = layouts_.calibrations;
   const bool ready = cal && m;
   ImGui::SameLine();
   if (iconButton("##calstore", ui::Icon::Backup, "Store\nRead the interface's input levels into this calibration now", ready)) {
-    *cal = captureCalibration(*midi_, *s, *m, *cal);
+    *cal = captureCalibration(midi_, *s, *m, *cal);
     markLayoutDirty();
     status_ = std::format("Calibration \"{}\" stored", cal->name);
   }
@@ -328,7 +328,7 @@ void App::drawCalibrationActions(Calibration*& cal, const std::string& backend, 
                  ready && (!diff.empty() || !mdiff.empty()) && !calJob_)) {
     int n = surface::apply(*cal, *s);
     for (const auto& [port, value] : mdiff) {
-      midi_->setMidiLevel(port, value);
+      midi_.setMidiLevel(port, value);
       ++n;
     }
     status_ = std::format("Calibration \"{}\" applied: {} setting{} changed", cal->name, n, n == 1 ? "" : "s");
@@ -401,7 +401,7 @@ void App::drawCalibrationActions(Calibration*& cal, const std::string& backend, 
   }
 }
 
-void App::drawCalibrationStatus(const Calibration* cal, const DeviceModel& m, std::size_t differences) {
+void CalibrationPage::drawCalibrationStatus(const Calibration* cal, const DeviceModel& m, std::size_t differences) {
   // Where it stands.
   ImGui::Spacing();
   if (calJob_) {
@@ -422,7 +422,7 @@ void App::drawCalibrationStatus(const Calibration* cal, const DeviceModel& m, st
   ImGui::Spacing();
 }
 
-App::CalibrationRow App::calibrationRow(const Channel& ch, Calibration* cal, const std::string& backend, const MixerSession& s,
+CalibrationPage::CalibrationRow CalibrationPage::calibrationRow(const Channel& ch, Calibration* cal, const std::string& backend, const MixerSession& s,
                                         const DeviceModel& m, const DeviceLevelList& levels) const {
   auto midiLevelOn = [&](int number) -> const MidiView::MidiLevel* {
     const auto id = std::format("in:{}:{}", m.info.id, number);
@@ -469,11 +469,11 @@ App::CalibrationRow App::calibrationRow(const Channel& ch, Calibration* cal, con
   return row;
 }
 
-void App::drawCalibrationTable(Calibration* cal, const std::string& backend, MixerSession& s, const DeviceModel& m,
+void CalibrationPage::drawCalibrationTable(Calibration* cal, const std::string& backend, MixerSession& s, const DeviceModel& m,
                                const std::vector<surface::LevelChange>& diff) {
   // The instruments: a row per input or stereo pair, what sets its level, the target and the check.
   const auto& layout = layouts_.forDevice(m.info.id);
-  const DeviceLevelList midiLevels{midi_->midiLevels()};
+  const DeviceLevelList midiLevels{midi_.midiLevels()};
   constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY |
                                      ImGuiTableFlags_BordersInnerH;
   if (!ImGui::BeginTable("##calinputs", 7, kFlags, ImVec2(0, std::max(150.0f, ImGui::GetContentRegionAvail().y - 4.0f)))) return;
@@ -510,7 +510,7 @@ void App::drawCalibrationTable(Calibration* cal, const std::string& backend, Mix
   ImGui::EndTable();
 }
 
-void App::drawLevelSetters(const CalibrationRow& row, const Calibration* cal, const MixerSession& s, const DeviceModel& m,
+void CalibrationPage::drawLevelSetters(const CalibrationRow& row, const Calibration* cal, const MixerSession& s, const DeviceModel& m,
                            const std::vector<surface::LevelChange>& diff) {
   // What Tormix sets of its level, on one line: the interface's own gain/trim (as text), and the
   // device's level over MIDI (a small dial).
@@ -556,7 +556,7 @@ void App::drawLevelSetters(const CalibrationRow& row, const Calibration* cal, co
       } else if (dragging) {
         calDialPort_.clear();
       }
-      if (turned) midi_->setMidiLevel(midiLevel->port, static_cast<int>(std::lround(v * static_cast<float>(midiLevel->max))));
+      if (turned) midi_.setMidiLevel(midiLevel->port, static_cast<int>(std::lround(v * static_cast<float>(midiLevel->max))));
       ImGui::SameLine(0, 4);
       ImGui::AlignTextToFramePadding();
       ImGui::Text("%d", *midiLevel->value);
@@ -571,7 +571,7 @@ void App::drawLevelSetters(const CalibrationRow& row, const Calibration* cal, co
   }
 }
 
-void App::drawHandKnobs(CalibrationRow& row, Calibration* cal) {
+void CalibrationPage::drawHandKnobs(CalibrationRow& row, Calibration* cal) {
   // The hand knobs: hollow until noted; turning one notes where it points. Right-click: rename or forget.
   const auto& name = row.name;
   auto& knobs = row.knobs;
@@ -641,7 +641,7 @@ void App::drawHandKnobs(CalibrationRow& row, Calibration* cal) {
   }
 }
 
-void App::drawCalibrationCheck(const CalibrationRow& row, Calibration* cal, MixerSession& s) {
+void CalibrationPage::drawCalibrationCheck(const CalibrationRow& row, Calibration* cal, MixerSession& s) {
   const Channel& ch = *row.ch;
   auto* in = row.in;
   const double target = row.target;
@@ -703,7 +703,7 @@ void App::drawCalibrationCheck(const CalibrationRow& row, Calibration* cal, Mixe
         const auto tip = std::format("Set the {}'s {} to {} (now {})\nAbout {:.0f} dB; then play again, Store keeps it", midiLevel->port,
                                      midiLevel->name, *to, *midiLevel->value, -advice.offDb);
         if (iconButton("##fix", ui::Icon::Tools, tip.c_str(), true, ImGui::GetFrameHeight())) {
-          midi_->setMidiLevel(midiLevel->port, *to);
+          midi_.setMidiLevel(midiLevel->port, *to);
           peak = -120.0f;
         }
       }
@@ -711,7 +711,7 @@ void App::drawCalibrationCheck(const CalibrationRow& row, Calibration* cal, Mixe
   }
 }
 
-bool App::busyWithScenes(const MixerSession& s) {
+bool CalibrationPage::busyWithScenes(const MixerSession& s) {
   if (!calJob_ || devices_.sessionFor(calJob_->device) != &s) return false;
   status_ = "Wait a moment: the calibration is being applied to the scenes";
   return true;
@@ -719,7 +719,7 @@ bool App::busyWithScenes(const MixerSession& s) {
 
 // Apply to scenes, a step at a time: recall, let the interface send its values, set the
 // input levels, store under the same name; at the end, back to the scene it started on.
-void App::stepCalibrationJob() {
+void CalibrationPage::step() {
   if (!calJob_) return;
   auto& job = *calJob_;
   MixerSession* s = devices_.sessionFor(job.device);

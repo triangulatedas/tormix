@@ -7,8 +7,7 @@
 
 #include <imgui.h>
 
-#include "app.hpp"
-#include "app_parts.hpp"
+#include "rig_transfer_page.hpp"
 #include "midi_view.hpp"
 #include "tormix/platform/files.hpp"
 #include "ui_common.hpp"
@@ -33,7 +32,7 @@ std::optional<std::size_t> connectedDevice(const DeviceSet& devices, const Devic
 
 }  // namespace
 
-void App::importRig(const std::filesystem::path& file) {
+void RigTransferPage::importRig(const std::filesystem::path& file) {
   auto parsed = platform::readFile(file).and_then(midi::parseRigTransfer);
   if (!parsed) {
     status_ = std::format("{}: {}", file.filename().string(), parsed.error());
@@ -41,7 +40,7 @@ void App::importRig(const std::filesystem::path& file) {
   }
   rigImport_ = RigImport{};
   rigImport_->file = file.filename().string();
-  rigImport_->matches = midi::matchPorts(*parsed, midi_->midiInputs(), midi_->midiOutputs());
+  rigImport_->matches = midi::matchPorts(*parsed, midi_.midiInputs(), midi_.midiOutputs());
   for (const auto& d : parsed->devices) {
     RigImport::Device dev;
     if (auto s = parseSettings(d)) {
@@ -52,11 +51,11 @@ void App::importRig(const std::filesystem::path& file) {
   }
   rigImport_->transfer = std::move(*parsed);
   askRigImport_ = true;
-  if (!showPrefs_ || prefsPage_ != Prefs::General) openPrefs(Prefs::General);
+  showPage_();
 }
 
-void App::exportRigTo(const std::string& path) {
-  auto t = midi_->exportRig();
+void RigTransferPage::exportRigTo(const std::string& path) {
+  auto t = midi_.exportRig();
   for (const auto& d : devices_)
     if (const auto& m = d.session->model(); m && d.session->connected()) t.devices.push_back(settingsJson(captureSettings(*m)));
   if (auto r = platform::writeFileAtomic(path, midi::rigTransferJson(t)); r)
@@ -67,7 +66,19 @@ void App::exportRigTo(const std::string& path) {
     status_ = std::format("Saving the rig failed: {}", r.error());
 }
 
-void App::drawRigTransfer() {
+void RigTransferPage::takeFiles() {
+  if (auto path = exportRig_.take()) {
+    if (const auto file = saveName(std::move(*path), ".json")) exportRigTo(*file);
+    else status_ = file.error();
+  }
+  if (const auto path = importRig_.take()) importRig(*path);
+}
+
+void RigTransferPage::update() {
+  if (!pendingRigImport_.empty() && midi_.started()) importRig(std::exchange(pendingRigImport_, {}));
+}
+
+void RigTransferPage::draw() {
   ImGui::Dummy(ImVec2(0, 8));
   caption("RIG");
   ImGui::TextDisabled("The whole setup in one file, to carry it to another computer: tracks, performances,\n"
@@ -121,7 +132,7 @@ void App::drawRigTransfer() {
 }
 
 // The file's ports, and the one here each becomes (the user may choose another).
-void App::drawRigPorts(RigImport& imp) {
+void RigTransferPage::drawRigPorts(RigImport& imp) {
   const auto& t = imp.transfer;
   ImGui::Dummy(ImVec2(0, 4));
   caption("MIDI PORTS");
@@ -152,7 +163,7 @@ void App::drawRigPorts(RigImport& imp) {
       }
       if (ImGui::IsItemHovered() && !m.device.empty()) ImGui::SetTooltip("On the device %s", m.device.c_str());
       ImGui::TableNextColumn();
-      const auto& live = m.direction == midi::Direction::In ? midi_->midiInputs() : midi_->midiOutputs();
+      const auto& live = m.direction == midi::Direction::In ? midi_.midiInputs() : midi_.midiOutputs();
       const std::string shown = m.to ? m.to->label() : "Not mapped";
       ImGui::SetNextItemWidth(-FLT_MIN);
       if (ImGui::BeginCombo("##to", shown.c_str())) {
@@ -185,7 +196,7 @@ void App::drawRigPorts(RigImport& imp) {
 
 // The file's audio interface settings: a checkbox for each connected here, with what it would
 // change. Returns the ones checked, with their plans.
-std::vector<std::pair<std::size_t, ImportPlan>> App::drawRigDevices(RigImport& imp) {
+std::vector<std::pair<std::size_t, ImportPlan>> RigTransferPage::drawRigDevices(RigImport& imp) {
   std::vector<std::pair<std::size_t, ImportPlan>> writes;
   if (imp.devices.empty()) return writes;
   ImGui::Dummy(ImVec2(0, 4));
@@ -221,10 +232,10 @@ std::vector<std::pair<std::size_t, ImportPlan>> App::drawRigDevices(RigImport& i
   return writes;
 }
 
-void App::finishRigImport(const RigImport& imp, const std::vector<std::pair<std::size_t, ImportPlan>>& writes) {
+void RigTransferPage::finishRigImport(const RigImport& imp, const std::vector<std::pair<std::size_t, ImportPlan>>& writes) {
   midi::Rig rig = imp.transfer.rig;
   midi::applyPortMatches(rig, imp.matches);
-  if (auto r = midi_->importRig(std::move(rig), imp.transfer.files); !r) {
+  if (auto r = midi_.importRig(std::move(rig), imp.transfer.files); !r) {
     status_ = std::format("Rig not imported: {}", r.error());
     return;
   }

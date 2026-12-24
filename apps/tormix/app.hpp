@@ -3,9 +3,9 @@
 // X-Touch and the keyboard shortcuts work on the focused one. Drawn with Dear ImGui.
 //
 // App holds the parts (the devices, the MIDI view, the recorder, the control surfaces, the
-// controller help, the reels' links ...) and the glue between them. Its methods are in a file
+// controller help, the reels' links, the settings pages with state of their own ...) and the glue between them. Its methods are in a file
 // per area: app.cpp (the frame, the layout, the devices), app_toolbar.cpp, app_mixer_page.cpp,
-// app_devices_page.cpp, app_settings.cpp, calibration_page.cpp, app_surface.cpp,
+// app_devices_page.cpp, app_settings.cpp, app_surface.cpp,
 // app_commands.cpp and app_recorder.cpp.
 
 #include <array>
@@ -31,6 +31,8 @@
 #include "tormix/surface/commands.hpp"
 #include "tormix/surface/layout.hpp"
 #include "tormix/surface/xtouch.hpp"
+#include "cabling.hpp"
+#include "calibration_page.hpp"
 #include "controller_help.hpp"
 #include "controller_screen.hpp"
 #include "daw_watch.hpp"
@@ -41,6 +43,7 @@
 #include "meter_smoothing.hpp"
 #include "recorder_view.hpp"
 #include "reel_links.hpp"
+#include "rig_transfer_page.hpp"
 #include "soft_synths.hpp"
 #include "surface_bridge.hpp"
 #include "ui_common.hpp"
@@ -51,8 +54,6 @@ struct ImGuiWindow;  // imgui_internal.h
 namespace tormix::desktop {
 
 class MidiView;
-struct RigBox;      // app_cabling.cpp
-struct RigNameRow;
 
 class App {
  public:
@@ -100,9 +101,8 @@ class App {
   bool takeQuit() { return std::exchange(quitAnyway_, false); }
   // A device settings file to import: the focused device's settings page asks what it changes.
   void importSettings(const std::filesystem::path& file);
-  // Opens a rig file's import window (Settings > General): its ports matched to the ones here.
-  void importRig(const std::filesystem::path& file);
-  void importRigLater(std::filesystem::path file) { pendingRigImport_ = std::move(file); }  // once MIDI has started
+  // Opens a rig file's import window (Settings > General) once MIDI has started.
+  void importRigLater(std::filesystem::path file) { rigTransfer_.importRigLater(std::move(file)); }
   void openInstruments();
   void openAddDevice();
   // For a window without a system title bar: is (x, y) (points, window coordinates) on an empty
@@ -115,7 +115,7 @@ class App {
   }
   void setMaximizeButtonState(int state) { maximizeState_ = state; }
   ToolbarBand& toolbarBand() { return toolbarBand_; }  // main.cpp places the window buttons in it
-  bool unfoldRigSections = false;  // screenshots: every section of the devices picture open
+  void unfoldRigSections() { cabling_.unfoldRigSections = true; }  // screenshots: every section of the devices picture
 
  private:
   // ---- the parts (declared in this order: built and torn down in it) ----
@@ -128,6 +128,9 @@ class App {
   std::filesystem::path layoutFile_;
   ControllerHelp help_;      // after midi_: it inspects its inputs
   ReelLinks reels_;          // after midi_, devices_ and layouts_
+  Cabling cabling_;          // Settings > Devices: the picture of the cables
+  CalibrationPage calibration_;   // Settings > Calibration; after midi_
+  RigTransferPage rigTransfer_;   // Settings > General: the rig in a file; after midi_
   SurfaceBridge surfaces_;   // the control surfaces
   KeyBindings keys_;         // the keys bound to commands
   MeterSmoothing meters_;    // the meters' fall and peak hold
@@ -137,6 +140,7 @@ class App {
   std::string dawNotifiedName_;
 
   // ---- app.cpp: the frame, the layout, the devices, floating windows ----
+  PageShare share();  // what the pages with their own state work on
   [[nodiscard]] bool midiView() const { return layouts_.view == surface::AppView::Midi; }
   [[nodiscard]] bool recorderView() const { return layouts_.view == surface::AppView::Recorder; }
   [[nodiscard]] MixerSession& session() { return devices_.session(); }  // the focused device's
@@ -158,28 +162,12 @@ class App {
   // user has seen what they change (drawSettingsTransfer).
   FileDialog exportSettings_, importSettings_;
   std::string transferDevice_;  // the device (its backend id) the open dialog was asked for
-  void takeTransferFiles();     // every frame: the files chosen in these and the rig's dialogs
+  void takeTransferFiles();     // every frame: the files chosen in these
   std::optional<DeviceSettings> importing_;
   std::string importingFile_;
   bool askImport_ = false;
-  // The whole rig in a file (Settings > General, app_rig_transfer.cpp).
-  FileDialog exportRig_, importRig_;
-  struct RigImport {
-    std::string file;
-    midi::RigTransfer transfer;
-    std::vector<midi::PortMatch> matches;  // the user may change where each goes
-    bool listOpen = false;                 // the list of ports to choose from, as last drawn
-    struct Device {
-      DeviceSettings settings;
-      bool write = true;
-    };
-    std::vector<Device> devices;
-  };
-  std::optional<RigImport> rigImport_;
-  bool askRigImport_ = false;
   std::vector<float> outputPeaks_;  // Tormix's own output, per channel, this frame (linear)
   std::pair<std::string, std::string> streamMixerFor_;  // the stream device and device ids it was found for
-  std::filesystem::path pendingRigImport_;
   // When status_ last changed (ImGui time): a new message shows in every view for a while,
   // since many come from actions that don't belong to the view shown (reel links, slots).
   std::string statusSeen_;
@@ -341,13 +329,6 @@ class App {
   void drawHardwarePrefs(std::size_t device);
   void drawSettingsTransfer(const DeviceModel& model);
   void exportSettingsTo(const DeviceModel& model, const std::string& path);
-  // Settings > General, app_rig_transfer.cpp: export and import, the import's ports and audio
-  // interfaces (those to write to, by session), and the import done.
-  void drawRigTransfer();
-  void exportRigTo(const std::string& path);
-  void drawRigPorts(RigImport& imp);
-  std::vector<std::pair<std::size_t, ImportPlan>> drawRigDevices(RigImport& imp);
-  void finishRigImport(const RigImport& imp, const std::vector<std::pair<std::size_t, ImportPlan>>& writes);
   // A device without a mixer (an interface that only routes): a routing matrix, sources
   // (with levels) across, outputs down, a lit cell where they connect. Instead of strips.
   void drawRouterView(const DeviceModel& m, float height);
@@ -364,25 +345,6 @@ class App {
   std::array<char, 32> sourceRename_{};      // a routing source's name being typed
   std::set<std::string> matrixShown_;        // source groups shown besides inputs ("Playback", "Mix")
   std::pair<int, int> matrixHover_{-1, -1};  // row, source of the cell under the mouse last frame
-
-  // ---- app_cabling.cpp: Settings > Devices, the devices and gear cabled together ----
-  void drawCabling();
-  std::vector<RigBox> rigBoxes(const std::vector<std::size_t>& sessions);
-  float layOutRig(std::vector<RigBox>& boxes, ImVec2 origin);  // its height
-  void drawRigBox(const RigBox& b);
-  void drawRigNames(const RigBox& b);
-  void renameInRig(std::size_t device, const RigNameRow& row, const std::string& typed);
-  void drawCables(std::vector<RigBox>& boxes);
-  void drawGearMenu();
-  void drawCableMenu();
-  void drawAddGear();  // "+ Other gear..."
-  std::array<char, 48> gearName_{};
-  int gearOutput_ = 0, gearCount_ = 8;
-  std::string gearEditing_;
-  std::optional<std::pair<std::string, std::string>> cableDrag_;  // a cable being drawn: backend, output prefix
-  std::size_t cableEditing_ = 0;                                  // the cable whose menu is open
-  std::set<std::string> openRigSections_;                         // "backend/Inputs" ... folded out in the picture
-  std::map<std::string, std::array<char, 48>> rigNameBufs_;       // their name fields, by "backend/port"
 
   // ---- app_settings.cpp: the Settings window ----
   void drawPrefsWindow();
@@ -404,53 +366,6 @@ class App {
   };
   std::optional<BindingClash> clash_;
   void drawBindingClash();
-
-  // ---- calibration_page.cpp: Settings > Calibration, the interface's input levels by name ----
-  void drawCalibrationPrefs();
-  void stepCalibrationJob();  // apply to scenes, a step per frame
-  // Whether that is going on for `s`: its scenes and mix are left alone until it's done, or another
-  // mix would be stored under a scene's name. Says so in the status.
-  bool busyWithScenes(const MixerSession& s);
-  // The interface a calibration is for: its own, else the first with gains or trims (the Quantum).
-  [[nodiscard]] std::string calibrationDevice(const surface::Calibration* cal) const;
-  // The pieces of the page, top to bottom. `cal` (nullptr: none yet) follows a new or deleted one.
-  void drawCalibrationPicker(surface::Calibration*& cal, const std::string& backend, MixerSession* s, const DeviceModel* m);
-  void drawCalibrationActions(surface::Calibration*& cal, const std::string& backend, MixerSession* s, const DeviceModel* m,
-                              const std::vector<surface::LevelChange>& diff, const std::vector<std::pair<std::string, int>>& mdiff);
-  void drawCalibrationStatus(const surface::Calibration* cal, const DeviceModel& m, std::size_t differences);
-  void drawCalibrationTable(surface::Calibration* cal, const std::string& backend, MixerSession& s, const DeviceModel& m,
-                            const std::vector<surface::LevelChange>& diff);
-  struct CalibrationRow;   // a row of the table: an input or a stereo pair
-  struct DeviceLevelList;  // the devices' levels over MIDI, as read this frame
-  [[nodiscard]] CalibrationRow calibrationRow(const Channel& ch, surface::Calibration* cal, const std::string& backend,
-                                              const MixerSession& s, const DeviceModel& m, const DeviceLevelList& levels) const;
-  // A row's cells: what Tormix sets, the knobs turned by hand, then target, peak, advice and fix.
-  void drawLevelSetters(const CalibrationRow& row, const surface::Calibration* cal, const MixerSession& s, const DeviceModel& m,
-                        const std::vector<surface::LevelChange>& diff);
-  void drawHandKnobs(CalibrationRow& row, surface::Calibration* cal);
-  void drawCalibrationCheck(const CalibrationRow& row, surface::Calibration* cal, MixerSession& s);
-  // The knobs only hands turn on the way into an input: a linked Scarlett's or gear's gain,
-  // the instrument's own output (`instrument` = its name; "" = none).
-  [[nodiscard]] std::vector<surface::HandKnob> suggestedKnobs(const std::string& backend, const DeviceModel& m, const Channel& ch,
-                                                             const std::string& instrument) const;
-  std::size_t calIndex_ = 0;
-  std::map<int, float> calPeak_;  // input number -> held peak (dBFS) while the page is open
-  double calReadAt_ = -1;         // when the devices' MIDI levels were last asked for
-  // The MIDI-level dial being dragged: its port and exact position (the device keeps whole
-  // steps, so a slow or fine drag would round back each frame without it).
-  std::string calDialPort_;
-  float calDial_ = 0.0f;
-  std::array<char, 48> calName_{};
-  std::set<std::string> calScenes_;  // ticked for "apply to scenes"
-  struct CalibrationJob {
-    std::string calibration, device, returnTo;
-    std::vector<std::string> scenes;
-    std::size_t next = 0;
-    enum class Step { Recall, Settle, Store, Return, Done } step = Step::Recall;
-    std::chrono::steady_clock::time_point at;
-    int changed = 0;
-  };
-  std::optional<CalibrationJob> calJob_;
 
   // ---- app_surface.cpp: what the control surfaces show and what their actions do ----
   void updateSurface();  // a frame on the surfaces, working on the controller's device

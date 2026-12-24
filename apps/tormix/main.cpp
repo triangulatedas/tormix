@@ -448,7 +448,7 @@ void openAsked(tormix::desktop::App& app, const Options& opts) {
   if (!opts.settings.empty()) {
     using P = tormix::desktop::App::Prefs;
     const std::string& p = opts.settings;
-    app.unfoldRigSections = p == "devices-open";
+    if (p == "devices-open") app.unfoldRigSections();
     app.openPrefs(p == "devices" || p == "devices-open" ? P::Devices : p == "midi" ? P::Midi : p == "audio" ? P::Audio : p == "calibration" ? P::Calibration : p == "controller" ? P::Controller
                   : p == "daw" ? P::Daw : p == "shortcuts" ? P::Shortcuts : p == "hardware" ? P::Hardware : P::General);
   }

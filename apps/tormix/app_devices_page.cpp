@@ -1,5 +1,5 @@
 // App: the devices: the switcher, Settings > Devices (which devices; the cables between them are
-// app_cabling.cpp), a device's own settings, and the routing matrix of a device without a mixer.
+// cabling.cpp), a device's own settings, and the routing matrix of a device without a mixer.
 
 #include <algorithm>
 #include <array>
@@ -223,11 +223,7 @@ void App::takeTransferFiles() {
     openPrefs(Prefs::Hardware);
     importSettings(*path);
   }
-  if (auto path = exportRig_.take()) {
-    if (const auto file = saveName(std::move(*path), ".json")) exportRigTo(*file);
-    else status_ = file.error();
-  }
-  if (const auto path = importRig_.take()) importRig(*path);
+  rigTransfer_.takeFiles();
 }
 
 void App::exportSettingsTo(const DeviceModel& model, const std::string& path) {
@@ -339,7 +335,7 @@ void App::drawDeviceSwitcher(Toolbar& tb) {
 
 void App::drawDevicesPopup() {
   drawInterfaceChoice();
-  drawCabling();  // app_cabling.cpp
+  cabling_.draw();
 }
 
 namespace {

@@ -264,7 +264,7 @@ void App::drawGeneralPrefs() {
     ++i;
   }
   if (ImGui::Checkbox("Show the frame rate (fps) in the status bar", &layouts_.showFps)) markLayoutDirty();
-  drawRigTransfer();
+  rigTransfer_.draw();
 }
 
 void App::drawPrefsWindow() {
@@ -335,7 +335,7 @@ void App::drawPrefsWindow() {
       caption("SOFTWARE INSTRUMENTS");
       midi_->drawAudioSettings();
       break;
-    case Prefs::Calibration: drawCalibrationPrefs(); break;
+    case Prefs::Calibration: calibration_.draw(); break;
     case Prefs::Controller: drawControllerPrefs(); break;
     case Prefs::Daw: drawDawPrefs(); break;
     case Prefs::Shortcuts: drawShortcutsTable(); break;

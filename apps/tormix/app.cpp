@@ -47,6 +47,14 @@ constexpr auto kAutosaveDelay = 1s;
 
 }  // namespace
 
+PageShare App::share() {
+  return {.devices = devices_,
+          .layouts = layouts_,
+          .status = status_,
+          .layoutChanged = [this] { markLayoutDirty(); },
+          .setParam = [this](MixerSession& s, std::string_view id, ParamValue v) { return setParam(s, id, std::move(v)); }};
+}
+
 App::App(std::vector<std::string> backends, BackendOptions options, std::filesystem::path layoutFile,
          std::filesystem::path rigFile, bool midi)
     : devices_(std::move(options)), fixedDevices_(!backends.empty()),
@@ -56,6 +64,8 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
               .setParam = [this](MixerSession& s, std::string_view id, ParamValue v) { return setParam(s, id, v); },
               .currentReel = [this] { return recorder_.reelFolder(); },
               .recordedTracks = [this] { return recorder_.recordedMidiTracks(); }}),
+      cabling_(share()), calibration_(share(), *midi_),
+      rigTransfer_(share(), *midi_, [this] { if (!showPrefs_ || prefsPage_ != Prefs::General) openPrefs(Prefs::General); }),
       surfaces_(midi) {
   // What lights up on a controller: the app's own commands here, MIDI ones in the MIDI view.
   midi_->commandIsOn = [this](std::string_view command) {
@@ -260,7 +270,7 @@ void App::update() {
   midi_->setScreen(recorderView() ? std::optional(recorderScreen()) : midiView() ? std::nullopt : std::optional(mixerScreen()));
   midi_->update();
   // A rig to import from the command line: once the MIDI ports are known, to match them.
-  if (!pendingRigImport_.empty() && midi_->started()) importRig(std::exchange(pendingRigImport_, {}));
+  rigTransfer_.update();
   midi_->setAudioTarget(devices_.audioTarget());
   // Who has the devices: a running DAW takes the controller and the MIDI routing (unless
   // the user switched that off, or took over).
@@ -301,7 +311,7 @@ void App::update() {
       for (const auto& info : surface::kCommands)
         if (info.id == id) run(info.command, model ? &*model : nullptr, layout);
   }
-  stepCalibrationJob();
+  calibration_.step();
   if (layoutDirty_ && std::chrono::steady_clock::now() - layoutChanged_ > kAutosaveDelay) saveLayout();
 }
 
@@ -317,7 +327,7 @@ void App::markLayoutDirty() {
 }
 
 bool App::setParam(MixerSession& s, std::string_view id, ParamValue value) {
-  if (busyWithScenes(s)) return false;
+  if (calibration_.busyWithScenes(s)) return false;
   // The device's mixer switched off takes no mix change (it would show here, not on the device),
   // from a strip or a controller alike.
   if (id.starts_with("mix.") && mixerBypassed(s)) {
