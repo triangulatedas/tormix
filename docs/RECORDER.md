@@ -272,9 +272,8 @@ seconds belong to the app, not the reel, and stay in the toolbar.
   a clean copy with no mixer change.
 - **USB channels of other apps** are playback, not inputs. Tormix sends that USB strip to a
   free loopback of the interface (pre-fader, 0 dB) and records the loopback. It reuses a
-  loopback only that track sends to, else takes one nothing sends to. A send the user turned on
-  keeps its level and stays on. The sends go off again
-  when no track needs them.
+  loopback only that track sends to, else takes one nothing sends to. The sends it turned on go
+  off again when no track needs them; one the user turned on keeps its level and stays on.
 - The track header says why a track cannot record (no stream, no microphone permission, no
   matching input).
 - Live inputs are heard through the interface's mixer. The tape's audio plays back into the

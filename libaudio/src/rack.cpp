@@ -44,8 +44,9 @@ void Rack::close() {
 }
 
 std::optional<std::uint64_t> Rack::waitBlocks() {
-  if (!output_.isOpen()) return std::nullopt;
+  if (!output_.hasStream()) return std::nullopt;
   const auto seen = blocks_.load(std::memory_order_acquire);
+  if (!output_.isOpen()) return seen + 2;  // its device went away: until close(), or two more blocks after all
   const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
   while (blocks_.load(std::memory_order_acquire) < seen + 2) {
     if (std::chrono::steady_clock::now() >= until) return seen + 2;  // the stream stalls

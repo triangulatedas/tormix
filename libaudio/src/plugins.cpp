@@ -4,6 +4,7 @@
 #include "tormix/platform/paths.hpp"
 #include "tormix/platform/text.hpp"
 
+#include <format>
 #include <algorithm>
 #include <cctype>
 #include <tuple>
@@ -58,6 +59,20 @@ std::string toJson(const std::vector<Plugin>& plugins) {
   json list = json::array();
   for (const auto& p : plugins) list.push_back(pluginJson(p));
   return platform::jsonText(list, -1);
+}
+
+namespace {
+constexpr std::string_view kAnswerBegin = "<tormix-probe>", kAnswerEnd = "</tormix-probe>";
+}  // namespace
+
+std::string probeOutput(std::string_view answer) { return std::format("\n{}{}{}", kAnswerBegin, answer, kAnswerEnd); }
+
+std::string probeAnswer(std::string_view printed) {
+  const auto a = printed.rfind(kAnswerBegin);
+  if (a == std::string_view::npos) return std::string(printed);
+  const auto from = a + kAnswerBegin.size();
+  const auto b = printed.find(kAnswerEnd, from);
+  return std::string(printed.substr(from, b == std::string_view::npos ? b : b - from));
 }
 
 std::expected<std::vector<Plugin>, std::string> pluginsFromJson(std::string_view text) {

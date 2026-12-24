@@ -66,6 +66,8 @@ class Output {
   std::expected<void, std::string> open(const Settings& settings, Render render);
   void close();
   [[nodiscard]] bool isOpen() const;
+  // Also one whose device went away: until close(), a last block may still be running.
+  [[nodiscard]] bool hasStream() const;
 
   [[nodiscard]] const std::string& device() const;
   [[nodiscard]] unsigned rate() const;

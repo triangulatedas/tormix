@@ -2141,10 +2141,10 @@ int cmdPlugins(const Options& o) {
     if (o.args.size() != 2) return usage(), 2;
     auto found = plugins::probe(o.args[1]);
     if (!found) {
-      std::println("{}", found.error());
+      std::println("{}", plugins::probeOutput(found.error()));
       return 1;
     }
-    std::println("{}", plugins::toJson(*found));
+    std::println("{}", plugins::probeOutput(plugins::toJson(*found)));
     return 0;
   }
   if (sub == "play") return cmdPluginPlay(o);

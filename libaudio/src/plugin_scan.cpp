@@ -64,11 +64,20 @@ namespace {
 
 std::int64_t modifiedSeconds(const std::filesystem::path& file) {
   std::error_code ec;
-  // A bundle is a folder: its binary changes on updates, the folder's time may not.
+  // A bundle is a folder: its binaries (Contents/MacOS, x86_64-linux, x86_64-win) change on
+  // updates, written over or replaced; the folder's own time may not.
   auto t = std::filesystem::last_write_time(file, ec);
-  for (const auto& sub : {file / "Contents" / "MacOS", file / "Contents" / "Info.plist", file / "Contents" / "x86_64-win"}) {
-    std::error_code e2;
-    if (auto s = std::filesystem::last_write_time(sub, e2); !e2 && s > t) t = s;
+  const auto look = [&t](const std::filesystem::path& p) {
+    std::error_code e;
+    if (const auto s = std::filesystem::last_write_time(p, e); !e && s > t) t = s;
+  };
+  std::error_code none;
+  using Folder = std::filesystem::directory_iterator;
+  for (auto it = Folder(file / "Contents", none); !none && it != Folder(); it.increment(none)) {
+    look(it->path());
+    std::error_code e;
+    if (it->path().filename() == "Resources" || !it->is_directory(e)) continue;  // Resources: pictures, presets
+    for (auto in = Folder(it->path(), e); !e && in != Folder(); in.increment(e)) look(in->path());
   }
   if (ec) return 0;
   return std::chrono::duration_cast<std::chrono::seconds>(t.time_since_epoch()).count();
@@ -242,8 +251,8 @@ Cache scan(const Cache& cache, const std::vector<std::string>& probeCommand,
     ScannedFile f{file, modified, {}, {}};
     auto args = probeCommand;
     args.push_back(file.string());
-    if (auto text = run(args, timeoutSeconds); !text) f.error = text.error();
-    else if (auto list = pluginsFromJson(*text); !list) f.error = list.error();
+    if (auto text = run(args, timeoutSeconds); !text) f.error = probeAnswer(text.error());
+    else if (auto list = pluginsFromJson(probeAnswer(*text)); !list) f.error = list.error();
     else f.plugins = std::move(*list);
     for (auto& p : f.plugins) p.windows = windows;
     out.files.push_back(std::move(f));

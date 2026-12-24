@@ -301,6 +301,17 @@ struct Instrument::Impl {
   std::array<std::uint8_t, 16> bank{};  // CC 0 last seen, per channel; audio thread
   std::mutex editMutex;                  // writers of `edits` (editors may call from any thread)
   Ring<ParamChange, 256> edits;          // the editor -> the audio thread
+  // Edits the ring had no room for (the instrument isn't processed: the instruments are off), each
+  // parameter's last: they follow once there is room. Under editMutex.
+  std::map<ParamID, ParamValue> waiting;
+  void edited(ParamID id, ParamValue v) {
+    std::lock_guard lock(editMutex);
+    sendWaiting();
+    if (!waiting.empty() || !edits.push({id, v})) waiting[id] = v;
+  }
+  void sendWaiting() {
+    while (!waiting.empty() && edits.push({waiting.begin()->first, waiting.begin()->second})) waiting.erase(waiting.begin());
+  }
   Ring<ParamChange, 64> applied;         // the audio thread -> the editor (program changes)
   std::atomic<bool> panicRequested{false};
   std::atomic<std::uint64_t> dropped{0}, failed{0}, notes{0};
@@ -444,11 +455,7 @@ struct Instrument::Impl {
     const auto steps = static_cast<int32>(bits & 0xFFFFFFFF);
     if (id == kNoParam || index > steps) return;
     const ParamValue v = steps > 0 ? static_cast<double>(index) / steps : 0.0;
-    int32 at = 0;
-    if (auto* q = changes.addParameterData(id, at)) {
-      int32 point = 0;
-      q->addPoint(0, v, point);
-    }
+    if (!setParam(id, v)) return;
     applied.push({id, v});  // its editor side learns it in idle()
   }
 
@@ -588,10 +595,7 @@ std::expected<std::unique_ptr<Instrument>, std::string> Instrument::load(const s
   d.processor = FUnknownPtr<IAudioProcessor>(d.component);
   if (!d.component || !d.processor) return std::unexpected(std::format("{} has no audio part", d.name));
   if (d.controller) {
-    d.handler.edit = [&d](ParamID id, ParamValue v) {
-      std::lock_guard lock(d.editMutex);
-      d.edits.push({id, v});
-    };
+    d.handler.edit = [&d](ParamID id, ParamValue v) { d.edited(id, v); };
     d.controller->setComponentHandler(&d.handler);
   }
 
@@ -791,6 +795,10 @@ std::uint64_t Instrument::programsVersion() const { return impl_->programsVersio
 
 void Instrument::idle() {
   auto& d = *impl_;
+  {
+    std::lock_guard lock(d.editMutex);
+    d.sendWaiting();
+  }
   ParamChange c;
   while (d.applied.pop(c))
     if (d.controller) d.controller->setParamNormalized(c.id, c.value);

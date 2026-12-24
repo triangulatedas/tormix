@@ -231,15 +231,16 @@ struct Output::Impl {
   }
 
   static int callback(void* out, void* in, unsigned frames, double, RtAudioStreamStatus status, void* data) {
-    block(static_cast<Impl*>(data), static_cast<const float*>(in), static_cast<float*>(out), frames, (status & RTAUDIO_OUTPUT_UNDERFLOW) != 0);
+    block(static_cast<Impl*>(data), static_cast<const float*>(in), static_cast<float*>(out), frames, (status & RTAUDIO_OUTPUT_UNDERFLOW) != 0, false);
     return 0;
   }
   static void pipeWireProcess(const float* in, float* out, unsigned frames, void* data) {
-    block(static_cast<Impl*>(data), in, out, frames, false);
+    block(static_cast<Impl*>(data), in, out, frames, false, true);
   }
 
   // One block: `out` (interleaved, `channels`) from `in` (interleaved, `inChannels`, or nullptr).
-  static void block(Impl* self, const float* in, float* buf, unsigned frames, bool underflow) {
+  // `counted`: the system counts the late ones itself (Stream::xruns()).
+  static void block(Impl* self, const float* in, float* buf, unsigned frames, bool underflow, bool counted) {
     const DenormalsOff denormals;
     const auto start = std::chrono::steady_clock::now();
     if (underflow) self->underruns.fetch_add(1, std::memory_order_relaxed);
@@ -260,7 +261,7 @@ struct Output::Impl {
       const double spent = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
       const double lasts = static_cast<double>(frames) / rate;
       const auto l = static_cast<float>(spent / lasts);
-      if (l > 1.0f && !underflow) self->underruns.fetch_add(1, std::memory_order_relaxed);
+      if (l > 1.0f && !underflow && !counted) self->underruns.fetch_add(1, std::memory_order_relaxed);
       const float a = std::min(1.0f, static_cast<float>(lasts));  // follows over about a second
       self->load.store(self->load.load(std::memory_order_relaxed) * (1.0f - a) + l * a, std::memory_order_relaxed);
       if (l > self->peakLoad.load(std::memory_order_relaxed)) self->peakLoad.store(l, std::memory_order_relaxed);
@@ -394,6 +395,7 @@ void Output::close() {
 
 // A stream whose device went away counts as closed: its owner closes it (and opens again).
 bool Output::isOpen() const { return impl_->stream && impl_->stream->running(); }
+bool Output::hasStream() const { return impl_->stream != nullptr; }
 const std::string& Output::device() const { return impl_->device; }
 unsigned Output::rate() const { return impl_->rate; }
 unsigned Output::bufferFrames() const { return impl_->stream ? impl_->stream->frames() : 0; }

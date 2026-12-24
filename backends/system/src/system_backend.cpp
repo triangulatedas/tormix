@@ -613,6 +613,10 @@ class SystemBackend final : public IMixerBackend {
       disconnect(now ? "its channels changed" : "unplugged");
       return;
     }
+    if (audio::computer::lost(shape_.name) && audio::computer::open(shape_.name)) {  // before its stream, which reads it
+      std::scoped_lock lock(mutex_);
+      computerSent_.reset();
+    }
     if (!playing_.isOpen()) playing_.open(shape_.name, audio::mixers::bufferFrames());  // PipeWire restarted
     const int frames = mixer_->blockFrames() > 0 ? mixer_->blockFrames() : static_cast<int>(audio::mixers::bufferFrames());
     auto lat = audio::latencyOf(shape_.name, static_cast<unsigned>(frames));

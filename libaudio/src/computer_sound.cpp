@@ -12,6 +12,8 @@
 #include <spa/pod/iter.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cerrno>
 #include <cmath>
 #include <cstring>
 
@@ -36,6 +38,7 @@ struct Sink {
   spa_hook coreHook{}, registryHook{}, metadataHook{};
   int waitFor = -1;
   bool answered = false;
+  std::atomic<bool> gone{false};  // PipeWire went away (restarted): nothing of this is there any more
   std::string device;
   std::string configured;  // the user's chosen default before Tormix's (its JSON); empty: none chosen
   std::string current;     // the default now (its JSON)
@@ -66,6 +69,13 @@ using SinkPtr = std::unique_ptr<Sink, DestroySink>;
 std::mutex opening;
 std::mutex mutex;
 SinkPtr sink;  // under `mutex`
+
+// An output PipeWire took away by restarting: for which device, and the user's default from before
+// it. The new PipeWire remembers Tormix's as the user's choice. Under `mutex`.
+struct Lost {
+  std::string device, configured;
+};
+std::optional<Lost> lostSink;
 
 int onProperty(void* data, std::uint32_t subject, const char* key, const char*, const char* value) {
   auto& s = *static_cast<Sink*>(data);
@@ -155,13 +165,19 @@ void onDone(void* data, std::uint32_t id, int seq) {
     pw_thread_loop_signal(s.loop, false);
   }
 }
-const pw_core_events kCoreEvents = {.version = PW_VERSION_CORE_EVENTS, .done = onDone};
+void onError(void* data, std::uint32_t id, int, int res, const char*) {
+  auto& s = *static_cast<Sink*>(data);
+  if (id != PW_ID_CORE || res != -EPIPE) return;
+  s.gone = true;
+  pw_thread_loop_signal(s.loop, false);
+}
+const pw_core_events kCoreEvents = {.version = PW_VERSION_CORE_EVENTS, .done = onDone, .error = onError};
 
 // With the loop locked: until PipeWire has answered everything asked so far (or a second went by).
 void roundTrip(Sink& s) {
   s.answered = false;
   s.waitFor = pw_core_sync(s.core, PW_ID_CORE, 0);
-  while (!s.answered)
+  while (!s.answered && !s.gone)
     if (pw_thread_loop_timed_wait(s.loop, 1) != 0) break;
 }
 
@@ -210,10 +226,18 @@ void destroy(Sink* s) {
 
 bool openSink(const std::string& device, const std::string& interfaceNode) {
   std::scoped_lock one(opening);
+  SinkPtr old;
+  std::optional<Lost> lostOne;
   {
     std::scoped_lock lock(mutex);
-    if (sink) return sink->device == device;
+    if (sink && !sink->gone) return sink->device == device;
+    if (sink) {
+      lostSink = Lost{sink->device, sink->configured};
+      old = std::move(sink);
+    }
+    lostOne = lostSink;
   }
+  old.reset();
   pw::init();
   SinkPtr owned(new Sink);
   Sink* s = owned.get();  // the listeners' data: it stays where it is
@@ -231,6 +255,7 @@ bool openSink(const std::string& device, const std::string& interfaceNode) {
     if (s->registry) pw_registry_add_listener(s->registry, &s->registryHook, &kRegistryEvents, s);
     roundTrip(*s);                    // the objects
     if (s->metadata) roundTrip(*s);  // the defaults
+    if (lostOne && pw::nameInJson(s->configured) == kNodeName) s->configured = lostOne->configured;
     // A sink of nothing but its monitor ports: Tormix reads those. Its volume (the system's
     // sound settings, the volume keys) doesn't touch the sound: it is the Play 1/2 fader's
     // (syncVolume), which Tormix applies.
@@ -263,6 +288,7 @@ bool openSink(const std::string& device, const std::string& interfaceNode) {
   if (!ok) return false;
   std::scoped_lock lock(mutex);
   sink = std::move(owned);
+  lostSink.reset();
   return true;
 }
 
@@ -286,6 +312,7 @@ void close(const std::string& device) {
   SinkPtr s;
   {
     std::scoped_lock lock(mutex);
+    if (lostSink && lostSink->device == device) lostSink.reset();
     if (!sink || sink->device != device) return;
     s = std::move(sink);
   }
@@ -293,7 +320,12 @@ void close(const std::string& device) {
 
 std::string device() {
   std::scoped_lock lock(mutex);
-  return sink ? sink->device : std::string{};
+  return sink && !sink->gone ? sink->device : std::string{};
+}
+
+bool lost(const std::string& device) {
+  std::scoped_lock lock(mutex);
+  return sink ? sink->gone && sink->device == device : lostSink && lostSink->device == device;
 }
 
 std::string replacedDefault() {
@@ -303,7 +335,7 @@ std::string replacedDefault() {
 
 void setVolume(Volume v) {
   std::scoped_lock lock(mutex);
-  if (!sink || !sink->node) return;
+  if (!sink || !sink->node || sink->gone) return;
   {
     std::scoped_lock vlock(sink->volumeMutex);
     sink->sent = v;
@@ -346,6 +378,7 @@ std::optional<Volume> takeVolumeChange() { return std::nullopt; }
 std::optional<Volume> interfaceVolume() { return std::nullopt; }
 void close(const std::string&) {}
 std::string device() { return {}; }
+bool lost(const std::string&) { return false; }
 std::string replacedDefault() { return {}; }
 
 #endif

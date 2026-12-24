@@ -19,6 +19,8 @@ bool open(const std::string& device);
 void close(const std::string& device);
 // The device it is there for; empty when it isn't.
 [[nodiscard]] std::string device();
+// It was there for that device until PipeWire went away (it restarted): open() makes it again.
+[[nodiscard]] bool lost(const std::string& device);
 // The default output the user had before Tormix's took its place (a PipeWire node name);
 // empty when Tormix's isn't the default.
 [[nodiscard]] std::string replacedDefault();

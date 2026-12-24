@@ -411,10 +411,10 @@ int main(int argc, char** argv) {
   if (argc == 3 && std::string_view(argv[1]) == "--probe-plugin") {
     auto found = tormix::audio::plugins::probe(argv[2]);
     if (!found) {
-      std::println("{}", found.error());
+      std::println("{}", tormix::audio::plugins::probeOutput(found.error()));
       return 1;
     }
-    std::println("{}", tormix::audio::plugins::toJson(*found));
+    std::println("{}", tormix::audio::plugins::probeOutput(tormix::audio::plugins::toJson(*found)));
     return 0;
   }
   auto opts = parseArgs(std::span(argv, static_cast<std::size_t>(argc)));

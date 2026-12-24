@@ -79,13 +79,13 @@ the thread sanitizer finds one race, in a test's fixture (`tests/test_scarlett2_
 
 ## 5. Plug-ins and audio
 
-- [ ] 57. **T** Updated Linux plug-ins aren't scanned again (`libaudio/src/plugin_scan.cpp:69`).
-- [ ] 58. **R** A plug-in that prints while loading is listed as broken (`libaudio/src/plugin_scan.cpp:245`).
-- [ ] 59. **T** Editor changes are lost while the instrument isn't processed (`libaudio/src/instrument.cpp:591`).
-- [ ] 60. **T** `Impl::program()` can allocate on the audio thread (`libaudio/src/instrument.cpp:448`).
-- [ ] 61. **T** Late blocks count twice on Linux (`libaudio/src/output.cpp:238`).
-- [ ] 62. **P** Use after free if an instrument is removed as the device is lost (`libaudio/src/rack.cpp:47`).
-- [ ] 63. **P** Other programs' sound may not return after a PipeWire restart (`libaudio/src/computer_sound.cpp:158`).
+- [x] 57. **T** Updated Linux plug-ins aren't scanned again (`libaudio/src/plugin_scan.cpp:69`).
+- [x] 58. **R** A plug-in that prints while loading is listed as broken (`libaudio/src/plugin_scan.cpp:245`).
+- [x] 59. **T** Editor changes are lost while the instrument isn't processed (`libaudio/src/instrument.cpp:591`).
+- [x] 60. **T** `Impl::program()` can allocate on the audio thread (`libaudio/src/instrument.cpp:448`).
+- [x] 61. **T** Late blocks count twice on Linux (`libaudio/src/output.cpp:238`).
+- [x] 62. **P** Use after free if an instrument is removed as the device is lost (`libaudio/src/rack.cpp:47`).
+- [x] 63. **P** Other programs' sound may not return after a PipeWire restart (`libaudio/src/computer_sound.cpp:158`).
 
 ## 6. Smaller
 

@@ -130,6 +130,11 @@ TEST_CASE("plugins: cache and probe output survive JSON, listed by vendor and na
   REQUIRE(probed);
   CHECK(*probed == std::vector<Plugin>{grand});
   CHECK_FALSE(pluginsFromJson("Segmentation fault"));
+  // What the plug-in printed itself, before and after.
+  const auto chatty = "Licence ok\n" + probeOutput(toJson(std::vector<Plugin>{grand})) + "\nBye\n";
+  CHECK(pluginsFromJson(probeAnswer(chatty)).value_or(std::vector<Plugin>{}) == std::vector<Plugin>{grand});
+  CHECK(probeAnswer("Hello\n" + probeOutput("can't load it") + "\n") == "can't load it");
+  CHECK(probeAnswer("can't load it") == "can't load it");
   CHECK_FALSE(cacheFromJson("[]"));
 
   auto bridged = grand;

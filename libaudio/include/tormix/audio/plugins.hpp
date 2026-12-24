@@ -45,7 +45,11 @@ struct Cache {
 
 std::string toJson(const Cache& cache);
 std::expected<Cache, std::string> cacheFromJson(std::string_view text);
-// What a probe prints.
+// What a probe prints (the plug-ins, or why not) marked off from what the plug-in itself printed
+// while it loaded, and that part of all it printed (all of it when nothing is marked).
+std::string probeOutput(std::string_view answer);
+std::string probeAnswer(std::string_view printed);
+// A probe's plug-ins.
 std::string toJson(const std::vector<Plugin>& plugins);
 std::expected<std::vector<Plugin>, std::string> pluginsFromJson(std::string_view text);
 
