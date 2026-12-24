@@ -123,24 +123,36 @@ Left apart on purpose:
 
 ## Complexity
 
-91 of 2,906 functions have a cyclomatic complexity over 30, 46 are over 100 lines.
-
-| Code | Complexity | Split |
+| | At 6d8c147 | Now |
 |---|---|---|
-| `RecorderView::handleLane` | 220 | hit test, press, drags, menus |
-| `XTouch::handle`, `update` | 147 each | by control group |
-| `main()` | 127 | window and GL, fonts, a `MainWindow`, the loop |
-| `drawExportWindow` | 121 | a function per section |
-| `App::run` | 121 | hand off per command group |
-| `rigFromJson` | 104 | a reader per section |
-| `QuantumBackend::session` | 103 | a `Session` struct, as in `usb_backend.cpp` |
-| `drawBody`, `drawTrackHeader`, `drawControlLane` | 92-100 | drawing apart from interaction |
-| `drawRouterView`, `applySurface`, `drawToolbar` | 80-90 | model, header, row; by strip kind; by menu |
-| `AudioTape::process`, `usbWrite` | 72 | clock, inputs, meters, playback; one table of settings |
+| Functions | 2,906 | 3,161 |
+| Cyclomatic complexity over 30 | 91 | 76 |
+| Over 60 | 24 | 8 |
+| Over 100 lines | 46 | 30 |
 
-`App` holds the state of many windows: calibration, cabling, settings, rig transfer and surfaces can be classes of
-their own, as `ControllerHelp` is. `MidiView`, `RecorderView`, `tape.cpp`, `audio_tape.cpp` and the CLI's `main.cpp`
-(2,254 lines) hold several things each. `drawIcon` is long but a flat switch.
+| | Code | Was | Now |
+|---|---|---|---|
+| [x] | `RecorderView::handleLane` | 220 | hover, press, drag, release and menus apart |
+| [x] | `XTouch::handle`, `update` | 147 each | by control group |
+| [x] | `main()` | 127 | starts the program; `MainWindow` has the window, its place, the tray and the loop |
+| [x] | `drawExportWindow` | 121 | a function per section |
+| [x] | `App::run` | 121 | a function per command group |
+| [x] | `rigFromJson` | 104 | a reader per section |
+| [x] | `QuantumBackend::session` | 103 | a `Connection`, and a function per kind of message |
+| [x] | `drawBody`, `drawTrackHeader`, `drawControlLane` | 92-100 | layout, drawing and the mouse apart |
+| [x] | `drawRouterView`, `applySurface`, `drawToolbar` | 80-90 | by row and cell; by action; by menu |
+| [x] | `AudioTape::process`, `usbWrite` | 72 | clock, inputs, meters, playback; one table of settings |
+
+- [x] Calibration, the cables' picture and rig transfer are classes of their own (`CalibrationPage`, `Cabling`, `RigTransferPage`), on `AppPage`.
+- [x] The CLI has a file per command group.
+- [x] Found on the way: recalling a sound slot read a track after the rig had replaced it (`midi_view.cpp`, `recallSoundSlot`).
+
+Left as they are:
+
+- `App` keeps the settings window and what the control surfaces do: the surfaces' actions reach into the mixer, the MIDI view, the recorder and the scenes.
+- `MidiView`, `RecorderView`, `tape.cpp` and `audio_tape.cpp` are still large. Splitting them changes who owns what, not only where the code is.
+- `drawIcon` (129) and `mackieButtonName` (63) are flat switches.
+- Next in line: `drawTakes` (74), `readIns` (64), `drawMixer`, `drawAudioSettings`, `drawBrowser`, `drawTempoMarks` (61 each).
 
 ## Coding standards
 
