@@ -598,9 +598,10 @@ std::string MidiView::recallSoundSlot(int slot) {
   if (t->scene != s.scene) integra_.readPartsIn(1.0);  // a Studio Set: read its parts again
   t->scene = s.scene;
   instPending_.erase(t->id);
+  const std::string name = t->name;  // commit() replaces the rig, `t` with it
   changed();
   commit();
-  return std::format("Slot {}: {} plays {}", slot + 1, t->name, selectedSound().second);
+  return std::format("Slot {}: {} plays {}", slot + 1, name, selectedSound().second);
 }
 
 std::string MidiView::programName(const std::string& track, int bankMsb, int bankLsb, int program) const {
