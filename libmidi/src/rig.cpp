@@ -1,4 +1,5 @@
 #include "tormix/midi/rig.hpp"
+#include "tormix/midi/rig_transfer.hpp"
 #include "tormix/platform/text.hpp"
 
 #include <algorithm>
@@ -318,57 +319,15 @@ std::string Rig::sinkName(const Sink& s) const {
 
 bool resolvePorts(Rig& rig, const std::vector<PortInfo>& inputs, const std::vector<PortInfo>& outputs) {
   // How many different ports of each name the rig refers to, per direction.
-  std::map<std::string, std::set<PortRef>> inNames, outNames;
-  for (const auto& g : rig.groups)
-    for (const auto& m : g.members) inNames[m.name].insert(m);
-  for (const auto& t : rig.tracks) {
-    if (t.in.kind == Source::Kind::Port) inNames[t.in.port.name].insert(t.in.port);
-    if (t.out.isPort()) outNames[t.out.port.name].insert(t.out.port);
-  }
-  for (const auto& n : rig.portNames) (n.direction == Direction::In ? inNames : outNames)[n.port.name].insert(n.port);
-  for (const auto& pc : rig.portChannels) outNames[pc.port.name].insert(pc.port);
-  for (const auto& p : rig.performances)
-    for (const auto& t : p.tracks) {
-      if (t.in.kind == Source::Kind::Port) inNames[t.in.port.name].insert(t.in.port);
-      if (t.out.isPort()) outNames[t.out.port.name].insert(t.out.port);
-    }
-  if (rig.performanceSwitch.source.kind == Source::Kind::Port)
-    inNames[rig.performanceSwitch.source.port.name].insert(rig.performanceSwitch.source.port);
-  for (const auto& t : rig.triggers) inNames[t.port.name].insert(t.port);
-  for (const auto& p : rig.clockOutputs) outNames[p.name].insert(p);
+  std::map<std::pair<Direction, std::string>, std::set<PortRef>> names;
+  forEachPort(rig, [&](Direction d, PortRef& p) { names[{d, p.name}].insert(p); });
   bool changed = false;
-  auto fix = [&](PortRef& ref, const std::vector<PortInfo>& live, const std::map<std::string, std::set<PortRef>>& names) {
-    const auto it = names.find(ref.name);
-    const int count = it == names.end() ? 0 : static_cast<int>(it->second.size());
-    auto r = resolve(ref, live, count);
-    if (!r || (r->index == ref.index && r->location == ref.location)) return;
-    ref.index = r->index;
-    ref.location = r->location;
+  forEachPort(rig, [&](Direction d, PortRef& p) {
+    const auto r = resolve(p, d == Direction::In ? inputs : outputs, static_cast<int>(names[{d, p.name}].size()));
+    if (!r || (r->index == p.index && r->location == p.location && r->sibling == p.sibling)) return;
+    p = *r;
     changed = true;
-  };
-  for (auto& g : rig.groups) {
-    std::set<PortRef> members;
-    for (auto m : g.members) {
-      fix(m, inputs, inNames);
-      members.insert(std::move(m));
-    }
-    g.members = std::move(members);
-  }
-  for (auto& t : rig.tracks) {
-    if (t.in.kind == Source::Kind::Port) fix(t.in.port, inputs, inNames);
-    if (t.out.isPort()) fix(t.out.port, outputs, outNames);
-  }
-  for (auto& n : rig.portNames)
-    fix(n.port, n.direction == Direction::In ? inputs : outputs, n.direction == Direction::In ? inNames : outNames);
-  for (auto& pc : rig.portChannels) fix(pc.port, outputs, outNames);
-  for (auto& p : rig.performances)
-    for (auto& t : p.tracks) {
-      if (t.in.kind == Source::Kind::Port) fix(t.in.port, inputs, inNames);
-      if (t.out.isPort()) fix(t.out.port, outputs, outNames);
-    }
-  if (rig.performanceSwitch.source.kind == Source::Kind::Port) fix(rig.performanceSwitch.source.port, inputs, inNames);
-  for (auto& t : rig.triggers) fix(t.port, inputs, inNames);
-  for (auto& p : rig.clockOutputs) fix(p, outputs, outNames);
+  });
   return changed;
 }
 

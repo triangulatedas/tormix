@@ -1003,8 +1003,12 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   // (a Scarlett) the pair is one ordinary strip.
   auto ownControls = [&](const Channel& c) {
     const auto in = std::format("input.{}", c.number);
-    return session().param(in + ".gain") || session().param(in + ".trim") ||
-           session().param(std::format("mix.main.input.{}.pan", c.number));
+    if (session().param(in + ".gain") || session().param(in + ".trim") ||
+        session().param(std::format("mix.main.input.{}.pan", c.number)))
+      return true;
+    for (auto it = m.params.lower_bound(in + "."); it != m.params.end() && it->first.starts_with(in + "."); ++it)
+      if (it->second.info.group.starts_with(kStripGroup)) return true;  // an EQ, a compressor
+    return false;
   };
   const bool perChannel = ownControls(a) || ownControls(b);
   ImGui::PushID(a.number);
@@ -1028,6 +1032,14 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
     drawPreamp(a, col);
     ImGui::SameLine();
     drawPreamp(b, col);
+    // ... and their EQ, dynamics and the like.
+    ImGui::BeginGroup();
+    drawStripSections(m, &layout, a.id + ".", col);
+    ImGui::EndGroup();
+    ImGui::SameLine();
+    ImGui::BeginGroup();
+    drawStripSections(m, &layout, b.id + ".", col);
+    ImGui::EndGroup();
     ImGui::BeginDisabled(mixerOff);
 
     // Link icon + per-channel pans (main mix), so L/R can be placed or swapped freely

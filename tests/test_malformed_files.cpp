@@ -244,6 +244,19 @@ TEST_CASE("broken files: a rig to import, device settings and the plug-in cache 
   CHECK(cache->files[0].plugins.size() == 1);
 }
 
+TEST_CASE("sound lists: a '>' in a name, and tags nested without end") {
+  const std::string head = "<MIDINameDocument><MasterDeviceNames><Manufacturer>X</Manufacturer><Model>Y</Model>"
+                           "<PatchNameList Name=\"P\"><Patch Number=\"1\" Name=\"";
+  const auto list = soundfiles::readMidnam(head + "Pad > Lead\" ProgramChange=\"0\"/></PatchNameList></MasterDeviceNames></MIDINameDocument>", "f");
+  REQUIRE(list);
+  REQUIRE_FALSE(list->empty());
+  REQUIRE_FALSE(list->front().patches.empty());
+  CHECK(list->front().patches[0].name == "Pad > Lead");
+  std::string deep;
+  for (int i = 0; i < 300000; ++i) deep += "<a>";
+  CHECK_FALSE(soundfiles::readMidnam(deep, "f"));
+}
+
 TEST_CASE("broken files: text that isn't UTF-8 is saved, not thrown on") {
   tormix::audio::plugins::Cache cache;
   cache.files.push_back({.file = "a.vst3", .modified = 1, .plugins = {}, .error = "Ger\xE4t fehlt"});

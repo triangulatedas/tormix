@@ -255,8 +255,8 @@ void SysexTool::saveFile(const std::string& path) {
 void SysexTool::draw(bool* open, midi::Engine& engine, const PortName& portName) {
   if (const auto path = openDialog_.take()) openFile(*path);
   if (auto path = saveDialog_.take()) {
-    if (!path->ends_with(".syx")) *path += ".syx";
-    saveFile(*path);
+    if (const auto file = saveName(std::move(*path), ".syx")) saveFile(*file);
+    else status_ = file.error();
   }
   const auto list = devices(engine, portName);
   const Device* dev = nullptr;

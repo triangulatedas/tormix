@@ -344,6 +344,14 @@ void App::drawPrefsWindow() {
   ImGui::End();
 }
 
+void App::stopBinding() {
+  capturingCommand_.clear();
+  clash_.reset();
+  if (learningCommand_.empty()) return;
+  midi_->stopLearn();
+  learningCommand_.clear();
+}
+
 void App::drawShortcutsTable() {
   caption("COMMANDS");
   ImGui::PushTextWrapPos(0.0f);

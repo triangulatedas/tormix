@@ -38,7 +38,7 @@ class AddDeviceWindow {
   void show(int index);
   std::string error_;
   std::array<char, 64> name_{};
-  int port_ = -1;  // index into the ports; -1 = none yet
+  std::string port_;  // by name (the list follows devices coming and going); empty = none yet
 
   FileDialog dialog_;  // picked up in draw()
 };

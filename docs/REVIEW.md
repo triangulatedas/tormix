@@ -57,24 +57,24 @@ the thread sanitizer finds one race, in a test's fixture (`tests/test_scarlett2_
 
 ## 4. App and controllers
 
-- [ ] 38. **R** Double-click reset of a fader or pan jumps back on the next mouse move (`widgets.cpp:179, 359`).
-- [ ] 39. **T** Shortcuts stay off, and MIDI learn armed, after leaving Settings while it waits for a key (`app_commands.cpp:66`).
-- [ ] 40. **T** A fader touched while the bank, mix or view changes stays held until reconnect (`libsurface/src/xtouch.cpp:215`, `app_surface.cpp:374`).
-- [ ] 41. **T** LoopbackSends adopts sends the user made, sets them to 0 dB and later turns them off (`loopback_sends.cpp:62`).
-- [ ] 42. **T** Started at login without a tray, Tormix is invisible (`main.cpp:672`).
-- [ ] 43. **T** Track mute and solo act on the hidden mixer channel in the recorder view (`app_commands.cpp:175`). Check the intent.
-- [ ] 44. **T** Exports add `.json` after the overwrite question (`app_devices_page.cpp:211`, `app_rig_transfer.cpp:59`); a device export takes the device shown when the dialog closes.
-- [ ] 45. **T** Soft-linked strips: the X-Touch shows width but turns pan (`app_surface.cpp:189, 415`); EQ and dynamics sections are missing (`app_mixer_page.cpp:996`).
-- [ ] 46. **T** Control surfaces stay lit on quit and on a port change (`surface_bridge.cpp:17`).
-- [ ] 47. **T** "Add a sound list" keeps a port index into a list that changes (`add_device.cpp`).
-- [ ] 48. **T** The strip menu's rename can show and use another track's name (`midi_page.cpp:462`, `midi_track_panel.cpp:131`).
-- [ ] 49. **T** Selections survive a change of reel: Delete can hit an unselected take (`recorder_view.cpp`).
-- [ ] 50. **T** A new MIDI track can reuse a deleted track's id and its recordings (`midi_view.cpp:36`).
-- [ ] 51. **T** The note search is tied to the reel's name and the take's old position (`recorder_view.cpp:775`).
-- [ ] 52. **T** Moving the reels folder moves every subfolder, and stops half-way on an error (`recorder_view.cpp:34`).
-- [ ] 53. **T** A failed rig save still deletes slot snapshots and isn't retried (`midi_view.cpp:282`).
-- [ ] 54. **R** Ports that move keep the sound lists on the old location, and `sibling` isn't updated (`libmidi/src/rig.cpp:319`).
-- [ ] 55. **R** XML: `>` in an attribute ends the tag; a million nested tags overflow the stack (`libmidi/src/xml.cpp`).
+- [x] 38. **R** Double-click reset of a fader or pan jumps back on the next mouse move (`widgets.cpp:179, 359`).
+- [x] 39. **T** Shortcuts stay off, and MIDI learn armed, after leaving Settings while it waits for a key (`app_commands.cpp:66`).
+- [x] 40. **T** A fader touched while the bank, mix or view changes stays held until reconnect (`libsurface/src/xtouch.cpp:215`, `app_surface.cpp:374`).
+- [x] 41. **T** LoopbackSends adopts sends the user made, sets them to 0 dB and later turns them off (`loopback_sends.cpp:62`).
+- [x] 42. **T** Started at login without a tray, Tormix is invisible (`main.cpp:672`).
+- [x] 43. **T** Track mute and solo act on the hidden mixer channel in the recorder view (`app_commands.cpp:175`). Check the intent.
+- [x] 44. **T** Exports add `.json` after the overwrite question (`app_devices_page.cpp:211`, `app_rig_transfer.cpp:59`); a device export takes the device shown when the dialog closes.
+- [x] 45. **T** Soft-linked strips: the X-Touch shows width but turns pan (`app_surface.cpp:189, 415`); EQ and dynamics sections are missing (`app_mixer_page.cpp:996`).
+- [x] 46. **T** Control surfaces stay lit on quit and on a port change (`surface_bridge.cpp:17`).
+- [x] 47. **T** "Add a sound list" keeps a port index into a list that changes (`add_device.cpp`).
+- [x] 48. **T** The strip menu's rename can show and use another track's name (`midi_page.cpp:462`, `midi_track_panel.cpp:131`).
+- [x] 49. **T** Selections survive a change of reel: Delete can hit an unselected take (`recorder_view.cpp`).
+- [x] 50. **T** A new MIDI track can reuse a deleted track's id and its recordings (`midi_view.cpp:36`).
+- [x] 51. **T** The note search is tied to the reel's name and the take's old position (`recorder_view.cpp:775`).
+- [x] 52. **T** Moving the reels folder moves every subfolder, and stops half-way on an error (`recorder_view.cpp:34`).
+- [x] 53. **T** A failed rig save still deletes slot snapshots and isn't retried (`midi_view.cpp:282`).
+- [x] 54. **R** Ports that move keep the sound lists on the old location, and `sibling` isn't updated (`libmidi/src/rig.cpp:319`).
+- [x] 55. **R** XML: `>` in an attribute ends the tag; a million nested tags overflow the stack (`libmidi/src/xml.cpp`).
 - [x] 56. **T** A command button needs an extra press after opening the controller help (`libmidi/src/engine.cpp:205`).
 
 ## 5. Plug-ins and audio

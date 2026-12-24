@@ -447,6 +447,8 @@ class RecorderView {
   [[nodiscard]] std::string nameOf(const std::string& id) const;
   void editTrack(const std::string& id, const std::function<void(midi::TapeTrack&)>& f);
   void loadLatestReel();
+  void forgetReel();  // another reel: nothing selected or held of the one before
+  int reelsOpened_ = 0;
   void openReel(const std::filesystem::path& dir);
   void newReel();
   // Export (tape_export.hpp), where the user chooses (a save panel; else a name in the last
@@ -543,8 +545,11 @@ class RecorderView {
   // Notes from audio (docs/RECORDER.md): an audio take's notes, found in the background, as a
   // new take on a MIDI track. One at a time; another reel opened meanwhile drops it.
   struct NoteSearch {
-    std::string from, to, reel;  // the audio track, the MIDI track, the reel it was asked in
-    double at = 0, length = 0;   // the take on the tape
+    std::string from, to;        // the audio track's name, the MIDI track
+    int reel = 0;                // reelsOpened_ when it was asked
+    std::string track;           // the take: its track and id
+    int take = 0;
+    double start = 0, length = 0;  // the part searched, from the file's start
     bool bend = false;           // slides and vibrato too, as pitch bend
     // Asks the search to stop before waiting for it (~future), so quitting doesn't hang on it.
     std::stop_source stop;

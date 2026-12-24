@@ -79,6 +79,17 @@ std::string App::auxMix(const DeviceModel& m, const surface::DeviceLayout& layou
   return {};
 }
 
+namespace {
+
+// The channel whose pan the encoder turns together with `ch`'s, as the pair's width: a pair linked
+// on the device. Linked only in Tormix, each channel keeps a pan of its own (as on screen).
+const Channel* devicePair(const DeviceModel& m, const surface::DeviceLayout& layout, const Channel& ch) {
+  if (!layout.mergeStereo || !ch.stereoPartner || !layout.isVisible(*ch.stereoPartner)) return nullptr;
+  return m.input(*ch.stereoPartner);
+}
+
+}  // namespace
+
 surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
   surface::SurfaceSnapshot snap;
   snap.page = unit.page();
@@ -207,10 +218,10 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
     switch (unit.encoderMode()) {
       case surface::EncoderMode::Pan: {
         const std::string panA = std::format("mix.main.input.{}.pan", n);
-        if (partner) {
-          const std::string panB = std::format("mix.main.input.{}.pan", partner->number);
+        if (const Channel* pair = devicePair(m, *layout, *ch)) {
+          const std::string panB = std::format("mix.main.input.{}.pan", pair->number);
           if (session().param(panA) && session().param(panB)) {
-            const bool aFirst = n < partner->number;
+            const bool aFirst = n < pair->number;
             const float l = session().getFloat(aFirst ? panA : panB).value_or(0.0f);
             const float r = session().getFloat(aFirst ? panB : panA).value_or(1.0f);
             const float w = surface::widthFromPans(l, r);
@@ -288,8 +299,18 @@ bool App::applyRecorderSurface(const surface::SurfaceAction& a) {
   return true;
 }
 
+void App::letGo(const std::string& strip) {
+  const auto it = held_.find(strip);
+  if (it == held_.end()) return;
+  if (auto* s = devices_.sessionFor(it->second.backend))
+    for (const auto& id : it->second.ids) s->endEdit(id);
+  held_.erase(it);
+}
+
 void App::applySurface(const surface::SurfaceAction& a) {
   using K = surface::SurfaceAction::Kind;
+  if (a.kind == K::MasterRelease) letGo({});
+  if (a.kind == K::FaderRelease && a.page == surface::SurfacePage::Inputs) letGo(a.strip);
   const auto& model = session().model();
   auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
   if (a.kind == K::Command) {
@@ -370,14 +391,18 @@ void App::applySurface(const surface::SurfaceAction& a) {
     return;
   }
   const auto& m = *model;
-  // Begin/set/end an edit on these ids (with the software-linked partner).
+  // Begin or set an edit on these ids (with the software-linked partner); letGo ends it.
   auto edit = [&](const std::string& id, K k, float v) {
-    const auto ids = surface::linkedTargets(*layout, m, id);
-    for (const auto& i : ids) {
-      if (k == K::FaderTouch || k == K::MasterTouch) session().beginEdit(i);
-      else if (k == K::FaderRelease || k == K::MasterRelease) session().endEdit(i);
-      else setParam(i, v);
+    auto ids = surface::linkedTargets(*layout, m, id);
+    if (k == K::FaderRelease || k == K::MasterRelease) return;
+    if (k == K::FaderTouch || k == K::MasterTouch) {
+      const std::string strip = k == K::MasterTouch ? std::string{} : a.strip;
+      letGo(strip);
+      for (const auto& i : ids) session().beginEdit(i);
+      held_[strip] = {devices_.focused().backend, std::move(ids)};
+      return;
     }
+    for (const auto& i : ids) setParam(i, v);
   };
   switch (a.kind) {
     case K::Master:
@@ -413,11 +438,7 @@ void App::applySurface(const surface::SurfaceAction& a) {
       };
       switch (a.mode) {
         case surface::EncoderMode::Pan: {
-          // A pair linked on the device: the knob is its width. Linked only in Tormix: pan stays
-          // per channel (as on screen), so the touched channel's own.
-          const Channel* partner = nullptr;
-          if (layout->mergeStereo && channel->stereoPartner && layout->isVisible(*channel->stereoPartner))
-            partner = m.input(*channel->stereoPartner);
+          const Channel* partner = devicePair(m, *layout, *channel);
           const std::string panA = std::format("mix.main.input.{}.pan", ch);
           if (!partner) {
             if (session().param(panA)) {
@@ -498,6 +519,7 @@ void App::updateSurface() {
       .apply = [this](const surface::SurfaceAction& a) { applySurface(a); },
       .snapshot = [this](const surface::XTouch& unit) { return surfaceSnapshot(unit); },
   });
+  while (!held_.empty() && !surfaces_.anyConnected()) letGo(std::string(held_.begin()->first));  // unplugged with a hand on it
   midi_->setSurfaceRanges(surfaces_.trackRanges());
 }
 

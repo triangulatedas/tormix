@@ -157,6 +157,8 @@ class App {
   // A device's settings page: its settings into a file, and a file's to write to it once the
   // user has seen what they change (drawSettingsTransfer).
   FileDialog exportSettings_, importSettings_;
+  std::string transferDevice_;  // the device (its backend id) the open dialog was asked for
+  void takeTransferFiles();     // every frame: the files chosen in these and the rig's dialogs
   std::optional<DeviceSettings> importing_;
   std::string importingFile_;
   bool askImport_ = false;
@@ -321,11 +323,11 @@ class App {
   void drawInterfaceChoice();  // which interfaces Tormix mixes for
   void drawHardwarePrefs(std::size_t device);
   void drawSettingsTransfer(const DeviceModel& model);
-  void exportSettingsTo(const DeviceModel& model, std::string path);
+  void exportSettingsTo(const DeviceModel& model, const std::string& path);
   // Settings > General, app_rig_transfer.cpp: export and import, the import's ports and audio
   // interfaces (those to write to, by session), and the import done.
   void drawRigTransfer();
-  void exportRigTo(std::string path);
+  void exportRigTo(const std::string& path);
   void drawRigPorts(RigImport& imp);
   std::vector<std::pair<std::size_t, ImportPlan>> drawRigDevices(RigImport& imp);
   void finishRigImport(const RigImport& imp, const std::vector<std::pair<std::size_t, ImportPlan>>& writes);
@@ -363,6 +365,7 @@ class App {
   void drawControllerPrefs();
   void drawDawPrefs();
   void drawShortcutsTable();
+  void stopBinding();  // no command waits for a key or a MIDI message any more
   bool showPrefs_ = false;
   Prefs prefsPage_ = Prefs::General;
   std::string prefsDevice_;       // Prefs::Hardware: whose settings (its backend id: indexes change)
@@ -426,6 +429,14 @@ class App {
 
   // ---- app_surface.cpp: what the control surfaces show and what their actions do ----
   void updateSurface();  // a frame on the surfaces, working on the controller's device
+  // What the hands on the controllers' faders hold: the values begun, by strip ("" = the master).
+  // They end as they began, whatever mix or device is shown when the fader is let go.
+  struct Held {
+    std::string backend;
+    std::vector<std::string> ids;
+  };
+  std::map<std::string, Held> held_;
+  void letGo(const std::string& strip);
   void applySurface(const surface::SurfaceAction& a);
   bool applyRecorderSurface(const surface::SurfaceAction& a);  // a strip in the recorder view
   [[nodiscard]] surface::SurfaceSnapshot surfaceSnapshot(const surface::XTouch& unit);
@@ -439,6 +450,7 @@ class App {
 
   // ---- app_commands.cpp: commands and the mixer's selected channel ----
   // `m`/`layout` are null when no mixer is connected (mixer commands are skipped then).
+  void recorderTrack(surface::SurfaceAction::Kind kind);  // mute or solo on the recorder's selected track
   void handleShortcuts(const DeviceModel* m, surface::DeviceLayout* layout);
   void run(surface::Command command, const DeviceModel* m, surface::DeviceLayout* layout);
   // Where the command being run came from: keys and surface buttons can be held (<< >> repeat).

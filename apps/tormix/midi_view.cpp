@@ -29,14 +29,20 @@ using namespace std::chrono_literals;
 namespace midi = tormix::midi;
 
 constexpr auto kAutosaveDelay = 1s;
+constexpr auto kSaveRetry = 10s;  // a rig that couldn't be saved
 constexpr double kLightTime = 0.15;  // seconds a light stays on after a message
 
 // Unique across the performances too: a reel finds its tracks by id, whichever performance
-// is loaded (another performance's "t1" is another track).
-std::string newId(const midi::Rig& rig) {
+// is loaded (another performance's "t1" is another track). And not one on the tape: a deleted
+// track's recordings are still there under its id.
+std::string newId(const midi::Rig& rig, midi::Deck& deck) {
+  std::set<std::string> onTape;
+  deck.edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) {
+    for (const auto& t : tape.tracks()) onTape.insert(t.id);
+  });
   for (int n = 1;; ++n) {
     auto id = std::format("t{}", n);
-    if (rig.track(id)) continue;
+    if (rig.track(id) || onTape.contains(id)) continue;
     if (std::ranges::any_of(rig.performances, [&](const midi::Performance& p) { return std::ranges::contains(p.tracks, id, &midi::Track::id); }))
       continue;
     return id;
@@ -292,8 +298,14 @@ void MidiView::save() {
   dirty_ = false;
   if (rigFile_.empty()) return;
   if (soft_.saveStates(rig_)) engine_.setRig(rig_);  // where their sounds are now
-  if (auto r = midi::saveRig(rig_, rigFile_); !r) status_ = r.error();
-  else ++rigSaves_;
+  if (auto r = midi::saveRig(rig_, rigFile_); !r) {
+    // The file still names the old snapshots: they stay, and it is tried again.
+    status_ = r.error();
+    dirty_ = true;
+    changedAt_ = std::chrono::steady_clock::now() + kSaveRetry;
+    return;
+  }
+  ++rigSaves_;
   // Slot snapshots no track and no performance uses any more (reels keep their own copies).
   // Not after a rig that couldn't be read: they may belong to it.
   if (rigLoadFailed_) return;
@@ -350,7 +362,7 @@ void MidiView::panic() {
 
 void MidiView::addTrack() {
   midi::Track t;
-  t.id = newId(rig_);
+  t.id = newId(rig_, *deck_);
   t.name = std::format("Track {}", rig_.tracks.size() + 1);
   t.color = std::format("#{:06X}", kPalette[(rig_.tracks.size() * 5 + 7) % kPalette.size()]);
   t.volume = t.pan = -1;  // don't touch the module's levels until asked
@@ -374,7 +386,7 @@ void MidiView::applyPendingOp() {
     switch (pendingOp_) {
       case Op::Duplicate: {
         auto copy = tracks[i];
-        copy.id = newId(rig_);
+        copy.id = newId(rig_, *deck_);
         copy.name += " copy";
         rig_.selected = {copy.id};
         selected_ = copy.id;

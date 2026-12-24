@@ -669,6 +669,10 @@ int main(int argc, char** argv) {
     auto keepWindowFrame = [&] {
       if (keepFrame) saveWindowFrame(frameFile, winFrame);
     };
+    // Started by the login there may be no tray yet: the desktop brings it up at the same time.
+    // Without one after a while the window comes up, or Tormix couldn't be reached at all.
+    constexpr auto kWaitForTray = std::chrono::seconds(25);
+    auto trayBy = startHidden ? std::optional(std::chrono::steady_clock::now() + kWaitForTray) : std::nullopt;
     if (startHidden) hide();
     else show();
     if (saved && saved->maximized) SDL_MaximizeWindow(window);
@@ -683,6 +687,8 @@ int main(int argc, char** argv) {
     int frame = 0;
     while (running) {
       updateTray();
+      if (tray || shown) trayBy.reset();
+      if (trayBy && std::chrono::steady_clock::now() >= *trayBy) show();
 #if defined(__linux__)
       // Plug-in windows and the plug-ins' own descriptors and timers: Linux has no system loop
       // for them, this is it (plugin_window.hpp, audio::runLoop).

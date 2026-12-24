@@ -113,6 +113,21 @@ TEST_CASE("xtouch: faders, buttons and banking act on the right strip") {
   CHECK(x.handle(Message::noteOn(1, note::Mute + 5, 127)).empty());
 }
 
+TEST_CASE("xtouch: letting go of a fader is its strip's, also after the bank changed") {
+  XTouch x;
+  x.setTime(0.0);
+  x.update(inputs(16));
+  auto acts = x.handle(Message::noteOn(1, note::FaderTouch, 127));
+  REQUIRE(acts.size() == 1);
+  CHECK(acts[0].strip == "1");
+  x.handle(Message::noteOn(1, note::BankRight, 127));
+  REQUIRE(x.bankStart() == 8);
+  acts = x.handle(Message::noteOff(1, note::FaderTouch));
+  REQUIRE(acts.size() == 1);
+  CHECK(acts[0].kind == SurfaceAction::Kind::FaderRelease);
+  CHECK(acts[0].strip == "1");
+}
+
 TEST_CASE("xtouch: a touched fader isn't moved by the app - release puts it back") {
   XTouch x;
   x.setTime(0.0);

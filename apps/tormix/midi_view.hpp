@@ -187,6 +187,7 @@ class MidiView {
   // MIDI learn for commands (Settings > Commands).
   void startLearn() { engine_.setLearning(true); }
   void stopLearn() { engine_.setLearning(false); }
+  void stopNaming();  // the naming assistant (Settings > MIDI) is closed: it listens no more
   std::optional<midi::MidiTrigger> takeLearned() { return engine_.takeLearned(); }
   [[nodiscard]] const midi::MidiTrigger* trigger(std::string_view command) const;
   // The command that the same message (input, kind, channel, number, held button) runs now, other than `except`; "" = none.
@@ -370,7 +371,8 @@ class MidiView {
   std::map<std::string, Light> lights_;
   void forgetGoneTracks();  // per-track state of tracks no longer in rig_
   std::array<char, 64> search_{};
-  std::array<char, 32> nameEdit_{};
+  std::array<char, 32> nameEdit_{};  // the track panel's name field
+  std::array<char, 32> menuName_{};  // the one in a strip's right-click menu
   std::map<std::string, std::array<char, 40>> portNameBufs_;  // Settings > MIDI: the name fields
   // Controller profiles: built in, then the user's (Controllers/ next to the rig).
   std::vector<midi::ControllerProfile> controllers_;

@@ -462,15 +462,15 @@ void MidiView::drawStripOverlays(const midi::Track& t, std::size_t index) {
 void MidiView::drawHeaderMenu(midi::Track& t, std::size_t index, std::size_t count) {
   if (ImGui::IsWindowHovered() && ImGui::GetMousePos().y < ImGui::GetWindowPos().y + headerHeight() + 4 &&
       ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-    copyToBuffer(nameEdit_, t.name);
+    copyToBuffer(menuName_, t.name);
     ImGui::OpenPopup("##trackmenu");
   }
   if (ImGui::IsWindowHovered() && ImGui::GetMousePos().y < ImGui::GetWindowPos().y + headerHeight() + 4)
     ImGui::SetTooltip("Right-click: name, color, duplicate, move, delete");
   if (!ImGui::BeginPopup("##trackmenu")) return;
   ImGui::SetNextItemWidth(200);
-  if (ImGui::InputText("Name", nameEdit_.data(), nameEdit_.size()) ) {
-    t.name = nameEdit_.data();
+  if (ImGui::InputText("Name", menuName_.data(), menuName_.size())) {
+    t.name = menuName_.data();
     changed();
   }
   ImGui::Separator();

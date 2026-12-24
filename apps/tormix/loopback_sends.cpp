@@ -25,7 +25,7 @@ std::map<std::string, RecorderAudio::Stream::Loopback> LoopbackSends::connect(co
     return n;
   };
   std::map<std::string, RecorderAudio::Stream::Loopback> result;
-  std::set<std::pair<std::string, std::string>> keep;
+  std::set<std::pair<std::string, std::string>> keep, ours;  // the sends in use, and those of them Tormix turned on
   for (const auto& t : tracks) {
     if (!t.audio || !platform::lower(t.source).starts_with("usb") || firstNumber(t.source) - 1 == instrumentsPair) continue;
     auto& out = result[t.id];
@@ -59,8 +59,8 @@ std::map<std::string, RecorderAudio::Stream::Loopback> LoopbackSends::connect(co
         std::vector<int> senders;
         for (const auto& in : m.inputs)
           if (auto v = session->getFloat(sendId(mix.id, in.number)); v && *v > 0.001f) senders.push_back(in.number);
-        const bool ours = !senders.empty() && std::ranges::all_of(senders, [&](int c) { return std::ranges::contains(channels, c); });
-        if ((pass == 0 && ours) || (pass == 1 && senders.empty())) {
+        const bool only = !senders.empty() && std::ranges::all_of(senders, [&](int c) { return std::ranges::contains(channels, c); });
+        if ((pass == 0 && only) || (pass == 1 && senders.empty())) {
           chosen = &mix;
           fresh = pass == 1;
           break;
@@ -74,8 +74,12 @@ std::map<std::string, RecorderAudio::Stream::Loopback> LoopbackSends::connect(co
     for (const int c : channels) {
       const auto id = sendId(chosen->id, c);
       if (!session->param(id)) continue;
-      if (auto v = session->getFloat(id); !v || std::abs(*v - unity) > 0.002f) setParam(*session, id, unity);
+      const auto v = session->getFloat(id);
       keep.insert({deviceId, id});
+      // One the user turned on stays as it is, its level too, and isn't turned off later.
+      if (v && *v > 0.001f && !sent_.contains({deviceId, id})) continue;
+      ours.insert({deviceId, id});
+      if (!v || std::abs(*v - unity) > 0.002f) setParam(*session, id, unity);
     }
     if (fresh) {
       // A loopback just taken: its own level at 0 dB and on, so it records what plays.
@@ -86,10 +90,10 @@ std::map<std::string, RecorderAudio::Stream::Loopback> LoopbackSends::connect(co
   }
   // Sends Tormix turned on that no track needs now: off again.
   for (const auto& [deviceId, id] : sent_) {
-    if (keep.contains({deviceId, id})) continue;
+    if (ours.contains({deviceId, id})) continue;
     if (auto* s = devices.sessionOf(deviceId)) setParam(*s, id, 0.0f);
   }
-  sent_ = std::move(keep);
+  sent_ = std::move(ours);
   return result;
 }
 

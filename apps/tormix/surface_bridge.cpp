@@ -14,7 +14,10 @@ namespace tormix::desktop {
 SurfaceBridge::SurfaceBridge(bool midiAllowed)
     : midiAllowed_(midiAllowed), portProbe_(std::make_unique<XTouchLink>(midiAllowed, "")) {}
 
-SurfaceBridge::~SurfaceBridge() = default;
+SurfaceBridge::~SurfaceBridge() {
+  for (auto& s : surfaces_)
+    if (s->link->connected()) s->link->send(s->unit.blank());  // no lights left on a unit nothing drives
+}
 
 void SurfaceBridge::sync(const surface::ControllerSettings& cs, bool dawHolds) {
   portProbe_->poll();  // the port list in the settings follows units coming and going
@@ -40,7 +43,7 @@ void SurfaceBridge::sync(const surface::ControllerSettings& cs, bool dawHolds) {
     const bool dup = std::ranges::any_of(cs.surfaces.begin(), cs.surfaces.begin() + static_cast<std::ptrdiff_t>(i),
                                          [&](const surface::SurfaceSettings& o) { return o.enabled && o.port == set.port; });
     const bool use = set.enabled && model && !dup && !(cs.releaseForDaw && dawHolds);
-    if (s.link->inUse() && !use && s.link->connected()) s.link->send(s.unit.blank());
+    if (s.link->inUse() && (!use || set.port != s.link->portName()) && s.link->connected()) s.link->send(s.unit.blank());
     s.link->configure(use, set.port);
   }
 }

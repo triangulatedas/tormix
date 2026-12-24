@@ -65,6 +65,10 @@ float fromRaw(float raw, float d, float z) {
   return std::clamp(raw < d - z ? raw + z : raw > d + z ? raw - z : d, 0.0f, 1.0f);
 }
 
+// The control drawn last is being dragged. The press of a double-click, which puts a control back, is
+// no drag: the hand's shake while the button is held would move it off again.
+bool dragging() { return ImGui::IsItemActive() && ImGui::GetIO().MouseClickedLastCount[ImGuiMouseButton_Left] < 2; }
+
 // `delta` is the normalized change for this frame; `range` the pixels for full travel. Returns true when *v changed.
 bool dragDetent(float* v, float delta, float range, float detent) {
   const float before = *v;
@@ -103,7 +107,7 @@ bool knob(const char* id, float* v, float diameter, const char* valueText, ImU32
   const float textH = ImGui::GetTextLineHeight();
   ImGui::InvisibleButton("##knob", ImVec2(diameter, diameter + textH));
   bool changed = false;
-  if (ImGui::IsItemActive()) {
+  if (dragging()) {
     const float dy = ImGui::GetIO().MouseDelta.y;
     if (dy != 0.0f || ImGui::IsItemActivated()) changed = dragDetent(v, -dragStep(dy, 200.0f), 200.0f, detent);
   }
@@ -176,7 +180,7 @@ bool fader(const char* id, float* v, ImVec2 size, ImU32 accent, std::span<const 
   bool changed = false;
   const float capH = std::max(14.0f, size.y * 0.06f);
   const float travel = std::max(1.0f, size.y - capH);
-  if (ImGui::IsItemActive()) {
+  if (dragging()) {
     const float dy = ImGui::GetIO().MouseDelta.y;
     if (dy != 0.0f || ImGui::IsItemActivated()) changed = dragDetent(v, -dragStep(dy, travel), travel, detent);
   }
@@ -356,7 +360,7 @@ bool pan(const char* id, float* v, float width) {
   const float h = ImGui::GetFrameHeight() * 0.6f;
   ImGui::InvisibleButton("##pan", ImVec2(width, h));
   bool changed = false;
-  if (ImGui::IsItemActive()) {
+  if (dragging()) {
     const float dx = ImGui::GetIO().MouseDelta.x;
     // Pan travel is short, so give it a longer drag range; the detent holds the centre.
     if (dx != 0.0f || ImGui::IsItemActivated()) changed = dragDetent(v, dragStep(dx, 160.0f), 160.0f, 0.5f);
@@ -388,7 +392,7 @@ bool stereoWidth(const char* id, float* v, float width) {
   const float h = ImGui::GetFrameHeight() * 0.6f;
   ImGui::InvisibleButton("##width", ImVec2(width, h));
   bool changed = false;
-  if (ImGui::IsItemActive()) {
+  if (dragging()) {
     const float dx = ImGui::GetIO().MouseDelta.x;
     if (dx != 0.0f) {
       *v = std::clamp(*v + dragStep(dx, width * 0.75f), 0.0f, 1.0f);

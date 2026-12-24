@@ -193,6 +193,19 @@ TEST_CASE("resolvePorts") {
     CHECK(resolvePorts(rig, {}, {port("INTEGRA-7", 0, 300, Direction::Out)}));
     CHECK(rig.tracks[0].out.port.location == 300);
   }
+  SUBCASE("a port's sound lists follow it to another socket, and twins on one device keep their places") {
+    Rig rig;
+    Track t;
+    t.out.port = {"INTEGRA-7", 0, 100};
+    rig.tracks.push_back(t);
+    rig.setInstruments({"INTEGRA-7", 0, 100}, {"gm"});
+    auto moved = port("INTEGRA-7", 0, 300, Direction::Out);
+    moved.ref.sibling = 1;
+    CHECK(resolvePorts(rig, {}, {moved}));
+    CHECK(rig.tracks[0].out.port == moved.ref);
+    CHECK(rig.instrumentsSetUp(moved.ref));
+    CHECK_FALSE(resolvePorts(rig, {}, {moved}));
+  }
   SUBCASE("not connected: left as saved") {
     Rig rig;
     Track t;

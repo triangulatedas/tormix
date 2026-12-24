@@ -62,6 +62,13 @@ void App::toggleSelectedInput(const DeviceModel& m, const surface::DeviceLayout&
   for (const auto& i : surface::linkedTargets(layout, m, id)) setParam(i, v);
 }
 
+void App::recorderTrack(surface::SurfaceAction::Kind kind) {
+  const auto tracks = recorder_.surfaceTracks();
+  const auto it = std::ranges::find_if(tracks, &RecorderView::SurfaceTrack::selected);
+  if (it == tracks.end()) status_ = "Select a track first: click its name";
+  else applySurface({kind, surface::SurfacePage::MidiTracks, it->id});
+}
+
 void App::handleShortcuts(const DeviceModel* m, surface::DeviceLayout* layout) {
   if (!capturingCommand_.empty() || clash_ || ImGui::GetIO().WantTextInput) return;
   for (const auto command : keys_.pressed(layouts_.shortcuts)) {
@@ -173,11 +180,13 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
     }
     case surface::Command::PlayModeToggle: midi_->togglePlayMode(); break;
     case surface::Command::TrackMute:
-      if (midiView()) midi_->toggleMuteSelected();
+      if (recorderView()) recorderTrack(surface::SurfaceAction::Kind::Mute);
+      else if (midiView()) midi_->toggleMuteSelected();
       else if (mp && lp) toggleSelectedInput(*mp, *lp, "mute");
       break;
     case surface::Command::TrackSolo:
-      if (midiView()) midi_->toggleSoloSelected();
+      if (recorderView()) recorderTrack(surface::SurfaceAction::Kind::Solo);
+      else if (midiView()) midi_->toggleSoloSelected();
       else if (mp && lp) toggleSelectedInput(*mp, *lp, "solo");
       break;
     case surface::Command::TrackOctaveDown: midi_->transposeSelected(-12); break;

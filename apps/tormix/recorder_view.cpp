@@ -45,27 +45,37 @@ std::string RecorderView::moveReels(const std::filesystem::path& to) {
   saveNow();
   // What there is to move: the reels' folders and the recorder's settings. Nothing moves when
   // a reel of the same name is there already.
-  std::vector<fs::path> items;
-  for (const auto& e : fs::directory_iterator(reelsDir_, ec)) {
-    const auto name = e.path().filename().string();
-    if (name.starts_with(".")) continue;
-    if (e.is_directory() || name == "recorder.json") items.push_back(e.path());
-  }
+  // Other folders stay: the user may have chosen one that holds more than reels.
+  auto items = midi::listReels(reelsDir_);
+  if (const auto open = reelFolder(); !open.empty() && fs::is_directory(open, ec) && !std::ranges::contains(items, open)) items.push_back(open);
+  if (const auto settings = reelsDir_ / "recorder.json"; fs::exists(settings, ec)) items.push_back(settings);
   for (const auto& p : items)
     if (p.filename() != "recorder.json" && fs::exists(to / p.filename(), ec))
       return std::format("{} already holds a reel named \"{}\"", to.string(), p.filename().string());
   fs::create_directories(to, ec);
   if (!fs::is_directory(to, ec)) return std::format("Cannot make the folder {}", to.string());
-  for (const auto& p : items) {
-    const auto dest = to / p.filename();
-    if (p.filename() == "recorder.json" && fs::exists(dest, ec)) continue;  // the one there wins
-    fs::rename(p, dest, ec);
-    if (ec) {  // another disk: copied, and the original removed only once the copy is whole
-      ec.clear();
-      fs::copy(p, dest, fs::copy_options::recursive, ec);
-      if (ec) return std::format("Cannot copy {}: {} (moved so far: in {})", p.filename().string(), ec.message(), to.string());
-      fs::remove_all(p, ec);
-    }
+  // To another disk: copied, and the original removed only once the copy is whole.
+  auto move = [](const fs::path& from, const fs::path& dest) {
+    std::error_code e, ignored;
+    fs::rename(from, dest, e);
+    if (!e) return e;
+    e.clear();
+    fs::copy(from, dest, fs::copy_options::recursive, e);
+    fs::remove_all(e ? dest : from, ignored);
+    return e;
+  };
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    const auto dest = to / items[i].filename();
+    if (items[i].filename() == "recorder.json" && fs::exists(dest, ec)) continue;  // the one there wins
+    const auto failed = move(items[i], dest);
+    if (!failed) continue;
+    // All or nothing: those moved go back, as the reels stay in the folder they were in.
+    std::string left;
+    for (std::size_t k = 0; k < i; ++k)
+      if (const auto there = to / items[k].filename(); !fs::exists(items[k], ec) && move(there, items[k]))
+        left += (left.empty() ? "" : ", ") + items[k].filename().string();
+    return std::format("Cannot move {}: {}. The reels stay in {}{}", items[i].filename().string(), failed.message(), reelsDir_.string(),
+                       left.empty() ? "" : std::format(", but these are in {} now: {}", to.string(), left));
   }
   const auto old = reelsDir_;
   reelsDir_ = to;
@@ -265,6 +275,22 @@ bool RecorderView::stopAndSave() {
   return saved;
 }
 
+void RecorderView::forgetReel() {
+  ++reelsOpened_;
+  selTrack_.clear();
+  selTake_ = selClip_ = 0;
+  lastSeenTake_ = {};
+  segments_.clear();
+  segAnchor_ = -1;
+  drag_.reset();
+  segDrag_.reset();
+  controlSel_.reset();
+  controlPoint_.reset();
+  controlDragging_ = false;
+  menuTrack_.clear();
+  removeAsk_.clear();
+}
+
 void RecorderView::openReel(const std::filesystem::path& dir) {
   if (!deck_) return;
   if (!stopAndSave()) {
@@ -281,6 +307,7 @@ void RecorderView::openReel(const std::filesystem::path& dir) {
     if (reel->problems.size() > 1) status_ += std::format(" (and {} more)", reel->problems.size() - 1);
   }
   reelName_ = reel->name;
+  forgetReel();
   deck_->edit([&](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) {
     tape.pause(now, out);
     tape.locate(0, now, out);
@@ -309,6 +336,7 @@ void RecorderView::newReel() {
     if (!std::filesystem::exists(reelsDir_ / name)) break;
   }
   reelName_ = name;
+  forgetReel();
   deck_->edit([&](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) {
     tape.pause(now, out);
     tape.locate(0, now, out);
@@ -785,8 +813,10 @@ void RecorderView::findNotes(const Track& t, const Track::Box& take, audio::Voic
   noteSearch_->from = t.name;
   noteSearch_->to = to;
   noteSearch_->bend = bend;
-  noteSearch_->reel = reelName_;
-  noteSearch_->at = take.begin;
+  noteSearch_->reel = reelsOpened_;
+  noteSearch_->track = t.id;
+  noteSearch_->take = take.id;
+  noteSearch_->start = take.begin - take.fileStart;
   noteSearch_->length = take.end - take.begin;
   noteSearch_->notes = std::async(std::launch::async, [sound = std::move(sound), voices, from = take.begin - take.fileStart,
                                                        until = take.end - take.fileStart, stop = noteSearch_->stop.get_token()] {
@@ -802,20 +832,26 @@ void RecorderView::findNotes(const Track& t, const Track::Box& take, audio::Voic
 
 void RecorderView::updateNoteSearch() {
   if (!noteSearch_) return;
-  if (noteSearch_->reel != reelName_) noteSearch_->stop.request_stop();
+  if (noteSearch_->reel != reelsOpened_) noteSearch_->stop.request_stop();
   if (recording_ || noteSearch_->notes.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;  // a take being recorded first
   const auto search = std::move(noteSearch_);
   const auto notes = search->notes.get();
-  if (search->reel != reelName_) return;
+  if (search->reel != reelsOpened_) return;
   if (notes.empty()) {
     status_ = std::format("No notes found in {}", search->from);
     return;
   }
   midi::TapeCopied::Piece piece{.track = 0, .lane = 1, .from = 0, .to = search->length,
                                 .events = noteEvents(notes, midiSide.channel ? midiSide.channel(search->to) : 1, search->bend, search->length)};
-  bool done = false;
-  editTape([&](midi::Tape& tape) { return done = tape.paste({{std::move(piece)}}, {search->to}, search->at); });
-  status_ = done ? std::format("{} notes from {} on {}", notes.size(), search->from, nameOf(search->to))
+  bool done = false, gone = false;
+  editTape([&](midi::Tape& tape) {  // where the take is now: it may have been moved meanwhile
+    const auto* from = tape.track(search->track);
+    const auto take = from ? std::ranges::find(from->takes, search->take, &midi::TapeTake::id) : decltype(from->takes.begin()){};
+    gone = !from || take == from->takes.end();
+    return done = !gone && tape.paste({{std::move(piece)}}, {search->to}, take->fileStart + search->start);
+  });
+  if (gone) status_ = std::format("The notes of {} have nowhere to go: the take is gone", search->from);
+  else status_ = done ? std::format("{} notes from {} on {}", notes.size(), search->from, nameOf(search->to))
                  : std::format("The notes of {} have nowhere to go: their MIDI track is gone", search->from);
 }
 

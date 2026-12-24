@@ -216,9 +216,15 @@ std::vector<SurfaceAction> XTouch::handle(const midi::Message& m) {
       if (e->index > mackie::kMaster) break;
       touched_[static_cast<std::size_t>(e->index)] = e->down;
       if (e->index == mackie::kMaster) act(e->down ? SurfaceAction::Kind::MasterTouch : SurfaceAction::Kind::MasterRelease);
-      else if (const auto* s = stripAt(e->index); s && s->fader)
-        act(e->down ? SurfaceAction::Kind::FaderTouch : SurfaceAction::Kind::FaderRelease, s->id);
-
+      else {
+        auto& held = touchedStrip_[static_cast<std::size_t>(e->index)];
+        if (held) out.push_back({SurfaceAction::Kind::FaderRelease, held->first, held->second});
+        held.reset();
+        if (const auto* s = stripAt(e->index); e->down && s && s->fader) {
+          held.emplace(pg, s->id);
+          act(SurfaceAction::Kind::FaderTouch, s->id);
+        }
+      }
       break;
     case K::Button: {
       if (e->index == note::Shift) shift_ = e->down;
@@ -436,6 +442,7 @@ void XTouch::reset() {
   colorRefreshAt_ = -1;  // set at the next update (the time isn't set yet when a unit connects)
   shown_ = {};
   touched_ = {};
+  touchedStrip_ = {};
   handUntil_ = {};
   handAt_ = {};
   handLeft_ = {};

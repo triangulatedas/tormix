@@ -588,11 +588,15 @@ void MidiView::drawNamingDialog() {
     }
     ImGui::EndPopup();
   }
-  if (!naming_ && (namingControl_ || !namingPort_.name.empty())) {  // closed: stop listening
-    engine_.setLearning(false);
-    namingControl_.reset();
-    namingPort_ = {};
-  }
+  if (!naming_) stopNaming();
+}
+
+void MidiView::stopNaming() {
+  naming_ = false;
+  if (!namingControl_ && namingPort_.name.empty()) return;
+  engine_.setLearning(false);
+  namingControl_.reset();
+  namingPort_ = {};
 }
 
 void MidiView::drawSupportedControllers(const std::vector<std::string>& connectedSurfaces) {

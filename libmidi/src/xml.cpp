@@ -5,6 +5,29 @@
 
 namespace tormix::midi::xml {
 
+namespace {
+
+// Files nest a handful of levels; one made to go far deeper would run the readers out of stack.
+constexpr std::size_t kMaxDepth = 500;
+
+// Where the tag at `lt` ends: its '>' outside the quotes of its attributes (else, with a quote
+// that never closes, the first one).
+std::size_t tagEnd(std::string_view s, std::size_t lt) {
+  char quote = 0;
+  for (std::size_t i = lt; i < s.size(); ++i) {
+    const char c = s[i];
+    if (quote) {
+      if (c == quote) quote = 0;
+    } else if (c == '"' || c == '\'') {
+      quote = c;
+    } else if (c == '>') {
+      return i;
+    }
+  }
+  return s.find('>', lt);
+}
+
+}  // namespace
 
 std::string decode(std::string_view s) {
   std::string out;
@@ -54,7 +77,7 @@ std::optional<Node> parse(std::string_view s) {
       i = end == std::string_view::npos ? s.size() : end + 1;
       continue;
     }
-    const auto gt = s.find('>', lt);
+    const auto gt = tagEnd(s, lt);
     if (gt == std::string_view::npos) return std::nullopt;
     auto tag = s.substr(lt + 1, gt - lt - 1);
     i = gt + 1;
@@ -81,6 +104,7 @@ std::optional<Node> parse(std::string_view s) {
       a = qe + 1;
     }
     stack.back()->kids.push_back(std::move(node));
+    if (!selfClosing && stack.size() > kMaxDepth) return std::nullopt;
     if (!selfClosing) stack.push_back(&stack.back()->kids.back());
   }
   return root;

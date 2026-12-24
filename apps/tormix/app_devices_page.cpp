@@ -207,8 +207,27 @@ void App::importSettings(const std::filesystem::path& file) {
   }
 }
 
-void App::exportSettingsTo(const DeviceModel& model, std::string path) {
-  if (!path.ends_with(".json")) path += ".json";
+void App::takeTransferFiles() {
+  if (auto path = exportSettings_.take()) {
+    const auto* s = devices_.sessionFor(transferDevice_);
+    const auto file = saveName(std::move(*path), ".json");
+    if (!file) status_ = file.error();
+    else if (!s || !s->model()) status_ = "Not saved: the device isn't connected any more";
+    else exportSettingsTo(*s->model(), *file);
+  }
+  if (const auto path = importSettings_.take()) {
+    prefsDevice_ = transferDevice_;
+    openPrefs(Prefs::Hardware);
+    importSettings(*path);
+  }
+  if (auto path = exportRig_.take()) {
+    if (const auto file = saveName(std::move(*path), ".json")) exportRigTo(*file);
+    else status_ = file.error();
+  }
+  if (const auto path = importRig_.take()) importRig(*path);
+}
+
+void App::exportSettingsTo(const DeviceModel& model, const std::string& path) {
   const auto settings = captureSettings(model);
   if (auto r = platform::writeFileAtomic(path, settingsJson(settings)); r)
     status_ = std::format("{} settings of the {} saved in {}", settings.values.size(), model.info.name,
@@ -219,15 +238,19 @@ void App::exportSettingsTo(const DeviceModel& model, std::string path) {
 
 void App::drawSettingsTransfer(const DeviceModel& model) {
   static constexpr std::array<SDL_DialogFileFilter, 2> kFilter{{{"Tormix device settings", "json"}, {"All files", "*"}}};
-  if (auto path = exportSettings_.take()) exportSettingsTo(model, std::move(*path));
-  if (const auto path = importSettings_.take()) importSettings(*path);
   ImGui::SameLine();
-  if (ImGui::SmallButton("Export settings...")) exportSettings_.save(kFilter);
+  if (ImGui::SmallButton("Export settings...")) {
+    transferDevice_ = devices_.focused().backend;
+    exportSettings_.save(kFilter);
+  }
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("The %s's settings in a file, its names and mix too,\nto carry them to another computer",
                       model.info.name.c_str());
   ImGui::SameLine();
-  if (ImGui::SmallButton("Import settings...")) importSettings_.open(kFilter);
+  if (ImGui::SmallButton("Import settings...")) {
+    transferDevice_ = devices_.focused().backend;
+    importSettings_.open(kFilter);
+  }
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Shows what a file would change before writing it");
 
   if (askImport_) {

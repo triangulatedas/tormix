@@ -55,8 +55,7 @@ void App::importRig(const std::filesystem::path& file) {
   if (!showPrefs_ || prefsPage_ != Prefs::General) openPrefs(Prefs::General);
 }
 
-void App::exportRigTo(std::string path) {
-  if (!path.ends_with(".json")) path += ".json";
+void App::exportRigTo(const std::string& path) {
   auto t = midi_->exportRig();
   for (const auto& d : devices_)
     if (const auto& m = d.session->model(); m && d.session->connected()) t.devices.push_back(settingsJson(captureSettings(*m)));
@@ -71,8 +70,6 @@ void App::exportRigTo(std::string path) {
 void App::drawRigTransfer() {
   ImGui::Dummy(ImVec2(0, 8));
   caption("RIG");
-  if (auto path = exportRig_.take()) exportRigTo(std::move(*path));
-  if (const auto path = importRig_.take()) importRig(*path);
   ImGui::TextDisabled("The whole setup in one file, to carry it to another computer: tracks, performances,\n"
                       "port names and sound lists, and the settings of the audio interfaces connected.");
   if (ImGui::Button("Export rig...")) exportRig_.save(kRigFilter);

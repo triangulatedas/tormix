@@ -323,6 +323,8 @@ class XTouch {
   std::array<int, 2> bank_{0, 0};
   SurfaceSnapshot last_;  // the last snapshot given to update()
   std::array<bool, mackie::kMaster + 1> touched_{};
+  // The strip each hand took hold of: letting go is that strip's, also after the bank or the page changed.
+  std::array<std::optional<std::pair<SurfacePage, std::string>>, mackie::kStrips> touchedStrip_{};
   std::array<double, mackie::kMaster + 1> handUntil_{};      // motor off until then
   std::array<std::optional<float>, mackie::kMaster + 1> handAt_{};  // where the hand is / left it
   std::vector<midi::Message> pending_;  // hand positions to send back, ahead of update()

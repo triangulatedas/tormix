@@ -396,7 +396,11 @@ void App::draw() {
   ImGui::End();
 
   handleShortcuts(model ? &*model : nullptr, layout);
+  takeTransferFiles();
   if (showPrefs_) drawPrefsWindow();
+  // What waits for a key or a MIDI message ends with its page: it would keep the shortcuts off.
+  if (!showPrefs_ || prefsPage_ != Prefs::Shortcuts) stopBinding();
+  if (!showPrefs_ || prefsPage_ != Prefs::Midi) midi_->stopNaming();
   help_.draw();
   reels_.draw();
   drawQuitQuestion();
