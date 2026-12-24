@@ -461,6 +461,14 @@ class App {
   void recorderTrack(surface::SurfaceAction::Kind kind);  // mute or solo on the recorder's selected track
   void handleShortcuts(const DeviceModel* m, surface::DeviceLayout* layout);
   void run(surface::Command command, const DeviceModel* m, surface::DeviceLayout* layout);
+  // run() by group; false: not one of theirs.
+  bool runView(surface::Command command, const DeviceModel* mp, surface::DeviceLayout* lp);
+  bool runTransport(surface::Command command);
+  void runWind(surface::Command command);
+  bool runMixer(surface::Command command, const DeviceModel* mp, surface::DeviceLayout* lp);
+  void saveShown(const DeviceModel* mp, surface::DeviceLayout* lp);
+  void stepSelected(int by, const DeviceModel* mp, surface::DeviceLayout* lp);
+  void toggleSelected(surface::SurfaceAction::Kind kind, const DeviceModel* mp, surface::DeviceLayout* lp);
   // Where the command being run came from: keys and surface buttons can be held (<< >> repeat).
   enum class CommandFrom : std::uint8_t { Other, Keys, Surface };
   CommandFrom commandFrom_ = CommandFrom::Other;

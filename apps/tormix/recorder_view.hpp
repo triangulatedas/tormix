@@ -578,6 +578,33 @@ class RecorderView {
   void deleteSelected();
   [[nodiscard]] float laneHeight(const Track& t) const;
   void drawTakes(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b);
+  // What the mouse is over in a track's lane.
+  struct LaneMouse {
+    double tm = 0;       // the tape time there
+    bool onTop = false;  // on the top lane, above the take lanes
+    const Track::Box* box = nullptr;
+    std::optional<Drag::Kind> edge;  // the take's: it trims
+    bool onTag = false;              // the take's left end: it moves it
+    const Track::Clip* clip = nullptr;
+    int lane = 0;  // the take lane (0: the top lane, or none shown)
+    int segUnder = -1;  // the segment there, and its edge
+    std::optional<SegDrag::Kind> segEdge;
+  };
+  [[nodiscard]] static int takeLaneAt(const Track& t, ImVec2 a);
+  // `over`: the mouse is on the lane or holds it. `a`: the lane's corner, `x0`: where 0:00 is.
+  [[nodiscard]] LaneMouse laneMouse(const Track& t, ImVec2 a, float x0, bool over) const;
+  void laneHover(const LaneMouse& m, ImVec2 a, ImVec2 b) const;
+  void lanePress(const Track& t, const LaneMouse& m);
+  void dragSegment(const Track& t, double tm, ImVec2 a);
+  void dragTake(const Track& t, double tm);
+  void clickSegment(const Track& t, const SegDrag& d);
+  void clickTake(const Track& t, const SegDrag& d, const Track::Box& take);
+  void releaseSegment(const Track& t);
+  void releaseTake();
+  void openLaneMenu(const Track& t, const LaneMouse& m);
+  void segmentMenu(const Track& t);
+  void clipMenu(const Track& t);
+  void takeMenu(const Track& t);
   void handleLane(Track& t, ImVec2 a, ImVec2 b, float x0);
   [[nodiscard]] const Track::Box* takeAt(const Track& t, double time, float y, ImVec2 a) const;
   [[nodiscard]] const Track::Clip* clipAt(const Track& t, double time) const;  // the newest clip there

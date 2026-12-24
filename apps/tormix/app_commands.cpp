@@ -84,7 +84,8 @@ void App::showMix(surface::DeviceLayout& layout, const std::string& mixId) {
   markLayoutDirty();
 }
 
-void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLayout* lp) {
+// The app's view. False: another command.
+bool App::runView(surface::Command command, const DeviceModel* mp, surface::DeviceLayout* lp) {
   switch (command) {
     case surface::Command::ToggleView:
       layouts_.view = midiView() ? surface::AppView::Mixer : surface::AppView::Midi;
@@ -108,7 +109,27 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
       }
       break;
     }
-    case surface::Command::MidiPanic: midi_->panic(); break;
+    default: return false;
+  }
+  return true;
+}
+
+// A held key or surface button repeats (let go: the key up, the surface's release); a
+// footswitch or another controller's message moves once.
+void App::runWind(surface::Command command) {
+  using W = RecorderView::WindTo;
+  const bool back = command == surface::Command::TransportRewind || command == surface::Command::TransportToStart ||
+                    command == surface::Command::TransportPrevMarker;
+  const W how = command == surface::Command::TransportToStart || command == surface::Command::TransportToEnd ? W::End
+                : command == surface::Command::TransportPrevMarker || command == surface::Command::TransportNextMarker
+                    ? W::Marker
+                    : W::Step;
+  if (commandFrom_ == CommandFrom::Other) recorder_.windTo(back ? -1 : 1, how);
+  else recorder_.windPress(back ? -1 : 1, how, commandFrom_ == CommandFrom::Keys);
+}
+
+bool App::runTransport(surface::Command command) {
+  switch (command) {
     case surface::Command::TransportPlay: recorder_.playStop(); break;
     case surface::Command::TransportRecord: recorder_.record(); break;
     case surface::Command::TransportArmed: recorder_.toggleArmed(); break;
@@ -119,20 +140,7 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
     case surface::Command::TransportToStart:
     case surface::Command::TransportToEnd:
     case surface::Command::TransportPrevMarker:
-    case surface::Command::TransportNextMarker: {
-      // A held key or surface button repeats (let go: the key up, the surface's release);
-      // a footswitch or another controller's message moves once.
-      using W = RecorderView::WindTo;
-      const bool back = command == surface::Command::TransportRewind || command == surface::Command::TransportToStart ||
-                        command == surface::Command::TransportPrevMarker;
-      const W how = command == surface::Command::TransportToStart || command == surface::Command::TransportToEnd ? W::End
-                    : command == surface::Command::TransportPrevMarker || command == surface::Command::TransportNextMarker
-                        ? W::Marker
-                        : W::Step;
-      if (commandFrom_ == CommandFrom::Other) recorder_.windTo(back ? -1 : 1, how);
-      else recorder_.windPress(back ? -1 : 1, how, commandFrom_ == CommandFrom::Keys);
-      break;
-    }
+    case surface::Command::TransportNextMarker: runWind(command); break;
     case surface::Command::TransportPunch: recorder_.punch(); break;
     case surface::Command::TransportPunchIn: recorder_.punchIn(); break;
     case surface::Command::TransportPunchOut: recorder_.punchOut(); break;
@@ -145,53 +153,54 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
     case surface::Command::TransportTapTempo: recorder_.tapTempo(); break;
     case surface::Command::TransportUndo: recorder_.undo(); break;
     case surface::Command::TransportTimeBase: recorder_.toggleBars(); break;
-    case surface::Command::PerformancePrev: midi_->stepPerformance(-1); break;
-    case surface::Command::PerformanceNext: midi_->stepPerformance(1); break;
-    case surface::Command::PerformanceSave: midi_->savePerformance(); break;
-    case surface::Command::Save:
-      if (midiView()) {
-        midi_->savePerformance();  // says why when there is nothing to save
-      } else if (recorderView()) {
-        recorder_.saveByHand();
-      } else if (mp && lp) {
-        if (lp->activeScene.empty() || !std::ranges::contains(session().scenes(), lp->activeScene))
-          status_ = "No scene loaded to save into: use \"Store as a new scene...\" in the scene menu";
-        else storeScene(*mp, *lp, lp->activeScene);
-      }
-      break;
-    // In the mixer view, the track commands work on the selected channel.
-    case surface::Command::TrackPrev:
-    case surface::Command::TrackNext: {
-      const int by = command == surface::Command::TrackNext ? 1 : -1;
-      if (recorderView()) {
-        // The recorder's tracks as its lanes show them; a MIDI track is selected in the MIDI
-        // view too (as a strip's SELECT does).
-        const auto tracks = recorder_.surfaceTracks();
-        if (tracks.empty()) break;
-        const auto sel = std::ranges::find_if(tracks, &RecorderView::SurfaceTrack::selected);
-        const auto n = static_cast<std::ptrdiff_t>(tracks.size());
-        const auto at = sel == tracks.end() ? (by > 0 ? 0 : n - 1) : std::clamp(sel - tracks.begin() + by, std::ptrdiff_t{0}, n - 1);
-        surface::SurfaceAction a{surface::SurfaceAction::Kind::Select, surface::SurfacePage::MidiTracks,
-                                 tracks[static_cast<std::size_t>(at)].id};
-        applySurface(a);
-      } else if (midiView()) midi_->stepTrack(by);
-      else if (mp && lp) stepInput(*mp, *lp, by);
-      break;
-    }
-    case surface::Command::PlayModeToggle: midi_->togglePlayMode(); break;
-    case surface::Command::TrackMute:
-      if (recorderView()) recorderTrack(surface::SurfaceAction::Kind::Mute);
-      else if (midiView()) midi_->toggleMuteSelected();
-      else if (mp && lp) toggleSelectedInput(*mp, *lp, "mute");
-      break;
-    case surface::Command::TrackSolo:
-      if (recorderView()) recorderTrack(surface::SurfaceAction::Kind::Solo);
-      else if (midiView()) midi_->toggleSoloSelected();
-      else if (mp && lp) toggleSelectedInput(*mp, *lp, "solo");
-      break;
-    case surface::Command::TrackOctaveDown: midi_->transposeSelected(-12); break;
-    case surface::Command::TrackOctaveUp: midi_->transposeSelected(12); break;
-    case surface::Command::OpenInstrument: midi_->openSelectedInstrument(); break;
+    default: return false;
+  }
+  return true;
+}
+
+// Save: what the view shows.
+void App::saveShown(const DeviceModel* mp, surface::DeviceLayout* lp) {
+  if (midiView()) {
+    midi_->savePerformance();  // says why when there is nothing to save
+  } else if (recorderView()) {
+    recorder_.saveByHand();
+  } else if (mp && lp) {
+    if (lp->activeScene.empty() || !std::ranges::contains(session().scenes(), lp->activeScene))
+      status_ = "No scene loaded to save into: use \"Store as a new scene...\" in the scene menu";
+    else storeScene(*mp, *lp, lp->activeScene);
+  }
+}
+
+// The track beside the selected one; in the mixer, the channel.
+void App::stepSelected(int by, const DeviceModel* mp, surface::DeviceLayout* lp) {
+  if (recorderView()) {
+    // The recorder's tracks as its lanes show them; a MIDI track is selected in the MIDI
+    // view too (as a strip's SELECT does).
+    const auto tracks = recorder_.surfaceTracks();
+    if (tracks.empty()) return;
+    const auto sel = std::ranges::find_if(tracks, &RecorderView::SurfaceTrack::selected);
+    const auto n = static_cast<std::ptrdiff_t>(tracks.size());
+    const auto at = sel == tracks.end() ? (by > 0 ? 0 : n - 1) : std::clamp(sel - tracks.begin() + by, std::ptrdiff_t{0}, n - 1);
+    surface::SurfaceAction a{surface::SurfaceAction::Kind::Select, surface::SurfacePage::MidiTracks,
+                             tracks[static_cast<std::size_t>(at)].id};
+    applySurface(a);
+  } else if (midiView()) midi_->stepTrack(by);
+  else if (mp && lp) stepInput(*mp, *lp, by);
+}
+
+// Mute or solo on the selected track; in the mixer, on the channel.
+void App::toggleSelected(surface::SurfaceAction::Kind kind, const DeviceModel* mp, surface::DeviceLayout* lp) {
+  const bool mute = kind == surface::SurfaceAction::Kind::Mute;
+  if (recorderView()) recorderTrack(kind);
+  else if (!midiView()) {
+    if (mp && lp) toggleSelectedInput(*mp, *lp, mute ? "mute" : "solo");
+  } else if (mute) midi_->toggleMuteSelected();
+  else midi_->toggleSoloSelected();
+}
+
+// The mixer: mixes, scenes, the monitor's mute and dim.
+bool App::runMixer(surface::Command command, const DeviceModel* mp, surface::DeviceLayout* lp) {
+  switch (command) {
     case surface::Command::MixNext:
     case surface::Command::MixPrev: {
       // Main L/R, then the aux mixes in use, round.
@@ -227,14 +236,6 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
       recallScene(*mp, *lp, names[static_cast<std::size_t>((i + (command == surface::Command::ViewNext ? 1 : n - 1)) % n)]);
       break;
     }
-    case surface::Command::DeviceNext:
-      devices_.requestFocus(DeviceSet::kNextDevice);  // after the screen's focus is back (the focus is the controller's device here)
-      break;
-    case surface::Command::ToggleTrackPanel: midi_->toggleTrackPanel(); break;
-    case surface::Command::ToggleRack: midi_->toggleRack(); break;
-    case surface::Command::ToggleKeyboard: midi_->toggleKeyboard(); break;
-    case surface::Command::FullScreen: windowRequest_ = WindowRequest::FullScreen; break;
-    case surface::Command::CloseWindow: windowRequest_ = WindowRequest::Close; break;
     case surface::Command::ToggleMainAux: {
       if (!mp || !lp || midiView()) break;
       const auto& m = *mp;
@@ -246,6 +247,38 @@ void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLa
       if (const auto target = auxMix(m, layout); !target.empty()) showMix(layout, target);
       break;
     }
+    default: return false;
+  }
+  return true;
+}
+
+void App::run(surface::Command command, const DeviceModel* mp, surface::DeviceLayout* lp) {
+  using C = surface::Command;
+  using K = surface::SurfaceAction::Kind;
+  if (runView(command, mp, lp) || runTransport(command) || runMixer(command, mp, lp)) return;
+  switch (command) {
+    case C::Save: saveShown(mp, lp); break;
+    case C::TrackPrev: stepSelected(-1, mp, lp); break;
+    case C::TrackNext: stepSelected(1, mp, lp); break;
+    case C::TrackMute: toggleSelected(K::Mute, mp, lp); break;
+    case C::TrackSolo: toggleSelected(K::Solo, mp, lp); break;
+    case C::MidiPanic: midi_->panic(); break;
+    case C::PerformancePrev: midi_->stepPerformance(-1); break;
+    case C::PerformanceNext: midi_->stepPerformance(1); break;
+    case C::PerformanceSave: midi_->savePerformance(); break;
+    case C::PlayModeToggle: midi_->togglePlayMode(); break;
+    case C::TrackOctaveDown: midi_->transposeSelected(-12); break;
+    case C::TrackOctaveUp: midi_->transposeSelected(12); break;
+    case C::OpenInstrument: midi_->openSelectedInstrument(); break;
+    case C::DeviceNext:
+      devices_.requestFocus(DeviceSet::kNextDevice);  // after the screen's focus is back (the focus is the controller's device here)
+      break;
+    case C::ToggleTrackPanel: midi_->toggleTrackPanel(); break;
+    case C::ToggleRack: midi_->toggleRack(); break;
+    case C::ToggleKeyboard: midi_->toggleKeyboard(); break;
+    case C::FullScreen: windowRequest_ = WindowRequest::FullScreen; break;
+    case C::CloseWindow: windowRequest_ = WindowRequest::Close; break;
+    default: break;  // runView, runTransport, runMixer
   }
 }
 

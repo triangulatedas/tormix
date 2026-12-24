@@ -217,6 +217,40 @@ class QuantumBackend final : public IMixerBackend {
     return false;
   }
 
+  // One connection to ucdaemon: what the thread keeps between rounds.
+  struct Connection {
+    platform::TcpSocket tcp;
+    platform::UdpSocket udp;  // the meters
+    ucnet::StreamDecoder decoder;
+    std::array<std::byte, 64 * 1024> buf{};
+    Clock::time_point connectedAt = Clock::now();
+    Clock::time_point lastKeepAlive = Clock::now();
+    std::optional<json> pendingSync;
+    Clock::time_point pendingSince = Clock::now();
+    std::optional<DeviceInfo> deviceInfo;
+    bool listedEmpty = false;  // ucdaemon said it has no device: no model from a Synchronize
+    std::optional<DeviceModel> model;
+    std::vector<float> meterPeaks;  // max per meter slot since the last MetersEvent
+    Clock::time_point lastMeters = Clock::now();
+    bool meterFresh = false;  // datagrams since the last MetersEvent
+    // ucdaemon keeps a Quantum that is switched off in its list, with the state it had: the
+    // system's USB audio device is what tells. Gone (twice in a row, a second apart): this
+    // connection ends, the app shows it lost. Not there when the model came: held back until
+    // it is, then a fresh connection (ucdaemon's state from before is stale).
+    Clock::time_point lastPresence = Clock::now() - kPresenceInterval;
+    int absent = 0;
+    bool heldBack = false;
+    std::vector<ucnet::Announcement> others;  // movedTo()
+
+    std::expected<void, Error> send(const ucnet::Packet& p) {
+      const auto wire = ucnet::encode(p);
+      if (wire.empty()) return std::unexpected(Error{Error::Code::Protocol, "a message too long for UCNet"});
+      return tcp.sendAll(wire);
+    }
+  };
+  // Why a connection ends; nullopt: it goes on.
+  using End = std::optional<std::string>;
+
   // One connection lifetime; returns the reason it ended.
   std::string session(std::stop_token st) {
     // ucdaemon's announcements: where it listens and where the Quantum's mixer is, both of
@@ -231,223 +265,229 @@ class QuantumBackend final : public IMixerBackend {
     if (!tcp) return std::format("cannot reach ucdaemon at {}:{}: {}", options_.host, options_.port, tcp.error().message);
     auto udp = platform::UdpSocket::bindLoopback();
     if (!udp) return "cannot open UDP meter socket: " + udp.error().message;
-
-    auto send = [&](const ucnet::Packet& p) -> std::expected<void, Error> {
-      const auto wire = ucnet::encode(p);
-      if (wire.empty()) return std::unexpected(Error{Error::Code::Protocol, "a message too long for UCNet"});
-      return tcp->sendAll(wire);
-    };
-    const auto sub = subscribeJson();
-    for (auto [client, endpoint] : {std::pair{kClientDevices, ucnet::kEndpointDevices},
-                                    std::pair{kClientMixer, mixerEp_.load()}}) {
-      if (auto r = send(ucnet::makeUdpAnnounce(endpoint, udp->port())); !r) return r.error().message;
-      if (auto r = send(ucnet::makeJson(client, endpoint, sub)); !r) return r.error().message;
-    }
+    Connection c{.tcp = std::move(*tcp), .udp = std::move(*udp)};
+    if (auto end = subscribe(c)) return *end;
     log(LogEvent::Level::Info, std::format("connected to ucdaemon at {}:{}", options_.host, options_.port));
 
-    ucnet::StreamDecoder decoder;
-    std::array<std::byte, 64 * 1024> buf{};
-    auto lastKeepAlive = Clock::now();
-    std::optional<json> pendingSync;
-    auto pendingSince = Clock::now();
-    std::optional<DeviceInfo> deviceInfo;
-    bool listedEmpty = false;  // ucdaemon said it has no device: no model from a Synchronize
-    std::optional<DeviceModel> model;
-    std::vector<float> meterPeaks;  // max per meter slot since the last MetersEvent
-    auto lastMeters = Clock::now();
-    bool meterFresh = false;  // datagrams since the last MetersEvent
-    // ucdaemon keeps a Quantum that is switched off in its list, with the state it had: the
-    // system's USB audio device is what tells. Gone (twice in a row, a second apart): this
-    // connection ends, the app shows it lost. Not there when the model came: held back until
-    // it is, then a fresh connection (ucdaemon's state from before is stale).
-    auto lastPresence = Clock::now() - kPresenceInterval;
-    int absent = 0;
-    bool heldBack = false;
-    const auto connectedAt = Clock::now();
-    const auto& present = devicePresent_;
-    std::vector<ucnet::Announcement> others;  // movedTo()
-
     while (!st.stop_requested()) {
-      auto n = tcp->recv(buf, 10ms);
+      auto n = c.tcp.recv(c.buf, 10ms);
       if (!n) return n.error().message;
       if (discovery)
-        if (const auto a = announcement(*discovery, 0ms, st); a && movedTo(*a, model.has_value(), others) && follow(*a))
+        if (const auto a = announcement(*discovery, 0ms, st); a && movedTo(*a, c.model.has_value(), c.others) && follow(*a))
           return std::format("ucdaemon moved the Quantum (port {}, mixer {:#04x}): connecting there", options_.port, mixerEp_.load());
-      decoder.feed(std::span(buf.data(), *n));
-
-      while (auto packet = decoder.next()) {
+      c.decoder.feed(std::span(c.buf.data(), *n));
+      while (auto packet = c.decoder.next()) {
         // A message of a shape this build doesn't expect (another ucdaemon or firmware) is
         // skipped, not the end of the app.
         try {
-          if (packet->type == "JM" || packet->type == "ZM" || packet->type == "ZB") {
-            auto text = ucnet::jsonText(*packet);
-            if (!text) {
-              log(LogEvent::Level::Warn, text.error().message);
-              continue;
-            }
-            auto msg = json::parse(*text, nullptr, false);
-            if (msg.is_discarded()) continue;
-            const auto id = msg.value("id", std::string{});
-            if (static const char* logFile = std::getenv("TORMIX_UCNET_LOG"); logFile) {
-              if (std::FILE* f = std::fopen(logFile, "a")) {
-                std::fprintf(f, "%s\n", id == "Synchronize" ? "{\"id\":\"Synchronize\",\"logged\":\"content left out\"}" : msg.dump().c_str());
-                std::fclose(f);
-              }
-            }
-            if (id == "UpdateDevices") {
-              // ucdaemon runs on when the Quantum is switched off or unplugged: the device leaves
-              // its list then, and comes back to it. Gone: this connection ends (the app shows it
-              // lost and connects again). Back: connect again, the subscription brings its state.
-              auto listed = parseDeviceInfo(msg, model ? model->info.id : std::string{});
-              if (model && (!listed || listed->id != model->info.id))
-                return std::format("{} is gone (switched off or unplugged)", model->info.name);
-              if (!model && listed && listedEmpty) return std::format("{} is back", listed->name);
-              listedEmpty = !listed;
-              deviceInfo = std::move(listed);
-            } else if (id == "Synchronize") {
-              pendingSync = std::move(msg);
-              pendingSince = Clock::now();
-            } else if ((id == "StoredPreset" || id == "RecalledPreset" || id == "DeletedPreset") && model &&
-                       msg.value("presetType", std::string{}) == "scene") {
-              const auto kind = id == "StoredPreset"    ? SceneEvent::Kind::Stored
-                                : id == "DeletedPreset" ? SceneEvent::Kind::Deleted
-                                                        : SceneEvent::Kind::Recalled;
-              events_.push(SceneEvent{model->info.id, kind, sceneName(msg.value("presetFile", std::string{}))});
-              if (kind != SceneEvent::Kind::Recalled) {
-                std::scoped_lock lock(mutex_);
-                queueSceneListLocked();
-              }
-            }
-          } else if (packet->type == "FD" && model) {
-            auto fd = ucnet::parseFileData(*packet);
-            if (!fd) continue;
-            {
-              std::scoped_lock lock(mutex_);
-              if (!sceneListRequests_.erase(fd->requestId)) continue;
-            }
-            auto list = json::parse(fd->content, nullptr, false);
-            if (list.is_discarded()) continue;
-            ScenesEvent ev{model->info.id, {}};
-            for (const auto& f : list.value("files", json::array()))
-              ev.scenes.push_back(sceneName(f.value("name", std::string{})));
-            events_.push(std::move(ev));
-          } else if (packet->type == "PV" && model) {
-            auto pv = ucnet::parseParamValue(*packet);
-            if (!pv) continue;
-            auto canonical = canonicalFromNative(pv->path);
-            if (!canonical) continue;
-            if (auto* p = model->find(*canonical)) p->value = pv->value;
-            events_.push(ValueChangedEvent{model->info.id, *canonical, pv->value});
-          } else if (packet->type == "PS" && model) {
-            auto ps = ucnet::parseStringValue(*packet);
-            if (!ps) continue;
-            auto canonical = canonicalFromNative(ps->path);
-            if (!canonical) continue;
-            if (auto* p = model->find(*canonical)) p->value = ps->text;
-            events_.push(ValueChangedEvent{model->info.id, *canonical, ps->text});
-          } else if (packet->type == "PC" && model) {
-            auto pc = ucnet::parseColorValue(*packet);
-            if (!pc) continue;
-            auto canonical = canonicalFromNative(pc->path);
-            if (!canonical) continue;
-            ParamValue value = colorFromDevice(pc->value);
-            if (auto* p = model->find(*canonical)) p->value = value;
-            events_.push(ValueChangedEvent{model->info.id, *canonical, value});
-          }
+          if (auto end = handlePacket(c, *packet)) return *end;
         } catch (const json::exception& e) {
           log(LogEvent::Level::Warn, std::format("skipped a {} message: {}", packet->type, e.what()));
         }
       }
-
-      if (Clock::now() - lastPresence >= kPresenceInterval && (model || deviceInfo)) {
-        lastPresence = Clock::now();
-        const auto& name = model ? model->info.name : deviceInfo->name;
-        const bool here = present(name);
-        if (model) {
-          absent = here ? 0 : absent + 1;
-          if (absent >= 2) return std::format("{} is gone (switched off or unplugged)", name);
-        } else if (here && (heldBack || Clock::now() - connectedAt > kNoStateWait)) {
-          // Back: a fresh connection gets its state (ucdaemon doesn't send it to a connection
-          // made while the Quantum was off).
-          return std::format("{} is back", name);
-        }
-      }
-
-      // Publish the model once we have Synchronize (+ device list, or after a grace period).
-      if (pendingSync && listedEmpty) pendingSync.reset();
-      if (pendingSync && deviceInfo && !present(deviceInfo->name)) {  // switched off: its state is old
-        pendingSync.reset();
-        if (!heldBack)
-          log(LogEvent::Level::Info, std::format("{}: waiting for it in the system's audio devices (switched off?)", deviceInfo->name));
-        heldBack = true;
-      }
-      if (pendingSync && (deviceInfo || Clock::now() - pendingSince > kDeviceListGrace)) {
-        DeviceInfo info = deviceInfo.value_or(DeviceInfo{.id = "quantum-0", .name = "Quantum", .backend = "quantum"});
-        auto built = [&]() -> std::expected<DeviceModel, Error> {
-          try {
-            return buildModel(*pendingSync, std::move(info));
-          } catch (const json::exception& e) {
-            return std::unexpected(Error{Error::Code::Protocol, std::format("Synchronize: {}", e.what())});
-          }
-        }();
-        pendingSync.reset();
-        if (!built) {
-          log(LogEvent::Level::Error, built.error().message);
-        } else {
-          model = std::move(*built);
-          setDevice(*model);
-          events_.push(ConnectedEvent{*model});
-          std::scoped_lock lock(mutex_);
-          queueSceneListLocked();
-        }
-      }
-
-      // Meter datagrams (~340/s): drain them all, keep the peak per slot, publish ~30 times a second.
-      while (true) {
-        auto m = udp->recv(buf, 0ms);
-        if (!m || *m == 0) break;
-        auto meters = ucnet::parseMeters(std::span<const std::byte>(buf.data(), *m));
-        if (!meters || !model) continue;
-        const std::size_t end = meters->offset + meters->levels.size();
-        if (meterPeaks.size() < end) meterPeaks.resize(end, 0.0f);
-        for (std::size_t i = 0; i < meters->levels.size(); ++i) {
-          float& peak = meterPeaks[meters->offset + i];
-          peak = std::max(peak, static_cast<float>(meters->levels[i]) / 65535.0f);
-        }
-        meterFresh = true;
-      }
-      // Only levels that came since the last event: on Windows ucdaemon sends the datagrams in
-      // batches every ~85 ms, and an event between two batches would show every meter silent.
-      // Nothing for a while (the stream stopped): the meters fall to silence.
-      if (model && !meterPeaks.empty() && Clock::now() - lastMeters >= kMeterInterval &&
-          (meterFresh || Clock::now() - lastMeters >= kMeterStale)) {
-        lastMeters = Clock::now();
-        meterFresh = false;
-        MetersEvent ev{model->info.id, {}};
-        const auto auxCount = static_cast<std::size_t>(std::ranges::count_if(model->mixes, [](const Mix& mx) { return mx.id != "main"; }));
-        ev.levels.reserve(meterPeaks.size());
-        for (std::size_t i = 0; i < meterPeaks.size(); ++i) {
-          ev.levels.push_back({meterId(i, model->inputs.size(), auxCount), meterPeaks[i]});
-          meterPeaks[i] = 0.0f;
-        }
-        events_.push(std::move(ev));
-      }
-
-      if (Clock::now() - lastKeepAlive >= kKeepAliveInterval) {
-        lastKeepAlive = Clock::now();
-        if (auto r = send(ucnet::makeKeepAlive(kClientDevices, ucnet::kEndpointDevices)); !r) return r.error().message;
-        if (auto r = send(ucnet::makeKeepAlive(kClientMixer, mixerEp_.load())); !r) return r.error().message;
-      }
-
-      std::vector<ucnet::Packet> out;
-      if (model) {
-        std::scoped_lock lock(mutex_);
-        out.swap(outgoing_);
-      }
-      for (const auto& packet : out)
-        if (auto r = send(packet); !r) return r.error().message;
+      if (auto end = checkPresence(c)) return *end;
+      publishModel(c);
+      readMeters(c);
+      publishMeters(c);
+      if (auto end = sendQueued(c)) return *end;
     }
     return "stopped";
+  }
+
+  End subscribe(Connection& c) {
+    const auto sub = subscribeJson();
+    for (auto [client, endpoint] : {std::pair{kClientDevices, ucnet::kEndpointDevices},
+                                    std::pair{kClientMixer, mixerEp_.load()}}) {
+      if (auto r = c.send(ucnet::makeUdpAnnounce(endpoint, c.udp.port())); !r) return r.error().message;
+      if (auto r = c.send(ucnet::makeJson(client, endpoint, sub)); !r) return r.error().message;
+    }
+    return std::nullopt;
+  }
+
+  End handlePacket(Connection& c, const ucnet::Packet& packet) {
+    if (packet.type == "JM" || packet.type == "ZM" || packet.type == "ZB") return handleJson(c, packet);
+    if (!c.model) return std::nullopt;
+    if (packet.type == "FD") {
+      handleFileData(*c.model, packet);
+    } else if (packet.type == "PV") {
+      if (const auto pv = ucnet::parseParamValue(packet)) valueCame(*c.model, pv->path, pv->value);
+    } else if (packet.type == "PS") {
+      if (const auto ps = ucnet::parseStringValue(packet)) valueCame(*c.model, ps->path, ps->text);
+    } else if (packet.type == "PC") {
+      if (const auto pc = ucnet::parseColorValue(packet)) valueCame(*c.model, pc->path, colorFromDevice(pc->value));
+    }
+    return std::nullopt;
+  }
+
+  void valueCame(DeviceModel& model, const std::string& path, ParamValue value) {
+    const auto canonical = canonicalFromNative(path);
+    if (!canonical) return;
+    if (auto* p = model.find(*canonical)) p->value = value;
+    events_.push(ValueChangedEvent{model.info.id, *canonical, std::move(value)});
+  }
+
+  // For finding out what ucdaemon says: every message to the file TORMIX_UCNET_LOG names.
+  static void logMessage(const std::string& id, const json& msg) {
+    static const char* logFile = std::getenv("TORMIX_UCNET_LOG");
+    if (!logFile) return;
+    if (std::FILE* f = std::fopen(logFile, "a")) {
+      std::fprintf(f, "%s\n", id == "Synchronize" ? "{\"id\":\"Synchronize\",\"logged\":\"content left out\"}" : msg.dump().c_str());
+      std::fclose(f);
+    }
+  }
+
+  End handleJson(Connection& c, const ucnet::Packet& packet) {
+    auto text = ucnet::jsonText(packet);
+    if (!text) {
+      log(LogEvent::Level::Warn, text.error().message);
+      return std::nullopt;
+    }
+    auto msg = json::parse(*text, nullptr, false);
+    if (msg.is_discarded()) return std::nullopt;
+    const auto id = msg.value("id", std::string{});
+    logMessage(id, msg);
+    if (id == "UpdateDevices") {
+      // ucdaemon runs on when the Quantum is switched off or unplugged: the device leaves
+      // its list then, and comes back to it. Gone: this connection ends (the app shows it
+      // lost and connects again). Back: connect again, the subscription brings its state.
+      auto listed = parseDeviceInfo(msg, c.model ? c.model->info.id : std::string{});
+      if (c.model && (!listed || listed->id != c.model->info.id))
+        return std::format("{} is gone (switched off or unplugged)", c.model->info.name);
+      if (!c.model && listed && c.listedEmpty) return std::format("{} is back", listed->name);
+      c.listedEmpty = !listed;
+      c.deviceInfo = std::move(listed);
+    } else if (id == "Synchronize") {
+      c.pendingSync = std::move(msg);
+      c.pendingSince = Clock::now();
+    } else if ((id == "StoredPreset" || id == "RecalledPreset" || id == "DeletedPreset") && c.model &&
+               msg.value("presetType", std::string{}) == "scene") {
+      const auto kind = id == "StoredPreset"    ? SceneEvent::Kind::Stored
+                        : id == "DeletedPreset" ? SceneEvent::Kind::Deleted
+                                                : SceneEvent::Kind::Recalled;
+      events_.push(SceneEvent{c.model->info.id, kind, sceneName(msg.value("presetFile", std::string{}))});
+      if (kind != SceneEvent::Kind::Recalled) {
+        std::scoped_lock lock(mutex_);
+        queueSceneListLocked();
+      }
+    }
+    return std::nullopt;
+  }
+
+  // The scenes' list, when Tormix asked for it.
+  void handleFileData(const DeviceModel& model, const ucnet::Packet& packet) {
+    auto fd = ucnet::parseFileData(packet);
+    if (!fd) return;
+    {
+      std::scoped_lock lock(mutex_);
+      if (!sceneListRequests_.erase(fd->requestId)) return;
+    }
+    auto list = json::parse(fd->content, nullptr, false);
+    if (list.is_discarded()) return;
+    ScenesEvent ev{model.info.id, {}};
+    for (const auto& f : list.value("files", json::array()))
+      ev.scenes.push_back(sceneName(f.value("name", std::string{})));
+    events_.push(std::move(ev));
+  }
+
+  End checkPresence(Connection& c) {
+    if (Clock::now() - c.lastPresence < kPresenceInterval || (!c.model && !c.deviceInfo)) return std::nullopt;
+    c.lastPresence = Clock::now();
+    const auto& name = c.model ? c.model->info.name : c.deviceInfo->name;
+    const bool here = devicePresent_(name);
+    if (c.model) {
+      c.absent = here ? 0 : c.absent + 1;
+      if (c.absent >= 2) return std::format("{} is gone (switched off or unplugged)", name);
+    } else if (here && (c.heldBack || Clock::now() - c.connectedAt > kNoStateWait)) {
+      // Back: a fresh connection gets its state (ucdaemon doesn't send it to a connection
+      // made while the Quantum was off).
+      return std::format("{} is back", name);
+    }
+    return std::nullopt;
+  }
+
+  // Publishes the model once Synchronize is here (+ the device list, or after a grace period).
+  void publishModel(Connection& c) {
+    if (c.pendingSync && c.listedEmpty) c.pendingSync.reset();
+    if (c.pendingSync && c.deviceInfo && !devicePresent_(c.deviceInfo->name)) {  // switched off: its state is old
+      c.pendingSync.reset();
+      if (!c.heldBack)
+        log(LogEvent::Level::Info, std::format("{}: waiting for it in the system's audio devices (switched off?)", c.deviceInfo->name));
+      c.heldBack = true;
+    }
+    if (c.pendingSync && (c.deviceInfo || Clock::now() - c.pendingSince > kDeviceListGrace)) {
+      DeviceInfo info = c.deviceInfo.value_or(DeviceInfo{.id = "quantum-0", .name = "Quantum", .backend = "quantum"});
+      auto built = [&]() -> std::expected<DeviceModel, Error> {
+        try {
+          return buildModel(*c.pendingSync, std::move(info));
+        } catch (const json::exception& e) {
+          return std::unexpected(Error{Error::Code::Protocol, std::format("Synchronize: {}", e.what())});
+        }
+      }();
+      c.pendingSync.reset();
+      if (!built) {
+        log(LogEvent::Level::Error, built.error().message);
+      } else {
+        c.model = std::move(*built);
+        setDevice(*c.model);
+        events_.push(ConnectedEvent{*c.model});
+        std::scoped_lock lock(mutex_);
+        queueSceneListLocked();
+      }
+    }
+  }
+
+  // Meter datagrams (~340/s): drains them all, keeping the peak per slot.
+  void readMeters(Connection& c) {
+    while (true) {
+      auto m = c.udp.recv(c.buf, 0ms);
+      if (!m || *m == 0) break;
+      auto meters = ucnet::parseMeters(std::span<const std::byte>(c.buf.data(), *m));
+      if (!meters || !c.model) continue;
+      const std::size_t end = meters->offset + meters->levels.size();
+      if (c.meterPeaks.size() < end) c.meterPeaks.resize(end, 0.0f);
+      for (std::size_t i = 0; i < meters->levels.size(); ++i) {
+        float& peak = c.meterPeaks[meters->offset + i];
+        peak = std::max(peak, static_cast<float>(meters->levels[i]) / 65535.0f);
+      }
+      c.meterFresh = true;
+    }
+  }
+
+  // The peaks, about 30 times a second.
+  void publishMeters(Connection& c) {
+    // Only levels that came since the last event: on Windows ucdaemon sends the datagrams in
+    // batches every ~85 ms, and an event between two batches would show every meter silent.
+    // Nothing for a while (the stream stopped): the meters fall to silence.
+    if (c.model && !c.meterPeaks.empty() && Clock::now() - c.lastMeters >= kMeterInterval &&
+        (c.meterFresh || Clock::now() - c.lastMeters >= kMeterStale)) {
+      c.lastMeters = Clock::now();
+      c.meterFresh = false;
+      MetersEvent ev{c.model->info.id, {}};
+      const auto auxCount = static_cast<std::size_t>(std::ranges::count_if(c.model->mixes, [](const Mix& mx) { return mx.id != "main"; }));
+      ev.levels.reserve(c.meterPeaks.size());
+      for (std::size_t i = 0; i < c.meterPeaks.size(); ++i) {
+        ev.levels.push_back({meterId(i, c.model->inputs.size(), auxCount), c.meterPeaks[i]});
+        c.meterPeaks[i] = 0.0f;
+      }
+      events_.push(std::move(ev));
+    }
+  }
+
+  // Keep-alives, and what the commands queued (once the model is known).
+  End sendQueued(Connection& c) {
+    if (Clock::now() - c.lastKeepAlive >= kKeepAliveInterval) {
+      c.lastKeepAlive = Clock::now();
+      if (auto r = c.send(ucnet::makeKeepAlive(kClientDevices, ucnet::kEndpointDevices)); !r) return r.error().message;
+      if (auto r = c.send(ucnet::makeKeepAlive(kClientMixer, mixerEp_.load())); !r) return r.error().message;
+    }
+    std::vector<ucnet::Packet> out;
+    if (c.model) {
+      std::scoped_lock lock(mutex_);
+      out.swap(outgoing_);
+    }
+    for (const auto& packet : out)
+      if (auto r = c.send(packet); !r) return r.error().message;
+    return std::nullopt;
   }
 
   static std::string deviceIdOf(const json& device) {
