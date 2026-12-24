@@ -44,6 +44,7 @@ endforeach()
 
 add_executable(tormix MACOSX_BUNDLE
   main.cpp
+  main_window.cpp
   app.cpp
   app_commands.cpp
   app_devices_page.cpp

@@ -41,6 +41,7 @@
 #include "tormix/audio/instrument.hpp"
 #include "tormix/audio/plugins.hpp"
 #include "logo.hpp"
+#include "main_window.hpp"
 #include "ui_common.hpp"
 #include "platform_shell.hpp"
 #include "plugin_window.hpp"
@@ -344,61 +345,132 @@ int capturePlugin(const std::string& name, const std::filesystem::path& out) {
 }
 #endif
 
-// The main window's place and size between runs (window.txt in the settings folder): its
-// normal frame, and whether it was maximized or full screen.
 namespace {
-struct WindowFrame {
-  int x = 0, y = 0, w = 0, h = 0;
-  bool maximized = false, fullscreen = false;
-};
+#ifdef __APPLE__
+bool startedAtLogin(const Options& opts) { return opts.atLogin || tormix::desktop::startedAtLogin(); }
+#else
+bool startedAtLogin(const Options& opts) { return opts.atLogin; }
+#endif
 
-std::optional<WindowFrame> loadWindowFrame(const std::filesystem::path& file) {
-  std::ifstream in(file);
-  WindowFrame f;
-  int max = 0, full = 0;
-  if (!(in >> f.x >> f.y >> f.w >> f.h >> max >> full) || f.w < 400 || f.h < 300) return std::nullopt;
-  f.maximized = max != 0;
-  f.fullscreen = full != 0;
-  // Only where a screen is now (a display unplugged since: the default place).
-  int n = 0;
-  SDL_DisplayID* displays = SDL_GetDisplays(&n);
-  bool onScreen = false;
-  const SDL_Rect r{f.x, f.y, f.w, f.h};
-  for (int i = 0; i < n && !onScreen; ++i) {
-    SDL_Rect b{};
-    SDL_Rect cut{};
-    if (SDL_GetDisplayUsableBounds(displays[i], &b) && SDL_GetRectIntersection(&r, &b, &cut)) onScreen = cut.w >= 100 && cut.h >= 50;
+// A plug-in scan's child process: reads one VST3 file and prints what's in it (see
+// tormix::audio::plugins::scan).
+int probePlugin(const char* file) {
+  namespace plugins = tormix::audio::plugins;
+  const auto found = plugins::probe(file);
+  std::println("{}", plugins::probeOutput(found ? plugins::toJson(*found) : found.error()));
+  return found ? 0 : 1;
+}
+
+void setGlAttributes() {
+  // OpenGL 3.2 core everywhere: the oldest core profile (3.0 core is no profile at all).
+  // macOS also wants it forward compatible.
+#if defined(__APPLE__)
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+#endif
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
+  SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+}
+
+// The window with the logo as its (and, without an app bundle, the Dock's) icon, hidden.
+SDL_Window* createWindow() {
+  SDL_Window* window = SDL_CreateWindow("Tormix", 1280, 760,
+                                        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
+  if (!window) {
+    std::println(stderr, "SDL_CreateWindow failed: {}", SDL_GetError());
+    return nullptr;
   }
-  SDL_free(displays);
-  if (!onScreen) return std::nullopt;
-  return f;
+  constexpr int kIconPx = 512;
+  auto pixels = tormix::desktop::logoPixels(kIconPx, true);
+  if (SDL_Surface* icon = SDL_CreateSurfaceFrom(kIconPx, kIconPx, SDL_PIXELFORMAT_RGBA32, pixels.data(), kIconPx * 4)) {
+    SDL_SetWindowIcon(window, icon);
+    SDL_DestroySurface(icon);
+  }
+  return window;
 }
 
-// A window without a system frame (kOwnWindowButtons): its edges and corners resize it, except
-// maximised or in full screen. `p` in window coordinates.
-[[maybe_unused]] SDL_HitTestResult resizeEdgeAt(SDL_Window* w, const SDL_Point& p) {  // unused on macOS
-  if (SDL_GetWindowFlags(w) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN)) return SDL_HITTEST_NORMAL;
-  int ww = 0, wh = 0;
-  SDL_GetWindowSize(w, &ww, &wh);
-  const float scale = SDL_GetWindowDisplayScale(w) > 0 ? SDL_GetWindowDisplayScale(w) : 1.0f;
-  const int edge = static_cast<int>(6.0f * scale), corner = static_cast<int>(14.0f * scale);
-  const bool left = p.x < edge, right = p.x >= ww - edge, top = p.y < edge, bottom = p.y >= wh - edge;
-  const bool nearLeft = p.x < corner, nearRight = p.x >= ww - corner;
-  const bool nearTop = p.y < corner, nearBottom = p.y >= wh - corner;
-  if ((top && nearLeft) || (left && nearTop)) return SDL_HITTEST_RESIZE_TOPLEFT;
-  if ((top && nearRight) || (right && nearTop)) return SDL_HITTEST_RESIZE_TOPRIGHT;
-  if ((bottom && nearLeft) || (left && nearBottom)) return SDL_HITTEST_RESIZE_BOTTOMLEFT;
-  if ((bottom && nearRight) || (right && nearBottom)) return SDL_HITTEST_RESIZE_BOTTOMRIGHT;
-  if (top) return SDL_HITTEST_RESIZE_TOP;
-  if (bottom) return SDL_HITTEST_RESIZE_BOTTOM;
-  if (left) return SDL_HITTEST_RESIZE_LEFT;
-  if (right) return SDL_HITTEST_RESIZE_RIGHT;
-  return SDL_HITTEST_NORMAL;
+// Text at `px` pixels, drawn at its logical size.
+void loadFont(float px, float density) {
+  auto& io = ImGui::GetIO();
+  // Rasterize Roboto at the real pixel size; the atlas must not free our static data.
+  ImFontConfig cfg;
+  cfg.FontDataOwnedByAtlas = false;
+  cfg.OversampleH = 2;
+  cfg.OversampleV = 1;
+  cfg.PixelSnapH = true;
+  // Latin, plus the infinity sign of "-∞ dB" (a fader all the way down).
+  static ImVector<ImWchar> ranges;
+  if (ranges.empty()) {
+    ImFontGlyphRangesBuilder b;
+    b.AddRanges(io.Fonts->GetGlyphRangesDefault());
+    b.AddChar(0x221E);
+    b.BuildRanges(&ranges);
+  }
+  cfg.GlyphRanges = ranges.Data;
+  auto* data = const_cast<unsigned char*>(tormix_font_ui);
+  if (!io.Fonts->AddFontFromMemoryTTF(data, static_cast<int>(tormix_font_ui_size), px, &cfg)) {
+    ImFontConfig fallback;
+    fallback.SizePixels = px * 14.0f / tormix::theme::kTypeUiBody;
+    io.Fonts->AddFontDefault(&fallback);
+  }
+  io.FontGlobalScale = 1.0f / density;
 }
 
-void saveWindowFrame(const std::filesystem::path& file, const WindowFrame& f) {
-  if (f.w < 400 || f.h < 300) return;
-  (void)tormix::platform::writeFileAtomic(file, std::format("{} {} {} {} {} {}\n", f.x, f.y, f.w, f.h, f.maximized ? 1 : 0, f.fullscreen ? 1 : 0));
+// ImGui in the window; the scale some platforms want beside the pixel density (Windows 150%).
+void startImGui(SDL_Window* window, SDL_GLContext gl, const std::filesystem::path& dir) {
+  IMGUI_CHECKVERSION();
+  ImGui::CreateContext();
+  auto& io = ImGui::GetIO();
+  io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+  static const std::string iniPath = (dir / "imgui.ini").string();
+  io.IniFilename = iniPath.c_str();
+  // Crisp text on HiDPI: rasterize the font at pixel density, draw at logical size.
+  const float density = SDL_GetWindowPixelDensity(window) > 0 ? SDL_GetWindowPixelDensity(window) : 1.0f;
+  const float displayScale = SDL_GetWindowDisplayScale(window) > 0 ? SDL_GetWindowDisplayScale(window) : 1.0f;
+  const float uiScale = displayScale / density;
+  loadFont(tormix::theme::kTypeUiBody * density * uiScale, density);
+  applyStyle(uiScale);
+  ImGui_ImplSDL3_InitForOpenGL(window, gl);
+  ImGui_ImplOpenGL3_Init("#version 150");
+}
+
+// What the command line asked to open.
+void openAsked(tormix::desktop::App& app, const Options& opts) {
+  if (opts.view) app.setView(*opts.view);
+  if (opts.about) app.openAbout();
+  if (opts.controllerHelp) app.showControllerHelp();
+  if (opts.symbols) app.showSymbols();
+  if (opts.browse) app.browseSound();
+  if (!opts.track.empty()) app.selectRecorderTrack(opts.track);
+  if (opts.exportWindow) app.openExport(opts.exportKind);
+  if (!opts.projectPage.empty()) app.openProject(opts.projectPage);
+  if (!opts.settings.empty()) {
+    using P = tormix::desktop::App::Prefs;
+    const std::string& p = opts.settings;
+    app.unfoldRigSections = p == "devices-open";
+    app.openPrefs(p == "devices" || p == "devices-open" ? P::Devices : p == "midi" ? P::Midi : p == "audio" ? P::Audio : p == "calibration" ? P::Calibration : p == "controller" ? P::Controller
+                  : p == "daw" ? P::Daw : p == "shortcuts" ? P::Shortcuts : p == "hardware" ? P::Hardware : P::General);
+  }
+  if (opts.sysex) app.openSysex();
+  if (!opts.importSettings.empty()) app.importSettings(opts.importSettings);
+  if (!opts.importRig.empty()) app.importRigLater(opts.importRig);
+  if (opts.instruments) app.openInstruments();
+  if (opts.addDevice) app.openAddDevice();
+}
+
+// The app in its window, until it quits.
+int runApp(SDL_Window* window, SDL_GLContext gl, const Options& opts, const std::filesystem::path& dir) {
+  tormix::desktop::App app(opts.backends, opts.backendOptions, opts.layoutFile.empty() ? dir / "layout.json" : opts.layoutFile,
+                           opts.rigFile.empty() ? dir / "rig.json" : opts.rigFile, opts.midi);
+  openAsked(app, opts);
+  tormix::desktop::MainWindow main(window, gl, app,
+                                   {.frameFile = dir / "window.txt",
+                                    .screenshot = opts.screenshot,
+                                    .frames = opts.frames,
+                                    .atLogin = startedAtLogin(opts)});
+  main.run();
+  return 0;
 }
 }  // namespace
 
@@ -406,17 +478,8 @@ int main(int argc, char** argv) {
 #if defined(_WIN32)
   tormix::desktop::attachParentConsole();
 #endif
-  // A plug-in scan's child process: reads one VST3 file, prints what's in it, exits (see
-  // tormix::audio::plugins::scan). Before anything else starts: no window, no MIDI.
-  if (argc == 3 && std::string_view(argv[1]) == "--probe-plugin") {
-    auto found = tormix::audio::plugins::probe(argv[2]);
-    if (!found) {
-      std::println("{}", tormix::audio::plugins::probeOutput(found.error()));
-      return 1;
-    }
-    std::println("{}", tormix::audio::plugins::probeOutput(tormix::audio::plugins::toJson(*found)));
-    return 0;
-  }
+  // Before anything else starts: no window, no MIDI.
+  if (argc == 3 && std::string_view(argv[1]) == "--probe-plugin") return probePlugin(argv[2]);
   auto opts = parseArgs(std::span(argv, static_cast<std::size_t>(argc)));
   if (!opts) {
     std::println(stderr,
@@ -451,35 +514,13 @@ int main(int argc, char** argv) {
     std::println(stderr, "SDL_Init failed: {}", SDL_GetError());
     return 1;
   }
-  // OpenGL 3.2 core everywhere: the oldest core profile (3.0 core is no profile at all).
-  // macOS also wants it forward compatible.
-  const char* glsl = "#version 150";
-#if defined(__APPLE__)
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
-#endif
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
-  SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+  setGlAttributes();
 #ifdef TORMIX_HAS_PLUGIN_WINDOWS
   if (!opts->capturePlugin.empty()) return capturePlugin(opts->capturePlugin, opts->captureOut);
 #endif
 
-  SDL_Window* window = SDL_CreateWindow("Tormix", 1280, 760,
-                                        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
-  if (!window) {
-    std::println(stderr, "SDL_CreateWindow failed: {}", SDL_GetError());
-    return 1;
-  }
-  {
-    // The logo as the window's (and, without an app bundle, the Dock's) icon.
-    constexpr int kIconPx = 512;
-    auto pixels = tormix::desktop::logoPixels(kIconPx, true);
-    if (SDL_Surface* icon = SDL_CreateSurfaceFrom(kIconPx, kIconPx, SDL_PIXELFORMAT_RGBA32, pixels.data(), kIconPx * 4)) {
-      SDL_SetWindowIcon(window, icon);
-      SDL_DestroySurface(icon);
-    }
-  }
+  SDL_Window* window = createWindow();
+  if (!window) return 1;
   SDL_GLContext gl = SDL_GL_CreateContext(window);
   if (!gl) {
     std::println(stderr, "SDL_GL_CreateContext failed: {}", SDL_GetError());
@@ -488,311 +529,9 @@ int main(int argc, char** argv) {
   SDL_GL_MakeCurrent(window, gl);
   SDL_GL_SetSwapInterval(1);
 
-  IMGUI_CHECKVERSION();
-  ImGui::CreateContext();
-  auto& io = ImGui::GetIO();
-  io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
   const auto dir = prefDir();
-  static const std::string iniPath = (dir / "imgui.ini").string();
-  io.IniFilename = iniPath.c_str();
-
-  // Crisp text on HiDPI: rasterize the font at pixel density, draw at logical size.
-  const float density = SDL_GetWindowPixelDensity(window) > 0 ? SDL_GetWindowPixelDensity(window) : 1.0f;
-  const float displayScale = SDL_GetWindowDisplayScale(window) > 0 ? SDL_GetWindowDisplayScale(window) : 1.0f;
-  const float uiScale = displayScale / density;  // extra scaling some platforms want (e.g. Windows 150%)
-  {
-    // Rasterize Roboto at the real pixel size; the atlas must not free our static data.
-    ImFontConfig cfg;
-    cfg.FontDataOwnedByAtlas = false;
-    cfg.OversampleH = 2;
-    cfg.OversampleV = 1;
-    cfg.PixelSnapH = true;
-    // Latin, plus the infinity sign of "-∞ dB" (a fader all the way down).
-    static ImVector<ImWchar> ranges;
-    if (ranges.empty()) {
-      ImFontGlyphRangesBuilder b;
-      b.AddRanges(io.Fonts->GetGlyphRangesDefault());
-      b.AddChar(0x221E);
-      b.BuildRanges(&ranges);
-    }
-    cfg.GlyphRanges = ranges.Data;
-    const float px = tormix::theme::kTypeUiBody * density * uiScale;
-    auto* data = const_cast<unsigned char*>(tormix_font_ui);
-    if (!io.Fonts->AddFontFromMemoryTTF(data, static_cast<int>(tormix_font_ui_size), px, &cfg)) {
-      ImFontConfig fallback;
-      fallback.SizePixels = 14.0f * density * uiScale;
-      io.Fonts->AddFontDefault(&fallback);
-    }
-    io.FontGlobalScale = 1.0f / density;
-  }
-  applyStyle(uiScale);
-
-  ImGui_ImplSDL3_InitForOpenGL(window, gl);
-  ImGui_ImplOpenGL3_Init(glsl);
-
-  {
-    const auto layoutFile = opts->layoutFile.empty() ? dir / "layout.json" : opts->layoutFile;
-    const auto rigFile = opts->rigFile.empty() ? dir / "rig.json" : opts->rigFile;
-    tormix::desktop::App app(opts->backends, opts->backendOptions, layoutFile, rigFile, opts->midi);
-    if (opts->view) app.setView(*opts->view);
-    if (opts->about) app.openAbout();
-    if (opts->controllerHelp) app.showControllerHelp();
-    if (opts->symbols) app.showSymbols();
-    if (opts->browse) app.browseSound();
-    if (!opts->track.empty()) app.selectRecorderTrack(opts->track);
-    if (opts->exportWindow) app.openExport(opts->exportKind);
-    if (!opts->projectPage.empty()) app.openProject(opts->projectPage);
-    if (!opts->settings.empty()) {
-      using P = tormix::desktop::App::Prefs;
-      const std::string& p = opts->settings;
-      app.unfoldRigSections = p == "devices-open";
-      app.openPrefs(p == "devices" || p == "devices-open" ? P::Devices : p == "midi" ? P::Midi : p == "audio" ? P::Audio : p == "calibration" ? P::Calibration : p == "controller" ? P::Controller
-                    : p == "daw" ? P::Daw : p == "shortcuts" ? P::Shortcuts : p == "hardware" ? P::Hardware : P::General);
-    }
-    if (opts->sysex) app.openSysex();
-    if (!opts->importSettings.empty()) app.importSettings(opts->importSettings);
-    if (!opts->importRig.empty()) app.importRigLater(opts->importRig);
-    if (opts->instruments) app.openInstruments();
-    if (opts->addDevice) app.openAddDevice();
-    tormix::desktop::routeAboutMenu([&app] { app.openAbout(); });
-    // No system title bar: the toolbar is the top of the window. Dragging an empty part of it
-    // moves the window; double-clicking does what a title bar does (macOS: System Settings;
-    // Windows does it itself). Off the Mac the window has no frame: its edges resize it.
-    tormix::desktop::useCustomTitleBar(window);
-    SDL_SetWindowHitTest(
-        window,
-        [](SDL_Window* w, const SDL_Point* p, void* data) -> SDL_HitTestResult {
-          const auto* a = static_cast<const tormix::desktop::App*>(data);
-          if constexpr (tormix::desktop::kOwnWindowButtons) {
-            if (const auto edge = resizeEdgeAt(w, *p); edge != SDL_HITTEST_NORMAL) return edge;
-          }
-          if (!a->titleBarAt(static_cast<float>(p->x), static_cast<float>(p->y))) return SDL_HITTEST_NORMAL;
-          if (tormix::desktop::isDoubleClick()) {
-            tormix::desktop::titleBarDoubleClick(w);
-            return SDL_HITTEST_NORMAL;
-          }
-          return SDL_HITTEST_DRAGGABLE;
-        },
-        &app);
-    if constexpr (tormix::desktop::kOwnWindowButtons) {
-      tormix::desktop::systemMaximizeButton(
-          window, [&app](float x, float y) { return app.maximizeButtonAt(x, y); },
-          [&app](int state) { app.setMaximizeButtonState(state); },
-          [window] { tormix::desktop::titleBarDoubleClick(window); });
-    }
-    // In the menu bar: with the window closed Tormix keeps routing MIDI and driving the
-    // controller; its icon in the menu bar opens the window again or quits.
-    static bool openWindow = false, quit = false;
-    bool shown = false;
-    // Shown, or brought back from the taskbar and to the front.
-    auto show = [&] {
-#if defined(__linux__)
-      tormix::desktop::raiseWindow(window);
-#else
-      SDL_ShowWindow(window);
-      if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(window);
-      SDL_RaiseWindow(window);
-#endif
-      tormix::desktop::showInDock(true);
-      shown = true;
-    };
-    auto hide = [&] {
-      SDL_HideWindow(window);
-      tormix::desktop::showInDock(false);
-      shown = false;
-    };
-    // The tray icon while Tormix keeps running with its window closed (platform_shell.hpp).
-    bool tray = false;
-    auto updateTray = [&] {
-      if (app.keepRunning() == tray) return;
-      if (tray) {
-        tormix::desktop::hideTrayIcon();
-        tray = false;
-        return;
-      }
-      constexpr int kTrayPx = 64;  // drawn at 22 points in the Mac's menu bar
-      tray = tormix::desktop::showTrayIcon(tormix::desktop::logoPixels(kTrayPx, false), kTrayPx,
-                                           [] { openWindow = true; }, [] { quit = true; });
-    };
-    // Started by the login: straight to the menu bar (macOS) or the tray.
-#ifdef __APPLE__
-    const bool atLogin = opts->atLogin || tormix::desktop::startedAtLogin();
-#else
-    const bool atLogin = opts->atLogin;
-#endif
-    const bool startHidden = app.keepRunning() && opts->screenshot.empty() && atLogin;
-    tormix::desktop::onReopen([] { openWindow = true; });
-    // Where the window was last time (not for screenshots: those keep the default size).
-    const bool keepFrame = opts->screenshot.empty();
-    const auto frameFile = dir / "window.txt";
-    WindowFrame winFrame{};
-    SDL_GetWindowPosition(window, &winFrame.x, &winFrame.y);
-    SDL_GetWindowSize(window, &winFrame.w, &winFrame.h);
-    const auto saved = keepFrame ? loadWindowFrame(frameFile) : std::nullopt;
-    if (saved) {
-      winFrame = *saved;
-      SDL_SetWindowSize(window, winFrame.w, winFrame.h);
-      SDL_SetWindowPosition(window, winFrame.x, winFrame.y);
-    }
-    // Wayland tells no program where its window is: on KDE KWin does (keepWindowPlace), and
-    // puts it back there when it is shown.
-    bool placeFromKwin = false;
-#if defined(__linux__)
-    if (keepFrame && std::string_view(SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "") == "wayland") {
-      std::optional<std::pair<int, int>> at;
-      if (saved && (saved->x != 0 || saved->y != 0)) at = std::pair{saved->x, saved->y};  // 0,0: from before, unknown
-      placeFromKwin = tormix::desktop::keepWindowPlace(at, [&winFrame, window](int x, int y) {
-        if (SDL_GetWindowFlags(window) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) return;
-        winFrame.x = x;
-        winFrame.y = y;
-      });
-    }
-#endif
-    // Closed while Tormix keeps running in the tray: hidden. Where a hidden window comes back
-    // wherever the desktop puts it (Wayland without KWin's help: GNOME centers it), minimized
-    // instead, which keeps its place and size; the tray's "Open Tormix" brings it back either way.
-    const bool hideLosesPlace =
-        std::string_view(SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "") == "wayland" && !placeFromKwin;
-    auto putAway = [&] {
-      if (hideLosesPlace) SDL_MinimizeWindow(window);
-      else hide();
-    };
-    // The normal frame follows the window while it is neither maximized nor full screen.
-    auto noteFrame = [&] {
-      const auto flags = SDL_GetWindowFlags(window);
-      winFrame.maximized = (flags & SDL_WINDOW_MAXIMIZED) != 0;
-      winFrame.fullscreen = (flags & SDL_WINDOW_FULLSCREEN) != 0;
-      if (winFrame.maximized || winFrame.fullscreen || (flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN))) return;
-      if (!placeFromKwin) SDL_GetWindowPosition(window, &winFrame.x, &winFrame.y);
-      SDL_GetWindowSize(window, &winFrame.w, &winFrame.h);
-    };
-    auto keepWindowFrame = [&] {
-      if (keepFrame) saveWindowFrame(frameFile, winFrame);
-    };
-    // Started by the login there may be no tray yet: the desktop brings it up at the same time.
-    // Without one after a while the window comes up, or Tormix couldn't be reached at all.
-    constexpr auto kWaitForTray = std::chrono::seconds(25);
-    auto trayBy = startHidden ? std::optional(std::chrono::steady_clock::now() + kWaitForTray) : std::nullopt;
-    if (startHidden) hide();
-    else show();
-    if (saved && saved->maximized) SDL_MaximizeWindow(window);
-    if (saved && saved->fullscreen) SDL_SetWindowFullscreen(window, true);
-
-    std::string title;
-    bool running = true;
-    auto quitUnlessBusy = [&] {
-      if (app.mayQuit()) running = false;
-      else show();  // it asks in the window
-    };
-    int frame = 0;
-    while (running) {
-      updateTray();
-      if (tray || shown) trayBy.reset();
-      if (trayBy && std::chrono::steady_clock::now() >= *trayBy) show();
-#if defined(__linux__)
-      // Plug-in windows and the plug-ins' own descriptors and timers: Linux has no system loop
-      // for them, this is it (plugin_window.hpp, audio::runLoop).
-      tormix::desktop::pumpPluginWindows();
-      tormix::audio::runLoop(0);
-#endif
-      SDL_Event e;
-      while (SDL_PollEvent(&e)) {
-        ImGui_ImplSDL3_ProcessEvent(&e);
-        if (e.type == SDL_EVENT_QUIT) quitUnlessBusy();
-        if (e.window.windowID == SDL_GetWindowID(window) &&
-            (e.type == SDL_EVENT_WINDOW_MOVED || e.type == SDL_EVENT_WINDOW_RESIZED || e.type == SDL_EVENT_WINDOW_MAXIMIZED ||
-             e.type == SDL_EVENT_WINDOW_RESTORED || e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || e.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN))
-          noteFrame();
-        if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == SDL_GetWindowID(window)) {
-          keepWindowFrame();
-          if (app.keepRunning() && tray) putAway();
-          else quitUnlessBusy();
-        }
-      }
-      if (std::exchange(quit, false)) quitUnlessBusy();
-      if (app.takeQuit()) running = false;
-      // A button the app saw go down but never come up (its release went to a window drag,
-      // or happened outside): let go of it, or every later click on a control is ignored.
-      {
-        auto& imio = ImGui::GetIO();
-        const SDL_MouseButtonFlags real = SDL_GetGlobalMouseState(nullptr, nullptr);
-        constexpr std::array<SDL_MouseButtonFlags, 3> kMask{SDL_BUTTON_LMASK, SDL_BUTTON_RMASK, SDL_BUTTON_MMASK};
-        for (int b = 0; b < 3; ++b)
-          if (imio.MouseDown[b] && !(real & kMask[static_cast<std::size_t>(b)])) imio.AddMouseButtonEvent(b, false);
-      }
-      if (std::exchange(openWindow, false)) show();  // opened again
-      // Not drawn (closed, or in the Dock): the rest goes on, at about 100 updates a second.
-      if (!shown || (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) {
-        app.update();
-        SDL_Delay(10);
-        continue;
-      }
-      app.update();
-      switch (app.takeWindowRequest()) {
-        case tormix::desktop::App::WindowRequest::FullScreen:
-          SDL_SetWindowFullscreen(window, (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) == 0);
-          break;
-        case tormix::desktop::App::WindowRequest::Close:  // as the window's close button
-          if (app.keepRunning() && tray) putAway();
-          else quitUnlessBusy();
-          break;
-        case tormix::desktop::App::WindowRequest::Minimize: SDL_MinimizeWindow(window); break;
-        case tormix::desktop::App::WindowRequest::Maximize:
-          if (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) SDL_RestoreWindow(window);
-          else SDL_MaximizeWindow(window);
-          break;
-        case tormix::desktop::App::WindowRequest::None: break;
-      }
-      if (auto t = app.windowTitle(); t != title) {
-        title = t;
-        SDL_SetWindowTitle(window, title.c_str());
-      }
-
-      ImGui_ImplOpenGL3_NewFrame();
-      ImGui_ImplSDL3_NewFrame();
-      ImGui::NewFrame();
-      // The window buttons sit in the toolbar's first row; the toolbar starts after them.
-      app.toolbarBand().leadingInset = tormix::desktop::placeWindowButtons(window, app.toolbarBand().rowBottom);
-      if constexpr (tormix::desktop::kOwnWindowButtons) {
-        const auto flags = SDL_GetWindowFlags(window);
-        app.setWindowButtons((flags & SDL_WINDOW_FULLSCREEN) == 0, (flags & SDL_WINDOW_MAXIMIZED) != 0);
-      }
-      app.draw();
-      ImGui::Render();
-
-#ifdef TORMIX_HAS_PLUGIN_WINDOWS
-      // A plug-in window that draws with OpenGL (CS-80 V4) makes its own context current on this
-      // thread and leaves it so; SDL doesn't notice (it skips a MakeCurrent it thinks is done), and
-      // the window would show its last frame for good. Make ours current again, for real.
-      SDL_GL_MakeCurrent(window, nullptr);
-      SDL_GL_MakeCurrent(window, gl);
-#endif
-      int fbW = 0, fbH = 0;
-      SDL_GetWindowSizeInPixels(window, &fbW, &fbH);
-      glViewport(0, 0, fbW, fbH);
-      glClearColor(0.08f, 0.08f, 0.09f, 1.0f);
-      glClear(GL_COLOR_BUFFER_BIT);
-      ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-
-      if (!opts->screenshot.empty() && ++frame >= opts->frames) {
-        if (auto r = tormix::desktop::writeFramebufferPng(opts->screenshot, fbW, fbH); !r)
-          std::println(stderr, "screenshot failed: {}", r.error());
-        else
-          std::println("wrote {} ({}x{})", opts->screenshot.string(), fbW, fbH);
-        running = false;
-      }
-      SDL_GL_SwapWindow(window);
-    }
-    keepWindowFrame();
-#if defined(__linux__)
-    if (placeFromKwin) tormix::desktop::forgetWindowPlace();
-#endif
-    if (tray) tormix::desktop::hideTrayIcon();
-    tormix::desktop::onReopen({});
-    tormix::desktop::routeAboutMenu({});  // the app goes away with this scope
-    SDL_SetWindowHitTest(window, nullptr, nullptr);
-    tormix::desktop::systemMaximizeButton(window, {}, {}, {});
-  }
+  startImGui(window, gl, dir);
+  const int result = runApp(window, gl, *opts, dir);
 
   ImGui_ImplOpenGL3_Shutdown();
   ImGui_ImplSDL3_Shutdown();
@@ -800,5 +539,5 @@ int main(int argc, char** argv) {
   SDL_GL_DestroyContext(gl);
   SDL_DestroyWindow(window);
   SDL_Quit();
-  return 0;
+  return result;
 }
