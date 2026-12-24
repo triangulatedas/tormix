@@ -51,8 +51,12 @@ std::string pairLabel(int k, int outputs) {
 struct UsbSource {
   std::string_view device;  // in audio::SystemDevice::name ("Soundcraft: Notepad-8FX" on the Mac, "Speakers (Notepad-8FX)" on Windows)
   std::uint16_t vendor, product;
-  std::vector<std::pair<std::uint8_t, std::string>> choices;  // what the device takes, its name
-  std::size_t loops = 0;                                       // the choice that carries the computer's playback
+  struct Choice {
+    std::uint8_t code;  // what the device takes
+    std::string name;
+  };
+  std::vector<Choice> choices;
+  std::size_t loops = 0;  // the choice that carries the computer's playback
 };
 // Why In 1/2 are blocked with choice `index`; "" when they aren't.
 std::string_view blockedWhy(const UsbSource& u, std::size_t index) {
@@ -178,7 +182,7 @@ DeviceModel makeSystemModel(const DeviceShape& d) {
   if (const auto* u = usbSourceOf(d.name)) {
     addParam(m, "device.usbSource", ParamKind::Enum, 0.0f, 0, 1, {}, Curve::Linear, "USB source", "Device");
     auto& labels = m.find("device.usbSource")->info.enumLabels;
-    for (const auto& c : u->choices) labels.push_back(std::format("{} to In 1/2", c.second));
+    for (const auto& c : u->choices) labels.push_back(std::format("{} to In 1/2", c.name));
     // Why an input can't be heard ("" = it can): read-only, set with the source.
     for (int n = 1; n <= std::min(2, ins); ++n)
       addParam(m, std::format("input.{}.blocked", n), ParamKind::Text, std::string(blockedWhy(*u, 0)), 0, 1, {}, Curve::Linear, {}, {}, true);

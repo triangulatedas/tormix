@@ -897,7 +897,7 @@ TEST_CASE("wav: a file cut short while being written reads to its end - RF64 rea
   };
   // As left by a crash: the sizes still 0 (data at bytes 76..79).
   auto crashed = bytes;
-  std::fill(crashed.begin() + 76, crashed.begin() + 80, 0);
+  std::fill(crashed.begin() + 76, crashed.begin() + 80, '\0');
   write("crashed.wav", crashed);
   const auto c = loadWav(dir / "crashed.wav");
   REQUIRE(c);

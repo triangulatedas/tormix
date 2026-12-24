@@ -2,6 +2,7 @@
 #include <fstream>
 
 #include <algorithm>
+#include <cstddef>
 #include <functional>
 
 #include <nlohmann/json.hpp>
@@ -1273,7 +1274,7 @@ std::vector<std::uint32_t> runClock(MidiClock& c, const TapeTempo& tempo, double
   return got;
 }
 
-long count(const std::vector<std::uint32_t>& v, std::uint32_t s) { return std::count(v.begin(), v.end(), s); }
+std::ptrdiff_t count(const std::vector<std::uint32_t>& v, std::uint32_t s) { return std::count(v.begin(), v.end(), s); }
 
 }  // namespace
 

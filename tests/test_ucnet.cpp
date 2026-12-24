@@ -143,9 +143,9 @@ TEST_CASE("UM announces the UDP port little-endian with src 0") {
 TEST_CASE("ZM payload is u32 compressed size + zlib JSON") {
   // Large and repetitive, so it inflates to far more than the compressed size.
   std::string json = R"({"id": "Synchronize","pad": ")" + std::string(100000, 'x') + R"("})";
-  uLongf compLen = compressBound(json.size());
+  uLongf compLen = compressBound(static_cast<uLong>(json.size()));
   std::vector<Bytef> comp(compLen);
-  REQUIRE(compress(comp.data(), &compLen, reinterpret_cast<const Bytef*>(json.data()), json.size()) == Z_OK);
+  REQUIRE(compress(comp.data(), &compLen, reinterpret_cast<const Bytef*>(json.data()), static_cast<uLong>(json.size())) == Z_OK);
   Packet p{.type = "ZM", .src = 0x65, .dst = 0x6a, .payload = {}};
   const auto n = static_cast<std::uint32_t>(compLen);
   for (int i = 0; i < 4; ++i) p.payload.push_back(std::byte((n >> (8 * i)) & 0xFF));

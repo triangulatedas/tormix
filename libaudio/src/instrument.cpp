@@ -226,10 +226,10 @@ class Handler : public IComponentHandler, public IUnitHandler {
     listsChanged = true;
     return kResultOk;
   }
-  tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
-    if (FUnknownPrivate::iidEqual(iid, IComponentHandler::iid) || FUnknownPrivate::iidEqual(iid, FUnknown::iid)) {
+  tresult PLUGIN_API queryInterface(const TUID wanted, void** obj) override {
+    if (FUnknownPrivate::iidEqual(wanted, IComponentHandler::iid) || FUnknownPrivate::iidEqual(wanted, FUnknown::iid)) {
       *obj = static_cast<IComponentHandler*>(this);
-    } else if (FUnknownPrivate::iidEqual(iid, IUnitHandler::iid)) {
+    } else if (FUnknownPrivate::iidEqual(wanted, IUnitHandler::iid)) {
       *obj = static_cast<IUnitHandler*>(this);
     } else {
       *obj = nullptr;

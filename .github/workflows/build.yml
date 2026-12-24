@@ -57,7 +57,6 @@ jobs:
       - name: Test
         run: $AS_BUILDER ctest --test-dir build --output-on-failure -j "$(nproc)"
 
-  # Warnings aren't errors here: Tormix hasn't been built with TORMIX_WERROR by MSVC.
   windows:
     name: Windows
     runs-on: windows-2025-vs2026
@@ -76,7 +75,7 @@ jobs:
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set "VS=%%i"
           call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo || exit /b 1
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DTORMIX_WERROR=ON || exit /b 1
           cmake --build build || exit /b 1
       - name: Test
         run: ctest --test-dir build --output-on-failure -j %NUMBER_OF_PROCESSORS%

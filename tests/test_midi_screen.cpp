@@ -47,7 +47,7 @@ TEST_CASE("screen: a PNG zlib and a viewer can read") {
   const auto idatLen = get32(png, 33);
   CHECK(std::string(png.begin() + 37, png.begin() + 41) == "IDAT");
   std::vector<std::uint8_t> raw(2 * (1 + 9));
-  uLongf rawLen = raw.size();
+  auto rawLen = static_cast<uLongf>(raw.size());
   REQUIRE(uncompress(raw.data(), &rawLen, png.data() + 41, idatLen) == Z_OK);
   CHECK(rawLen == raw.size());
   CHECK(raw == std::vector<std::uint8_t>{0, 0x10, 0x20, 0x30, 0x10, 0x20, 0x30, 0x10, 0x20, 0x30,
