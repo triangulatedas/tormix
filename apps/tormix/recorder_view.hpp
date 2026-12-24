@@ -13,8 +13,10 @@
 #include <functional>
 #include <future>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -22,6 +24,7 @@
 
 #include "tormix/midi/deck.hpp"
 #include "tormix/audio/encode.hpp"
+#include "tormix/audio/find_notes.hpp"
 #include "tormix/audio/instrument.hpp"
 #include "tormix/midi/reel.hpp"
 #include "tape_export.hpp"
@@ -170,6 +173,8 @@ class RecorderView {
       double rate = 48000;
     };
     std::function<Samples(const std::string& file)> samples;
+    // The take file itself, for finding its notes in the background (null until loaded).
+    std::function<std::shared_ptr<const audio::Sound>(const std::string& file)> sound;
     // Playback levels (0..1) after the fader: a track's, and the whole tape's.
     std::function<float(const std::string& track)> playLevel;
     std::function<float()> masterLevel;
@@ -186,6 +191,7 @@ class RecorderView {
     std::function<std::optional<Mix>(const std::string& track)> mix;
     std::function<void(const std::string& track, int volume)> setVolume;
     std::function<void(const std::string& track, int pan)> setPan;
+    std::function<int(const std::string& track)> channel;  // the MIDI channel it plays on
     std::function<void(const std::string& track, const std::string& kind)> setKind;  // its symbol (midi::Track::kind)
     std::function<void(const std::string& track)> openSound;  // its instrument's sound browser (or window)
     std::function<std::uint32_t(const std::string& track)> activity;
@@ -523,6 +529,23 @@ class RecorderView {
   // export's result.
   void startExport(std::function<tape_export::Result()> job);
   std::future<std::string> exporting_;  // the status line when done
+  // Notes from audio (docs/RECORDER.md): an audio take's notes, found in the background, as a
+  // new take on a MIDI track. One at a time; another reel opened meanwhile drops it.
+  struct NoteSearch {
+    std::string from, to, reel;  // the audio track, the MIDI track, the reel it was asked in
+    double at = 0, length = 0;   // the take on the tape
+    // Asks the search to stop before waiting for it (~future), so quitting doesn't hang on it.
+    std::stop_source stop;
+    std::future<std::vector<audio::FoundNote>> notes;
+    NoteSearch() = default;
+    NoteSearch(const NoteSearch&) = delete;
+    NoteSearch& operator=(const NoteSearch&) = delete;
+    ~NoteSearch() { stop.request_stop(); }
+  };
+  std::unique_ptr<NoteSearch> noteSearch_;
+  void findNotesMenu(const Track& t, const Track::Box& take);  // in the take's right-click menu
+  void findNotes(const Track& t, const Track::Box& take, audio::Voices voices, const std::string& to);
+  void updateNoteSearch();
   // Renames the open reel (its folder too); "" when done, else why not.
   std::string renameReel(const std::string& name);
   // Moves a reel's folder to the Trash; the open reel is saved first, and the newest other

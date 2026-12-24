@@ -1068,6 +1068,11 @@ std::optional<MidiView::TrackMix> MidiView::trackMix(const std::string& id) cons
   return m;
 }
 
+int MidiView::trackChannel(const std::string& id) const {
+  const auto* t = rig_.track(id);
+  return t ? midi::setupChannel(*t) : 1;
+}
+
 void MidiView::setTrackVolume(const std::string& id, int volume) {
   auto it = std::ranges::find(rig_.tracks, id, &midi::Track::id);
   if (it == rig_.tracks.end() || it->volume == std::clamp(volume, 0, 127)) return;

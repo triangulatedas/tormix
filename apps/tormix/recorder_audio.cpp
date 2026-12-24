@@ -295,9 +295,9 @@ float RecorderAudio::playLevel(const std::string& track) const {
   return it == playLevels_.end() ? 0.0f : it->second;
 }
 
-const audio::Sound* RecorderAudio::sound(const std::string& file) const {
+std::shared_ptr<const audio::Sound> RecorderAudio::sound(const std::string& file) const {
   auto it = files_.find(folder_ / file);
-  return it == files_.end() || !it->second.ready ? nullptr : it->second.loaded.sound.get();
+  return it == files_.end() || !it->second.ready ? nullptr : it->second.loaded.sound;
 }
 
 std::string RecorderAudio::problem(const std::string& track) const {

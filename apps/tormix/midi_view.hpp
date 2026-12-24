@@ -100,6 +100,7 @@ class MidiView {
     std::optional<int> volume, pan;
   };
   [[nodiscard]] std::optional<TrackMix> trackMix(const std::string& id) const;
+  [[nodiscard]] int trackChannel(const std::string& id) const;  // the MIDI channel it plays on (midi::setupChannel)
   void setTrackVolume(const std::string& id, int volume);
   void setTrackPan(const std::string& id, int pan);
   void setTrackKind(const std::string& id, const std::string& kind);  // its symbol (the recorder sets it too)

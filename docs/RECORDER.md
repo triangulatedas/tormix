@@ -196,6 +196,27 @@ bars mode). Hold Cmd for no snapping.
 - **Combine** (toolbar or right-click; segments in one clip): the segments become the clip's
   only take, on lane 1. Its other takes go, and what was outside the segments with them.
 
+### Notes from audio
+
+Right-click an audio clip or take > *Find its notes*: Tormix works out what was played and puts it on the
+MIDI track you choose, as a new take where the audio is. The audio is not touched; Cmd+Z takes the
+notes away again. It runs in the background (a second or two for minutes of audio).
+
+| Choose | For |
+|---|---|
+| *One at a time* | voice, bass, a lead: never two notes at once. Vibrato stays one note |
+| *Chords* | piano, electric piano, guitar |
+
+- Starts and lengths are as played, nothing is quantised. Velocities follow the notes' levels
+  against the loudest in the take. Pitch bend and the sustain pedal are not written: a note held
+  by the pedal is as long as it sounds.
+- An instrument tuned a little off (30 cents, say) still gives the keys played.
+- It is a good first draft, not a perfect one: expect a stray or missing note here and there.
+  Clean recordings of one instrument work best. Piano, electric piano, nylon guitar and bass come
+  out nearly right; steel and electric guitar chords get some extra octaves. Bowed and slow sounds
+  start less exactly, and string sections and drawbar organs (their drawbars sound other pitches)
+  come out poorly as chords. Drums and full mixes don't work.
+
 ### Control lanes
 
 Each MIDI track has a control lane under its notes, hidden until opened from the header. A
@@ -300,6 +321,7 @@ Moving the folder there moves every reel.
 | The tape on its own 1 ms thread, fed by the engine's track tap; MIDI clock out | `libmidi/.../deck.hpp`, `midi_clock.hpp` |
 | Reel files: `reel.json`, SMF read and write | `libmidi/.../reel.hpp`, `libmidi/src/reel.cpp` |
 | Audio recording and playback in the stream; WAV files; the click | `libaudio/.../audio_tape.hpp`, `libaudio/src/audio_tape.cpp` |
+| Finding a recording's notes | `libaudio/.../find_notes.hpp`, `libaudio/src/find_notes.cpp`; scored with `tools/make_note_recordings.py`, `tools/make_sung_recordings.py` and `tools/score_notes.py` |
 | Audio tracks in the app: input matching, file loading, waveforms | `apps/tormix/recorder_audio.*` |
 | USB loopback sends | `apps/tormix/loopback_sends.*` |
 | The view | `apps/tormix/recorder_view.*`, `recorder_lanes.cpp`, `recorder_toolbar.cpp`, `recorder_mixer.cpp` |

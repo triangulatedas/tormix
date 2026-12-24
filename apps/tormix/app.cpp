@@ -87,9 +87,10 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
   recorder_.audio.level = [this](const std::string& track) { return midi_->recorderAudio().level(track); };
   recorder_.audio.samples = [this](const std::string& file) {
     RecorderView::AudioSide::Samples out;
-    if (const auto* s = midi_->recorderAudio().sound(file)) out = {s->samples.data(), s->frames(), s->channels, static_cast<double>(s->rate)};
+    if (const auto s = midi_->recorderAudio().sound(file)) out = {s->samples.data(), s->frames(), s->channels, static_cast<double>(s->rate)};
     return out;
   };
+  recorder_.audio.sound = [this](const std::string& file) { return midi_->recorderAudio().sound(file); };
   recorder_.audio.playLevel = [this](const std::string& track) { return midi_->recorderAudio().playLevel(track); };
   recorder_.audio.masterLevel = [this] { return midi_->recorderAudio().masterLevel(); };
   recorder_.midiSide.mix = [this](const std::string& track) -> std::optional<RecorderView::MidiSide::Mix> {
@@ -99,6 +100,7 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
   };
   recorder_.midiSide.setVolume = [this](const std::string& track, int v) { midi_->setTrackVolume(track, v); };
   recorder_.midiSide.setPan = [this](const std::string& track, int v) { midi_->setTrackPan(track, v); };
+  recorder_.midiSide.channel = [this](const std::string& track) { return midi_->trackChannel(track); };
   recorder_.midiSide.setKind = [this](const std::string& track, const std::string& kind) { midi_->setTrackKind(track, kind); };
   recorder_.midiSide.openSound = [this](const std::string& track) { midi_->openSoundBrowser(track); };
   recorder_.midiSide.activity = [this](const std::string& track) { return midi_->trackActivity(track); };

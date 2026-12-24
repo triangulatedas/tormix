@@ -621,6 +621,7 @@ void RecorderView::handleLane(Track& t, ImVec2 a, ImVec2 b, float x0) {
                             std::ranges::any_of(t.takes, [&](const Track::Box& o) { return o.clip == k->clip && o.id != k->id; });
         if (ImGui::MenuItem("Set as comp", nullptr, false, k != t.takes.end() && (others || k->lane != 1))) setAsComp(t.id, one->take);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("This take becomes the clip: its other takes are deleted");
+        if (k != t.takes.end() && t.kind == Track::Kind::Audio) findNotesMenu(t, *k);
       }
       ImGui::Separator();
       if (ImGui::MenuItem("Copy", menuKey("Cmd+C").c_str())) copySelection(false);
@@ -637,6 +638,15 @@ void RecorderView::handleLane(Track& t, ImVec2 a, ImVec2 b, float x0) {
       if (ImGui::MenuItem("Copy", menuKey("Cmd+C").c_str(), false, t.kind == Track::Kind::Midi)) copySelection(false);
       if (ImGui::MenuItem("Cut", menuKey("Cmd+X").c_str(), false, t.kind == Track::Kind::Midi)) copySelection(true);
       pasteMenuItem();
+      if (t.kind == Track::Kind::Audio) {
+        // The take that plays where the mouse was: the newest there (snapping may have moved
+        // the time just outside the clip: then the clip's newest).
+        const Track::Box* under = nullptr;
+        for (const auto& k : t.takes)
+          if (k.clip == selClip_ && (!under || (menuAt_ >= k.begin && menuAt_ <= k.end) || !(menuAt_ >= under->begin && menuAt_ <= under->end)))
+            under = &k;
+        if (under) findNotesMenu(t, *under);
+      }
       if (ImGui::MenuItem("Delete the clip (all its takes)", "Backspace")) deleteSelected();
     }
     ImGui::EndPopup();
@@ -647,6 +657,7 @@ void RecorderView::handleLane(Track& t, ImVec2 a, ImVec2 b, float x0) {
     else {
       if (ImGui::MenuItem("Cut at the playhead", "C", false, playhead_ > it->begin && playhead_ < it->end))
         editTape([&](midi::Tape& tape) { return tape.cutTake(t.id, it->id, playhead_); });
+      if (t.kind == Track::Kind::Audio) findNotesMenu(t, *it);
       if (ImGui::MenuItem("Delete the pre-recording", nullptr, false, it->pre > it->begin + 0.01))
         editTape([&](midi::Tape& tape) { return tape.deletePre(t.id, it->id); });
       const bool others = std::ranges::any_of(t.takes, [&](const Track::Box& o) { return o.clip == it->clip && o.id != it->id; });

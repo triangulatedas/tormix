@@ -1,0 +1,119 @@
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <random>
+#include <stop_token>
+#include <vector>
+
+#include "tormix/audio/find_notes.hpp"
+
+using namespace tormix::audio;
+
+namespace {
+
+struct Played {
+  double start, end;
+  int key;
+  double level = 0.2;
+};
+
+// Plucked-string-like notes: ten partials, falling and dying away. `cents`: the instrument's
+// tuning; `vibrato`: how far it swings (cents, 5.5 Hz); `scoop`: how far below
+// each note starts, as a voice slides up into it (cents).
+Sound play(const std::vector<Played>& notes, double seconds, unsigned rate = 48000, int channels = 1, double cents = 0, double vibrato = 0,
+           double scoop = 0) {
+  Sound s{.samples = std::vector<float>(static_cast<std::size_t>(seconds * rate) * static_cast<std::size_t>(channels)), .channels = channels, .rate = rate};
+  for (const auto& n : notes) {
+    const double hz = 440 * std::exp2((n.key - 69 + cents / 100) / 12);
+    double phase = 0;
+    for (auto i = static_cast<std::size_t>(n.start * rate); i < s.frames(); ++i) {
+      const double t = static_cast<double>(i) / rate - n.start;
+      if (t > n.end - n.start + 0.05) break;
+      phase += 2 * std::numbers::pi * hz * std::exp2((vibrato * std::sin(2 * std::numbers::pi * 5.5 * t) - scoop * std::exp(-t / 0.035)) / 1200) / rate;
+      double v = 0;
+      for (int k = 1; k <= 10 && k * hz < rate * 0.45; ++k) v += std::sin(k * phase) / std::pow(k, 1.3) * std::exp(-t * 0.4 * k);
+      v *= n.level * std::min(1.0, t / 0.005) * std::clamp((n.end + 0.05 - n.start - t) / 0.05, 0.0, 1.0);
+      for (int c = 0; c < channels; ++c) s.samples[i * static_cast<std::size_t>(channels) + static_cast<std::size_t>(c)] += static_cast<float>(v);
+    }
+  }
+  return s;
+}
+
+void checkSame(const std::vector<FoundNote>& found, std::vector<Played> played, double offset = 0) {
+  REQUIRE(found.size() == played.size());
+  for (const auto& p : played) {
+    INFO("key " << p.key << " at " << p.start);
+    CHECK(std::ranges::any_of(found, [&](const FoundNote& n) {
+      return n.key == p.key && std::abs(n.start - p.start - offset) < 0.04 && std::abs(n.end - p.end - offset) < 0.15;
+    }));
+  }
+}
+
+const std::vector<Played> kTune{{0.2, 0.6, 57}, {0.6, 0.9, 60}, {1.1, 1.5, 64}, {1.5, 1.9, 62}, {2.0, 2.7, 45}};
+const std::vector<Played> kChords{{0.2, 1.1, 48}, {0.2, 1.1, 64}, {0.2, 1.1, 67}, {1.3, 2.2, 53}, {1.3, 2.2, 65}, {1.3, 2.2, 69}, {1.8, 2.6, 76}};
+
+}  // namespace
+
+TEST_CASE("find notes: a line, at any rate, in stereo") {
+  checkSame(findNotes(play(kTune, 3), Voices::One, 0, 3), kTune);
+  checkSame(findNotes(play(kTune, 3, 44100, 2), Voices::One, 0, 3), kTune);
+  checkSame(findNotes(play(kTune, 3, 96000), Voices::One, 0, 3), kTune);
+}
+
+TEST_CASE("find notes: vibrato and an off tuning keep the keys played") {
+  checkSame(findNotes(play(kTune, 3, 48000, 1, 0, 40), Voices::One, 0, 3), kTune);
+  checkSame(findNotes(play(kTune, 3, 48000, 1, -30), Voices::One, 0, 3), kTune);
+  checkSame(findNotes(play(kChords, 3, 48000, 1, -30), Voices::Many, 0, 3), kChords);
+}
+
+TEST_CASE("find notes: a sung scoop up into a note is part of it, a semitone trill is not") {
+  const std::vector<Played> sung{{0.2, 0.8, 57}, {1.0, 1.6, 64}, {1.8, 2.6, 60}};
+  checkSame(findNotes(play(sung, 3, 48000, 1, 0, 30, 200), Voices::One, 0, 3), sung);
+  std::vector<Played> trill;
+  for (int i = 0; i < 12; ++i) trill.push_back({0.2 + i * 0.12, 0.31 + i * 0.12, 64 + i % 2});
+  checkSame(findNotes(play(trill, 2), Voices::One, 0, 2), trill);
+}
+
+TEST_CASE("find notes: chords") {
+  checkSame(findNotes(play(kChords, 3), Voices::Many, 0, 3), kChords);
+  checkSame(findNotes(play(kChords, 3, 44100, 2), Voices::Many, 0, 3), kChords);
+}
+
+TEST_CASE("find notes: the same key struck again is a new note") {
+  const std::vector<Played> again{{0.2, 0.6, 52}, {0.65, 1.1, 52}, {1.15, 1.6, 52}};
+  checkSame(findNotes(play(again, 2), Voices::One, 0, 2), again);
+  checkSame(findNotes(play(again, 2), Voices::Many, 0, 2), again);
+}
+
+TEST_CASE("find notes: louder notes get higher velocities") {
+  const auto found = findNotes(play({{0.2, 0.7, 60, 0.05}, {0.9, 1.4, 62, 0.4}}, 1.6), Voices::One, 0, 1.6);
+  REQUIRE(found.size() == 2);
+  CHECK(found[0].velocity < found[1].velocity - 30);
+}
+
+TEST_CASE("find notes: only the stretch asked for, in the sound's own time") {
+  const auto found = findNotes(play(kTune, 3), Voices::One, 1.0, 1.95);
+  checkSame(found, {kTune[2], kTune[3]});
+}
+
+TEST_CASE("find notes: nothing in silence, noise, an empty or broken sound, or when stopped") {
+  Sound silence{.samples = std::vector<float>(48000), .channels = 1, .rate = 48000};
+  Sound noise = silence;
+  std::mt19937 random(1);
+  for (auto& v : noise.samples) v = std::uniform_real_distribution<float>(-0.3f, 0.3f)(random);
+  Sound broken = silence;
+  std::ranges::fill(broken.samples, NAN);
+  std::stop_source stop;
+  stop.request_stop();
+  for (const auto v : {Voices::One, Voices::Many}) {
+    CHECK(findNotes(silence, v, 0, 1).empty());
+    CHECK(findNotes(Sound{}, v, 0, 1).empty());
+    CHECK(findNotes(broken, v, 0, 1).empty());
+    CHECK(findNotes(silence, v, 0.5, 0.5).empty());
+    CHECK(findNotes(silence, v, 5, 9).empty());
+    CHECK(findNotes(play(kTune, 3), v, 0, 3, stop.get_token()).empty());
+  }
+  CHECK(findNotes(noise, Voices::One, 0, 1).empty());
+}

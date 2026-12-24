@@ -96,10 +96,16 @@ add_library(tormix_audio STATIC
   src/audio_tape.cpp
   src/encode.cpp
   src/loudness.cpp
+  src/find_notes.cpp
   src/offline.cpp
   src/preset_info.cpp
   src/playing_meter.cpp
   src/computer_sound.cpp)
+# Finding notes is long sums over spectra: let them be vectorised (sums in any order).
+if(NOT MSVC)
+  set_source_files_properties(src/find_notes.cpp PROPERTIES COMPILE_OPTIONS
+    "-O3;-fno-math-errno;-fno-trapping-math;-fno-signed-zeros;-fassociative-math")
+endif()
 target_include_directories(tormix_audio PUBLIC include)
 target_link_libraries(tormix_audio PUBLIC tormix_platform)
 if(APPLE)

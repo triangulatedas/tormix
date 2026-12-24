@@ -13,6 +13,7 @@ add_executable(tormix_tests
   test_midi_sound_files.cpp
   test_midi_backups.cpp
   test_audio.cpp
+  test_find_notes.cpp
   test_midi_router.cpp
   test_midi_rig.cpp
   test_rig_transfer.cpp
@@ -40,6 +41,9 @@ target_link_libraries(tormix_tests PRIVATE tormix_backends tormix_surface tormix
 # doctest 2.4 declares std::basic_ostream and std::tuple itself instead of including them, which
 # MSVC's own headers then trip over. Have it include the real ones.
 target_compile_definitions(tormix_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)
+# Scoring the note finder against recordings with known notes (tools/score_notes.py).
+add_executable(find_notes ${PROJECT_SOURCE_DIR}/tools/find_notes.cpp)
+target_link_libraries(find_notes PRIVATE tormix_audio tormix_warnings)
 # Each test case is a ctest test of its own (ctest -R, -j). doctest's script lists them after
 # every build; a name may hold commas (escaped for doctest's filter) but no semicolons (CMake
 # would split it).

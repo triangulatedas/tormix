@@ -90,7 +90,7 @@ class RecorderAudio : public midi::TapeAudio {
   [[nodiscard]] float masterLevel() const { return masterShown_; }
   [[nodiscard]] const std::vector<float>* peaks(const std::string& file) const;
   [[nodiscard]] std::uint64_t loadedCount() const { return loadedCount_; }  // goes up as files finish loading
-  [[nodiscard]] const audio::Sound* sound(const std::string& file) const;  // null until loaded
+  [[nodiscard]] std::shared_ptr<const audio::Sound> sound(const std::string& file) const;  // null until loaded
   [[nodiscard]] std::string problem(const std::string& track) const;
 
  private:

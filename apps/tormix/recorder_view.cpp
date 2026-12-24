@@ -736,6 +736,74 @@ void RecorderView::editTape(const std::function<bool(midi::Tape&)>& f) {
   sync();
 }
 
+void RecorderView::findNotesMenu(const Track& t, const Track::Box& take) {
+  const bool ready = !noteSearch_ && !recording_ && !take.file.empty() && audio.sound && audio.sound(take.file) &&
+                     std::ranges::any_of(tracks_, [](const Track& o) { return o.kind == Track::Kind::Midi; });
+  const bool open = ImGui::BeginMenu("Find its notes", ready);
+  if (!open && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ImGui::SetTooltip("%s", noteSearch_ ? "Still finding the notes of another take"
+                            : !ready    ? "Needs a loaded take and a MIDI track to put the notes on, and no recording going on"
+                                        : "The notes played in this take, as a new take on a MIDI track");
+  if (!open) return;
+  auto tracks = [&](const char* label, const char* tip, audio::Voices voices) {
+    const bool shown = ImGui::BeginMenu(label);
+    if (!shown && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+    if (!shown) return;
+    ImGui::TextDisabled("Onto");
+    for (const auto& o : tracks_) {
+      if (o.kind != Track::Kind::Midi) continue;
+      ImGui::PushID(o.id.c_str());
+      if (ImGui::MenuItem(o.name.c_str())) findNotes(t, take, voices, o.id);
+      ImGui::PopID();
+    }
+    ImGui::EndMenu();
+  };
+  tracks("One at a time", "Voice, bass, a lead: never two notes at once", audio::Voices::One);
+  tracks("Chords", "Piano, guitar, keys", audio::Voices::Many);
+  ImGui::EndMenu();
+}
+
+void RecorderView::findNotes(const Track& t, const Track::Box& take, audio::Voices voices, const std::string& to) {
+  auto sound = audio.sound ? audio.sound(take.file) : nullptr;
+  if (!sound || noteSearch_) return;
+  noteSearch_ = std::make_unique<NoteSearch>();
+  noteSearch_->from = t.name;
+  noteSearch_->to = to;
+  noteSearch_->reel = reelName_;
+  noteSearch_->at = take.begin;
+  noteSearch_->length = take.end - take.begin;
+  noteSearch_->notes = std::async(std::launch::async, [sound = std::move(sound), voices, from = take.begin - take.fileStart,
+                                                       until = take.end - take.fileStart, stop = noteSearch_->stop.get_token()] {
+    auto notes = audio::findNotes(*sound, voices, from, until, stop);
+    for (auto& n : notes) n.start -= from, n.end -= from;  // from the take's start
+    return notes;
+  });
+  status_ = std::format("Finding the notes in {}...", t.name);
+}
+
+void RecorderView::updateNoteSearch() {
+  if (!noteSearch_) return;
+  if (noteSearch_->reel != reelName_) noteSearch_->stop.request_stop();
+  if (recording_ || noteSearch_->notes.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;  // a take being recorded first
+  const auto search = std::move(noteSearch_);
+  const auto notes = search->notes.get();
+  if (search->reel != reelName_) return;
+  if (notes.empty()) {
+    status_ = std::format("No notes found in {}", search->from);
+    return;
+  }
+  midi::TapeCopied::Piece piece{.track = 0, .lane = 1, .from = 0, .to = search->length, .events = {}};
+  const int channel = midiSide.channel ? midiSide.channel(search->to) : 1;
+  for (const auto& n : notes) {
+    piece.events.push_back({n.start, midi::Message::noteOn(channel, n.key, n.velocity)});
+    piece.events.push_back({n.end, midi::Message::noteOff(channel, n.key)});
+  }
+  bool done = false;
+  editTape([&](midi::Tape& tape) { return done = tape.paste({{std::move(piece)}}, {search->to}, search->at); });
+  status_ = done ? std::format("{} notes from {} on {}", notes.size(), search->from, nameOf(search->to))
+                 : std::format("The notes of {} have nowhere to go: their MIDI track is gone", search->from);
+}
+
 void RecorderView::cutAtPlayhead() {
   const double at = playhead_;
   if (!selTrack_.empty() && selTake_) {
@@ -1055,6 +1123,7 @@ void RecorderView::update(double) {
     exportInstruments_.clear();
   }
   updateLivePass();
+  updateNoteSearch();
   for (const auto& tt : tape_)
     if (tt.audio && audio.level) meters_[tt.id] = audio.level(tt.id);
   followLive();
