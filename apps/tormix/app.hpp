@@ -168,6 +168,7 @@ class App {
     std::string file;
     midi::RigTransfer transfer;
     std::vector<midi::PortMatch> matches;  // the user may change where each goes
+    bool listOpen = false;                 // the list of ports to choose from, as last drawn
     struct Device {
       DeviceSettings settings;
       bool write = true;

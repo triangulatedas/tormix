@@ -309,6 +309,12 @@ std::expected<void, std::string> writeDawProject(const fs::path& file, const Daw
       "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<MetaData>\n <Title>{}</Title>\n <Comment>Exported from {} {}</Comment>\n</MetaData>\n",
       esc(e.title), esc(e.application), esc(e.version));
   const auto tmp = fs::path(file).concat(".tmp");
+  auto failed = [&tmp](std::string why) {
+    std::error_code gone;
+    fs::remove(tmp, gone);
+    return std::unexpected(std::move(why));
+  };
+  std::string why;
   {
     Zip zip(tmp);
     if (!zip.ok()) return std::unexpected(std::format("cannot write {}", file.string()));
@@ -316,15 +322,15 @@ std::expected<void, std::string> writeDawProject(const fs::path& file, const Daw
     zip.add("project.xml", project->xml);
     for (const auto& f : project->audioFiles)
       if (auto r = zip.addFile("audio/" + f, e.folder / f); !r) {
-        std::error_code ec;
-        fs::remove(tmp, ec);
-        return std::unexpected(r.error());
+        why = r.error();
+        break;
       }
-    if (!zip.finish()) return std::unexpected(std::format("cannot write {}", file.string()));
-  }
+    if (why.empty() && !zip.finish()) why = std::format("cannot write {}", file.string());
+  }  // closed before it is moved or taken away
+  if (!why.empty()) return failed(std::move(why));
   std::error_code ec;
   fs::rename(tmp, file, ec);
-  if (ec) return std::unexpected(std::format("{}: {}", file.string(), ec.message()));
+  if (ec) return failed(std::format("{}: {}", file.string(), ec.message()));
   return {};
 }
 

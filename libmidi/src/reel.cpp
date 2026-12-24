@@ -192,13 +192,16 @@ std::expected<std::vector<TapeEvent>, std::string> readSmf(std::span<const std::
       } else {
         status = running;  // running status
       }
-      if (!(status & 0x80)) return std::unexpected("a broken MIDI file");
+      if (!(status & 0x80) || status >= 0xF0) return std::unexpected("a broken MIDI file");
       const int kind = status & 0xF0;
       const int n = kind == 0xC0 || kind == 0xD0 ? 1 : 2;
       if (p + static_cast<std::size_t>(n) > end) break;
       Message m;
       m.bytes.push_back(status);
-      for (int i = 0; i < n; ++i) m.bytes.push_back(b[p++]);
+      for (int i = 0; i < n; ++i) {
+        if (b[p] & 0x80) return std::unexpected("a broken MIDI file");  // no data byte
+        m.bytes.push_back(b[p++]);
+      }
       raw.push_back({tick, order++, std::move(m)});
     }
     at = end;

@@ -104,6 +104,23 @@ TEST_CASE("unknown mix falls back to the first mix") {
   CHECK(l.mix == "main");
 }
 
+TEST_CASE("layout: a field of the wrong type costs that field, not the rest") {
+  const auto store = LayoutStore::fromJson(
+      R"({"showFps":"yes","view":"midi","shortcuts":{"play":3},"devices":{"mock":{"mix":7,"colorStrips":true,"softLinks":"x",)"
+      R"("channels":{"1":{"label":"Vox","visible":"no"},"two":{"label":"?"}},"sceneChannels":{"A":[1,2],"B":"x"}},"bad":5}})");
+  REQUIRE(store);
+  CHECK(store->showFps);
+  CHECK(store->view == AppView::Midi);
+  auto copy = *store;
+  const auto& d = copy.forDevice("mock");
+  CHECK(d.mix == "main");
+  CHECK(d.colorStrips);
+  REQUIRE(d.channels.size() == 1);
+  CHECK(d.channels.at(1).label == "Vox");
+  CHECK(d.channels.at(1).visible);
+  CHECK(d.sceneChannels.at("A").size() == 2);
+}
+
 TEST_CASE("layout JSON round trip") {
   LayoutStore store;
   auto& l = store.forDevice("dev");

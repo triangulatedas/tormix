@@ -4,11 +4,12 @@ name: Packages
 # (x86_64) and, on a version tag, attaches them to that tag's GitHub Release. The Mac app isn't built
 # here. The updater at repo.trisec.no adds the latest release's .debs to its APT repo and its
 # .pkg.tar.zst to the [triangulated] pacman repo, as for ironkey (infra_config/repo.trisec.no).
-# Trigger: push a tag like v0.7.3, or run it by hand (workflow_dispatch) for a build only, as an
+# Trigger: push a tag like v0.7.3 (a pre-release like v0.8.0-rc1 isn't packaged: pacman takes no
+# such version, and the repositories would offer it to everyone), or run it by hand (workflow_dispatch) for a build only, as an
 # artifact.
 on:
   push:
-    tags: ['v*']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
 
 # Read only: the build runs third-party code (FetchContent, their builds, the tests). Only the

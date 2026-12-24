@@ -350,6 +350,7 @@ void RecorderView::newReel() {
     tape.setMarkers({});
     tape.setMasterDb(0);
     tape.setTempo({});
+    savedVersion_ = tape.version();  // its folder comes with the first thing done on it
   });
   scroll_ = 0;
 }
@@ -1167,8 +1168,8 @@ void RecorderView::update(double) {
     links.recordingStarted(reelFolder());
   wasRecording_ = recording_;
   if (preRollBars_ > 0 && std::abs(preRoll_ - preRollBars_ * tempo_.barSeconds(std::max(0.0, playhead_))) > 1e-6) {  // a reel with another tempo
-    preRoll_ = preRollBars_ * tempo_.barSeconds(std::max(0.0, playhead_));
-    saveSettings();
+    preRoll_ = preRollBars_ * tempo_.barSeconds(std::max(0.0, playhead_));  // the bars are what recorder.json goes by
+    deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) { tape.setPreRoll(preRoll_); });
   }
   if (exporting_.valid() && exporting_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
     exportResult_ = status_ = exporting_.get();

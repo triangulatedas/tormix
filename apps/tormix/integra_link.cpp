@@ -85,13 +85,19 @@ std::optional<std::string> IntegraLink::update(const midi::Rig& rig, std::span<c
   s_.state = State::Done;
   s_.loaded = s_.found;
   engine_.sendTo(s_.out, integra::studioSetNamesRequest());
+  s_.askedAt = ImGui::GetTime();
   s_.partsDueAt = ImGui::GetTime() + 0.5;  // after the 64 names have come in
   const auto list = loadedList();
   return std::format("INTEGRA-7 expansions loaded: {}", list.empty() ? "none" : list);
 }
 
 bool IntegraLink::isOwnReply(const midi::Engine::Received& r) const {
-  return r.from == s_.in && (integra::isCatalogReply(r.msg) || integra::partReply(r.msg) ||
+  // Only while an answer may still come: a dump sent from its panel, or one the SysEx window asked
+  // for, holds the same blocks, and none of them may be missing there.
+  constexpr double kAnswersWithin = 3.0;
+  const bool asked = s_.state == State::Checking || !s_.outbox.empty() ||
+                     ImGui::GetTime() - std::max(s_.askedAt, s_.sentAt) < kAnswersWithin;
+  return asked && r.from == s_.in && (integra::isCatalogReply(r.msg) || integra::partReply(r.msg) ||
                              integra::studioSetCurrentNameReply(r.msg) || integra::masterLevelReply(r.msg));
 }
 

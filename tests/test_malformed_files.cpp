@@ -160,6 +160,11 @@ TEST_CASE("broken files: readSmf on bytes that aren't a MIDI file is an error") 
     CHECK_NOTHROW((void)readSmf(bytes));
   }
   CHECK_FALSE(readSmf(cases[0]));
+  // A note number with its top bit set.
+  std::vector<std::uint8_t> file{'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 1, 0xE0, 'M', 'T', 'r', 'k', 0, 0, 0, 8, 0, 0x90, 60, 100, 0, 0xFF, 0x2F, 0};
+  CHECK(readSmf(file));
+  file[24] = 0xBC;
+  CHECK_FALSE(readSmf(file));
   CHECK_FALSE(readSmf(cases[1]));
   CHECK_FALSE(readSmf(cases[3]));  // cut short: an error, not the events that are left
   CHECK(readSmf(cases[6]));        // a meta event with no room left ends the track

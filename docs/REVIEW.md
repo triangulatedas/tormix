@@ -89,20 +89,20 @@ the thread sanitizer finds one race, in a test's fixture (`tests/test_scarlett2_
 
 ## 6. Smaller
 
-- [ ] CLI: `set … nan` passes the range check; `midi send 5g` sends `05`; `midi route --save` may free the rack before the engine when saving fails; `scarlett probe` can't work on Linux.
-- [ ] A key-range handle changes the range on a plain click (`midi_page.cpp:628`).
-- [ ] `sg` is used after `segments_.erase` (`recorder_lanes.cpp:497`).
-- [ ] New reel writes empty folders when there is any audio track (`recorder_view.cpp:329`).
-- [ ] The pending INST sound isn't cleared when the instrument list changes (`midi_view.cpp:412, 881`).
-- [ ] `saveSettings()` writes each frame while the tempo is dragged with a pre-roll in bars (`recorder_view.cpp:1119`).
-- [ ] **P** The SysEx tool may miss INTEGRA-7 dump blocks (`integra_link.cpp:84`).
-- [ ] **P** Windows: a reel can be named with characters a folder can't have (`recorder_toolbar.cpp:542`).
-- [ ] KWin's script file stays without KWin (`window_place_linux.cpp:96`); the Windows maximise hook isn't cleared at shutdown (P, `main.cpp:578`).
-- [ ] Esc in a port combo cancels the whole rig import (`app_rig_transfer.cpp:118`).
-- [ ] Sound list text cut at 2048 bytes inside a UTF-8 character reads as Latin-1 (`libmidi/src/sound_files.cpp:75`).
-- [ ] `readSmf` accepts data bytes from 0x80; `dawproject.cpp` leaves its `.tmp` on failure; one wrong field rejects all of layout.json (P).
-- [ ] `Info.plist.in` says "All rights reserved"; the rest says GPL-3.0-or-later.
-- [ ] A pre-release tag (`v0.10.0-rc1`) breaks the packages workflow.
+- [x] CLI: `set … nan` passes the range check; `midi send 5g` sends `05`; `midi route --save` may free the rack before the engine when saving fails; `scarlett probe` can't work on Linux.
+- [x] A key-range handle changes the range on a plain click (`midi_page.cpp:628`).
+- [x] `sg` is used after `segments_.erase` (`recorder_lanes.cpp:497`).
+- [x] New reel writes empty folders when there is any audio track (`recorder_view.cpp:329`).
+- [x] The pending INST sound isn't cleared when the instrument list changes (`midi_view.cpp:412, 881`).
+- [x] `saveSettings()` writes each frame while the tempo is dragged with a pre-roll in bars (`recorder_view.cpp:1119`).
+- [x] **P** The SysEx tool may miss INTEGRA-7 dump blocks (`integra_link.cpp:84`).
+- [x] **P** Windows: a reel can be named with characters a folder can't have (`recorder_toolbar.cpp:542`).
+- [x] KWin's script file stays without KWin (`window_place_linux.cpp:96`); the Windows maximise hook isn't cleared at shutdown (P, `main.cpp:578`).
+- [x] Esc in a port combo cancels the whole rig import (`app_rig_transfer.cpp:118`).
+- [x] Sound list text cut at 2048 bytes inside a UTF-8 character reads as Latin-1 (`libmidi/src/sound_files.cpp:75`).
+- [x] `readSmf` accepts data bytes from 0x80; `dawproject.cpp` leaves its `.tmp` on failure; one wrong field rejects all of layout.json (P).
+- [x] `Info.plist.in` says "All rights reserved"; the rest says GPL-3.0-or-later.
+- [x] A pre-release tag (`v0.10.0-rc1`) breaks the packages workflow.
 
 ## Duplication
 

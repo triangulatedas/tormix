@@ -791,6 +791,7 @@ int main(int argc, char** argv) {
     tormix::desktop::onReopen({});
     tormix::desktop::routeAboutMenu({});  // the app goes away with this scope
     SDL_SetWindowHitTest(window, nullptr, nullptr);
+    tormix::desktop::systemMaximizeButton(window, {}, {}, {});
   }
 
   ImGui_ImplOpenGL3_Shutdown();

@@ -15,7 +15,7 @@
   <key>LSMinimumSystemVersion</key>      <string>@TORMIX_MIN_MACOS@</string>
   <key>LSApplicationCategoryType</key>   <string>public.app-category.music</string>
   <key>NSHighResolutionCapable</key>     <true/>
-  <key>NSHumanReadableCopyright</key>    <string>© 2026 Triangulated AS. All rights reserved.</string>
+  <key>NSHumanReadableCopyright</key>    <string>© 2026 Triangulated AS. Free software under the GPL, version 3 or later.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Tormix records your interface's inputs on the recorder's audio tracks.</string>
   <key>NSLocalNetworkUsageDescription</key>

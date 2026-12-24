@@ -99,6 +99,7 @@ void App::drawRigTransfer() {
     ImGui::TextDisabled("Exported%s%s", t.system.empty() ? "" : std::format(" on {}", t.system).c_str(),
                         t.exported.empty() ? "" : std::format(", {}", t.exported).c_str());
   if (t.bare) ImGui::TextDisabled("A plain rig.json: no sound files, ports or audio interface settings in it");
+  const bool listWasOpen = std::exchange(imp.listOpen, false);  // Esc closes an open list first
   drawRigPorts(imp);
   const auto writes = drawRigDevices(imp);
 
@@ -112,7 +113,7 @@ void App::drawRigTransfer() {
     ImGui::CloseCurrentPopup();
   }
   ImGui::SameLine();
-  if (ImGui::Button("Cancel", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+  if (ImGui::Button("Cancel", ImVec2(120, 0)) || (!listWasOpen && ImGui::IsKeyPressed(ImGuiKey_Escape))) {
     rigImport_.reset();
     ImGui::CloseCurrentPopup();
   }
@@ -155,6 +156,7 @@ void App::drawRigPorts(RigImport& imp) {
       const std::string shown = m.to ? m.to->label() : "Not mapped";
       ImGui::SetNextItemWidth(-FLT_MIN);
       if (ImGui::BeginCombo("##to", shown.c_str())) {
+        imp.listOpen = true;
         if (ImGui::Selectable("Not mapped", !m.to)) {
           m.to.reset();
           m.how = midi::PortMatch::How::None;

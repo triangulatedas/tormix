@@ -197,6 +197,11 @@ void systemMaximizeButton(SDL_Window* window, std::function<bool(float, float)> 
                           std::function<void()> click) {
   auto hwnd = static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
   if (!hwnd) return;
+  if (DWORD_PTR old = 0; GetWindowSubclass(hwnd, maximizeButtonProc, 1, &old)) {
+    RemoveWindowSubclass(hwnd, maximizeButtonProc, 1);
+    delete reinterpret_cast<MaximizeButton*>(old);
+  }
+  if (!at) return;
   auto* b = new MaximizeButton{window, std::move(at), std::move(state), std::move(click)};
   if (!SetWindowSubclass(hwnd, maximizeButtonProc, 1, reinterpret_cast<DWORD_PTR>(b))) delete b;
 }

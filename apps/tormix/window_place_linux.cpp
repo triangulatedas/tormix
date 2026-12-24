@@ -101,7 +101,7 @@ bool keepWindowPlace(std::optional<std::pair<int, int>> at, std::function<void(i
   }
   const auto file = kwinScriptFile();
   if (file.empty() || !platform::writeFileAtomic(file, kwinScript(at))) return false;
-  return s.call([&] {
+  const bool kept = s.call([&] {
     if (!s.bus) return false;
     sd_bus_error error = SD_BUS_ERROR_NULL;
     // One left from a Tormix that didn't get to take it away (it watched that one's window only).
@@ -121,6 +121,9 @@ bool keepWindowPlace(std::optional<std::pair<int, int>> at, std::function<void(i
     sd_bus_error_free(&error);
     return ok;
   });
+  std::error_code ec;
+  if (!kept) fs::remove(file, ec);  // no KWin to read it
+  return kept;
 }
 
 void forgetWindowPlace() {

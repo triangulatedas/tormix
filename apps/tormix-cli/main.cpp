@@ -1017,6 +1017,7 @@ int cmdMidiRoute(const Options& o) {
   if (!o.saveFile.empty()) {
     if (auto r = saveRig(engine.rig(), o.saveFile); !r) {  // as resolved: with USB locations
       std::println(stderr, "{}", r.error());
+      engine.setInstrumentSend({});  // the rack goes before the engine
       return 1;
     }
     std::println("saved {}", o.saveFile);
@@ -1110,7 +1111,7 @@ int cmdMidiSend(const Options& o) {
   for (std::size_t i = 1; i < o.args.size(); ++i) {
     unsigned v = 0;
     const auto& a = o.args[i];
-    if (std::from_chars(a.data(), a.data() + a.size(), v, 16).ec != std::errc{} || v > 0xFF) {
+    if (const auto r = std::from_chars(a.data(), a.data() + a.size(), v, 16); r.ec != std::errc{} || r.ptr != a.data() + a.size() || v > 0xFF) {
       std::println(stderr, "not a byte: {}", a);
       return 2;
     }

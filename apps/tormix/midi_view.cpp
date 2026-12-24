@@ -427,6 +427,7 @@ void MidiView::recallPerformance(std::size_t index) {
   pendingRecall_ = -1;  // a switch made meanwhile (the pedal) answers the question: the dialog closes
   if (index >= rig_.performances.size()) return;
   rig_.recall(index);
+  instPending_.clear();
   if (const auto& scene = rig_.performances[index].scene; !scene.empty() && mixerScenes.recall) mixerScenes.recall(scene);
   learn_ = {};
   selected_ = rig_.selected.empty() ? std::string{} : rig_.selected.front();
@@ -830,7 +831,7 @@ void MidiView::stepSound(midi::Track& t, int delta, bool loadNow) {
   if (steps.empty()) return;
   const int pos = turnedSound(t, steps, delta);
   // The setting says whether a push loads it (X-Touch INST encoder, KeyLab jog wheel).
-  if (instLoadOnPush_ && !loadNow) instPending_[t.id] = pos;
+  if (instLoadOnPush_ && !loadNow) instPending_[t.id] = {pos, t.profile, t.out};
   else setSound(t, steps[static_cast<std::size_t>(pos)]);
 }
 
@@ -888,9 +889,16 @@ void MidiView::loadSelectedSound() {
   if (auto* it = selectedTrack()) loadPendingSound(*it);
 }
 
+std::optional<int> MidiView::pendingSound(const midi::Track& t, const std::vector<int>& steps) const {
+  const auto it = instPending_.find(t.id);
+  if (it == instPending_.end() || it->second.profile != t.profile || !(it->second.out == t.out)) return std::nullopt;
+  const int pos = it->second.pos;
+  return pos >= 0 && pos < static_cast<int>(steps.size()) ? std::optional(pos) : std::nullopt;
+}
+
 MidiView::ShownSound MidiView::shownSound(const midi::Track& t, const std::vector<int>& steps) const {
   const int pos = soundPosition(t, steps);
-  if (auto p = instPending_.find(t.id); p != instPending_.end() && p->second != pos) return {p->second, true};
+  if (const auto p = pendingSound(t, steps); p && *p != pos) return {*p, true};
   return {pos, false};
 }
 
@@ -900,11 +908,10 @@ int MidiView::turnedSound(const midi::Track& t, const std::vector<int>& steps, i
 }
 
 void MidiView::loadPendingSound(midi::Track& t) {
-  if (auto p = instPending_.find(t.id); p != instPending_.end()) {
-    const auto steps = soundSteps(t);
-    if (p->second >= 0 && p->second < static_cast<int>(steps.size())) setSound(t, steps[static_cast<std::size_t>(p->second)]);
-    instPending_.erase(p);
-  }
+  const auto steps = soundSteps(t);
+  const auto p = pendingSound(t, steps);
+  instPending_.erase(t.id);
+  if (p) setSound(t, steps[static_cast<std::size_t>(*p)]);
 }
 
 std::string MidiView::controllerTag(const midi::PortRef& port) const {

@@ -494,12 +494,14 @@ void RecorderView::handleLane(Track& t, ImVec2 a, ImVec2 b, float x0) {
       selTake_ = selClip_ = 0;
       selTrack_ = t.id;
     } else if (valid) {  // a click on a segment
-      auto& sg = segments_[static_cast<std::size_t>(d.index)];
+      auto& sg = segments_[static_cast<std::size_t>(d.index)];  // not after segments_ changes below
+      int take = sg.take;
       const bool anchorOk = segAnchor_ >= 0 && segAnchor_ < static_cast<int>(segments_.size()) &&
                             segments_[static_cast<std::size_t>(segAnchor_)].track == sg.track;
       if (d.add) {  // in or out (a take's box: gone when out)
         sg.selected = !sg.selected;
         segAnchor_ = d.index;
+        if (!sg.selected) take = 0;
         if (!sg.selected && sg.take) segments_.erase(segments_.begin() + d.index), segAnchor_ = -1;
       } else if (d.range && anchorOk) {  // the range from the last one clicked: in time, and the lanes between
         const auto& an = segments_[static_cast<std::size_t>(segAnchor_)];
@@ -514,7 +516,7 @@ void RecorderView::handleLane(Track& t, ImVec2 a, ImVec2 b, float x0) {
         for (auto& o : segments_) o.selected = o.track == keep.track && o.lane == keep.lane && o.from == keep.from && o.to == keep.to;
         segAnchor_ = static_cast<int>(std::ranges::find_if(segments_, &Segment::selected) - segments_.begin());
       }
-      selTake_ = sg.take;
+      selTake_ = take;
       selClip_ = 0;
       selTrack_ = t.id;
     } else if (const auto k = std::ranges::find(t.takes, d.take, &Track::Box::id); d.take && k != t.takes.end()) {

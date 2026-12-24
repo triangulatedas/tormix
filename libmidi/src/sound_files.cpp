@@ -83,6 +83,12 @@ std::string readText(const std::filesystem::path& file, std::size_t limit = std:
     s.resize(limit);
     in.read(s.data(), static_cast<std::streamsize>(limit));
     s.resize(static_cast<std::size_t>(in.gcount()));
+    // Cut inside a character (UTF-8's go on with 10xxxxxx bytes): without it, or none of the text reads as UTF-8.
+    if (s.size() == limit) {
+      std::size_t tail = 0;
+      while (tail < 3 && tail < s.size() && (static_cast<unsigned char>(s[s.size() - 1 - tail]) >> 6) == 0x2) ++tail;
+      if (tail < s.size() && static_cast<unsigned char>(s[s.size() - 1 - tail]) >= 0xC0) s.resize(s.size() - 1 - tail);
+    }
   }
   return toUtf8(s);
 }

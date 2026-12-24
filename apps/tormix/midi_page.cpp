@@ -633,7 +633,7 @@ void MidiView::drawKeyBars(float x0, float width, float height) {
         ImGui::SetTooltip("%s: %s\nDrag to change; past the end of the keyboard = all keys", low ? "Lowest key" : "Highest key",
                           midi::noteName(note).c_str());
       if (ImGui::IsItemActivated() && selected_ != t.id) selectTrack(t.id, false);
-      if (ImGui::IsItemActive()) {
+      if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.0f)) {  // a click alone only selects
         int n = g.noteAt(ImGui::GetIO().MousePos.x, false);
         n = low ? std::min(n, t.highNote) : std::max(n, t.lowNote);
         if (n != note) {

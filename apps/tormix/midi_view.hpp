@@ -411,7 +411,15 @@ class MidiView {
   [[nodiscard]] ShownSound shownSound(const midi::Track& t, const std::vector<int>& steps) const;
   [[nodiscard]] int turnedSound(const midi::Track& t, const std::vector<int>& steps, int delta) const;
   void loadPendingSound(midi::Track& t);
-  std::map<std::string, int> instPending_;  // track id -> step index waiting for a push
+  // A sound turned to, waiting for a push: its step in the list of that profile, on that output.
+  struct PendingSound {
+    int pos = 0;
+    std::string profile;
+    midi::Sink out;
+  };
+  std::map<std::string, PendingSound> instPending_;  // by track id
+  // The step `t` has waiting; none once its list is another.
+  [[nodiscard]] std::optional<int> pendingSound(const midi::Track& t, const std::vector<int>& steps) const;
   // Turning a track's sound (INST encoder, jog wheel). An INTEGRA-7 patch track first asks the
   // INTEGRA what that part plays now (it may have been changed on the device): the turn waits
   // for the answer, then steps from there.

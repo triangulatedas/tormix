@@ -75,7 +75,8 @@ void titleBarDoubleClick(SDL_Window* window);
 // Windows 11: Tormix's maximise button answers the system as its own (HTMAXBUTTON), so
 // resting the mouse on it shows the snap layouts. `at(x, y)`: is that point (points, window
 // coordinates) on the button? `state(0 none, 1 hover, 2 pressed)` for drawing it (the mouse
-// is then the system's, not the app's); `click()` when it's clicked. Elsewhere: nothing.
+// is then the system's, not the app's); `click()` when it's clicked. Without them the button is
+// SDL's again (before what they use goes away). Elsewhere: nothing.
 void systemMaximizeButton(SDL_Window* window, std::function<bool(float, float)> at, std::function<void(int)> state,
                           std::function<void()> click);
 

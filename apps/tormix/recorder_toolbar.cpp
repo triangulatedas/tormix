@@ -544,7 +544,10 @@ std::string RecorderView::renameReel(const std::string& wanted) {
   while (!name.empty() && (name.front() == ' ')) name.erase(name.begin());
   while (!name.empty() && (name.back() == ' ' || name.back() == '.')) name.pop_back();
   if (name.empty()) return "A name, please";
-  if (name.find_first_of("/\\:") != std::string::npos || name.front() == '.') return "No / \\ : or leading dot, please";
+  // What no folder can have on one of the systems: a reel may move to another computer.
+  const bool control = std::ranges::any_of(name, [](unsigned char c) { return c < 0x20; });
+  if (control || name.find_first_of("/\\:*?\"<>|") != std::string::npos || name.front() == '.')
+    return "No / \\ : * ? \" < > | or leading dot, please";
   if (name == reelName_) return {};
   if (recording_) return "Not while recording";
   if (exporting_.valid() || livePass_.active()) return "Not while exporting";  // its files go into this folder

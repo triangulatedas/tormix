@@ -220,92 +220,93 @@ std::string LayoutStore::toJson() const {
 std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
   auto root = json::parse(text, nullptr, false);
   if (root.is_discarded() || !root.is_object()) return std::unexpected(Error{Error::Code::InvalidArgument, "layout is not valid JSON"});
+  using platform::jsonValue;
   LayoutStore store;
   try {
-    for (const auto& [id, dev] : root.value("devices", json::object()).items()) {
+    for (const auto& [id, dev] : jsonValue(root, "devices", json::object()).items()) {
       DeviceLayout d;
-      d.mix = dev.value("mix", std::string{"main"});
-      d.page = devicePageFrom(dev.value("page", std::string{})).value_or(DevicePage::Default);
-      d.mergeStereo = dev.value("mergeStereo", true);
-      d.colorStrips = dev.value("colorStrips", false);
-      d.lastAux = dev.value("lastAux", dev.value("chosenAux", std::string{}));  // "chosenAux": older layouts
-      d.activeRoutes = dev.value("activeRoutes", std::set<std::string>{});
-      d.showSends = dev.value("showSends", false);
-      d.showReturns = dev.value("showReturns", false);
-      d.activeScene = dev.value("activeScene", std::string{});  // older layouts' views ("presets") are dropped
-      d.sceneModified = dev.value("sceneModified", false);
-      d.softLinks = dev.value("softLinks", std::set<int>{});
-      for (const auto& [n, ch] : dev.value("channels", json::object()).items()) {
+      d.mix = jsonValue(dev, "mix", std::string{"main"});
+      d.page = devicePageFrom(jsonValue(dev, "page", std::string{})).value_or(DevicePage::Default);
+      d.mergeStereo = jsonValue(dev, "mergeStereo", true);
+      d.colorStrips = jsonValue(dev, "colorStrips", false);
+      d.lastAux = jsonValue(dev, "lastAux", jsonValue(dev, "chosenAux", std::string{}));  // "chosenAux": older layouts
+      d.activeRoutes = jsonValue(dev, "activeRoutes", std::set<std::string>{});
+      d.showSends = jsonValue(dev, "showSends", false);
+      d.showReturns = jsonValue(dev, "showReturns", false);
+      d.activeScene = jsonValue(dev, "activeScene", std::string{});  // older layouts' views ("presets") are dropped
+      d.sceneModified = jsonValue(dev, "sceneModified", false);
+      d.softLinks = jsonValue(dev, "softLinks", std::set<int>{});
+      for (const auto& [n, ch] : jsonValue(dev, "channels", json::object()).items()) {
         ChannelLayout c;
-        c.visible = ch.value("visible", true);
-        c.label = ch.value("label", std::string{});
-        d.channels[std::stoi(n)] = std::move(c);
+        c.visible = jsonValue(ch, "visible", true);
+        c.label = jsonValue(ch, "label", std::string{});
+        if (int number = 0; std::from_chars(n.data(), n.data() + n.size(), number).ec == std::errc{}) d.channels[number] = std::move(c);
       }
-      d.mixLabels = dev.value("mixLabels", std::map<std::string, std::string>{});
-      for (const auto& [name, list] : dev.value("sceneChannels", json::object()).items())
-        d.sceneChannels[name] = list.get<std::set<int>>();
+      d.mixLabels = jsonValue(dev, "mixLabels", std::map<std::string, std::string>{});
+      const auto scenes = jsonValue(dev, "sceneChannels", json::object());
+      for (const auto& [name, list] : scenes.items()) d.sceneChannels[name] = jsonValue(scenes, name, std::set<int>{});
       store.devices_[id] = std::move(d);
     }
-    store.shortcuts = root.value("shortcuts", std::map<std::string, std::string>{});
-    store.view = appViewFrom(root.value("view", std::string{"mixer"})).value_or(AppView::Mixer);
-    store.showFps = root.value("showFps", true);
-    store.keepRunning = root.value("keepRunning", true);
-    store.projectsFolder = root.value("projectsFolder", std::string{});
+    store.shortcuts = jsonValue(root, "shortcuts", std::map<std::string, std::string>{});
+    store.view = appViewFrom(jsonValue(root, "view", std::string{"mixer"})).value_or(AppView::Mixer);
+    store.showFps = jsonValue(root, "showFps", true);
+    store.keepRunning = jsonValue(root, "keepRunning", true);
+    store.projectsFolder = jsonValue(root, "projectsFolder", std::string{});
     if (auto c = root.find("controller"); c != root.end() && c->is_object()) {
       const ControllerSettings d;
       if (auto list = c->find("surfaces"); list != c->end() && list->is_array()) {
         for (const auto& s : *list)
-          if (s.is_object() && !s.value("unit", std::string{}).empty())
-            store.controller.surfaces.push_back({s.value("unit", std::string{}), s.value("port", SurfaceSettings{}.port), s.value("enabled", true)});
-      } else if (const auto unit = c->value("unit", std::string{}); !unit.empty()) {  // before: one controller
-        store.controller.surfaces.push_back({unit, c->value("port", SurfaceSettings{}.port), c->value("enabled", false)});
+          if (s.is_object() && !jsonValue(s, "unit", std::string{}).empty())
+            store.controller.surfaces.push_back({jsonValue(s, "unit", std::string{}), jsonValue(s, "port", SurfaceSettings{}.port), jsonValue(s, "enabled", true)});
+      } else if (const auto unit = jsonValue(*c, "unit", std::string{}); !unit.empty()) {  // before: one controller
+        store.controller.surfaces.push_back({unit, jsonValue(*c, "port", SurfaceSettings{}.port), jsonValue(*c, "enabled", false)});
       }
-      store.controller.releaseForDaw = c->value("releaseForDaw", d.releaseForDaw);
-      store.controller.pauseMidiForDaw = c->value("pauseMidiForDaw", d.pauseMidiForDaw);
+      store.controller.releaseForDaw = jsonValue(*c, "releaseForDaw", d.releaseForDaw);
+      store.controller.pauseMidiForDaw = jsonValue(*c, "pauseMidiForDaw", d.pauseMidiForDaw);
     }
     if (auto d = root.find("inUse"); d != root.end() && d->is_array())
-      store.devices = d->get<std::vector<std::string>>();
-    store.focus = root.value("focus", std::string{});
+      store.devices = jsonValue(root, "inUse", std::vector<std::string>{});
+    store.focus = jsonValue(root, "focus", std::string{});
     if (auto gs = root.find("gear"); gs != root.end() && gs->is_array())
       for (const auto& g : *gs) {
-        OtherGear og{g.value("id", std::string{}), g.value("name", std::string{}), {}};
-        for (const auto& o : g.value("outputs", json::array()))
-          if (o.is_object() && o.value("count", 0) > 0) og.outputs.push_back({o.value("name", std::string{}), o.value("count", 8)});
+        OtherGear og{jsonValue(g, "id", std::string{}), jsonValue(g, "name", std::string{}), {}};
+        for (const auto& o : jsonValue(g, "outputs", json::array()))
+          if (o.is_object() && jsonValue(o, "count", 0) > 0) og.outputs.push_back({jsonValue(o, "name", std::string{}), jsonValue(o, "count", 8)});
         if (!og.id.empty()) store.gear.push_back(std::move(og));
       }
     if (auto cs = root.find("calibrations"); cs != root.end() && cs->is_array())
       for (const auto& c : *cs) {
         if (!c.is_object()) continue;
-        Calibration cal{.name = c.value("name", std::string{}), .device = c.value("device", std::string{"quantum"}),
-                        .stored = c.value("stored", std::string{})};
-        for (const auto& in : c.value("inputs", json::array()))
-          if (in.is_object() && in.value("number", 0) > 0)
-            cal.inputs.push_back({in.value("number", 0), in.value("name", std::string{}),
-                                  in.value("values", std::map<std::string, float>{}), in.value("target", kDefaultTargetDb)});
-        for (const auto& k : c.value("knobs", json::array()))
+        Calibration cal{.name = jsonValue(c, "name", std::string{}), .device = jsonValue(c, "device", std::string{"quantum"}),
+                        .stored = jsonValue(c, "stored", std::string{})};
+        for (const auto& in : jsonValue(c, "inputs", json::array()))
+          if (in.is_object() && jsonValue(in, "number", 0) > 0)
+            cal.inputs.push_back({jsonValue(in, "number", 0), jsonValue(in, "name", std::string{}),
+                                  jsonValue(in, "values", std::map<std::string, float>{}), jsonValue(in, "target", kDefaultTargetDb)});
+        for (const auto& k : jsonValue(c, "knobs", json::array()))
           if (k.is_object())
-            cal.knobs.push_back({k.value("device", std::string{}), k.value("knob", std::string{}),
-                                 std::clamp(k.value("position", 0.5f), 0.0f, 1.0f), k.value("input", 0)});
-        for (const auto& l : c.value("levels", json::array()))
-          if (l.is_object() && !l.value("port", std::string{}).empty())
-            cal.levels.push_back({l.value("port", std::string{}), l.value("name", std::string{"Master Level"}),
-                                  l.value("value", 0), l.value("max", 127), l.value("input", 0)});
+            cal.knobs.push_back({jsonValue(k, "device", std::string{}), jsonValue(k, "knob", std::string{}),
+                                 std::clamp(jsonValue(k, "position", 0.5f), 0.0f, 1.0f), jsonValue(k, "input", 0)});
+        for (const auto& l : jsonValue(c, "levels", json::array()))
+          if (l.is_object() && !jsonValue(l, "port", std::string{}).empty())
+            cal.levels.push_back({jsonValue(l, "port", std::string{}), jsonValue(l, "name", std::string{"Master Level"}),
+                                  jsonValue(l, "value", 0), jsonValue(l, "max", 127), jsonValue(l, "input", 0)});
         if (!cal.name.empty()) store.calibrations.push_back(std::move(cal));
       }
     if (auto ls = root.find("links"); ls != root.end() && ls->is_array()) {
       for (const auto& l : *ls) {
         DeviceLink link;
-        link.from = l.value("from", std::string{});
-        link.fromPrefix = l.value("fromPrefix", link.fromPrefix);
-        link.count = l.value("count", link.count);
-        link.to = l.value("to", std::string{});
-        link.toFirst = l.value("toFirst", link.toFirst);
+        link.from = jsonValue(l, "from", std::string{});
+        link.fromPrefix = jsonValue(l, "fromPrefix", link.fromPrefix);
+        link.count = jsonValue(l, "count", link.count);
+        link.to = jsonValue(l, "to", std::string{});
+        link.toFirst = jsonValue(l, "toFirst", link.toFirst);
         if (!link.from.empty() && !link.to.empty() && link.count > 0) store.links.push_back(std::move(link));
       }
-    } else if (auto e = root.find("expander"); e != root.end() && e->is_object() && e->value("enabled", true)) {
+    } else if (auto e = root.find("expander"); e != root.end() && e->is_object() && jsonValue(*e, "enabled", true)) {
       // Older layouts: "the Scarlett is the mixer's ADAT expander" (its ADAT out 1 on the mixer's ADAT n).
       DeviceLink link{.from = "scarlett2", .fromPrefix = "route.adat.", .count = 8, .to = "quantum",
-                      .toFirst = std::format("ADAT {}", e->value("mixerAdatFirst", 1))};
+                      .toFirst = std::format("ADAT {}", jsonValue(*e, "mixerAdatFirst", 1))};
       store.links.push_back(std::move(link));
     }
   } catch (const std::exception& e) {
