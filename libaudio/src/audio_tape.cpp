@@ -639,185 +639,195 @@ void AudioTape::writerLoop(std::stop_token stop) {
   }
 }
 
-void AudioTape::process(const float* in, int inChannels, float* out, int channels, int frames) {
-  const double rate = rate_.load(std::memory_order_relaxed);
-  const double dur = frames / rate;
-  // Where the tape is: counted in samples, set again when the tape says something changed or
-  // when the two clocks drift apart by more than a block and 25 ms.
-  const bool playing = playing_.load(std::memory_order_relaxed);
+// Where the tape is: counted in samples, set again when the tape says something changed or
+// when the two clocks drift apart by more than a block and 25 ms.
+void AudioTape::followClock(bool playing, double dur) {
   if (const auto seq = clockSeq_.load(std::memory_order_acquire); seq != seenSeq_ || playing) {
     const double wallPos = clockPos_.load(std::memory_order_relaxed) +
                            (playing ? now_.load()() - clockWall_.load(std::memory_order_relaxed) : 0.0);
     if (seq != seenSeq_ || std::fabs(wallPos - audioPos_) > 0.025 + dur) audioPos_ = wallPos;
     seenSeq_ = seq;
   }
-  const double pos = audioPos_;
+}
 
-  // Inputs: meters always, the ring buffers while recording.
+// A writer's first block, at `pos` on the tape.
+void AudioTape::beginWriter(Writer& w, const Block& b, double pos) {
+  // Its first block: with what ARMED caught since `caughtFrom` before it (what the
+  // buffer still holds of that), so the file starts back then. Only a buffer still being
+  // filled (up to this block) holds what was just b.heard.
+  std::uint64_t caught = 0, preHead = 0;
+  if (const auto* pre = w.pre.get(); pre && !std::isnan(w.caughtFrom) &&
+                                           std::fabs(pre->headWall.load(std::memory_order_relaxed) - b.heard) < 2 * b.dur + 0.05) {
+    preHead = pre->head.load(std::memory_order_relaxed);
+    const auto want = static_cast<std::uint64_t>(std::max(0.0, (b.heard - w.caughtFrom) * b.rate));
+    const auto keep = static_cast<std::uint64_t>((pre->seconds - kPreMargin) * pre->rate);
+    caught = std::min({want, keep, preHead});
+  }
+  w.preFrom = preHead - caught;
+  w.preTo = preHead;
+  w.preReady.store(true, std::memory_order_release);
+  w.tapeFrom = pos;
+  w.firstPos.store(pos - static_cast<double>(caught) / b.rate, std::memory_order_release);
+}
+
+// Records a block: ARMED's buffers still hold what came before it.
+void AudioTape::record(const Recording& rec, const Block& b, double pos) {
+  for (std::size_t w = 0; w < rec.writers.size(); ++w) {
+    const auto& input = rec.input[w];
+    const float* buf = input.fromOutput ? b.out : b.in;
+    const int stride = input.fromOutput ? b.channels : b.inChannels;
+    if (!buf || input.a < 0 || input.a >= stride || input.b >= stride) continue;  // not in this stream
+    auto* writer = rec.writers[w];
+    if (std::isnan(writer->firstPos.load(std::memory_order_relaxed))) beginWriter(*writer, b, pos);
+    // Nothing came for a while (the stream stopped and opened again, the input was gone, the
+    // computer hung): that much is missing. Blocks a little late are only late, and the tape's
+    // small steps to follow the clock are no gap.
+    const auto ch = static_cast<std::size_t>(writer->channels);
+    const double wall = now_.load()();
+    if (writer->taken > 0 && wall - writer->lastWall > std::max(0.05, 5 * b.dur))
+      if (const double missing = pos - writer->tapeFrom - static_cast<double>(writer->taken) / writer->rate; missing > 0.025) {
+        const auto lost = static_cast<std::uint64_t>(std::llround(missing * writer->rate));
+        writer->ring.interrupt(lost * ch);
+        writer->taken += lost;
+      }
+    writer->lastWall = wall;
+    const double step = b.rate / writer->rate;  // 1, unless the stream's rate changed
+    if (step != 1) writer->rateChanged.store(true, std::memory_order_relaxed);
+    for (int f = 0; f < b.frames; ++f) {
+      std::array<float, 2> frame{buf[f * stride + input.a], 0};
+      frame[1] = input.b >= 0 ? buf[f * stride + input.b] : frame[0];
+      if (step == 1) {
+        writer->ring.push(frame.data(), ch);
+        ++writer->taken;
+        continue;
+      }
+      for (; writer->between < 1; writer->between += step) {
+        const auto t = static_cast<float>(writer->between);
+        const std::array<float, 2> v{std::lerp(writer->before[0], frame[0], t), std::lerp(writer->before[1], frame[1], t)};
+        writer->ring.push(v.data(), ch);
+        ++writer->taken;
+      }
+      writer->between -= 1;
+      writer->before = frame;
+    }
+  }
+}
+
+// The sources' meters, and what ARMED keeps of them.
+void AudioTape::meterSources(const Sources& src, const Block& block) {
+  for (std::size_t s = 0; s < src.list.size(); ++s) {
+    const auto& source = src.list[s];
+    const bool instruments = source.instrumentsPair >= 0;
+    if (!instruments && source.inputs.empty()) continue;
+    const float* buf = instruments ? block.out : block.in;
+    const int stride = instruments ? block.channels : block.inChannels;
+    const int a = instruments ? source.instrumentsPair : source.inputs[0];
+    const int b = instruments ? a + 1 : source.inputs.size() > 1 ? source.inputs[1] : -1;
+    if (!buf || a < 0 || a >= stride || b >= stride) continue;
+    float peak = 0;
+    for (int f = 0; f < block.frames; ++f) {
+      peak = std::max(peak, std::fabs(buf[f * stride + a]));
+      if (b >= 0) peak = std::max(peak, std::fabs(buf[f * stride + b]));
+    }
+    if (peak > src.peaks[s].load(std::memory_order_relaxed)) src.peaks[s].store(peak, std::memory_order_relaxed);
+    if (s < src.pre.size() && src.pre[s]) keepArmed(*src.pre[s], buf, stride, a, b, block);
+  }
+}
+
+void AudioTape::keepArmed(PreBuffer& pre, const float* buf, int stride, int a, int b, const Block& block) {
+  const std::uint64_t preHead = pre.head.load(std::memory_order_relaxed);
+  const auto ch = static_cast<std::size_t>(pre.channels);
+  for (int f = 0; f < block.frames; ++f) {
+    const std::uint64_t g = preHead + static_cast<std::uint64_t>(f);
+    const auto at = static_cast<std::size_t>(g % pre.frames) * ch;
+    const float l = buf[f * stride + a];
+    const float r = b >= 0 ? buf[f * stride + b] : l;
+    pre.buf[at] = l;
+    if (ch == 2) pre.buf[at + 1] = r;
+    auto& slot = pre.level[(g / pre.slotFrames) % pre.slots];
+    const float v = std::max(std::fabs(l), std::fabs(r));
+    if (g % pre.slotFrames == 0) slot.store(v, std::memory_order_relaxed);
+    else if (v > slot.load(std::memory_order_relaxed)) slot.store(v, std::memory_order_relaxed);
+  }
+  pre.headWall.store(block.heard + block.dur, std::memory_order_relaxed);
+  pre.head.store(preHead + static_cast<std::uint64_t>(block.frames), std::memory_order_release);
+}
+
+// One clip into `mix` (`n` frames from tape time `from`), with its gains' ramp and its meter.
+void AudioTape::mixClip(const Playback& pb, const Clip& clip, double from, int n, double rate) {
+  if (!clip.sound || clip.to <= from || clip.from >= from + n / rate) return;
+  const float ramp = 1.0f - std::exp(-1.0f / (0.01f * static_cast<float>(rate)));  // about 10 ms
+  float* mix = mix_.get();
+  const auto& snd = *clip.sound;
+  const bool ramped = clip.meter >= 0 && clip.meter < kRamped;
+  float gl = clip.left, gr = clip.right;
+  if (ramped && gainSet_[clip.meter]) {
+    gl = gain_[clip.meter][0];
+    gr = gain_[clip.meter][1];
+  }
+  float peak = 0;
+  for (int f = 0; f < n; ++f) {
+    const double t = from + f / rate;
+    if (t < clip.from || t >= clip.to) continue;
+    float sl = 0, sr = 0;
+    if (!frameAt(snd, t - clip.fileStart, rate, sl, sr)) continue;
+    gl += (clip.left - gl) * ramp;
+    gr += (clip.right - gr) * ramp;
+    const float env = fadeAt(clip, t);  // no clicks at the piece's ends
+    const float l = sl * gl * env, r = sr * gr * env;
+    mix[2 * f] += l;
+    mix[2 * f + 1] += r;
+    peak = std::max({peak, std::fabs(l), std::fabs(r)});
+  }
+  if (ramped) {
+    gain_[clip.meter] = {gl, gr};
+    gainSet_[clip.meter] = true;
+  }
+  if (clip.meter >= 0 && peak > pb.meters[clip.meter].load(std::memory_order_relaxed))
+    pb.meters[clip.meter].store(peak, std::memory_order_relaxed);
+}
+
+// The tape's audio, ahead by the way out (half the latency) so it's heard where the tape is.
+// Mixed on its own first (for its master level), then into the pair.
+void AudioTape::play(const Playback& pb, const Block& b, double at) {
+  if (pb.pair < 0 || pb.pair + 1 >= b.channels) return;
+  for (int start = 0; start < b.frames; start += kMixFrames) {
+    const int n = std::min(kMixFrames, b.frames - start);
+    float* mix = mix_.get();
+    std::fill(mix, mix + 2 * n, 0.0f);
+    for (const auto& clip : pb.clips) mixClip(pb, clip, at + start / b.rate, n, b.rate);
+    float master = 0;
+    for (int f = 0; f < n; ++f) {
+      b.out[(start + f) * b.channels + pb.pair] += mix[2 * f];
+      b.out[(start + f) * b.channels + pb.pair + 1] += mix[2 * f + 1];
+      master = std::max({master, std::fabs(mix[2 * f]), std::fabs(mix[2 * f + 1])});
+    }
+    if (master > masterPeak_.load(std::memory_order_relaxed)) masterPeak_.store(master, std::memory_order_relaxed);
+  }
+}
+
+void AudioTape::process(const float* in, int inChannels, float* out, int channels, int frames) {
+  const double rate = rate_.load(std::memory_order_relaxed);
+  const double dur = frames / rate;
+  const bool playing = playing_.load(std::memory_order_relaxed);
+  followClock(playing, dur);
+  const double pos = audioPos_;
+  const double late = latency_.load(std::memory_order_relaxed) / 2;  // each way
+  // When the first frame was heard: the block came in over the last `dur`, and the input is late.
+  const Block block{in, inChannels, out, channels, frames, rate, dur, now_.load()() - late - dur};
+
+  // Inputs: meters always, the ring buffers while recording. Recording first: ARMED's buffers
+  // still hold what came before this block.
   const auto* src = sources_.load(std::memory_order_acquire);
   const auto* rec = playing ? recording_.load(std::memory_order_acquire) : nullptr;
-  if (rec && seenSeq_ < rec->seq) rec = nullptr;  // started after a clock change this block hasn't seen
-  // Recording first: ARMED's buffers still hold what came before this block.
-  if (rec) {
-    const double heard = now_.load()() - latency_.load(std::memory_order_relaxed) / 2 - dur;
-    for (std::size_t w = 0; w < rec->writers.size(); ++w) {
-      const auto& input = rec->input[w];
-      const float* buf = input.fromOutput ? out : in;
-      const int stride = input.fromOutput ? channels : inChannels;
-      if (!buf || input.a < 0 || input.a >= stride || input.b >= stride) continue;  // not in this stream
-      auto* writer = rec->writers[w];
-      if (std::isnan(writer->firstPos.load(std::memory_order_relaxed))) {
-        // Its first block: with what ARMED caught since `caughtFrom` before it (what the
-        // buffer still holds of that), so the file starts back then. Only a buffer still being
-        // filled (up to this block) holds what was just heard.
-        std::uint64_t caught = 0, preHead = 0;
-        if (const auto* pre = writer->pre.get(); pre && !std::isnan(writer->caughtFrom) &&
-                                                 std::fabs(pre->headWall.load(std::memory_order_relaxed) - heard) < 2 * dur + 0.05) {
-          preHead = pre->head.load(std::memory_order_relaxed);
-          const auto want = static_cast<std::uint64_t>(std::max(0.0, (heard - writer->caughtFrom) * rate));
-          const auto keep = static_cast<std::uint64_t>((pre->seconds - kPreMargin) * pre->rate);
-          caught = std::min({want, keep, preHead});
-        }
-        writer->preFrom = preHead - caught;
-        writer->preTo = preHead;
-        writer->preReady.store(true, std::memory_order_release);
-        writer->tapeFrom = pos;
-        writer->firstPos.store(pos - static_cast<double>(caught) / rate, std::memory_order_release);
-      }
-      // Nothing came for a while (the stream stopped and opened again, the input was gone, the
-      // computer hung): that much is missing. Blocks a little late are only late, and the tape's
-      // small steps to follow the clock are no gap.
-      const auto ch = static_cast<std::size_t>(writer->channels);
-      const double wall = now_.load()();
-      if (writer->taken > 0 && wall - writer->lastWall > std::max(0.05, 5 * dur))
-        if (const double missing = pos - writer->tapeFrom - static_cast<double>(writer->taken) / writer->rate; missing > 0.025) {
-          const auto lost = static_cast<std::uint64_t>(std::llround(missing * writer->rate));
-          writer->ring.interrupt(lost * ch);
-          writer->taken += lost;
-        }
-      writer->lastWall = wall;
-      const double step = rate / writer->rate;  // 1, unless the stream's rate changed
-      if (step != 1) writer->rateChanged.store(true, std::memory_order_relaxed);
-      for (int f = 0; f < frames; ++f) {
-        std::array<float, 2> frame{buf[f * stride + input.a], 0};
-        frame[1] = input.b >= 0 ? buf[f * stride + input.b] : frame[0];
-        if (step == 1) {
-          writer->ring.push(frame.data(), ch);
-          ++writer->taken;
-          continue;
-        }
-        for (; writer->between < 1; writer->between += step) {
-          const auto t = static_cast<float>(writer->between);
-          const std::array<float, 2> v{std::lerp(writer->before[0], frame[0], t), std::lerp(writer->before[1], frame[1], t)};
-          writer->ring.push(v.data(), ch);
-          ++writer->taken;
-        }
-        writer->between -= 1;
-        writer->before = frame;
-      }
-    }
-  }
-  if (src) {
-    for (std::size_t s = 0; s < src->list.size(); ++s) {
-      const auto& source = src->list[s];
-      int a = -1, b = -1;
-      const float* buf = in;
-      int stride = inChannels;
-      if (source.instrumentsPair >= 0) {
-        buf = out;
-        stride = channels;
-        a = source.instrumentsPair;
-        b = a + 1;
-      } else if (!source.inputs.empty()) {
-        a = source.inputs[0];
-        b = source.inputs.size() > 1 ? source.inputs[1] : -1;
-      }
-      if (!buf || a < 0 || a >= stride || b >= stride) continue;
-      float peak = 0;
-      for (int f = 0; f < frames; ++f) {
-        peak = std::max(peak, std::fabs(buf[f * stride + a]));
-        if (b >= 0) peak = std::max(peak, std::fabs(buf[f * stride + b]));
-      }
-      if (peak > src->peaks[s].load(std::memory_order_relaxed)) src->peaks[s].store(peak, std::memory_order_relaxed);
-      // ARMED: when this block's first frame was heard (the block came in over the last `dur`,
-      // and the input is half the latency late).
-      auto* pre = s < src->pre.size() ? src->pre[s].get() : nullptr;
-      const std::uint64_t preHead = pre ? pre->head.load(std::memory_order_relaxed) : 0;
-      const double heard = pre ? now_.load()() - latency_.load(std::memory_order_relaxed) / 2 - dur : 0;
-      if (pre) {
-        const auto ch = static_cast<std::size_t>(pre->channels);
-        for (int f = 0; f < frames; ++f) {
-          const std::uint64_t g = preHead + static_cast<std::uint64_t>(f);
-          const auto at = static_cast<std::size_t>(g % pre->frames) * ch;
-          const float l = buf[f * stride + a];
-          const float r = b >= 0 ? buf[f * stride + b] : l;
-          pre->buf[at] = l;
-          if (ch == 2) pre->buf[at + 1] = r;
-          auto& slot = pre->level[(g / pre->slotFrames) % pre->slots];
-          const float v = std::max(std::fabs(l), std::fabs(r));
-          if (g % pre->slotFrames == 0) slot.store(v, std::memory_order_relaxed);
-          else if (v > slot.load(std::memory_order_relaxed)) slot.store(v, std::memory_order_relaxed);
-        }
-        pre->headWall.store(heard + frames / rate, std::memory_order_relaxed);
-        pre->head.store(preHead + static_cast<std::uint64_t>(frames), std::memory_order_release);
-      }
-    }
-  }
-
-  // The tape's audio, ahead by the way out (half the latency) so it's heard where the tape is.
-  // Mixed on its own first (for its master level), then into the pair.
-  if (const auto* pb = playback_.load(std::memory_order_acquire); pb && playing && pb->pair >= 0 && pb->pair + 1 < channels) {
-    const double at = pos + latency_.load(std::memory_order_relaxed) / 2;
-    const float ramp = 1.0f - std::exp(-1.0f / (0.01f * static_cast<float>(rate)));  // about 10 ms
-    for (int start = 0; start < frames; start += kMixFrames) {
-      const int n = std::min(kMixFrames, frames - start);
-      float* mix = mix_.get();
-      std::fill(mix, mix + 2 * n, 0.0f);
-      for (const auto& clip : pb->clips) {
-        const double from = at + start / rate;
-        if (!clip.sound || clip.to <= from || clip.from >= from + n / rate) continue;
-        const auto& snd = *clip.sound;
-        const bool ramped = clip.meter >= 0 && clip.meter < kRamped;
-        float gl = clip.left, gr = clip.right;
-        if (ramped && gainSet_[clip.meter]) {
-          gl = gain_[clip.meter][0];
-          gr = gain_[clip.meter][1];
-        }
-        float peak = 0;
-        for (int f = 0; f < n; ++f) {
-          const double t = from + f / rate;
-          if (t < clip.from || t >= clip.to) continue;
-          float sl = 0, sr = 0;
-          if (!frameAt(snd, t - clip.fileStart, rate, sl, sr)) continue;
-          gl += (clip.left - gl) * ramp;
-          gr += (clip.right - gr) * ramp;
-          const float env = fadeAt(clip, t);  // no clicks at the piece's ends
-          const float l = sl * gl * env, r = sr * gr * env;
-          mix[2 * f] += l;
-          mix[2 * f + 1] += r;
-          peak = std::max({peak, std::fabs(l), std::fabs(r)});
-        }
-        if (ramped) {
-          gain_[clip.meter] = {gl, gr};
-          gainSet_[clip.meter] = true;
-        }
-        if (clip.meter >= 0 && peak > pb->meters[clip.meter].load(std::memory_order_relaxed))
-          pb->meters[clip.meter].store(peak, std::memory_order_relaxed);
-      }
-      float master = 0;
-      for (int f = 0; f < n; ++f) {
-        out[(start + f) * channels + pb->pair] += mix[2 * f];
-        out[(start + f) * channels + pb->pair + 1] += mix[2 * f + 1];
-        master = std::max({master, std::fabs(mix[2 * f]), std::fabs(mix[2 * f + 1])});
-      }
-      if (master > masterPeak_.load(std::memory_order_relaxed)) masterPeak_.store(master, std::memory_order_relaxed);
-    }
-  }
+  if (rec && seenSeq_ >= rec->seq) record(*rec, block, pos);  // else started after a clock change this block hasn't seen
+  if (src) meterSources(*src, block);
+  if (const auto* pb = playback_.load(std::memory_order_acquire); pb && playing) play(*pb, block, pos + late);
 
   // The click, after the inputs were taken: never recorded. Heard where the tape is (ahead by
   // the way out, as the tape's audio).
   if (playing && clickOn_.load(std::memory_order_relaxed)) {
-    mixClick(pos + latency_.load(std::memory_order_relaxed) / 2, out, channels, frames, rate);
+    mixClick(pos + late, out, channels, frames, rate);
     previewPos_ = 0;
   } else if (!playing && clickPreview_.load(std::memory_order_relaxed)) {  // listening: its own clock, from beat 1
     if (previewPos_ == 0) clickRunning_ = false;

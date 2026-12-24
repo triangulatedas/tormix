@@ -247,6 +247,128 @@ std::string rigToJson(const Rig& rig) {
   return platform::jsonText(root) + "\n";
 }
 
+namespace {
+
+// The objects in the array `key` of `j`, one by one; nothing when it isn't an array.
+template <class F>
+void eachObject(const json& j, std::string_view key, F f) {
+  if (const auto list = j.find(key); list != j.end() && list->is_array())
+    for (const auto& item : *list)
+      if (item.is_object()) f(item);
+}
+
+// The texts in the array `key` of `j`.
+std::vector<std::string> strings(const json& j, std::string_view key) {
+  std::vector<std::string> out;
+  if (const auto list = j.find(key); list != j.end() && list->is_array())
+    for (const auto& item : *list)
+      if (item.is_string()) out.push_back(item.get<std::string>());
+  return out;
+}
+
+// The object `key` of `j`, or null.
+const json* object(const json& j, std::string_view key) {
+  const auto it = j.find(key);
+  return it != j.end() && it->is_object() ? &*it : nullptr;
+}
+
+// What the rig says about its ports: groups, names, instruments, channels, returns, the clock.
+void readPorts(const json& root, Rig& rig) {
+  eachObject(root, "groups", [&](const json& g) {
+    InputGroup group{val(g, "id", ""), val(g, "name", ""), {}};
+    eachObject(g, "members", [&](const json& m) { group.members.insert(portFromJson(m)); });
+    if (!group.id.empty()) rig.groups.push_back(std::move(group));
+  });
+  eachObject(root, "portNames", [&](const json& n) {
+    const auto dir = val(n, "direction", "out") == "in" ? Direction::In : Direction::Out;
+    if (n.contains("port")) rig.setPortName(dir, portFromJson(n.at("port")), val(n, "name", ""));
+  });
+  eachObject(root, "portInstruments", [&](const json& pi) {
+    if (pi.contains("port")) rig.setInstruments(portFromJson(pi.at("port")), strings(pi, "instruments"));
+  });
+  eachObject(root, "deviceReturns", [&](const json& d) {
+    rig.setDeviceReturn({val(d, "port", std::string{}), val(d, "channel", std::string{}), val(d, "input", std::string{})});
+  });
+  eachObject(root, "portChannels", [&](const json& pc) {
+    if (pc.contains("port")) rig.setPortChannel(portFromJson(pc.at("port")), val(pc, "channel", 0));
+  });
+  eachObject(root, "clockOutputs", [&](const json& p) { rig.clockOutputs.push_back(portFromJson(p)); });
+}
+
+MidiTrigger triggerFromJson(const json& e) {
+  MidiTrigger t;
+  t.command = val(e, "command", "");
+  t.port = portFromJson(e.at("port"));
+  const auto kindOf = [](const json& o) {
+    const auto kind = val(o, "kind", "note");
+    return kind == "cc" ? MidiTrigger::Kind::Control : kind == "program" ? MidiTrigger::Kind::Program : MidiTrigger::Kind::Note;
+  };
+  t.kind = kindOf(e);
+  t.channel = clamped(e, "channel", 1, 1, 16);
+  t.number = clamped(e, "number", 0, 0, 127);
+  if (auto w = e.find("with"); w != e.end() && w->is_object())
+    t.with = MidiTrigger::Held{kindOf(*w), clamped(*w, "channel", 1, 1, 16), clamped(*w, "number", 0, 0, 127)};
+  return t;
+}
+
+// `rig`: the instruments read before it, whose ids are taken.
+SoftInstrument instrumentFromJson(const json& e, const Rig& rig) {
+  SoftInstrument i;
+  i.id = val(e, "id", "");
+  i.name = val(e, "name", "");
+  i.pluginId = val(e, "plugin", "");
+  i.pluginName = val(e, "pluginName", "");
+  i.vendor = val(e, "vendor", "");
+  i.file = val(e, "file", "");
+  i.outputPair = std::max(1, val(e, "outputPair", 3)) - 1;  // saved 1-based: "3" = 3/4
+  i.state = val(e, "state", "");
+  i.preset = val(e, "preset", "");
+  if (i.id.empty() || rig.instrument(i.id)) i.id = instrumentId(i.name.empty() ? i.pluginName : i.name, rig.instruments);
+  return i;
+}
+
+AudioSettings audioFromJson(const json& a) {
+  AudioSettings audio;
+  audio.device = val(a, "device", "");
+  audio.bufferFrames = std::clamp(val(a, "buffer", 128), 16, 4096);
+  audio.levelDb = std::clamp(val(a, "level", 0.0), -24.0, 0.0);
+  audio.latencyLimitMs = std::clamp(val(a, "latencyLimit", AudioSettings{}.latencyLimitMs), 0.0, 200.0);
+  audio.playAnyway = strings(a, "playAnyway");
+  return audio;
+}
+
+Performance performanceFromJson(const json& j, std::size_t number) {
+  Performance pf;
+  pf.name = val(j, "name", std::format("Performance {}", number));
+  pf.scene = val(j, "scene", std::string{});
+  eachObject(j, "tracks", [&](const json& t) { pf.tracks.push_back(trackFromJson(t)); });
+  pf.playMode = static_cast<int>(val(j, "playMode", "all") == "selected" ? Rig::PlayMode::Selected : Rig::PlayMode::All);
+  pf.selected = strings(j, "selected");
+  return pf;
+}
+
+// Older rigs: one set of 8 slots for the whole rig, each holding tracks' sounds. Each track (in
+// the rig and in every performance) gets its own sounds from them.
+void readOldSlots(const json& root, Rig& rig) {
+  eachObject(root, "soundSlots", [&](const json& e) {
+    const int slot = val(e, "slot", 0);
+    if (slot < 1 || slot > 8) return;
+    eachObject(e, "sounds", [&](const json& s) {
+      const SoundSlot sound{true, clamped(s, "bankMsb", -1, -1, 127), clamped(s, "bankLsb", -1, -1, 127),
+                            clamped(s, "program", -1, -1, 127), clamped(s, "scene", -1, -1, 127), {}};
+      const auto id = val(s, "track", "");
+      auto give = [&](std::vector<Track>& tracks) {
+        for (auto& t : tracks)
+          if (auto& own = t.slots[static_cast<std::size_t>(slot - 1)]; t.id == id && !own.stored) own = sound;
+      };
+      give(rig.tracks);
+      for (auto& pf : rig.performances) give(pf.tracks);
+    });
+  });
+}
+
+}  // namespace
+
 std::expected<Rig, std::string> rigFromJson(std::string_view text) {
   const auto root = json::parse(text, nullptr, false);
   if (root.is_discarded() || !root.is_object()) return std::unexpected("rig file is not valid JSON");
@@ -254,138 +376,31 @@ std::expected<Rig, std::string> rigFromJson(std::string_view text) {
     if (const int v = val(root, "version", 1); v > kRigFileVersion)
       return std::unexpected(std::format("rig file is version {}; this build reads up to {}", v, kRigFileVersion));
     Rig rig;
-    if (auto gs = root.find("groups"); gs != root.end() && gs->is_array()) {
-      for (const auto& g : *gs) {
-        InputGroup group{val(g, "id", ""), val(g, "name", ""), {}};
-        if (auto ms = g.find("members"); ms != g.end() && ms->is_array())
-          for (const auto& m : *ms) group.members.insert(portFromJson(m));
-        if (!group.id.empty()) rig.groups.push_back(std::move(group));
-      }
-    }
-    if (auto ns = root.find("portNames"); ns != root.end() && ns->is_array()) {
-      for (const auto& n : *ns) {
-        if (!n.is_object() || !n.contains("port")) continue;
-        const auto dir = val(n, "direction", "out") == "in" ? Direction::In : Direction::Out;
-        rig.setPortName(dir, portFromJson(n.at("port")), val(n, "name", ""));
-      }
-    }
-    if (auto pis = root.find("portInstruments"); pis != root.end() && pis->is_array()) {
-      for (const auto& pi : *pis) {
-        if (!pi.is_object() || !pi.contains("port")) continue;
-        std::vector<std::string> ids;
-        if (auto is = pi.find("instruments"); is != pi.end() && is->is_array())
-          for (const auto& id : *is)
-            if (id.is_string()) ids.push_back(id.get<std::string>());
-        rig.setInstruments(portFromJson(pi.at("port")), std::move(ids));
-      }
-    }
-    if (auto drs = root.find("deviceReturns"); drs != root.end() && drs->is_array())
-      for (const auto& d : *drs)
-        if (d.is_object())
-          rig.setDeviceReturn({val(d, "port", std::string{}), val(d, "channel", std::string{}), val(d, "input", std::string{})});
-    if (auto pcs = root.find("portChannels"); pcs != root.end() && pcs->is_array())
-      for (const auto& pc : *pcs)
-        if (pc.is_object() && pc.contains("port")) rig.setPortChannel(portFromJson(pc.at("port")), val(pc, "channel", 0));
-    if (auto ts = root.find("triggers"); ts != root.end() && ts->is_array())
-      for (const auto& e : *ts) {
-        if (!e.is_object() || !e.contains("port")) continue;
-        MidiTrigger t;
-        t.command = val(e, "command", "");
-        t.port = portFromJson(e.at("port"));
-        const auto kindOf = [](const json& o) {
-          const auto kind = val(o, "kind", "note");
-          return kind == "cc" ? MidiTrigger::Kind::Control : kind == "program" ? MidiTrigger::Kind::Program : MidiTrigger::Kind::Note;
-        };
-        t.kind = kindOf(e);
-        t.channel = clamped(e, "channel", 1, 1, 16);
-        t.number = clamped(e, "number", 0, 0, 127);
-        if (auto w = e.find("with"); w != e.end() && w->is_object())
-          t.with = MidiTrigger::Held{kindOf(*w), clamped(*w, "channel", 1, 1, 16), clamped(*w, "number", 0, 0, 127)};
-        if (!t.command.empty()) rig.triggers.push_back(std::move(t));
-      }
-    if (auto is = root.find("instruments"); is != root.end() && is->is_array())
-      for (const auto& e : *is) {
-        if (!e.is_object()) continue;
-        SoftInstrument i;
-        i.id = val(e, "id", "");
-        i.name = val(e, "name", "");
-        i.pluginId = val(e, "plugin", "");
-        i.pluginName = val(e, "pluginName", "");
-        i.vendor = val(e, "vendor", "");
-        i.file = val(e, "file", "");
-        i.outputPair = std::max(1, val(e, "outputPair", 3)) - 1;  // saved 1-based: "3" = 3/4
-        i.state = val(e, "state", "");
-        i.preset = val(e, "preset", "");
-        if (i.id.empty() || rig.instrument(i.id)) i.id = instrumentId(i.name.empty() ? i.pluginName : i.name, rig.instruments);
-        rig.instruments.push_back(std::move(i));
-      }
-    if (auto a = root.find("audio"); a != root.end() && a->is_object()) {
-      rig.audio.device = val(*a, "device", "");
-      rig.audio.bufferFrames = std::clamp(val(*a, "buffer", 128), 16, 4096);
-      rig.audio.levelDb = std::clamp(val(*a, "level", 0.0), -24.0, 0.0);
-      rig.audio.latencyLimitMs = std::clamp(val(*a, "latencyLimit", AudioSettings{}.latencyLimitMs), 0.0, 200.0);
-      if (auto pa = a->find("playAnyway"); pa != a->end() && pa->is_array())
-        for (const auto& d : *pa)
-          if (d.is_string()) rig.audio.playAnyway.push_back(d.get<std::string>());
-    }
-    if (auto ts = root.find("tracks"); ts != root.end() && ts->is_array()) {
-      for (const auto& tj : *ts) {
-        if (!tj.is_object()) continue;
-        auto t = trackFromJson(tj);
-        // A missing or repeated id: the first free "trackN".
-        for (std::size_t n = rig.tracks.size() + 1; t.id.empty() || rig.track(t.id); ++n) t.id = std::format("track{}", n);
-        rig.tracks.push_back(std::move(t));
-      }
-    }
+    readPorts(root, rig);
+    eachObject(root, "triggers", [&](const json& e) {
+      if (!e.contains("port")) return;
+      if (auto t = triggerFromJson(e); !t.command.empty()) rig.triggers.push_back(std::move(t));
+    });
+    eachObject(root, "instruments", [&](const json& e) { rig.instruments.push_back(instrumentFromJson(e, rig)); });
+    if (const auto* a = object(root, "audio")) rig.audio = audioFromJson(*a);
+    eachObject(root, "tracks", [&](const json& e) {
+      auto t = trackFromJson(e);
+      // A missing or repeated id: the first free "trackN".
+      for (std::size_t n = rig.tracks.size() + 1; t.id.empty() || rig.track(t.id); ++n) t.id = std::format("track{}", n);
+      rig.tracks.push_back(std::move(t));
+    });
     rig.playMode = val(root, "playMode", "all") == "selected" ? Rig::PlayMode::Selected : Rig::PlayMode::All;
-    if (auto ps = root.find("performances"); ps != root.end() && ps->is_array()) {
-      for (const auto& pj : *ps) {
-        if (!pj.is_object()) continue;
-        Performance pf;
-        pf.name = val(pj, "name", std::format("Performance {}", rig.performances.size() + 1));
-        pf.scene = val(pj, "scene", std::string{});
-        if (auto ts = pj.find("tracks"); ts != pj.end() && ts->is_array())
-          for (const auto& tj : *ts)
-            if (tj.is_object()) pf.tracks.push_back(trackFromJson(tj));
-        pf.playMode = static_cast<int>(val(pj, "playMode", "all") == "selected" ? Rig::PlayMode::Selected : Rig::PlayMode::All);
-        if (auto sel = pj.find("selected"); sel != pj.end() && sel->is_array())
-          for (const auto& id : *sel)
-            if (id.is_string()) pf.selected.push_back(id.get<std::string>());
-        rig.performances.push_back(std::move(pf));
-      }
-    }
-    // Older rigs: one set of 8 slots for the whole rig, each holding tracks' sounds. Each
-    // track (in the rig and in every performance) gets its own sounds from them.
-    if (auto ss = root.find("soundSlots"); ss != root.end() && ss->is_array())
-      for (const auto& e : *ss) {
-        if (!e.is_object()) continue;
-        const int slot = val(e, "slot", 0);
-        if (slot < 1 || slot > 8) continue;
-        for (const auto& s : val(e, "sounds", json::array())) {
-          if (!s.is_object()) continue;
-          const SoundSlot sound{true, clamped(s, "bankMsb", -1, -1, 127), clamped(s, "bankLsb", -1, -1, 127),
-                                clamped(s, "program", -1, -1, 127), clamped(s, "scene", -1, -1, 127), {}};
-          const auto id = val(s, "track", "");
-          auto give = [&](std::vector<Track>& tracks) {
-            for (auto& t : tracks)
-              if (t.id == id && !t.slots[static_cast<std::size_t>(slot - 1)].stored) t.slots[static_cast<std::size_t>(slot - 1)] = sound;
-          };
-          give(rig.tracks);
-          for (auto& pf : rig.performances) give(pf.tracks);
-        }
-      }
+    eachObject(root, "performances",
+               [&](const json& e) { rig.performances.push_back(performanceFromJson(e, rig.performances.size() + 1)); });
+    readOldSlots(root, rig);
     rig.currentPerformance = std::clamp(val(root, "currentPerformance", -1), -1, static_cast<int>(rig.performances.size()) - 1);
-    if (auto sw = root.find("performanceSwitch"); sw != root.end() && sw->is_object()) {
+    if (const auto* sw = object(root, "performanceSwitch")) {
       rig.performanceSwitch.enabled = val(*sw, "enabled", false);
-      if (auto f = sw->find("from"); f != sw->end() && f->is_object()) rig.performanceSwitch.source = sourceFromJson(*f);
+      if (const auto* from = object(*sw, "from")) rig.performanceSwitch.source = sourceFromJson(*from);
       rig.performanceSwitch.channel = std::clamp(val(*sw, "channel", 0), 0, 16);
     }
-    if (auto co = root.find("clockOutputs"); co != root.end() && co->is_array())
-      for (const auto& pj : *co)
-        if (pj.is_object()) rig.clockOutputs.push_back(portFromJson(pj));
-    if (auto sel = root.find("selected"); sel != root.end() && sel->is_array())
-      for (const auto& id : *sel)
-        if (id.is_string() && rig.track(id.get<std::string>())) rig.selected.push_back(id.get<std::string>());
+    for (auto& id : strings(root, "selected"))
+      if (rig.track(id)) rig.selected.push_back(std::move(id));
     return rig;
   } catch (const json::exception& e) {
     return std::unexpected(std::format("rig file: {}", e.what()));

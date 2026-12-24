@@ -375,10 +375,135 @@ bool usbWritable(std::string_view paramId) {
   return in && std::ranges::find(kWritableInput, in->second) != kWritableInput.end();
 }
 
+namespace {
+
+using Messages = std::expected<std::vector<usb::Message>, std::string>;
+
+// A setting of the device as it is written: the value 0..1, its choice's index, and in its own units.
+struct Setting {
+  float v = 0;
+  std::optional<std::size_t> index;
+  double scaled = 0;
+};
+
+std::vector<usb::Message> one(usb::Message m) {
+  std::vector<usb::Message> out;
+  out.push_back(std::move(m));
+  return out;
+}
+std::vector<usb::Message> globalInt(std::uint32_t id, std::int32_t x) {
+  return one(usb::makeSetInt(0, usb::kSectionGlobal, 0, id, x));
+}
+std::vector<usb::Message> globalFloat(std::uint32_t id, double x) {
+  return one(usb::makeSetFloat(0, usb::kSectionGlobal, 0, id, static_cast<float>(x)));
+}
+
+float current(const DeviceModel& m, std::string_view id) {
+  const auto* p = m.find(id);
+  const auto* x = p ? std::get_if<float>(&p->value) : nullptr;
+  return x ? *x : 0.0f;
+}
+
+// Both speakers' bits in one value (1 A, 2 B), as the mode allows: "A - B" plays one of them,
+// "A - A + B" always A and B with it or not.
+Messages writeSpeaker(const DeviceModel& m, bool isA, float v) {
+  const auto* mode = m.find("device.speakerSelectMode");
+  const auto modeIndex = mode ? enumIndex(*mode) : std::nullopt;
+  if (!modeIndex || *modeIndex == 0) return std::unexpected(std::string("Speaker switching is off"));
+  if (*modeIndex == 1) return globalInt(global::kSpeakers, isA == on(v) ? 1 : 2);
+  if (!isA) return globalInt(global::kSpeakers, on(v) ? 3 : 1);
+  if (!on(v)) return std::unexpected(std::string("A is always on in A - A + B"));
+  return globalInt(global::kSpeakers, 1 | (on(current(m, "device.speakerB")) ? 2 : 0));
+}
+
+// The device's own settings, by id.
+using WriteSetting = Messages (*)(const DeviceModel& m, const usb::StatusLayout& l, const Setting& s);
+template <std::uint32_t Id>
+Messages writeVolume(const DeviceModel&, const usb::StatusLayout&, const Setting& s) {
+  return globalFloat(Id, volumeToDb(s.v));
+}
+template <std::uint32_t Id>
+Messages writeMixSource(const DeviceModel&, const usb::StatusLayout& l, const Setting& s) {
+  if (!s.index || *s.index >= l.mixNumbers.size()) return std::unexpected(std::string("not a mix"));
+  return globalInt(Id, l.mixNumbers[*s.index]);
+}
+const std::map<std::string_view, WriteSetting>& deviceSettings() {
+  static const std::map<std::string_view, WriteSetting> table{
+      {"device.mute", [](const DeviceModel& m, const usb::StatusLayout&, const Setting& s) -> Messages {
+         return globalInt(global::kDimMute, (on(s.v) ? 2 : 0) | (on(current(m, "device.dim")) ? 1 : 0));
+       }},
+      {"device.dim", [](const DeviceModel& m, const usb::StatusLayout&, const Setting& s) -> Messages {
+         return globalInt(global::kDimMute, (on(current(m, "device.mute")) ? 2 : 0) | (on(s.v) ? 1 : 0));
+       }},
+      {"device.muteButtonMode", [](const DeviceModel&, const usb::StatusLayout&, const Setting& s) -> Messages {
+         return globalInt(global::kMuteButton, static_cast<std::int32_t>(s.index.value_or(0)));
+       }},
+      {"device.mainOutVolume", writeVolume<global::kMainOut>},
+      {"device.phones1_volume", writeVolume<global::kPhones1>},
+      {"device.phones2_volume", writeVolume<global::kPhones2>},
+      {"device.dimLevel", [](const DeviceModel&, const usb::StatusLayout&, const Setting& s) -> Messages {
+         return globalFloat(global::kDimAmount, s.scaled);
+       }},
+      {"device.mainOutVolumeLink", [](const DeviceModel&, const usb::StatusLayout& l, const Setting& s) -> Messages {
+         return globalInt(global::kMainEncoder, l.mainEncoder[std::min(s.index.value_or(0), l.mainEncoder.size() - 1)].value);
+       }},
+      {"device.speakerSelectMode", [](const DeviceModel&, const usb::StatusLayout&, const Setting& s) -> Messages {
+         // As Universal Control: the mode, then the speakers it starts with (A; none when off).
+         const auto& modes = usb::kSpeakerModes;
+         auto out = globalInt(global::kSpeakerMode, modes[std::min<std::size_t>(s.index.value_or(0), modes.size() - 1)]);
+         out.push_back(usb::makeSetInt(0, usb::kSectionGlobal, 0, global::kSpeakers, s.index.value_or(0) == 0 ? 0 : 1));
+         return out;
+       }},
+      {"device.speakerA", [](const DeviceModel& m, const usb::StatusLayout&, const Setting& s) { return writeSpeaker(m, true, s.v); }},
+      {"device.speakerB", [](const DeviceModel& m, const usb::StatusLayout&, const Setting& s) { return writeSpeaker(m, false, s.v); }},
+      {"device.phones1_src", writeMixSource<global::kPhones1Source>},
+      {"device.phones2_src", writeMixSource<global::kPhones2Source>},
+      {"device.spdifSource", [](const DeviceModel& m, const usb::StatusLayout& l, const Setting& s) -> Messages {
+         // The last choice is the S/PDIF output's own channels; the others are mixes by number.
+         if (s.index && *s.index == l.mixNumbers.size()) return globalInt(global::kSpdifSource, usb::kSpdifOwnSource);
+         return writeMixSource<global::kSpdifSource>(m, l, s);
+       }},
+      {"device.mixerMode", [](const DeviceModel&, const usb::StatusLayout& l, const Setting& s) -> Messages {
+         if (!s.index || *s.index >= l.mixerModes.size()) return std::unexpected(std::string("not a mixer mode"));
+         return globalInt(global::kMixerMode, l.mixerModes[*s.index].value);
+       }},
+      {"device.ledBrightness", [](const DeviceModel&, const usb::StatusLayout&, const Setting& s) -> Messages {
+         return globalInt(global::kLedBrightness, static_cast<std::int32_t>(std::lround(s.scaled)));
+       }},
+  };
+  return table;
+}
+
+// An input's setting ("gain", "pad", ...); no messages: one that isn't written.
+Messages writeInput(std::uint32_t ch, std::string_view what, const Setting& s) {
+  const auto setInt = [](std::uint32_t c, std::uint32_t id, std::int32_t x) {
+    return usb::makeSetInt(0, usb::kSectionInput, c, id, x);
+  };
+  const auto setFloat = [&](std::uint32_t id) {
+    return usb::makeSetFloat(0, usb::kSectionInput, ch, id, static_cast<float>(s.scaled));
+  };
+  if (what == "gain") return one(setFloat(input::kGain));
+  if (what == "trim") return one(setFloat(input::kTrim));
+  if (what == "hpf") return one(setInt(ch, input::kHpf, on(s.v)));
+  if (what == "pad") return one(setInt(ch, input::kPad, on(s.v)));
+  if (what == "phantom") return one(setInt(ch, input::kPhantom, on(s.v)));
+  if (what == "autogain") {
+    if (!on(s.v)) return std::unexpected(std::string("Auto gain ends by itself"));
+    return one(setInt(ch, input::kAutoGain, 1));
+  }
+  if (what == "link") {  // sent for both channels of the pair, as Universal Control does
+    const auto first = ch - ch % 2;
+    auto out = one(setInt(first, input::kLink, on(s.v)));
+    out.push_back(setInt(first + 1, input::kLink, on(s.v)));
+    return out;
+  }
+  return std::vector<usb::Message>{};
+}
+
+}  // namespace
+
 std::expected<std::vector<usb::Message>, std::string> usbWrite(const DeviceModel& m, const usb::StatusLayout& l,
                                                               std::string_view paramId, const ParamValue& value) {
-  using usb::kSectionGlobal;
-  using usb::kSectionInput;
   const auto* p = m.find(paramId);
   if (!p) return std::unexpected(std::format("unknown parameter '{}'", paramId));
   if (p->info.readOnly || !usbWritable(paramId))
@@ -388,103 +513,26 @@ std::expected<std::vector<usb::Message>, std::string> usbWrite(const DeviceModel
   if (const auto* f = std::get_if<float>(&value); f && p->info.kind == ParamKind::Enum)
     if (const auto i = enumIndex(*f, p->info.enumLabels.size()); i && *i < p->info.enumBlocked.size() && !p->info.enumBlocked[*i].empty())
       return std::unexpected(p->info.enumBlocked[*i]);
-  if (const auto in = inputSetting(paramId); in && in->second == "name") {
+  const auto in = inputSetting(paramId);
+  if (in && in->second == "name") {
     // "" is the name Universal Control gives the input.
     const auto* name = std::get_if<std::string>(&value);
     const auto i = static_cast<std::size_t>(in->first - 1);
     if (!name) return std::unexpected(std::format("'{}' takes text", paramId));
     if (i >= l.inputs.size()) return std::unexpected(std::format("unknown parameter '{}'", paramId));
-    std::vector<usb::Message> out;
-    out.push_back(usb::makeSetName(0, kSectionInput, static_cast<std::uint32_t>(i), 0,
-                                   name->empty() ? l.inputs[i].defaultName : *name));
-    return out;
+    return one(usb::makeSetName(0, usb::kSectionInput, static_cast<std::uint32_t>(i), 0,
+                                name->empty() ? l.inputs[i].defaultName : *name));
   }
   const auto* f = std::get_if<float>(&value);
   if (!f || !std::isfinite(*f)) return std::unexpected(std::format("'{}' takes a number from 0 to 1", paramId));
   const float v = std::clamp(*f, 0.0f, 1.0f);
-  auto current = [&](std::string_view id) {
-    const auto* q = m.find(id);
-    const auto* x = q ? std::get_if<float>(&q->value) : nullptr;
-    return x ? *x : 0.0f;
-  };
-  auto setInt = [](std::uint32_t section, std::uint32_t ch, std::uint32_t id, std::int32_t x) {
-    return usb::makeSetInt(0, section, ch, id, x);
-  };
-  auto setFloat = [](std::uint32_t section, std::uint32_t ch, std::uint32_t id, double x) {
-    return usb::makeSetFloat(0, section, ch, id, static_cast<float>(x));
-  };
-  const auto index = p->info.kind == ParamKind::Enum ? enumIndex(v, p->info.enumLabels.size()) : std::nullopt;
-  const auto idx = static_cast<std::int32_t>(index.value_or(0));
-  const double scaled = p->info.min + v * (p->info.max - p->info.min);  // a level in its own units
-
-  std::vector<usb::Message> out;
-  if (paramId == "device.mute" || paramId == "device.dim") {
-    const bool mute = paramId == "device.mute" ? on(v) : on(current("device.mute"));
-    const bool dim = paramId == "device.dim" ? on(v) : on(current("device.dim"));
-    out.push_back(setInt(kSectionGlobal, 0, global::kDimMute, (mute ? 2 : 0) | (dim ? 1 : 0)));
-  } else if (paramId == "device.muteButtonMode") {
-    out.push_back(setInt(kSectionGlobal, 0, global::kMuteButton, idx));
-  } else if (paramId == "device.mainOutVolume" || paramId == "device.phones1_volume" || paramId == "device.phones2_volume") {
-    const std::uint32_t id = paramId == "device.mainOutVolume"    ? global::kMainOut
-                             : paramId == "device.phones1_volume" ? global::kPhones1
-                                                                  : global::kPhones2;
-    out.push_back(setFloat(kSectionGlobal, 0, id, volumeToDb(v)));
-  } else if (paramId == "device.dimLevel") {
-    out.push_back(setFloat(kSectionGlobal, 0, global::kDimAmount, scaled));
-  } else if (paramId == "device.mainOutVolumeLink") {
-    out.push_back(setInt(kSectionGlobal, 0, global::kMainEncoder, l.mainEncoder[std::min<std::size_t>(index.value_or(0), l.mainEncoder.size() - 1)].value));
-  } else if (paramId == "device.speakerSelectMode") {
-    // As Universal Control: the mode, then the speakers it starts with (A; none when off).
-    const auto& modes = usb::kSpeakerModes;
-    out.push_back(setInt(kSectionGlobal, 0, global::kSpeakerMode, modes[std::min<std::size_t>(index.value_or(0), modes.size() - 1)]));
-    out.push_back(setInt(kSectionGlobal, 0, global::kSpeakers, idx == 0 ? 0 : 1));
-  } else if (paramId == "device.speakerA" || paramId == "device.speakerB") {
-    // Both speakers' bits in one value (1 A, 2 B), as the mode allows: "A - B" plays one of
-    // them, "A - A + B" always A and B with it or not.
-    const auto* mode = m.find("device.speakerSelectMode");
-    const auto modeIndex = mode ? enumIndex(*mode) : std::nullopt;
-    if (!modeIndex || *modeIndex == 0) return std::unexpected(std::string("Speaker switching is off"));
-    const bool isA = paramId == "device.speakerA";
-    std::int32_t bits = 0;
-    if (*modeIndex == 1) bits = (isA == on(v)) ? 1 : 2;
-    else if (isA) {
-      if (!on(v)) return std::unexpected(std::string("A is always on in A - A + B"));
-      bits = 1 | (on(current("device.speakerB")) ? 2 : 0);
-    } else bits = on(v) ? 3 : 1;
-    out.push_back(setInt(kSectionGlobal, 0, global::kSpeakers, bits));
-  } else if (paramId == "device.phones1_src" || paramId == "device.phones2_src") {
-    if (!index || *index >= l.mixNumbers.size()) return std::unexpected(std::string("not a mix"));
-    out.push_back(setInt(kSectionGlobal, 0, paramId == "device.phones1_src" ? global::kPhones1Source : global::kPhones2Source,
-                         l.mixNumbers[*index]));
-  } else if (paramId == "device.spdifSource") {
-    // The last choice is the S/PDIF output's own channels; the others are mixes by number.
-    if (!index || *index > l.mixNumbers.size()) return std::unexpected(std::string("not a mix"));
-    out.push_back(setInt(kSectionGlobal, 0, global::kSpdifSource,
-                         *index == l.mixNumbers.size() ? usb::kSpdifOwnSource : l.mixNumbers[*index]));
-  } else if (paramId == "device.mixerMode") {
-    if (!index || *index >= l.mixerModes.size()) return std::unexpected(std::string("not a mixer mode"));
-    out.push_back(setInt(kSectionGlobal, 0, global::kMixerMode, l.mixerModes[*index].value));
-  } else if (paramId == "device.ledBrightness") {
-    out.push_back(setInt(kSectionGlobal, 0, global::kLedBrightness, static_cast<std::int32_t>(std::lround(scaled))));
-  } else if (const auto in = inputSetting(paramId)) {
-    const auto ch = static_cast<std::uint32_t>(in->first - 1);
-    const auto& what = in->second;
-    if (what == "gain") out.push_back(setFloat(kSectionInput, ch, input::kGain, scaled));
-    else if (what == "trim") out.push_back(setFloat(kSectionInput, ch, input::kTrim, scaled));
-    else if (what == "hpf") out.push_back(setInt(kSectionInput, ch, input::kHpf, on(v)));
-    else if (what == "pad") out.push_back(setInt(kSectionInput, ch, input::kPad, on(v)));
-    else if (what == "phantom") out.push_back(setInt(kSectionInput, ch, input::kPhantom, on(v)));
-    else if (what == "autogain") {
-      if (!on(v)) return std::unexpected(std::string("Auto gain ends by itself"));
-      out.push_back(setInt(kSectionInput, ch, input::kAutoGain, 1));
-    } else if (what == "link") {
-      // Sent for both channels of the pair, as Universal Control does.
-      const auto first = ch - ch % 2;
-      out.push_back(setInt(kSectionInput, first, input::kLink, on(v)));
-      out.push_back(setInt(kSectionInput, first + 1, input::kLink, on(v)));
-    }
-  }
-  if (out.empty()) return std::unexpected(std::format("'{}' is read-only: Tormix doesn't write it to the Quantum", paramId));
+  const Setting s{v, p->info.kind == ParamKind::Enum ? enumIndex(v, p->info.enumLabels.size()) : std::nullopt,
+                  p->info.min + v * (p->info.max - p->info.min)};
+  Messages out;
+  if (const auto it = deviceSettings().find(paramId); it != deviceSettings().end()) out = it->second(m, l, s);
+  else if (in) out = writeInput(static_cast<std::uint32_t>(in->first - 1), in->second, s);
+  if (out && out->empty())
+    return std::unexpected(std::format("'{}' is read-only: Tormix doesn't write it to the Quantum", paramId));
   return out;
 }
 

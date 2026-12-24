@@ -274,6 +274,28 @@ class XTouch {
   void moveBank(int by);
   std::string selectedSeen_;  // the selected strip as of the last update: the bank follows a new one
   void fKey(int i, bool store, std::vector<SurfaceAction>& out) const;
+  // handle() by kind; the bool ones say whether the button was theirs.
+  [[nodiscard]] const SurfaceStrip* stripAt(int i) const;
+  void handleFader(const mackie::Event& e, std::vector<SurfaceAction>& out);
+  void handleTouch(const mackie::Event& e, std::vector<SurfaceAction>& out);
+  void handleButton(const mackie::Event& e, std::vector<SurfaceAction>& out);
+  bool handleSlotButton(const mackie::Event& e, std::vector<SurfaceAction>& out);
+  bool handleModeButton(int n, std::vector<SurfaceAction>& out);
+  void handleStripButton(int n, std::vector<SurfaceAction>& out) const;
+  bool handleTransportButton(int n, std::vector<SurfaceAction>& out) const;
+  void handleJog(int delta, std::vector<SurfaceAction>& out);
+  // update() by part.
+  void followSelection();
+  void switchSlots();
+  void sendLed(int note, bool on, std::vector<midi::Message>& out);
+  void sendFader(int index, std::optional<float> v, std::vector<midi::Message>& out);
+  void sendText(int strip, bool bottom, const std::string& t, std::vector<midi::Message>& out);
+  void showStrip(int i, const SurfaceStrip* st, std::vector<midi::Message>& out);
+  void showMeter(int i, const SurfaceStrip* st, std::vector<midi::Message>& out);
+  void showSelectColors(std::vector<midi::Message>& out);
+  [[nodiscard]] std::pair<std::string, std::string> lcdLines() const;
+  void showLcd(std::vector<midi::Message>& out);
+  void showSegments(std::vector<midi::Message>& out);
 
   SurfaceModel model_ = kSurfaceModels[0];
   SurfacePage appPage_ = SurfacePage::Inputs;

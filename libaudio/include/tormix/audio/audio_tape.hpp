@@ -220,6 +220,22 @@ class AudioTape {
   double tickT_ = -1;  // seconds into the tick; < 0: none
   int tickSound_ = 0;
   float tickAmp_ = 1;
+  // One block of the stream; `heard`: when its first frame was (steady-clock seconds).
+  struct Block {
+    const float* in;
+    int inChannels;
+    float* out;
+    int channels, frames;
+    double rate, dur, heard;
+  };
+  // process() by part, on the audio thread.
+  void followClock(bool playing, double dur);
+  void record(const Recording& rec, const Block& b, double pos);
+  void beginWriter(Writer& w, const Block& b, double pos);
+  void meterSources(const Sources& src, const Block& block);
+  static void keepArmed(PreBuffer& pre, const float* buf, int stride, int a, int b, const Block& block);
+  void play(const Playback& pb, const Block& b, double at);
+  void mixClip(const Playback& pb, const Clip& clip, double from, int n, double rate);
   void mixClick(double at, float* out, int channels, int frames, double rate);
   // A beat this close before where the click starts (the tape just started on it) still ticks.
   static constexpr double kClickCatchUp = 0.1;
