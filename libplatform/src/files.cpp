@@ -29,7 +29,9 @@ bool flush(int fd) {
   // systems (network, FAT) don't support it: fall back to fsync.
   if (::fcntl(fd, F_FULLFSYNC) == 0) return true;
 #endif
-  return ::fsync(fd) == 0;
+  if (::fsync(fd) == 0) return true;
+  // A file system that can't flush (some network and FUSE ones): written all the same.
+  return errno == EINVAL || errno == ENOTSUP || errno == ENOSYS;
 }
 
 // Writes all of `text` to `fd` and flushes it to the disk.
