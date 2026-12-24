@@ -564,19 +564,25 @@ std::string RecorderView::renameReel(const std::string& wanted) {
 
 std::string RecorderView::trashReel(const std::filesystem::path& dir) {
   const bool current = dir.filename().string() == reelName_;
+  if (current && !deck_) return "No recorder";
   if (current && recording_) return "Not while recording";
   if (current && (exporting_.valid() || livePass_.active())) return "Not while exporting";
   std::error_code ec;
+  // Gone: what couldn't be saved isn't saved again (it would bring the reel back) and doesn't keep
+  // the next one from opening.
+  auto letGo = [&] { deck_->edit([&](midi::Tape& tape, double, std::vector<midi::TapeOut>&) { savedVersion_ = tape.version(); }); };
   if (current) {
     // Saved as it is (so what's in the Trash is whole), and the tape stopped, before it goes.
-    stopAndSave();
+    (void)stopAndSave();  // not written (a full disk): it may go all the same, that is how room is made
     if (!std::filesystem::exists(dir, ec)) {  // never saved: nothing to move, a new reel instead
+      letGo();
       newReel();
       return {};
     }
   }
   if (auto why = moveToTrash(dir.string()); !why.empty()) return why;
   if (current) {
+    letGo();
     if (const auto reels = midi::listReels(reelsDir_); !reels.empty()) {
       openReel(reels.front());
     } else {
@@ -684,6 +690,7 @@ void RecorderView::drawReelMenu() {
 }
 
 void RecorderView::drawToolbar(Toolbar& tb) {
+  const Drawing drawing(*this);
   tb.beginGroup("REEL", 128.0f + ui::iconSegmentWidth() + 4.0f);
   drawReelMenu();
   ImGui::SameLine(0, 4);

@@ -264,11 +264,20 @@ midi::RigTransfer MidiView::exportRig() const {
 
 std::expected<void, std::string> MidiView::importRig(midi::Rig rig, const std::map<std::string, std::string>& files) {
   if (rigFile_.empty()) return std::unexpected("there is no settings folder to put the rig in");
-  // The rig as it was, in case the import wasn't wanted.
+  // The rig as it was, its sounds as they are now with it, in case the import wasn't wanted: a file
+  // to import again.
+  if (soft_.saveStates(rig_)) engine_.setRig(rig_);  // where their sounds are now
+  const auto before = exportRig();
   if (std::filesystem::exists(rigFile_))
-    if (auto w = platform::writeFileAtomic(rigFile_.parent_path() / "rig before import.json", midi::rigToJson(rig_)); !w)
+    if (auto w = platform::writeFileAtomic(rigFile_.parent_path() / "rig before import.json", midi::rigTransferJson(before)); !w)
       return std::unexpected(std::format("the rig as it was could not be kept: {}", w.error()));
-  if (auto w = midi::writeRigFiles(files, settingsDir()); !w) return std::unexpected(w.error());
+  // The loaded instruments go first: save() would write their sounds over the imported ones of the
+  // same id, and they would play on with the old sound.
+  soft_.unloadAll();
+  if (auto w = midi::writeRigFiles(files, settingsDir()); !w) {
+    (void)midi::writeRigFiles(before.files, settingsDir());  // the old rig stays: its sounds back, as far as that goes
+    return std::unexpected(w.error());
+  }
   rig.audio = rig_.audio;  // this computer's audio device and latency, not the other's
   rig.profiles = loadInstruments();
   if (!rig.group(midi::kAllInputs)) rig.groups.insert(rig.groups.begin(), midi::defaultAllGroup(engine_.inputs()));

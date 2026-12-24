@@ -5,7 +5,7 @@
 
 namespace tormix::desktop {
 
-std::vector<midi::TapeEvent> noteEvents(const std::vector<audio::FoundNote>& notes, int channel, bool bend) {
+std::vector<midi::TapeEvent> noteEvents(const std::vector<audio::FoundNote>& notes, int channel, bool bend, double length) {
   using midi::Message;
   std::vector<midi::TapeEvent> out;
   int wheel = 0;
@@ -24,7 +24,9 @@ std::vector<midi::TapeEvent> noteEvents(const std::vector<audio::FoundNote>& not
     out.push_back({n.end, Message::noteOff(channel, n.key)});
     last = std::max(last, n.end);
   }
-  if (bend) turn(last + 0.5, 0);  // once the last note has rung out
+  // Once the last note has rung out, but within the take: a tape plays nothing from its end on.
+  constexpr double kRingOut = 0.5, kBeforeEnd = 0.005;
+  if (bend) turn(std::clamp(last + kRingOut, 0.0, std::max(0.0, length - kBeforeEnd)), 0);
   std::ranges::stable_sort(out, {}, &midi::TapeEvent::time);
   return out;
 }

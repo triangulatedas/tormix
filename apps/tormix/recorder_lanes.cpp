@@ -1408,7 +1408,6 @@ void RecorderView::drawTrackHeader(Track& t, ImVec2 a, ImVec2 b) {
     ImGui::EndPopup();
   }
   if (sel) dl->AddRect(a, b, theme::kSelectPrimary, 0.0f, 0, 1.5f);
-  // Last: these edit the tape, which the lanes are rebuilt from, so `t` is not used after.
   if (takesClicked) {
     if (expanded_.erase(id)) std::erase_if(segments_, [&](const Segment& s) { return s.track == id; });  // closed: its segments go
     else expanded_.insert(id);
@@ -1679,6 +1678,7 @@ void RecorderView::drawRemoveAsk() {
 }
 
 void RecorderView::drawBody(float height) {
+  const Drawing drawing(*this);
   // The windows first (not inside the toolbar: a window ending there throws off its layout).
   drawExportWindow();
   drawProjectWindow();
@@ -1739,8 +1739,11 @@ void RecorderView::drawBody(float height) {
   if (hiddenCount_ > 0) {
     ImGui::SetCursorScreenPos(ImVec2(origin.x + 8.0f, origin.y + 1.0f));
     if (ImGui::SmallButton(std::format("{} hidden", hiddenCount_).c_str()))
-      for (const auto& t : tape_)
-        if (t.hidden) editTrack(t.id, [](midi::TapeTrack& x) { x.hidden = false; });
+      editTape([](midi::Tape& tape) {
+        for (const auto& t : tape.tracks()) tape.track(t.id)->hidden = false;
+        tape.touch();
+        return true;
+      });
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("MIDI tracks hidden in the recorder: click to show them again");
   } else {
     dl->AddText(ImVec2(origin.x + 10.0f, origin.y + 4.0f), theme::kTextCaption, std::format("{} tracks", tracks_.size()).c_str());

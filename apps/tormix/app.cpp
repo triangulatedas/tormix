@@ -192,7 +192,7 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
 
 App::~App() {
   saveLayout();
-  recorder_.stopAndSave();  // a take being recorded is kept; midi_ saves its rig in its destructor
+  (void)recorder_.stopAndSave();  // a take being recorded is kept; midi_ saves its rig in its destructor
 }
 
 // ---- Devices -----------------------------------------------------------------------------
@@ -317,6 +317,7 @@ void App::markLayoutDirty() {
 }
 
 bool App::setParam(MixerSession& s, std::string_view id, ParamValue value) {
+  if (busyWithScenes(s)) return false;
   // The device's mixer switched off takes no mix change (it would show here, not on the device),
   // from a strip or a controller alike.
   if (id.starts_with("mix.") && mixerBypassed(s)) {
@@ -398,6 +399,7 @@ void App::draw() {
   if (showPrefs_) drawPrefsWindow();
   help_.draw();
   reels_.draw();
+  drawQuitQuestion();
   // ⌘, opens Settings, as everywhere on macOS.
   if (cmdHeld() && ImGui::IsKeyPressed(ImGuiKey_Comma, false)) openPrefs(prefsPage_);
   if (showAbout_) {
@@ -421,6 +423,31 @@ void App::draw() {
   for (const ImGuiWindow* w : GImGui->Windows)
     if (w->Active && !w->Hidden && w != mainWindow_ && w->RootWindow != mainWindow_)
       inFront_.emplace_back(w->Pos.x, w->Pos.y, w->Pos.x + w->Size.x, w->Pos.y + w->Size.y);
+}
+
+bool App::mayQuit() {
+  if (!midi_->updatingFirmware()) return true;
+  askQuit_ = true;
+  return false;
+}
+
+void App::drawQuitQuestion() {
+  if (std::exchange(askQuit_, false)) ImGui::OpenPopup("Quit during the update?");
+  if (!ImGui::BeginPopupModal("Quit during the update?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+  if (midi_->updatingFirmware()) {
+    ImGui::TextUnformatted("A device is getting new firmware. Quitting now leaves it with only part of it.");
+    ImGui::TextUnformatted("It may not start normally until the update is sent again from the start.");
+  } else {
+    ImGui::TextUnformatted("The firmware is no longer being sent: Tormix can quit.");
+  }
+  ImGui::Spacing();
+  if (ImGui::Button("Don't quit", ImVec2(160, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+  ImGui::SameLine();
+  if (ImGui::Button(midi_->updatingFirmware() ? "Quit anyway" : "Quit", ImVec2(160, 0))) {
+    quitAnyway_ = true;
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::EndPopup();
 }
 
 void App::openSysex() { midi_->showSysex(); }

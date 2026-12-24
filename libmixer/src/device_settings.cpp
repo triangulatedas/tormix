@@ -7,6 +7,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include "tormix/platform/json.hpp"
+
 namespace tormix {
 
 namespace {
@@ -107,24 +109,24 @@ std::string settingsJson(const DeviceSettings& s) {
   if (!s.exported.empty()) j["exported"] = s.exported;
   auto& values = j["values"] = nlohmann::ordered_json::object();
   for (const auto& [id, v] : s.values) std::visit([&](const auto& x) { values[id] = x; }, v);
-  return j.dump(2) + "\n";
+  return platform::jsonText(j) + "\n";
 }
 
 std::expected<DeviceSettings, std::string> parseSettings(std::string_view text) {
   const auto j = nlohmann::json::parse(text, nullptr, false);
   if (j.is_discarded() || !j.is_object()) return std::unexpected("not a JSON file");
-  if (j.value("format", std::string{}) != kFormat) return std::unexpected("not a Tormix device settings file");
-  if (j.value("version", 0) > kVersion)
+  if (platform::jsonValue(j, "format", std::string{}) != kFormat) return std::unexpected("not a Tormix device settings file");
+  if (platform::jsonValue(j, "version", 0) > kVersion)
     return std::unexpected("made by a newer Tormix: this one reads version 1 of the format");
   DeviceSettings s;
   if (const auto d = j.find("device"); d != j.end() && d->is_object()) {
-    s.device.name = d->value("name", std::string{});
-    s.device.id = d->value("id", std::string{});
-    s.device.serial = d->value("serial", std::string{});
-    s.device.firmware = d->value("firmware", std::string{});
-    s.device.backend = d->value("backend", std::string{});
+    s.device.name = platform::jsonValue(*d, "name", std::string{});
+    s.device.id = platform::jsonValue(*d, "id", std::string{});
+    s.device.serial = platform::jsonValue(*d, "serial", std::string{});
+    s.device.firmware = platform::jsonValue(*d, "firmware", std::string{});
+    s.device.backend = platform::jsonValue(*d, "backend", std::string{});
   }
-  s.exported = j.value("exported", std::string{});
+  s.exported = platform::jsonValue(j, "exported", std::string{});
   const auto values = j.find("values");
   if (values == j.end() || !values->is_object()) return std::unexpected("the file has no values");
   for (const auto& [id, v] : values->items()) {

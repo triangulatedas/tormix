@@ -53,6 +53,9 @@ class SoftSynths {
   // follows output pairs, and opens or closes the audio output (closed while `paused`, i.e.
   // a DAW has the devices, and while there are no instruments).
   void update(const midi::Rig& rig, midi::Engine& engine, const AudioTarget& target, bool paused);
+  // Unloads every instrument without saving its sound; update() loads what the rig has again,
+  // from the files then there.
+  void unloadAll();
   // Saves every loaded instrument's sound into Plugins/<id>.vstpreset and points the rig at
   // it. Returns true when the rig changed.
   bool saveStates(midi::Rig& rig);

@@ -14,14 +14,14 @@
 namespace tormix::desktop {
 
 void ReelLinks::saved(const std::filesystem::path& reelDir) {
-  // A reel whose question is still open keeps what it has: it is what the question is about.
-  if (opened_ && opened_->dir == reelDir) return;
   std::error_code ec;
   if (!reelDir.empty() && std::filesystem::is_directory(reelDir, ec)) store(reelDir);
 }
 
 void ReelLinks::store(const std::filesystem::path& reelDir) {
   if (reelDir.empty()) return;
+  // A reel whose question is still open keeps what it has: it is what the question is about.
+  if (opened_ && opened_->dir == reelDir) return;
   midi::RecordedWith w;
   const auto& rig = midi_.rig();
   if (rig.currentPerformance >= 0 && rig.currentPerformance < static_cast<int>(rig.performances.size()))
@@ -29,8 +29,9 @@ void ReelLinks::store(const std::filesystem::path& reelDir) {
   w.tracks = rig.tracks;
   // Tracks holding a recording on this reel that the rig no longer has keep their settings
   // here (opening the reel adds them back).
+  const auto before = midi::loadRecordedWith(reelDir);
   if (hooks_.currentReel && hooks_.recordedTracks && hooks_.currentReel() == reelDir)
-    if (const auto before = midi::loadRecordedWith(reelDir))
+    if (before)
       for (const auto& [id, name] : hooks_.recordedTracks())
         if (!rig.track(id))
           if (const auto it = std::ranges::find(before->tracks, id, &midi::Track::id); it != before->tracks.end()) w.tracks.push_back(*it);
@@ -41,14 +42,22 @@ void ReelLinks::store(const std::filesystem::path& reelDir) {
     for (const auto& [id, p] : m.params)
       if (id.starts_with("mix."))
         if (const auto v = s->getFloat(id)) w.mix[id] = *v;
+  } else if (before) {  // no mixer to read now: what the reel has stays
+    w.scene = before->scene;
+    w.mixDevice = before->mixDevice;
+    w.mix = before->mix;
   }
   // The software instruments' sounds, as they are now (only those a track plays).
   std::error_code ec;
   std::filesystem::create_directories(reelDir / midi::kRecordedSounds, ec);
-  for (const auto& si : rig.instruments) {
-    if (std::ranges::none_of(rig.tracks, [&](const midi::Track& t) { return !t.out.isPort() && t.out.instrument == si.id; })) continue;
-    const std::string file = std::format("{}/{}.vstpreset", midi::kRecordedSounds, si.id);
-    if (midi_.saveInstrumentSound(si.id, reelDir / file)) w.sounds[si.id] = file;
+  std::set<std::string> played;
+  for (const auto& t : w.tracks)
+    if (!t.out.isPort() && !t.out.instrument.empty()) played.insert(t.out.instrument);
+  for (const auto& id : played) {
+    const std::string file = std::format("{}/{}.vstpreset", midi::kRecordedSounds, id);
+    if (midi_.saveInstrumentSound(id, reelDir / file)) w.sounds[id] = file;
+    else if (before)  // not loaded now (missing, still loading, paused for a DAW): the sound the reel has stays
+      if (const auto it = before->sounds.find(id); it != before->sounds.end()) w.sounds.insert(*it);
   }
   // The tracks' stored slot sounds: the rig tidies away the ones it no longer uses, the reel
   // keeps its own copy (As recorded puts them back).

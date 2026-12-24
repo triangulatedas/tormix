@@ -39,8 +39,8 @@ On Linux Tormix names USB MIDI ports as macOS does: the kernel's "X-Touch X-TOUC
 
 ## What the import does
 
-- Replaces the MIDI setup with the file's, its ports as matched. The rig as it was is kept as
-  `rig before import.json` in the settings folder.
+- Replaces the MIDI setup with the file's, its ports as matched. The rig as it was, with its
+  sounds, is kept as `rig before import.json` in the settings folder: import that file to go back.
 - Writes the files into the settings folder (never outside it).
 - Keeps this computer's audio output settings (device, buffer, level, latency limit).
 - Writes each audio interface's settings when it is connected and ticked: the window says how

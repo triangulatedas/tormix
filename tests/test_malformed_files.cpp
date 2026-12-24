@@ -11,9 +11,14 @@
 #include <string>
 #include <vector>
 
+#include "tormix/audio/plugins.hpp"
 #include "tormix/midi/controllers.hpp"
 #include "tormix/midi/reel.hpp"
+#include "tormix/midi/profiles.hpp"
 #include "tormix/midi/rig_file.hpp"
+#include "tormix/midi/rig_transfer.hpp"
+#include "tormix/midi/sound_files.hpp"
+#include "tormix/mixer/device_settings.hpp"
 #include "tormix/surface/layout.hpp"
 #include "temp_dir.hpp"
 
@@ -209,4 +214,54 @@ TEST_CASE("layout store: saving where it can't write is an error - the file ther
     CHECK_NOTHROW((void)LayoutStore::load(file));
   }
   fs::remove_all(dir);
+}
+
+TEST_CASE("broken files: a rig to import, device settings and the plug-in cache never throw") {
+  auto texts = kNotADocument;
+  texts.insert(texts.end(), kWrongTypes.begin(), kWrongTypes.end());
+  for (const char* text : {
+           R"({"format": 5})",
+           R"({"format": "Tormix rig", "version": "x"})",
+           R"({"format": "Tormix rig", "version": 1, "rig": {}, "exported": 7, "system": [], "ports": [{"name": 5}, 1]})",
+           R"({"format": "Tormix rig", "version": 1, "rig": {"tracks": []}, "ports": [{"direction": 3}], "files": {"a": 4}})",
+           R"({"format": "Tormix device settings", "version": [], "device": {"name": 1, "id": {}}, "exported": 2, "values": {}})",
+           R"({"files": 5})",
+           R"({"files": [1, {"file": 3}, {"file": "a.vst3", "modified": "x", "plugins": 7, "error": {}}]})",
+           R"({"files": [{"file": "a.vst3", "plugins": [1, {"id": 2}, {"id": "x", "name": []}]}]})",
+       })
+    texts.emplace_back(text);
+  for (const auto& text : texts) {
+    CAPTURE(text);
+    CHECK_NOTHROW((void)parseRigTransfer(text));
+    CHECK_NOTHROW((void)tormix::parseSettings(text));
+    CHECK_NOTHROW((void)tormix::audio::plugins::cacheFromJson(text));
+    CHECK_NOTHROW((void)tormix::audio::plugins::pluginsFromJson(text));
+  }
+  // A wrong field costs that field: the rest of the file is read.
+  const auto cache = tormix::audio::plugins::cacheFromJson(R"({"files": [1, {"file": "a.vst3", "modified": "x", "plugins": [{"id": "x", "name": 3}]}]})");
+  REQUIRE(cache);
+  REQUIRE(cache->files.size() == 1);
+  CHECK(cache->files[0].plugins.size() == 1);
+}
+
+TEST_CASE("broken files: text that isn't UTF-8 is saved, not thrown on") {
+  tormix::audio::plugins::Cache cache;
+  cache.files.push_back({.file = "a.vst3", .modified = 1, .plugins = {}, .error = "Ger\xE4t fehlt"});
+  std::string text;
+  CHECK_NOTHROW(text = tormix::audio::plugins::toJson(cache));
+  CHECK(tormix::audio::plugins::cacheFromJson(text));
+
+  // An emoji in a sound's name, as a numeric entity.
+  const auto list = soundfiles::readMidnam(
+      R"(<MIDINameDocument><MasterDeviceNames><Manufacturer>A</Manufacturer><Model>B</Model><PatchNameList Name="L"><Patch Name="Keys &#127929;" ProgramChange="0"/><Patch Name="&#xD800;x" ProgramChange="1"/></PatchNameList></MasterDeviceNames></MIDINameDocument>)",
+      "f");
+  REQUIRE(list);
+  REQUIRE(list->front().patches.size() == 2);
+  CHECK(list->front().patches[0].name == "Keys \xF0\x9F\x8E\xB9");
+  CHECK(list->front().patches[1].name == "&#xD800;x");  // half a character: left as it is
+  std::string saved;
+  CHECK_NOTHROW(saved = profileToJson(list->front()));
+  const auto back = profileFromJson(saved);
+  REQUIRE(back);
+  CHECK(back->patches[0].name == list->front().patches[0].name);
 }

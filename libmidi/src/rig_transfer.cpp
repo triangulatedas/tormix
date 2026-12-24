@@ -12,6 +12,7 @@
 
 #include "tormix/midi/rig_file.hpp"
 #include "tormix/platform/files.hpp"
+#include "tormix/platform/json.hpp"
 
 namespace tormix::midi {
 
@@ -137,14 +138,14 @@ std::string rigTransferJson(const RigTransfer& t) {
     if (!parsed.is_discarded()) devices.push_back(std::move(parsed));
   }
   j["devices"] = std::move(devices);
-  return j.dump(2) + "\n";
+  return platform::jsonText(j) + "\n";
 }
 
 std::expected<RigTransfer, std::string> parseRigTransfer(std::string_view text) {
   const auto j = json::parse(text, nullptr, false);
   if (j.is_discarded() || !j.is_object()) return std::unexpected("not a Tormix rig (not JSON)");
   RigTransfer t;
-  if (j.value("format", std::string{}) != kRigTransferFormat) {
+  if (platform::jsonValue(j, "format", std::string{}) != kRigTransferFormat) {
     // A rig.json as it is in the settings folder.
     if (!j.contains("tracks") && !j.contains("groups")) return std::unexpected("not a Tormix rig");
     auto rig = rigFromJson(text);
@@ -153,24 +154,24 @@ std::expected<RigTransfer, std::string> parseRigTransfer(std::string_view text) 
     t.bare = true;
     return t;
   }
-  if (j.value("version", 0) > kRigTransferVersion)
+  if (platform::jsonValue(j, "version", 0) > kRigTransferVersion)
     return std::unexpected("made by a newer Tormix: update Tormix to import it");
   const auto rig = j.find("rig");
   if (rig == j.end() || !rig->is_object()) return std::unexpected("the file has no rig");
-  auto parsed = rigFromJson(rig->dump());
+  auto parsed = rigFromJson(platform::jsonText(*rig));
   if (!parsed) return std::unexpected(parsed.error());
   t.rig = std::move(*parsed);
-  t.exported = j.value("exported", std::string{});
-  t.system = j.value("system", std::string{});
+  t.exported = platform::jsonValue(j, "exported", std::string{});
+  t.system = platform::jsonValue(j, "system", std::string{});
   if (const auto ports = j.find("ports"); ports != j.end() && ports->is_array())
     for (const auto& o : *ports) {
       if (!o.is_object()) continue;
       PortInfo p;
-      p.direction = o.value("direction", std::string{}) == "out" ? Direction::Out : Direction::In;
-      p.ref.name = o.value("name", std::string{});
-      p.ref.index = std::max(0, o.value("index", 0));
-      p.device = o.value("device", std::string{});
-      p.manufacturer = o.value("manufacturer", std::string{});
+      p.direction = platform::jsonValue(o, "direction", std::string{}) == "out" ? Direction::Out : Direction::In;
+      p.ref.name = platform::jsonValue(o, "name", std::string{});
+      p.ref.index = std::max(0, platform::jsonValue(o, "index", 0));
+      p.device = platform::jsonValue(o, "device", std::string{});
+      p.manufacturer = platform::jsonValue(o, "manufacturer", std::string{});
       if (!p.ref.name.empty()) t.ports.push_back(std::move(p));
     }
   if (const auto files = j.find("files"); files != j.end() && files->is_object())
@@ -182,7 +183,7 @@ std::expected<RigTransfer, std::string> parseRigTransfer(std::string_view text) 
     }
   if (const auto devices = j.find("devices"); devices != j.end() && devices->is_array())
     for (const auto& d : *devices)
-      if (d.is_object()) t.devices.push_back(d.dump());
+      if (d.is_object()) t.devices.push_back(platform::jsonText(d));
   return t;
 }
 

@@ -147,7 +147,7 @@ class MidiView {
   [[nodiscard]] midi::RigTransfer exportRig() const;
   // Replaces the rig with an imported one (its ports already matched to the ones here) and
   // writes its files into the settings folder. This computer's audio settings stay. The rig
-  // as it was is kept as "rig before import.json".
+  // as it was is kept, with its sounds, as "rig before import.json".
   std::expected<void, std::string> importRig(midi::Rig rig, const std::map<std::string, std::string>& files);
   bool recallByName(const std::string& name);
   // The selected track, and selecting only that one (the recorder selects the same track).

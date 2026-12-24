@@ -101,13 +101,41 @@ TEST_CASE("find notes: as a track's events") {
   using tormix::midi::Message;
   const std::vector<FoundNote> notes{{1.0, 2.0, 60, 90, {{1.0, -0.5}, {1.2, 0.0}, {1.5, 3.0}}}, {2.0, 3.0, 64, 80, {{2.0, 0.25}}}};
   using Events = std::vector<tormix::midi::TapeEvent>;
-  CHECK(tormix::desktop::noteEvents(notes, 5, false) ==
+  CHECK(tormix::desktop::noteEvents(notes, 5, false, 5.0) ==
         Events{{1.0, Message::noteOn(5, 60, 90)}, {2.0, Message::noteOff(5, 60)}, {2.0, Message::noteOn(5, 64, 80)}, {3.0, Message::noteOff(5, 64)}});
   // The bend comes before its note, stops at the wheel's end, and is back at rest at the last.
-  CHECK(tormix::desktop::noteEvents(notes, 5, true) ==
+  CHECK(tormix::desktop::noteEvents(notes, 5, true, 5.0) ==
         Events{{1.0, Message::pitchBend(5, -2048)}, {1.0, Message::noteOn(5, 60, 90)}, {1.2, Message::pitchBend(5, 0)},
                {1.5, Message::pitchBend(5, 8191)}, {2.0, Message::noteOff(5, 60)}, {2.0, Message::pitchBend(5, 1024)},
                {2.0, Message::noteOn(5, 64, 80)}, {3.0, Message::noteOff(5, 64)}, {3.5, Message::pitchBend(5, 0)}});
+  // A take that ends with its last note: back at rest within it, or the wheel stays bent.
+  for (const double length : {3.0, 3.2}) {
+    const auto brief = tormix::desktop::noteEvents(notes, 5, true, length);
+    const auto rest = std::ranges::find(brief, Message::pitchBend(5, 0), &tormix::midi::TapeEvent::msg);
+    const auto last = std::ranges::find_last(brief, Message::pitchBend(5, 0), &tormix::midi::TapeEvent::msg).begin();
+    REQUIRE(last != brief.end());
+    CHECK(last != rest);  // not the one within the first note
+    CHECK(last->time < length);
+    CHECK(last->time > length - 0.01);
+  }
+}
+
+TEST_CASE("find notes: a short note before another ends where that one starts") {
+  for (const double grace : {0.06, 0.08, 0.1, 0.12}) {
+    CAPTURE(grace);
+    const auto found = findNotes(play({{0.5, 0.45 + grace, 62}, {0.5 + grace, 1.3, 64}, {1.6, 2.2, 67}}, 2.6), Voices::One, 0, 2.6);
+    REQUIRE(found.size() >= 2);
+    for (std::size_t i = 0; i < found.size(); ++i) {
+      CHECK(found[i].end > found[i].start);
+      if (i) CHECK(found[i].start >= found[i - 1].end - 1e-9);
+    }
+  }
+}
+
+TEST_CASE("find notes: a few notes in a long, quiet take") {
+  const std::vector<Played> few{{5.0, 5.8, 60}};
+  checkSame(findNotes(play(few, 60, 16000), Voices::One, 0, 60), few);
+  checkSame(findNotes(play(few, 60, 16000), Voices::Many, 0, 60), few);
 }
 
 TEST_CASE("find notes: chords") {

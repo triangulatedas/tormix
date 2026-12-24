@@ -245,6 +245,17 @@ std::expected<std::unique_ptr<audio::Instrument>, std::string> SoftSynths::loadO
   return inst;
 }
 
+void SoftSynths::unloadAll() {
+  for (const auto& id : rack_.ids()) {
+    closeEditor(id);
+    forgetSounds(id);
+    rack_.remove(id);
+  }
+  stateSounds_.clear();
+  reloadState_.clear();
+  failed_.clear();
+}
+
 bool SoftSynths::saveStates(midi::Rig& rig) {
   bool changed = false;
   for (auto& si : rig.instruments) {

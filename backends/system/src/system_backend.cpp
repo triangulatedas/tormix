@@ -1,4 +1,5 @@
 #include "tormix/system/system_backend.hpp"
+#include "tormix/platform/json.hpp"
 #include "tormix/platform/levels.hpp"
 #include "tormix/platform/files.hpp"
 
@@ -369,7 +370,7 @@ class SystemBackend final : public IMixerBackend {
     }
     root["scenes"] = std::move(scenes);
     // A backend has no status line; the mix is kept in memory and saved again on the next change.
-    (void)platform::writeFileAtomic(file, root.dump(2) + "\n");
+    (void)platform::writeFileAtomic(file, platform::jsonText(root) + "\n");
   }
 
   // ---- the driver's own controls (docs/INTERFACES.md) ----

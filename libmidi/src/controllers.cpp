@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include "tormix/platform/files.hpp"
+#include "tormix/platform/json.hpp"
 
 namespace tormix::midi {
 
@@ -73,7 +74,7 @@ std::string controllerToJson(const ControllerProfile& p) {
   if (!p.soundTurn.empty()) j["soundKnob"] = {{"turn", p.soundTurn}, {"push", p.soundPush}};
   if (p.padBanks)
     j["padBanks"] = {{"pads", p.padBanks->pads}, {"buttons", p.padBanks->buttons}, {"shift", p.padBanks->shift}, {"notes", p.padBanks->notes}};
-  return j.dump(2) + "\n";
+  return platform::jsonText(j) + "\n";
 }
 
 namespace {

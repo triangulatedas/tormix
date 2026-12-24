@@ -103,7 +103,8 @@ class RecorderView {
   // Save by hand (Cmd+S, the X-Touch WRITE): the reel, and what it plays with now (tracks, sounds, mix).
   void saveByHand();
   // Ends a take being recorded (it joins the reel), then saves: before the reel goes away.
-  void stopAndSave();
+  // False: the reel could not be written.
+  bool stopAndSave();
   [[nodiscard]] const std::string& status() const { return status_; }
   // The open reel's MIDI tracks that hold a recording: id and name (the rig's, else the reel's).
   [[nodiscard]] std::vector<std::pair<std::string, std::string>> recordedMidiTracks() const;
@@ -298,6 +299,9 @@ class RecorderView {
   std::vector<MidiTrackRef> refs_;       // the rig's MIDI tracks
   std::vector<Track> tracks_;          // the lanes shown
   bool lanesDirty_ = true;
+  // While drawing, the lanes stay as they are (what is drawn points into them): an edit made then
+  // shows from the next update().
+  bool drawing_ = false;
   bool relane_ = true;             // only the lanes to draw again (names, colours, waveforms), nothing to save
   std::uint64_t lanesLoaded_ = ~0ull;  // audio.loadedCount() the lanes were drawn with
   int hiddenCount_ = 0;
@@ -431,6 +435,13 @@ class RecorderView {
   void deleteControlRange();
 
   void sync();
+  struct Drawing {  // drawing_ for the length of a draw function
+    explicit Drawing(RecorderView& v) : view(v) { view.drawing_ = true; }
+    ~Drawing() { view.drawing_ = false; }
+    Drawing(const Drawing&) = delete;
+    Drawing& operator=(const Drawing&) = delete;
+    RecorderView& view;
+  };
   void rebuildLanes();
   Track* selectedTrack();
   [[nodiscard]] std::string nameOf(const std::string& id) const;

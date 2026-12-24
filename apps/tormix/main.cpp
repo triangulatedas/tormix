@@ -676,6 +676,10 @@ int main(int argc, char** argv) {
 
     std::string title;
     bool running = true;
+    auto quitUnlessBusy = [&] {
+      if (app.mayQuit()) running = false;
+      else show();  // it asks in the window
+    };
     int frame = 0;
     while (running) {
       updateTray();
@@ -688,7 +692,7 @@ int main(int argc, char** argv) {
       SDL_Event e;
       while (SDL_PollEvent(&e)) {
         ImGui_ImplSDL3_ProcessEvent(&e);
-        if (e.type == SDL_EVENT_QUIT) running = false;
+        if (e.type == SDL_EVENT_QUIT) quitUnlessBusy();
         if (e.window.windowID == SDL_GetWindowID(window) &&
             (e.type == SDL_EVENT_WINDOW_MOVED || e.type == SDL_EVENT_WINDOW_RESIZED || e.type == SDL_EVENT_WINDOW_MAXIMIZED ||
              e.type == SDL_EVENT_WINDOW_RESTORED || e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || e.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN))
@@ -696,10 +700,11 @@ int main(int argc, char** argv) {
         if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == SDL_GetWindowID(window)) {
           keepWindowFrame();
           if (app.keepRunning() && tray) putAway();
-          else running = false;
+          else quitUnlessBusy();
         }
       }
-      if (std::exchange(quit, false)) running = false;
+      if (std::exchange(quit, false)) quitUnlessBusy();
+      if (app.takeQuit()) running = false;
       // A button the app saw go down but never come up (its release went to a window drag,
       // or happened outside): let go of it, or every later click on a control is ignored.
       {
@@ -723,7 +728,7 @@ int main(int argc, char** argv) {
           break;
         case tormix::desktop::App::WindowRequest::Close:  // as the window's close button
           if (app.keepRunning() && tray) putAway();
-          else running = false;
+          else quitUnlessBusy();
           break;
         case tormix::desktop::App::WindowRequest::Minimize: SDL_MinimizeWindow(window); break;
         case tormix::desktop::App::WindowRequest::Maximize:

@@ -156,9 +156,9 @@ class AudioTape {
   [[nodiscard]] std::vector<std::pair<double, double>> armedSound(const std::vector<std::string>& tracks, double since) const;
 
   // ---- the tape ----
-  // Records `tracks`; the tape is at `at` now. `caughtFrom` (steady-clock seconds, NaN: none):
+  // Records `tracks` from the next block on. `caughtFrom` (steady-clock seconds, NaN: none):
   // ARMED caught them from then on, so each file starts with what they played since then.
-  void start(const std::vector<std::string>& tracks, double at, double caughtFrom = NAN);
+  void start(const std::vector<std::string>& tracks, double caughtFrom = NAN);
   struct Written {
     std::string track;
     std::string file;  // its name in the folder

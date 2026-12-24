@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include "tormix/platform/files.hpp"
+#include "tormix/platform/json.hpp"
 #include "tormix/platform/paths.hpp"
 
 namespace tormix::midi {
@@ -16,20 +17,9 @@ namespace {
 
 using json = nlohmann::ordered_json;  // keep the field order readable in the file
 
-// A field's value, or `def` when it's missing or of another type: one hand-edited or damaged
-// field costs that field, not the whole file.
+// A field, or its default when it is missing or of another type.
 template <class T>
-T val(const json& j, std::string_view key, T def) {
-  if (!j.is_object()) return def;
-  const auto it = j.find(key);
-  if (it == j.end()) return def;
-  try {
-    return it->template get<T>();
-  } catch (const json::exception&) {
-    return def;
-  }
-}
-std::string val(const json& j, std::string_view key, const char* def) { return val(j, key, std::string(def)); }
+auto val(const json& j, std::string_view key, T def) { return platform::jsonValue(j, key, std::move(def)); }
 
 json portToJson(const PortRef& p) {
   json j{{"name", p.name}};
@@ -254,7 +244,7 @@ std::string rigToJson(const Rig& rig) {
     if (!rig.audio.playAnyway.empty()) a["playAnyway"] = rig.audio.playAnyway;
     root["audio"] = std::move(a);
   }
-  return root.dump(2) + "\n";
+  return platform::jsonText(root) + "\n";
 }
 
 std::expected<Rig, std::string> rigFromJson(std::string_view text) {
@@ -418,7 +408,7 @@ std::expected<void, std::string> saveRecordedWith(const RecordedWith& r, const s
   json root{{"version", 1}, {"performance", r.performance}, {"scene", r.scene}, {"tracks", json::array()},
             {"mixDevice", r.mixDevice}, {"mix", r.mix}, {"sounds", r.sounds}};
   for (const auto& t : r.tracks) root["tracks"].push_back(trackToJson(t));
-  return platform::writeFileAtomic(reelDir / kRecordedFile, root.dump(2) + '\n');
+  return platform::writeFileAtomic(reelDir / kRecordedFile, platform::jsonText(root) + '\n');
 }
 
 std::optional<RecordedWith> loadRecordedWith(const std::filesystem::path& reelDir) {

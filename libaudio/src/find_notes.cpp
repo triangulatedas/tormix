@@ -127,6 +127,15 @@ float percentile(std::vector<float> v, double p) {
   return v[static_cast<std::size_t>(k)];
 }
 
+// The same of the frames where something sounds (within 40 dB of the loudest): how loud a take is
+// doesn't depend on how long it is silent.
+float percentileSounding(std::vector<float> v, double p) {
+  if (v.empty()) return 0;
+  const float least = 0.01f * *std::ranges::max_element(v);
+  std::erase_if(v, [&](float x) { return x < least; });
+  return percentile(std::move(v), p);
+}
+
 // The level (RMS over 2 x `half` seconds) around each frame.
 std::vector<float> levels(const Mono& m, double half) {
   std::vector<double> sum(m.x.size() + 1, 0.0);
@@ -290,7 +299,7 @@ std::vector<FoundNote> findOne(const Mono& m, const std::stop_token& stop) {
   const auto found = steady(heard);
   if (stop.stop_requested()) return {};
   const auto level = levels(m, 0.02);
-  const float loud = percentile(level, 0.98);
+  const float loud = percentileSounding(level, 0.98);
   if (loud < kSilent) return {};
   const double tuning = tuningOf([&](const auto& add) {
     for (std::size_t t = 0; t < found.size(); ++t)
@@ -344,6 +353,7 @@ std::vector<FoundNote> findOne(const Mono& m, const std::stop_token& stop) {
     s = came[t][s];
   }
 
+  constexpr std::size_t kShortest = 5;  // frames
   // The same key again without a gap: the level jumps up within the note.
   const auto fine = levels(m, 0.008);
   auto struck = [&](std::size_t t) {
@@ -378,11 +388,16 @@ std::vector<FoundNote> findOne(const Mono& m, const std::stop_token& stop) {
           starts[0] = steepest;
         }
         else starts[0] = a >= 2 ? a - 2 : 0;  // a change of pitch without a new attack
-        if (!notes.empty()) notes.back().end = std::min(notes.back().end, static_cast<double>(starts[0]) * kHop);
+        if (!notes.empty()) {
+          // The note before ends there, but keeps the shortest a note can be.
+          auto& before = notes.back();
+          starts[0] = std::max(starts[0], static_cast<std::size_t>(std::lround(before.start / kHop)) + kShortest);
+          before.end = std::min(before.end, static_cast<double>(starts[0]) * kHop);
+        }
       }
       for (std::size_t i = 0; i < starts.size(); ++i) {
         const auto from = starts[i], to = i + 1 < starts.size() ? starts[i + 1] : b;
-        if (to - from < 5) continue;
+        if (to < from + kShortest) continue;
         notes.push_back({static_cast<double>(from) * kHop, static_cast<double>(to) * kHop, path[a] + kLowKey, 100, {}});
         loudness.push_back(*std::max_element(level.begin() + static_cast<std::ptrdiff_t>(from),
                                              level.begin() + static_cast<std::ptrdiff_t>(std::min(to, from + 20))));
@@ -621,7 +636,7 @@ std::vector<FoundNote> findMany(const Mono& m, const std::stop_token& stop) {
   const std::size_t n = sp.size();
   const int frames = m.frames();
   const auto level = levels(m, 0.03);
-  const float loud = percentile(level, 0.98);
+  const float loud = percentileSounding(level, 0.98);
   if (loud < kSilent) return {};
   std::vector<float> spectra(static_cast<std::size_t>(frames) * n);
   inBlocks(frames, stop, [&](int a, int b) {
@@ -678,7 +693,7 @@ std::vector<FoundNote> findMany(const Mono& m, const std::stop_token& stop) {
   std::vector<float> loudest(static_cast<std::size_t>(frames), 0.0f);
   for (int t = 0; t < frames; ++t)
     loudest[static_cast<std::size_t>(t)] = *std::max_element(act.begin() + t * kKeys, act.begin() + (t + 1) * kKeys);
-  const float full = percentile(loudest, 0.95);
+  const float full = percentileSounding(loudest, 0.95);
 
   // A median of 5 over each key's frames: no single-frame spikes.
   std::vector<float> smooth(act.size());

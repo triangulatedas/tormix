@@ -31,8 +31,8 @@ using platform::lower;
 
 }  // namespace
 
-void RecorderAudio::start(const std::vector<std::string>& tracks, double at, std::optional<double> caughtFrom) {
-  tape_.start(tracks, at, caughtFrom.value_or(NAN));
+void RecorderAudio::start(const std::vector<std::string>& tracks, double /*at*/, std::optional<double> caughtFrom) {
+  tape_.start(tracks, caughtFrom.value_or(NAN));
 }
 
 std::string RecorderAudio::inputOwner(std::string_view trackId) {
@@ -43,10 +43,10 @@ std::string RecorderAudio::inputOwner(std::string_view trackId) {
   return colon == std::string_view::npos ? std::string{} : std::string(rest.substr(0, colon));
 }
 
-void RecorderAudio::startCapture(double at) {
+void RecorderAudio::startCapture(double /*at*/) {
   std::vector<std::string> ids;
   for (const auto& c : capture_) ids.push_back(c.id);
-  tape_.start(ids, at);
+  tape_.start(ids);
 }
 
 std::vector<audio::AudioTape::Written> RecorderAudio::stopCapture() {
@@ -69,6 +69,10 @@ std::vector<midi::TapeAudio::Written> RecorderAudio::stop() {
 audio::AudioTape::Source RecorderAudio::resolve(const Track& t, const Stream& stream, std::string& why) {
   audio::AudioTape::Source s{.track = t.id, .name = t.name.empty() ? t.source : t.name};
   std::string label = t.source;
+  if (stream.device.empty()) {
+    why = "The audio stream isn't open";
+    return s;
+  }
   if (lower(label).starts_with("play ")) {
     // Any interface's playback channel (docs/INTERFACES.md): what Tormix plays there, and on
     // Linux the other programs' sound on Play 1/2.
@@ -92,10 +96,6 @@ audio::AudioTape::Source RecorderAudio::resolve(const Track& t, const Stream& st
       return s;
     }
     label = it->second.input;
-  }
-  if (stream.device.empty()) {
-    why = "The audio stream isn't open";
-    return s;
   }
   // Another interface's input: the stream has a channel by that label too ("In 1"), but not this one.
   if (const auto owner = inputOwner(t.id); !owner.empty() && !stream.mixer.empty() && owner != stream.mixer) {

@@ -94,6 +94,10 @@ class App {
   }
   WindowRequest takeWindowRequest() { return std::exchange(windowRequest_, WindowRequest::None); }
   void openSysex();
+  // The user wants to quit: true when nothing speaks against it. False while firmware is being sent
+  // to a device: the window asks first (show it), and takeQuit() is true once they say yes.
+  bool mayQuit();
+  bool takeQuit() { return std::exchange(quitAnyway_, false); }
   // A device settings file to import: the focused device's settings page asks what it changes.
   void importSettings(const std::filesystem::path& file);
   // Opens a rig file's import window (Settings > General): its ports matched to the ones here.
@@ -185,6 +189,8 @@ class App {
   std::chrono::steady_clock::time_point lastFrame_{};
   WindowRequest windowRequest_ = WindowRequest::None;
   bool showAbout_ = false;
+  bool askQuit_ = false, quitAnyway_ = false;  // mayQuit()
+  void drawQuitQuestion();
   std::map<const bool*, std::pair<ImVec2, ImVec2>> anchors_;  // flag -> position, pivot
   // The main window (drawn beneath everything) and its draw list, for liftFloatingWindows().
   ImDrawList* mainDrawList_ = nullptr;
@@ -374,6 +380,9 @@ class App {
   // ---- calibration_page.cpp: Settings > Calibration, the interface's input levels by name ----
   void drawCalibrationPrefs();
   void stepCalibrationJob();  // apply to scenes, a step per frame
+  // Whether that is going on for `s`: its scenes and mix are left alone until it's done, or another
+  // mix would be stored under a scene's name. Says so in the status.
+  bool busyWithScenes(const MixerSession& s);
   // The interface a calibration is for: its own, else the first with gains or trims (the Quantum).
   [[nodiscard]] std::string calibrationDevice(const surface::Calibration* cal) const;
   // The pieces of the page, top to bottom. `cal` (nullptr: none yet) follows a new or deleted one.

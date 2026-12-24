@@ -404,6 +404,43 @@ TEST_CASE("audio tape: a take of another rate renders at its own speed, read bet
   CHECK(mix.samples[1001] == doctest::Approx(0.5005).epsilon(0.001)); // between two of its samples
 }
 
+TEST_CASE("audio tape: a WAV without samples reads as an empty sound") {
+  const auto dir = tormix::test::tempPath("tormix-test-empty-wav");
+  std::filesystem::create_directories(dir);
+  Sound s;
+  s.channels = 2;
+  s.rate = 48000;
+  REQUIRE(saveWav(dir / "empty.wav", s));
+  const auto info = wavInfo(dir / "empty.wav");
+  REQUIRE(info);
+  CHECK(info->frames == 0);
+  const auto back = loadWav(dir / "empty.wav");
+  REQUIRE(back);
+  CHECK(back->frames() == 0);
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("audio tape: recording with no stream running makes no take and leaves no file") {
+  const auto dir = tormix::test::tempPath("tormix-test-no-stream");
+  std::filesystem::remove_all(dir);
+  AudioTape tape;
+  tape.setStream(1000, 0.02);
+  tape.setFolder(dir);
+  tape.setSources({{.track = "vox", .name = "Vocal", .inputs = {0}}});
+  tape.setClock(true, 0.0, 0.0);
+  tape.start({"vox"});
+  CHECK(tape.stop().empty());
+  std::vector<AudioTape::Finished> done;
+  for (int i = 0; i < 600 && done.empty(); ++i) {  // the file closes a second after the stop at the latest
+    done = tape.takeFinished();
+    if (done.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  REQUIRE(done.size() == 1);
+  CHECK(done[0].error.contains("nothing recorded"));
+  CHECK_FALSE(std::filesystem::exists(done[0].path));
+  std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("audio tape: records inputs to a file, shifted by the latency - plays it back") {
   const auto dir = tormix::test::tempPath("tormix-test-audio-tape");
   std::filesystem::remove_all(dir);
@@ -416,7 +453,7 @@ TEST_CASE("audio tape: records inputs to a file, shifted by the latency - plays 
   for (int f = 0; f < frames; ++f) in[f * inCh + 2] = 0.25f;
   const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
   tape.setClock(true, 5.0, now());
-  tape.start({"vox"}, 5.0);
+  tape.start({"vox"});
   for (int b = 0; b < 3; ++b) tape.process(in.data(), inCh, out.data(), outCh, frames);
   CHECK(tape.takeLevel("vox") == doctest::Approx(0.25));
   const auto written = tape.stop();
@@ -492,7 +529,7 @@ TEST_CASE("audio tape: ARMED keeps the last seconds - a recording starts with wh
   for (int f = 0; f < frames; ++f) in[f * inCh] = 0.9f;
   wait();
   tape.setClock(true, 20.0, now());
-  tape.start({"gtr"}, 20.0, spans[0].first);
+  tape.start({"gtr"}, spans[0].first);
   tape.process(in.data(), inCh, out.data(), outCh, frames);
   const auto written = tape.stop();
   REQUIRE(written.size() == 1);
@@ -744,7 +781,7 @@ TEST_CASE("audio tape: closing the tape while recording keeps everything in the 
     for (int f = 0; f < frames; ++f) in[f * inCh + 2] = 0.5f;
     const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
     tape.setClock(true, 1.0, now());
-    tape.start({"vox"}, 1.0);
+    tape.start({"vox"});
     for (int b = 0; b < 5; ++b) tape.process(in.data(), inCh, out.data(), outCh, frames);
   }  // quit while recording: no stop()
   const auto sound = loadWav(dir / "Vocal-1.wav");
@@ -768,9 +805,9 @@ TEST_CASE("audio tape: a recording started while one runs finishes the first - s
     for (int f = 0; f < frames; ++f) in[f * inCh + 2] = 0.5f;
     const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
     tape.setClock(true, 1.0, now());
-    tape.start({"vox"}, 1.0);
+    tape.start({"vox"});
     for (int b = 0; b < 3; ++b) tape.process(in.data(), inCh, out.data(), outCh, frames);
-    tape.start({"vox"}, 1.3);
+    tape.start({"vox"});
     for (int b = 0; b < 4; ++b) tape.process(in.data(), inCh, out.data(), outCh, frames);
     written = tape.stop();
     for (int b = 0; b < 3; ++b) tape.process(in.data(), inCh, out.data(), outCh, frames);

@@ -76,7 +76,7 @@ std::optional<WavLayout> scanWav(std::span<const unsigned char> bytes, std::uint
   std::uint64_t ds64Data = 0;  // RF64: the data chunk's real size
   for (std::size_t at = 12; at + 8 <= bytes.size();) {
     std::uint64_t size = le32(&bytes[at + 4]);
-    const unsigned char* body = &bytes[at + 8];
+    const unsigned char* body = bytes.data() + at + 8;  // the end itself when the chunk is empty
     const std::uint64_t room = fileSize - at - 8;
     const std::size_t inHand = bytes.size() - at - 8;
     const bool isData = std::memcmp(&bytes[at], "data", 4) == 0;
@@ -238,7 +238,6 @@ struct AudioTape::Writer {
   std::filesystem::path path;
   int channels = 1;
   unsigned rate = 48000;
-  double startAt = 0;                 // where the tape said it started
   std::atomic<double> firstPos{NAN};  // the tape time of its first sample (the audio thread)
   Ring ring;
   std::FILE* file = nullptr;          // the writer thread's
@@ -427,7 +426,7 @@ void AudioTape::idle() {
   }
 }
 
-void AudioTape::start(const std::vector<std::string>& tracks, double at, double caughtFrom) {
+void AudioTape::start(const std::vector<std::string>& tracks, double caughtFrom) {
   std::lock_guard lock(mutex_);
   if (folder_.empty()) return;
   const auto rate = rate_.load(std::memory_order_relaxed);
@@ -443,7 +442,6 @@ void AudioTape::start(const std::vector<std::string>& tracks, double at, double 
     w->track = src.track;
     w->channels = channels;
     w->rate = rate;
-    w->startAt = at;
     if (!std::isnan(caughtFrom))
       if (auto it = preBuffers_.find(src.track); it != preBuffers_.end() && it->second->channels == channels) {
         w->pre = it->second;
@@ -494,8 +492,8 @@ void AudioTape::finish(std::unique_ptr<Recording> rec, std::vector<Written>& out
   const double inLatency = latency_.load(std::memory_order_relaxed) / 2;
   for (auto* w : rec->writers) {
     const double first = w->firstPos.load(std::memory_order_acquire);
-    const double fileStart = (std::isnan(first) ? w->startAt : first) - inLatency;
-    out.push_back({w->track, w->path.filename().string(), fileStart});
+    // No block came since it started (the stream is closed): no take; the writer removes the file.
+    if (!std::isnan(first)) out.push_back({w->track, w->path.filename().string(), first - inLatency});
     w->closeAfter = blocks + 2;
     w->closeBy = now_.load()() + 1.0;
     w->closing.store(true, std::memory_order_release);
@@ -569,6 +567,11 @@ bool AudioTape::serviceWriter(Writer& w, std::vector<float>& chunk, bool leaving
     ok = std::fclose(w.file) == 0 && ok;
     w.file = nullptr;
     if (!ok) fail("cannot write it (disk full?)");
+    if (std::isnan(w.firstPos.load(std::memory_order_acquire))) {
+      std::error_code ec;
+      std::filesystem::remove(w.path, ec);
+      fail("nothing recorded, no sound came in");
+    }
   }
   if (w.silenced > 0 && w.error.empty())
     w.error = std::format("{}: {:.1f} s of silence where the disk was too slow", w.path.filename().string(),

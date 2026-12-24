@@ -170,6 +170,14 @@ TEST_CASE("platform: text helpers") {
   CHECK_FALSE(parseUnsigned("99999999999999999999999"));
 }
 
+TEST_CASE("platform: appendUtf8 writes one to four bytes, and nothing for what isn't a character") {
+  std::string s;
+  for (const std::uint32_t c : {0x41u, 0xF8u, 0x20ACu, 0x1F3B9u}) CHECK(tormix::platform::appendUtf8(s, c));
+  CHECK(s == "A\xC3\xB8\xE2\x82\xAC\xF0\x9F\x8E\xB9");
+  for (const std::uint32_t c : {0u, 0xD800u, 0xDFFFu, 0x110000u}) CHECK_FALSE(tormix::platform::appendUtf8(s, c));
+  CHECK(s.size() == 10);
+}
+
 TEST_CASE("platform: tildePath shortens the home folder only at a path boundary") {
   const auto home = tormix::platform::homeDir();
   if (home.empty()) return;

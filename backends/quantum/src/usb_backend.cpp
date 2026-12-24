@@ -22,6 +22,7 @@
 #include "tormix/mixer/soft_model.hpp"
 #include "tormix/mixer/taper.hpp"
 #include "tormix/platform/files.hpp"
+#include "tormix/platform/json.hpp"
 
 namespace tormix::quantum {
 
@@ -765,7 +766,7 @@ class QuantumUsbBackend final : public IMixerBackend {
     if (file.empty()) return;
     auto root = loadJson(deviceId);
     root[key] = std::move(value);
-    if (auto r = platform::writeFileAtomic(file, root.dump(2) + "\n"); !r)
+    if (auto r = platform::writeFileAtomic(file, platform::jsonText(root) + "\n"); !r)
       log(LogEvent::Level::Warn, std::format("Quantum: keeping the {} in {}: {}", key, file.string(), r.error()));
   }
   void saveNames(const std::string& deviceId, const DeviceModel& m, std::size_t count) {

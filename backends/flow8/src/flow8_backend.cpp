@@ -18,6 +18,7 @@
 #include "tormix/mixer/soft_model.hpp"
 #include "tormix/mixer/taper.hpp"
 #include "tormix/platform/files.hpp"
+#include "tormix/platform/json.hpp"
 
 namespace tormix::flow8 {
 
@@ -267,7 +268,7 @@ class Flow8Backend final : public IMixerBackend {
       else values[id] = std::get<std::string>(v);
     }
     nlohmann::ordered_json root{{"values", std::move(values)}};
-    if (auto r = platform::writeFileAtomic(file, root.dump(2) + "\n"); !r)
+    if (auto r = platform::writeFileAtomic(file, platform::jsonText(root) + "\n"); !r)
       log(LogEvent::Level::Warn, std::format("FLOW 8: keeping the mix in {}: {}", file.string(), r.error()));
   }
 

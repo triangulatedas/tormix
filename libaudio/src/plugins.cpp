@@ -1,5 +1,6 @@
 #include "tormix/audio/plugins.hpp"
 #include "tormix/platform/files.hpp"
+#include "tormix/platform/json.hpp"
 #include "tormix/platform/paths.hpp"
 #include "tormix/platform/text.hpp"
 
@@ -36,15 +37,16 @@ json pluginJson(const Plugin& p) {
 
 std::vector<Plugin> pluginList(const json& list) {
   std::vector<Plugin> out;
+  if (!list.is_array()) return out;
   for (const auto& j : list) {
     Plugin p;
-    p.id = j.value("id", "");
-    p.name = j.value("name", "");
-    p.vendor = j.value("vendor", "");
-    p.version = j.value("version", "");
-    p.categories = j.value("categories", "");
-    p.file = j.value("file", "");
-    p.windows = j.value("windows", false);
+    p.id = platform::jsonValue(j, "id", "");
+    p.name = platform::jsonValue(j, "name", "");
+    p.vendor = platform::jsonValue(j, "vendor", "");
+    p.version = platform::jsonValue(j, "version", "");
+    p.categories = platform::jsonValue(j, "categories", "");
+    p.file = platform::jsonValue(j, "file", "");
+    p.windows = platform::jsonValue(j, "windows", false);
     if (!p.id.empty()) out.push_back(std::move(p));
   }
   return out;
@@ -55,7 +57,7 @@ std::vector<Plugin> pluginList(const json& list) {
 std::string toJson(const std::vector<Plugin>& plugins) {
   json list = json::array();
   for (const auto& p : plugins) list.push_back(pluginJson(p));
-  return list.dump();
+  return platform::jsonText(list, -1);
 }
 
 std::expected<std::vector<Plugin>, std::string> pluginsFromJson(std::string_view text) {
@@ -73,19 +75,19 @@ std::string toJson(const Cache& cache) {
     if (!f.error.empty()) e["error"] = f.error;
     files.push_back(std::move(e));
   }
-  return json{{"version", 1}, {"files", std::move(files)}}.dump(2) + "\n";
+  return platform::jsonText(json{{"version", 1}, {"files", std::move(files)}}) + "\n";
 }
 
 std::expected<Cache, std::string> cacheFromJson(std::string_view text) {
   const auto j = json::parse(text, nullptr, false);
   if (j.is_discarded() || !j.is_object()) return std::unexpected("not a plug-in cache");
   Cache cache;
-  for (const auto& e : j.value("files", json::array())) {
+  for (const auto& e : platform::jsonValue(j, "files", json::array())) {
     ScannedFile f;
-    f.file = e.value("file", "");
-    f.modified = e.value("modified", std::int64_t{0});
-    f.plugins = pluginList(e.value("plugins", json::array()));
-    f.error = e.value("error", "");
+    f.file = platform::jsonValue(e, "file", "");
+    f.modified = platform::jsonValue(e, "modified", std::int64_t{0});
+    f.plugins = pluginList(platform::jsonValue(e, "plugins", json::array()));
+    f.error = platform::jsonValue(e, "error", "");
     if (!f.file.empty()) cache.files.push_back(std::move(f));
   }
   return cache;

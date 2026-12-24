@@ -29,15 +29,7 @@ std::string decode(std::string_view s) {
       const bool hex = e.size() > 1 && (e[1] == 'x' || e[1] == 'X');
       const auto digits = e.substr(hex ? 2 : 1);
       std::from_chars(digits.data(), digits.data() + digits.size(), cp, hex ? 16 : 10);
-      if (cp < 0x80) out += static_cast<char>(cp);
-      else if (cp < 0x800) {
-        out += static_cast<char>(0xC0 | (cp >> 6));
-        out += static_cast<char>(0x80 | (cp & 0x3F));
-      } else {
-        out += static_cast<char>(0xE0 | (cp >> 12));
-        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-        out += static_cast<char>(0x80 | (cp & 0x3F));
-      }
+      if (!platform::appendUtf8(out, cp)) out.append(s.substr(i, semi - i + 1));  // no character: left as it is
     } else out.append(s.substr(i, semi - i + 1));
     i = semi;
   }

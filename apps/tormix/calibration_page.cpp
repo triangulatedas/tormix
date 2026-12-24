@@ -340,7 +340,7 @@ void App::drawCalibrationActions(Calibration*& cal, const std::string& backend, 
                  ready && hasScenes && !calJob_))
     ImGui::OpenPopup("##calscenelist");
   ImGui::SameLine();
-  if (iconButton("##calrename", ui::Icon::Names, "Rename", cal != nullptr)) openNamePopup(calName_, cal->name);
+  if (iconButton("##calrename", ui::Icon::Names, "Rename", cal != nullptr && !calJob_)) openNamePopup(calName_, cal->name);
   ImGui::SameLine();
   if (iconButton("##caldelete", ui::Icon::Trash, "Delete this calibration", cal != nullptr && !calJob_)) ImGui::OpenPopup("##caldel");
   ImGui::SameLine();
@@ -711,6 +711,12 @@ void App::drawCalibrationCheck(const CalibrationRow& row, Calibration* cal, Mixe
   }
 }
 
+bool App::busyWithScenes(const MixerSession& s) {
+  if (!calJob_ || devices_.sessionFor(calJob_->device) != &s) return false;
+  status_ = "Wait a moment: the calibration is being applied to the scenes";
+  return true;
+}
+
 // Apply to scenes, a step at a time: recall, let the interface send its values, set the
 // input levels, store under the same name; at the end, back to the scene it started on.
 void App::stepCalibrationJob() {
@@ -725,6 +731,15 @@ void App::stepCalibrationJob() {
   }
   using namespace std::chrono_literals;
   const auto now = std::chrono::steady_clock::now();
+  // The device can still load another scene by itself or for another program: that mix must not
+  // be stored under this scene's name.
+  auto sceneGone = [&] {
+    if (s->lastScene() == job.scenes[job.next]) return false;
+    status_ = std::format("Applying the calibration to scenes stopped: \"{}\" isn't the scene loaded. It is as it was stored",
+                          job.scenes[job.next]);
+    calJob_.reset();
+    return true;
+  };
   switch (job.step) {
     case CalibrationJob::Step::Recall:
       if (job.next > 0 && now - job.at < 700ms) break;  // let the store finish
@@ -741,13 +756,15 @@ void App::stepCalibrationJob() {
       job.step = CalibrationJob::Step::Settle;
       break;
     case CalibrationJob::Step::Settle:  // the recalled values arrive over the network
-      if (now - job.at < 2s) break;
+      if (now - job.at < 2s || (s->lastScene() != job.scenes[job.next] && now - job.at < 10s)) break;
+      if (sceneGone()) return;
       job.changed += surface::apply(*cal, *s);
       job.at = now;
       job.step = CalibrationJob::Step::Store;
       break;
     case CalibrationJob::Step::Store:
       if (now - job.at < 700ms) break;
+      if (sceneGone()) return;
       if (auto r = s->storeScene(job.scenes[job.next]); !r) {
         status_ = std::format("Scene \"{}\": {}", job.scenes[job.next], r.error().message);
         calJob_.reset();

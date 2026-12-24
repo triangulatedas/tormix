@@ -377,7 +377,9 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
   if (ImGui::BeginPopupModal("Delete scene?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
     ImGui::Text("Delete \"%s\" from the %s?", layout.activeScene.c_str(), m.info.name.c_str());
     if (ImGui::Button("Delete", ImVec2(120, 0))) {
-      if (auto r = session().deleteScene(layout.activeScene); r) {
+      if (busyWithScenes(session())) {
+        // not now: the status says why
+      } else if (auto r = session().deleteScene(layout.activeScene); r) {
         status_ = std::format("Scene deleted: {}", layout.activeScene);
         layout.sceneDeleted(layout.activeScene);
         markLayoutDirty();
@@ -1294,7 +1296,7 @@ void App::headerMenu(const char* popupId, ImVec2 hp, float w, const std::string&
 
 void App::recallScene(const DeviceModel& m, surface::DeviceLayout& layout, const std::string& name) {
   auto* s = devices_.sessionOf(m.info.id);
-  if (!s) return;
+  if (!s || busyWithScenes(*s)) return;
   if (auto r = s->recallScene(name); !r) {
     status_ = "Scene recall failed: " + r.error().message;
     return;
@@ -1307,7 +1309,7 @@ void App::recallScene(const DeviceModel& m, surface::DeviceLayout& layout, const
 
 void App::storeScene(const DeviceModel& m, surface::DeviceLayout& layout, const std::string& name) {
   auto* s = devices_.sessionOf(m.info.id);
-  if (!s) return;
+  if (!s || busyWithScenes(*s)) return;
   if (auto r = s->storeScene(name); !r) {
     status_ = "Storing the scene failed: " + r.error().message;
     return;

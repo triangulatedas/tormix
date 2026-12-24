@@ -15,6 +15,7 @@
 #include <nlohmann/json.hpp>
 
 #include "tormix/platform/files.hpp"
+#include "tormix/platform/json.hpp"
 #include "key_bindings.hpp"
 #include "recorder_view_parts.hpp"
 #include "theme.hpp"
@@ -250,17 +251,26 @@ void RecorderView::loadLatestReel() {
   openReel(reels.front());
 }
 
-void RecorderView::stopAndSave() {
-  if (!deck_) return;
+namespace {
+constexpr std::string_view kStaysOpen = ". The reel stays open: its last takes aren't saved";
+}  // namespace
+
+bool RecorderView::stopAndSave() {
+  if (!deck_) return true;
   // A take being recorded ends here and is saved with this reel, before another replaces it.
   deck_->edit([](midi::Tape& tape, double now, std::vector<midi::TapeOut>& out) { tape.pause(now, out); });
-  saveNow();
+  const bool open = !reelsDir_.empty() && !reelName_.empty();  // none yet at start
+  const bool saved = saveNow() || !open;
   if (links.saved) links.saved(reelFolder());  // its sounds as they are now, before another reel replaces them
+  return saved;
 }
 
 void RecorderView::openReel(const std::filesystem::path& dir) {
   if (!deck_) return;
-  stopAndSave();
+  if (!stopAndSave()) {
+    status_ += kStaysOpen;
+    return;
+  }
   auto reel = midi::loadReel(dir);
   if (!reel) {
     status_ = reel.error();
@@ -289,7 +299,10 @@ void RecorderView::openReel(const std::filesystem::path& dir) {
 
 void RecorderView::newReel() {
   if (!deck_) return;
-  stopAndSave();
+  if (!stopAndSave()) {
+    status_ += kStaysOpen;
+    return;
+  }
   std::string name;
   for (int i = 1;; ++i) {
     name = std::format("Reel {}", i);
@@ -357,34 +370,34 @@ void RecorderView::loadSettings() {
   std::ifstream f(reelsDir_ / "recorder.json");
   const auto j = nlohmann::json::parse(f, nullptr, false);
   if (j.is_object()) {
-    preRoll_ = std::clamp(j.value("preRoll", j.value("countIn", 0.0)), 0.0, 16.0);
-    preRollBars_ = std::clamp(j.value("preRollBars", 0), 0, 2);
-    armedSeconds_ = std::clamp(j.value("armedSeconds", 15.0), 5.0, 600.0);
-    overdub_ = j.value("overdub", false);
-    lower_ = j.value("lower", std::string()) == "mixer" ? Lower::Mixer : Lower::Sound;
-    editorHeight_ = std::clamp(j.value("lowerHeight", 340.0f), 140.0f, 4000.0f);
-    stripOpen_ = j.value("stripOpen", true);
+    preRoll_ = std::clamp(platform::jsonValue(j, "preRoll", platform::jsonValue(j, "countIn", 0.0)), 0.0, 16.0);
+    preRollBars_ = std::clamp(platform::jsonValue(j, "preRollBars", 0), 0, 2);
+    armedSeconds_ = std::clamp(platform::jsonValue(j, "armedSeconds", 15.0), 5.0, 600.0);
+    overdub_ = platform::jsonValue(j, "overdub", false);
+    lower_ = platform::jsonValue(j, "lower", std::string()) == "mixer" ? Lower::Mixer : Lower::Sound;
+    editorHeight_ = std::clamp(platform::jsonValue(j, "lowerHeight", 340.0f), 140.0f, 4000.0f);
+    stripOpen_ = platform::jsonValue(j, "stripOpen", true);
     stripControl_.reset();
     if (const auto sc = j.find("strip"); sc != j.end() && sc->is_object()) {
       midi::ControlKind k;
-      const auto ty = sc->value("type", std::string());
+      const auto ty = platform::jsonValue(*sc, "type", std::string());
       using CT = midi::ControlKind::Type;
       k.type = ty == "bend" ? CT::PitchBend : ty == "pressure" ? CT::Pressure : ty == "program" ? CT::Program : CT::Controller;
-      k.number = std::clamp(sc->value("number", 1), 0, 127);
+      k.number = std::clamp(platform::jsonValue(*sc, "number", 1), 0, 127);
       stripControl_ = k;
     }
     if (const auto e = j.find("takeLanes"); e != j.end() && e->is_array())
       for (const auto& id : *e)
         if (id.is_string()) expanded_.insert(id.get<std::string>());
-    exportDir_ = j.value("exportDir", std::string());
+    exportDir_ = platform::jsonValue(j, "exportDir", std::string());
     if (const auto e = j.find("export"); e != j.end() && e->is_object()) {
-      const int fmt = e->value("format", 0);
+      const int fmt = platform::jsonValue(*e, "format", 0);
       if (fmt >= 0 && fmt <= static_cast<int>(audio::Format::Ogg)) encoding_.format = static_cast<audio::Format>(fmt);
-      encoding_.mp3Kbps = e->value("mp3Kbps", 320);
-      encoding_.oggQuality = e->value("oggQuality", 8.0f);
-      const int loud = e->value("loudness", 0);
+      encoding_.mp3Kbps = platform::jsonValue(*e, "mp3Kbps", 320);
+      encoding_.oggQuality = platform::jsonValue(*e, "oggQuality", 8.0f);
+      const int loud = platform::jsonValue(*e, "loudness", 0);
       if (loud >= 0 && loud <= static_cast<int>(Loudness::Own)) loudness_ = static_cast<Loudness>(loud);
-      ownLufs_ = std::clamp(e->value("ownLufs", -12.0), kLufsMin, kLufsMax);
+      ownLufs_ = std::clamp(platform::jsonValue(*e, "ownLufs", -12.0), kLufsMin, kLufsMax);
       lastLufs_ = loudness_ == Loudness::Streaming ? -14.0 : loudness_ == Loudness::AppleMusic ? -16.0 : ownLufs_;
     }
   }
@@ -422,7 +435,7 @@ void RecorderView::saveSettings() {
                  {"loudness", static_cast<int>(loudness_)},
                  {"ownLufs", ownLufs_}};
   constexpr std::string_view kNotSaved = "Recorder settings not saved: ";
-  if (auto r = platform::writeFileAtomic(reelsDir_ / "recorder.json", j.dump(2) + '\n'); !r)
+  if (auto r = platform::writeFileAtomic(reelsDir_ / "recorder.json", platform::jsonText(j) + '\n'); !r)
     status_ = std::format("{}{}", kNotSaved, r.error());
   else if (status_.starts_with(kNotSaved))
     status_.clear();  // saved again: the old failure no longer holds
@@ -799,7 +812,7 @@ void RecorderView::updateNoteSearch() {
     return;
   }
   midi::TapeCopied::Piece piece{.track = 0, .lane = 1, .from = 0, .to = search->length,
-                                .events = noteEvents(notes, midiSide.channel ? midiSide.channel(search->to) : 1, search->bend)};
+                                .events = noteEvents(notes, midiSide.channel ? midiSide.channel(search->to) : 1, search->bend, search->length)};
   bool done = false;
   editTape([&](midi::Tape& tape) { return done = tape.paste({{std::move(piece)}}, {search->to}, search->at); });
   status_ = done ? std::format("{} notes from {} on {}", notes.size(), search->from, nameOf(search->to))
@@ -1063,7 +1076,8 @@ void RecorderView::sync() {
   });
   length_ = std::max(length_, playhead_);
   if (lanesDirty_) {
-    rebuildLanes();
+    if (drawing_) relane_ = true;
+    else rebuildLanes();
     lanesDirty_ = false;
     // Saved a second after a change; while changes keep coming (recording), at least every 10 s.
     const auto now = std::chrono::steady_clock::now();

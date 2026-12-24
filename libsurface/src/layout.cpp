@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 
 #include "tormix/platform/files.hpp"
+#include "tormix/platform/json.hpp"
 
 namespace tormix::surface {
 
@@ -213,7 +214,7 @@ std::string LayoutStore::toJson() const {
                                       {"knobs", std::move(knobs)}, {"levels", std::move(levels)}});
     }
   }
-  return root.dump(2) + "\n";
+  return platform::jsonText(root) + "\n";
 }
 
 std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {

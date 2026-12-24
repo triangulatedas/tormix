@@ -1,6 +1,7 @@
 #pragma once
 // Small ASCII text helpers (names, ids, matching).
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -30,6 +31,10 @@ namespace tormix::platform {
 // `name` usable as a file name on every system: / \ : * ? " < > | become '-', trailing
 // spaces and dots go (Windows drops them); `fallback` when nothing is left.
 [[nodiscard]] std::string safeFileName(std::string name, std::string_view fallback = "Track");
+
+// Appends the character `codePoint` as UTF-8. False, and nothing appended, for one that isn't a
+// character (0, a surrogate, past U+10FFFF).
+bool appendUtf8(std::string& out, std::uint32_t codePoint);
 
 // The local time now, as strftime() writes it with `format` ("%Y-%m-%d %H:%M").
 [[nodiscard]] std::string localTime(const char* format);
