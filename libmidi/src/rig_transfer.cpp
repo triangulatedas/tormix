@@ -205,7 +205,8 @@ std::expected<void, std::string> writeRigFiles(const std::map<std::string, std::
                                                const std::filesystem::path& rigFolder) {
   for (const auto& [rel, bytes] : files) {
     const std::filesystem::path p(rel);
-    const bool leaves = p.empty() || p.is_absolute() || p.has_root_name() ||
+    // Any root, not only is_absolute(): on Windows "/x" isn't absolute, and yet leaves the folder.
+    const bool leaves = p.empty() || p.has_root_path() ||
                         std::ranges::any_of(p, [](const std::filesystem::path& part) { return part == ".."; });
     if (leaves) return std::unexpected(std::format("refused \"{}\": outside the settings folder", rel));
   }

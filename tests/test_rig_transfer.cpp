@@ -193,6 +193,9 @@ TEST_CASE("rig transfer: the rig's files, and none written outside its folder") 
   CHECK(files.at("Instruments/y.json") == "Y");
   CHECK_FALSE(writeRigFiles({{"../escape.txt", "x"}}, dir));
   CHECK_FALSE(writeRigFiles({{"/tmp/abs.txt", "x"}}, dir));
+#if defined(_WIN32)
+  for (const char* out : {"C:/abs.txt", "C:abs.txt", "\\abs.txt", "\\\\server\\share\\abs.txt", "..\\escape.txt"}) CHECK_FALSE(writeRigFiles({{out, "x"}}, dir));
+#endif
   CHECK_FALSE(std::filesystem::exists(dir.parent_path() / "escape.txt"));
   std::filesystem::remove_all(dir);
 }
