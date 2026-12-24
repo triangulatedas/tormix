@@ -3,6 +3,7 @@
 // FLAC (16 and 24 bit), MP3 (LAME, constant bit rate) and OGG Vorbis (quality). 16-bit gets a
 // light dither (TPDF); every integer format clips at full scale. Tested.
 
+#include <expected>
 #include <filesystem>
 #include <string>
 
@@ -22,8 +23,8 @@ struct Encoding {
 
 [[nodiscard]] std::string extension(Format f);  // "wav", "flac", "mp3", "ogg"
 [[nodiscard]] std::string formatName(const Encoding& e);  // "WAV 24-bit", "MP3 320 kbit/s"
-// Writes `sound` (1 or 2 channels) to `file`; "" when done, else why not.
-[[nodiscard]] std::string encode(const std::filesystem::path& file, const Sound& sound, const Encoding& e);
+// Writes `sound` (1 or 2 channels) to `file`, or says why it couldn't.
+[[nodiscard]] std::expected<void, std::string> encode(const std::filesystem::path& file, const Sound& sound, const Encoding& e);
 // The format a file name asks for ("song.flac" -> FLAC), keeping `e`'s depth and quality where
 // the family matches; `e` itself when the extension is none of ours.
 [[nodiscard]] Encoding encodingFor(const std::filesystem::path& file, Encoding e);

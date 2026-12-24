@@ -40,7 +40,6 @@ void shiftTracks(std::vector<TapeTrack>& tracks, double by) {
 double barQuarters(const TapeTempo& t) { return t.beats * 4.0 / t.unit; }
 double quarterSeconds(double quarters, const TapeTempo& t) { return quarters * 60.0 / t.bpm; }
 
-// Where take `k` of `t` shows: its span, minus what later takes cover.
 // Where a take silences the older ones under it: all of its span (replace), or only where it
 // has notes (overdub; gaps shorter than a quarter second bridged). Audio has no notes: all.
 std::vector<std::pair<double, double>> coverSpans(const TapeTake& k) {
@@ -67,6 +66,7 @@ std::vector<std::pair<double, double>> coverSpans(const TapeTake& k) {
   return out;
 }
 
+// Where take `k` of `t` shows: its span, minus what later takes cover.
 std::vector<std::pair<double, double>> visibleSpans(const TapeTrack& t, std::size_t k) {
   std::vector<std::pair<double, double>> visible{{t.takes[k].begin, t.takes[k].end}};
   for (std::size_t j = k + 1; j < t.takes.size(); ++j)

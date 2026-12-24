@@ -134,8 +134,6 @@ class SoftSynths {
   [[nodiscard]] const midi::InstrumentProfile* soundList(const std::string& id, int channel);
   // A program change switches its sounds (named or not).
   [[nodiscard]] bool takesProgramChange(const std::string& id, int channel) const;
-  // Its presets as menu items (in an open popup or combo); loads the one picked. True when
-  // one was loaded.
 
  private:
   struct Failure {

@@ -140,7 +140,7 @@ Result renderMix(const MixJob& job) {
     const auto& file = job.target;
     auto sound = audio::render(all, rate, 0, end);
     const auto level = applyLoudness(sound, job.lufs, integer);
-    if (auto e = audio::encode(file, sound, job.encoding); !e.empty()) return {std::format("Export: {}", e), {}};
+    if (auto r = audio::encode(file, sound, job.encoding); !r) return {std::format("Export: {}", r.error()), {}};
     return {std::format("Exported the mix ({}, {}:{:04.1f}) to {}{}{}", how, static_cast<int>(end) / 60, std::fmod(end, 60.0),
                         file.filename().string(), level, note),
             file};
@@ -159,7 +159,7 @@ Result renderMix(const MixJob& job) {
     used.insert(name);
     const auto file = sub / (name + "." + audio::extension(job.encoding.format));
     const auto sound = audio::render(clipsOf(j, true), rate, 0, end, channels);
-    if (auto e = audio::encode(file, sound, job.encoding); !e.empty()) return {std::format("Export: {}", e), {}};
+    if (auto r = audio::encode(file, sound, job.encoding); !r) return {std::format("Export: {}", r.error()), {}};
     if (integer && peakOf(sound) > 1.0f) clipped.push_back(j.name);
   }
   return {std::format("Exported {} stem{} ({}) to {}{}{}", job.tracks.size(), job.tracks.size() == 1 ? "" : "s", how,
@@ -280,7 +280,7 @@ Result renderMaster(MasterJob job) {
     audio::mixInto(mix, played);
   }
   const auto level = applyLoudness(mix, job.lufs, job.encoding.format != audio::Format::WavFloat);
-  if (auto e = audio::encode(job.target, mix, job.encoding); !e.empty()) return {std::format("Export: {}", e), {}};
+  if (auto r = audio::encode(job.target, mix, job.encoding); !r) return {std::format("Export: {}", r.error()), {}};
   const double secs = static_cast<double>(mix.frames()) / job.rate;
   return {std::format("Exported the master ({}, {}:{:04.1f}) to {}{}{}", audio::formatName(job.encoding), static_cast<int>(secs) / 60,
                       std::fmod(secs, 60.0), job.target.filename().string(), level, job.note),

@@ -3,7 +3,7 @@
 //
 // Windows: ASIO first, then WASAPI. Through ASIO an interface is one device with all its
 // channels, at the buffer set in its driver; through WASAPI it is several stereo endpoints
-// ("Main L/R (2- Quantum HD 8)"). Elsewhere: the one API RtAudio picks.
+// ("Main L/R (2- Quantum HD 8)"). Linux: PipeWire's JACK side, else ALSA. macOS: Core Audio.
 //
 // ASIO asks a driver by loading it, and a process holds one driver at a time (RtAudio keeps
 // it in one global). So all ASIO work goes through here, one caller at a time, and while
@@ -94,7 +94,6 @@ std::unique_ptr<RtAudio> make(RtAudio::Api api);
 // (numberTwins in devices.hpp). Settings and the app know a device by this name; opening one
 // finds it again here.
 std::vector<std::pair<unsigned, RtAudio::DeviceInfo>> namedDevices(RtAudio& rt);
-
 
 // Whether this thread can use ASIO: its drivers need a single-threaded COM apartment.
 bool asioHere();

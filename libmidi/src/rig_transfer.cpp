@@ -18,7 +18,7 @@ namespace tormix::midi {
 
 namespace {
 
-using json = nlohmann::json;
+using json = nlohmann::ordered_json;  // the file keeps its fields in order
 
 constexpr std::string_view kBase64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 

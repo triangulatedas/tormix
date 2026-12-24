@@ -9,6 +9,7 @@
 #include <iterator>
 #include <mutex>
 #include <optional>
+#include <stop_token>
 #include <thread>
 
 #include <nlohmann/json.hpp>
@@ -185,8 +186,7 @@ class Flow8Backend final : public IMixerBackend {
   std::expected<void, Error> start() override {
     std::scoped_lock lock(mutex_);
     if (thread_.joinable()) return {};
-    stopping_ = false;
-    thread_ = std::thread([this] { run(); });
+    thread_ = std::jthread([this](std::stop_token stop) { run(stop); });
     return {};
   }
 
@@ -194,9 +194,8 @@ class Flow8Backend final : public IMixerBackend {
     {
       std::scoped_lock lock(mutex_);
       if (!thread_.joinable()) return;
-      stopping_ = true;
     }
-    wake_.notify_all();
+    thread_.request_stop();
     thread_.join();
     std::scoped_lock lock(mutex_);
     if (saveAt_) save();
@@ -272,13 +271,13 @@ class Flow8Backend final : public IMixerBackend {
       log(LogEvent::Level::Warn, std::format("FLOW 8: keeping the mix in {}: {}", file.string(), r.error()));
   }
 
-  void run() {
+  void run(const std::stop_token& stop) {
     using clock = std::chrono::steady_clock;
     std::unique_ptr<Link> link;
     bool told = false;  // that it isn't there, once until it is
     auto nextCheck = clock::now();
     std::unique_lock lock(mutex_);
-    while (!stopping_) {
+    while (!stop.stop_requested()) {
       if (saveAt_ && clock::now() >= *saveAt_) {
         save();
         saveAt_.reset();
@@ -287,11 +286,11 @@ class Flow8Backend final : public IMixerBackend {
         lock.unlock();
         auto opened = open_();
         lock.lock();
-        if (stopping_) break;
+        if (stop.stop_requested()) break;
         if (!opened) {
           if (!told) log(LogEvent::Level::Info, std::format("FLOW 8: {}", opened.error()));
           told = true;
-          wake_.wait_for(lock, timings_.retry, [&] { return stopping_; });
+          wake_.wait_for(lock, stop, timings_.retry, [] { return false; });
           continue;
         }
         told = false;
@@ -335,7 +334,7 @@ class Flow8Backend final : public IMixerBackend {
       }
       auto until = nextCheck;
       if (saveAt_) until = std::min(until, *saveAt_);
-      wake_.wait_until(lock, until, [&] { return stopping_ || !queue_.empty(); });
+      wake_.wait_until(lock, stop, until, [&] { return !queue_.empty(); });
     }
   }
 
@@ -343,9 +342,8 @@ class Flow8Backend final : public IMixerBackend {
   Opener open_;
   Timings timings_;
   std::mutex mutex_;
-  std::condition_variable wake_;
-  std::thread thread_;
-  bool stopping_ = false;
+  std::condition_variable_any wake_;
+  std::jthread thread_;
   bool connected_ = false;
   DeviceModel model_;
   Values values_;

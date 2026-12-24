@@ -3,8 +3,8 @@
 // engine's track tap and playing through the engine. The thread wakes every millisecond, so
 // playback timing doesn't depend on the screen's frame rate.
 //
-// Lock order: the engine calls the tap with its lock held and the tap takes the deck's; the
-// deck never calls the engine while holding its own lock.
+// Locks: the engine calls the tap with its own lock let go, and the tap takes the deck's (mutex_).
+// The deck calls the engine without mutex_; only sendMutex_ is held then, which the tap never takes.
 
 #include <atomic>
 #include <mutex>

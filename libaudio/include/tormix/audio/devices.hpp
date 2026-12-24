@@ -61,7 +61,7 @@ void numberTwins(std::vector<std::string>& names);
 std::optional<SystemDevice> findSystemDevice(std::string_view setting);
 // Whether the system has an audio device a setting means (matchDevice), cheaply: names only,
 // fine once a second (Core Audio devices; on Windows its active audio endpoints). Where
-// the system can't tell (Linux for now): true.
+// the system can't tell, as on Linux: true.
 bool systemDevicePresent(std::string_view setting);
 
 // The time sound takes through a device, at `frames` per block: from a key press (or the
@@ -92,7 +92,7 @@ bool setMuted(std::string_view device, bool input, int channel, bool on);
 
 // A vendor control request from the computer to a USB device (found by its vendor and
 // product id): for the settings some interfaces take only from their maker's app (the
-// Soundcraft Notepad's USB source). macOS only.
+// Soundcraft Notepad's USB source). macOS and Windows.
 std::expected<void, std::string> usbVendorOut(std::uint16_t vendor, std::uint16_t product, std::uint8_t request,
                                               std::uint16_t value, std::uint16_t index, std::span<const std::uint8_t> data);
 

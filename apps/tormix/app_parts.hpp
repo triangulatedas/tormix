@@ -22,7 +22,6 @@
 
 namespace tormix::desktop {
 
-// A strip's colour by channel kind, when the device sets none.
 // A value as the screen shows it: formatValue's "-inf dB" with the infinity sign ("-∞ dB").
 // The controllers' displays keep formatValue's text, as they have only ASCII.
 inline std::string shownValue(const Param& p) {
@@ -31,6 +30,7 @@ inline std::string shownValue(const Param& p) {
   return text;
 }
 
+// A strip's colour by channel kind, when the device sets none.
 inline ImU32 kindColor(ChannelKind kind) {
   switch (kind) {
     case ChannelKind::Analog: return theme::kKindAnalog;
@@ -146,8 +146,6 @@ inline std::vector<std::pair<std::string, std::string>> settingRows(const Device
   return rows;
 }
 
-// A parameter as a person reads it, from the device's own labels: "LED brightness",
-// "Mic / Line 1 gain", "Main: USB 1 level", "Out 3/4 master". The id when nothing names it.
 // An import's changes written to the device (Settings > Devices, Import rig): how many went, and
 // the first that didn't ("" when all did). Straight to the session, the mix too while the mixer
 // is off: the device has it when it's turned on.

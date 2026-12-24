@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <expected>
 #include <format>
 #include <memory>
 #include <random>
@@ -56,12 +57,16 @@ void le(std::vector<std::uint8_t>& v, std::uint32_t n, int bytes) {
   for (int i = 0; i < bytes; ++i) v.push_back(static_cast<std::uint8_t>(n >> (8 * i)));
 }
 
-std::string writeWav(const std::filesystem::path& file, const Sound& s, int bits, bool isFloat) {
+std::unexpected<std::string> cannotWrite(const std::filesystem::path& file) {
+  return std::unexpected(std::format("cannot write {}", file.string()));
+}
+
+std::expected<void, std::string> writeWav(const std::filesystem::path& file, const Sound& s, int bits, bool isFloat) {
   const int bytes = bits / 8;
   const auto dataSize = static_cast<std::uint64_t>(s.samples.size()) * static_cast<std::uint64_t>(bytes);
   const auto h = detail::wavHeader(isFloat ? detail::WavFormat::Float : detail::WavFormat::Pcm, s.channels, s.rate, bits, dataSize);
   auto f = openFile(file);
-  if (!f) return std::format("cannot write {}", file.string());
+  if (!f) return cannotWrite(file);
   std::fwrite(h.data(), 1, h.size(), f.get());
   Quantizer q(bits);
   std::vector<std::uint8_t> buf;
@@ -77,15 +82,16 @@ std::string writeWav(const std::filesystem::path& file, const Sound& s, int bits
         le(buf, static_cast<std::uint32_t>(q(s.samples[i])), bytes);
       }
     }
-    if (std::fwrite(buf.data(), 1, buf.size(), f.get()) != buf.size()) return std::format("cannot write {}", file.string());
+    if (std::fwrite(buf.data(), 1, buf.size(), f.get()) != buf.size()) return cannotWrite(file);
   }
-  if ((dataSize & 1) != 0 && std::fputc(0, f.get()) == EOF) return std::format("cannot write {}", file.string());  // RIFF pad
-  return close(f) ? std::string{} : std::format("cannot write {}", file.string());
+  if ((dataSize & 1) != 0 && std::fputc(0, f.get()) == EOF) return cannotWrite(file);  // RIFF pad
+  if (!close(f)) return cannotWrite(file);
+  return {};
 }
 
-std::string writeFlac(const std::filesystem::path& file, const Sound& s, int bits) {
+std::expected<void, std::string> writeFlac(const std::filesystem::path& file, const Sound& s, int bits) {
   FLAC__StreamEncoder* enc = FLAC__stream_encoder_new();
-  if (!enc) return "FLAC: out of memory";
+  if (!enc) return std::unexpected("FLAC: out of memory");
   std::unique_ptr<FLAC__StreamEncoder, void (*)(FLAC__StreamEncoder*)> guard(enc, FLAC__stream_encoder_delete);
   FLAC__stream_encoder_set_channels(enc, static_cast<unsigned>(s.channels));
   FLAC__stream_encoder_set_bits_per_sample(enc, static_cast<unsigned>(bits));
@@ -93,7 +99,7 @@ std::string writeFlac(const std::filesystem::path& file, const Sound& s, int bit
   FLAC__stream_encoder_set_compression_level(enc, 5);
   FLAC__stream_encoder_set_total_samples_estimate(enc, s.frames());
   if (FLAC__stream_encoder_init_file(enc, file.string().c_str(), nullptr, nullptr) != FLAC__STREAM_ENCODER_INIT_STATUS_OK)
-    return std::format("cannot write {}", file.string());
+    return cannotWrite(file);
   Quantizer q(bits);
   std::vector<FLAC__int32> buf;
   const auto ch = static_cast<std::size_t>(s.channels);
@@ -102,15 +108,15 @@ std::string writeFlac(const std::filesystem::path& file, const Sound& s, int bit
     buf.resize(n * ch);
     for (std::size_t i = 0; i < n * ch; ++i) buf[i] = q(s.samples[frame * ch + i]);
     if (!FLAC__stream_encoder_process_interleaved(enc, buf.data(), static_cast<unsigned>(n)))
-      return std::format("FLAC: {}", FLAC__StreamEncoderStateString[FLAC__stream_encoder_get_state(enc)]);
+      return std::unexpected(std::format("FLAC: {}", FLAC__StreamEncoderStateString[FLAC__stream_encoder_get_state(enc)]));
   }
-  if (!FLAC__stream_encoder_finish(enc)) return "FLAC: could not finish the file";
+  if (!FLAC__stream_encoder_finish(enc)) return std::unexpected("FLAC: could not finish the file");
   return {};
 }
 
-std::string writeMp3(const std::filesystem::path& file, const Sound& s, int kbps) {
+std::expected<void, std::string> writeMp3(const std::filesystem::path& file, const Sound& s, int kbps) {
   lame_global_flags* gf = lame_init();
-  if (!gf) return "MP3: out of memory";
+  if (!gf) return std::unexpected("MP3: out of memory");
   std::unique_ptr<lame_global_flags, int (*)(lame_global_flags*)> guard(gf, lame_close);
   lame_set_num_channels(gf, s.channels);
   lame_set_in_samplerate(gf, static_cast<int>(s.rate));
@@ -118,9 +124,9 @@ std::string writeMp3(const std::filesystem::path& file, const Sound& s, int kbps
   lame_set_mode(gf, s.channels == 1 ? MONO : JOINT_STEREO);
   lame_set_quality(gf, 2);  // high quality, still fast
   lame_set_write_id3tag_automatic(gf, 0);
-  if (lame_init_params(gf) < 0) return std::format("MP3: {} Hz is not possible", s.rate);
+  if (lame_init_params(gf) < 0) return std::unexpected(std::format("MP3: {} Hz is not possible", s.rate));
   auto f = openFile(file, "w+b");
-  if (!f) return std::format("cannot write {}", file.string());
+  if (!f) return cannotWrite(file);
   std::vector<float> l(kChunk), r(kChunk);
   std::vector<unsigned char> out(kChunk * 5 / 4 + 7200);
   const auto ch = static_cast<std::size_t>(s.channels);
@@ -131,7 +137,7 @@ std::string writeMp3(const std::filesystem::path& file, const Sound& s, int kbps
       r[i] = ch > 1 ? s.samples[(frame + i) * ch + 1] : l[i];
     }
     const int bytes = lame_encode_buffer_ieee_float(gf, l.data(), r.data(), static_cast<int>(n), out.data(), static_cast<int>(out.size()));
-    if (bytes < 0) return "MP3: the encoder failed";
+    if (bytes < 0) return std::unexpected("MP3: the encoder failed");
     std::fwrite(out.data(), 1, static_cast<std::size_t>(bytes), f.get());
   }
   const int bytes = lame_encode_flush(gf, out.data(), static_cast<int>(out.size()));
@@ -139,15 +145,16 @@ std::string writeMp3(const std::filesystem::path& file, const Sound& s, int kbps
   // The Info tag LAME left room for at the start: the length and the encoder delay (gapless).
   lame_mp3_tags_fid(gf, f.get());
   const bool failed = std::ferror(f.get()) != 0;
-  return close(f) && !failed ? std::string{} : std::format("cannot write {}", file.string());
+  if (!close(f) || failed) return cannotWrite(file);
+  return {};
 }
 
-std::string writeOgg(const std::filesystem::path& file, const Sound& s, float quality) {
+std::expected<void, std::string> writeOgg(const std::filesystem::path& file, const Sound& s, float quality) {
   vorbis_info vi;
   vorbis_info_init(&vi);
   if (vorbis_encode_init_vbr(&vi, s.channels, static_cast<long>(s.rate), std::clamp(quality, 0.0f, 10.0f) / 10.0f) != 0) {
     vorbis_info_clear(&vi);
-    return std::format("OGG: {} Hz is not possible", s.rate);
+    return std::unexpected(std::format("OGG: {} Hz is not possible", s.rate));
   }
   vorbis_comment vc;
   vorbis_comment_init(&vc);
@@ -203,7 +210,8 @@ std::string writeOgg(const std::filesystem::path& file, const Sound& s, float qu
   vorbis_dsp_clear(&vd);
   vorbis_comment_clear(&vc);
   vorbis_info_clear(&vi);
-  return error;
+  if (!error.empty()) return std::unexpected(std::move(error));
+  return {};
 }
 
 }  // namespace
@@ -240,11 +248,11 @@ Encoding encodingFor(const std::filesystem::path& file, Encoding e) {
   return e;
 }
 
-std::string encode(const std::filesystem::path& file, const Sound& s, const Encoding& e) {
-  if (s.channels < 1 || s.channels > 2) return "only mono and stereo can be written";
+std::expected<void, std::string> encode(const std::filesystem::path& file, const Sound& s, const Encoding& e) {
+  if (s.channels < 1 || s.channels > 2) return std::unexpected("only mono and stereo can be written");
   // Written beside it, then put in its place: a failed export leaves the old file as it was.
   const auto part = std::filesystem::path(file).concat(".part");
-  auto write = [&]() -> std::string {
+  auto write = [&]() -> std::expected<void, std::string> {
     switch (e.format) {
       case Format::Wav16: return writeWav(part, s, 16, false);
       case Format::Wav24: return writeWav(part, s, 24, false);
@@ -254,19 +262,18 @@ std::string encode(const std::filesystem::path& file, const Sound& s, const Enco
       case Format::Mp3: return writeMp3(part, s, e.mp3Kbps);
       case Format::Ogg: return writeOgg(part, s, e.oggQuality);
     }
-    return "unknown format";
+    return std::unexpected("unknown format");
   };
-  auto error = write();
+  auto done = write();
+  if (done) done = platform::replaceFile(part, file);
+  if (done) return {};
   std::error_code ec;
-  if (error.empty())
-    if (auto r = platform::replaceFile(part, file); !r) error = std::move(r.error());
-  if (!error.empty()) {
-    std::filesystem::remove(part, ec);
-    // The messages name the file being written: the user's name for it.
-    for (auto at = error.find(part.string()); at != std::string::npos; at = error.find(part.string()))
-      error.replace(at, part.string().size(), file.string());
-  }
-  return error;
+  std::filesystem::remove(part, ec);
+  // The messages name the file being written: the user's name for it.
+  auto error = std::move(done.error());
+  for (auto at = error.find(part.string()); at != std::string::npos; at = error.find(part.string()))
+    error.replace(at, part.string().size(), file.string());
+  return std::unexpected(std::move(error));
 }
 
 }  // namespace tormix::audio

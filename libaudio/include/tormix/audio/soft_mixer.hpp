@@ -45,8 +45,8 @@ class SoftMixer {
   // the moment (a host changing over): the caller then plays `play` as it is.
   bool process(const float* in, int inChannels, const float* play, float* out, int outChannels, int frames);
 
-  // Peak levels (linear) since the last take: a strip's (pre-fader, after trim is not
-  // applied) and a mix's outputs (side 0 = left, 1 = right).
+  // Peak levels (linear) since the last take: a strip's, before its fader, and a
+  // mix's outputs (side 0 = left, 1 = right).
   float takeChannelPeak(int channel);
   float takeMixPeak(int mix, int side);
   // The block size and rate of the stream that hosts it (0 = none yet).

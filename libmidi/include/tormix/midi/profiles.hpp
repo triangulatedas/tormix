@@ -1,10 +1,9 @@
 #pragma once
 // Instrument profiles: what a device on a track's output understands (program change,
 // bank select, CC7/CC10) and its patch names. Built in: General MIDI, Roland GS,
-// Yamaha XG, "Analog (notes only)", and the devices in libmidi/profiles/ (Roland
-// INTEGRA-7 with all 6023 presets, MC-101, SE-02, TD-25).
-// Imported ones (MIDNAM, .ins, CSV) come in step 5, converted to the same JSON format
-// (see profileFromJson; libmidi/profiles/integra-7.json is an example).
+// Yamaha XG, "Analog (notes only)", and the devices in libmidi/profiles/. Imported sound
+// lists (sound_files.hpp) become profiles too, in the same JSON format (profileFromJson;
+// libmidi/profiles/integra-7.json is an example).
 
 #include <cstdint>
 #include <expected>

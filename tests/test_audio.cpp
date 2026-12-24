@@ -586,7 +586,7 @@ TEST_CASE("encode: every export format writes a file a player can read") {
     const Encoding e{.format = f};
     const auto file = dir / ("t." + extension(f));
     CAPTURE(formatName(e));
-    CHECK(encode(file, s, e).empty());
+    CHECK(encode(file, s, e));
     REQUIRE(std::filesystem::exists(file));
     CHECK(std::filesystem::file_size(file) > 1000);
     const auto h = head(file, 4);

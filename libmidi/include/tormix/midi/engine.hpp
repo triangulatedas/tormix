@@ -66,8 +66,8 @@ class Engine {
   void instrumentReady(const std::string& instrument);
 
   // The recorder: every message a track sends while routing (after its splits, transpose,
-  // velocity), with the track's id. Called on the MIDI thread with the engine's lock held:
-  // quick, and must not call back into the engine.
+  // velocity), with the track's id. Called on the MIDI thread, the engine's lock let go: quick,
+  // and must not call setTrackTap(), which waits for it to return.
   using TrackTap = std::function<void(const std::string& track, const Message& m)>;
   void setTrackTap(TrackTap tap);
   // Plays a message on a track: to its output as it is now, on its output channel (when it

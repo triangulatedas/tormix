@@ -6,6 +6,7 @@
 #include <format>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -34,6 +35,7 @@ struct FakeControls final : tormix::mixer::AlsaControls {
   };
   std::map<std::string, Control, std::less<>> controls;
   std::vector<std::pair<std::string, long>> writes;
+  std::mutex mutex;  // the controls' values, and writes
 
   FakeControls() {
     std::vector<std::string> sources = {"Off"};
@@ -68,7 +70,15 @@ struct FakeControls final : tormix::mixer::AlsaControls {
     controls["Clock Source Clock Source"] = Control{{0}, {"Internal", "S/PDIF", "ADAT"}};
   }
 
-  long& at(std::string_view name, std::size_t i = 0) { return controls.find(name)->second.values.at(i); }
+  // For the test, while a backend's thread may be reading and writing.
+  long at(std::string_view name, std::size_t i = 0) {
+    std::scoped_lock lock(mutex);
+    return controls.find(name)->second.values.at(i);
+  }
+  void set(std::string_view name, long value, std::size_t i = 0) {
+    std::scoped_lock lock(mutex);
+    controls.find(name)->second.values.at(i) = value;
+  }
 
   std::vector<std::string> names() override {
     std::vector<std::string> out;
@@ -76,11 +86,13 @@ struct FakeControls final : tormix::mixer::AlsaControls {
     return out;
   }
   std::expected<std::vector<long>, std::string> read(std::string_view name) override {
+    std::scoped_lock lock(mutex);
     const auto it = controls.find(name);
     if (it == controls.end()) return std::unexpected(std::format("no control \"{}\"", name));
     return it->second.values;
   }
   std::expected<void, std::string> write(std::string_view name, long value) override {
+    std::scoped_lock lock(mutex);
     const auto it = controls.find(name);
     if (it == controls.end()) return std::unexpected(std::format("no control \"{}\"", name));
     std::ranges::fill(it->second.values, value);
@@ -89,7 +101,7 @@ struct FakeControls final : tormix::mixer::AlsaControls {
     if (name.starts_with("Line Out ") && name.ends_with("Volume Control Playback Enum") && value == 1) {
       const auto line = std::string(name.substr(9, 2));
       for (auto& [n, c] : controls)
-        if (n.starts_with("Line " + line) && n.ends_with("Playback Volume")) std::ranges::fill(c.values, at("Master HW Playback Volume"));
+        if (n.starts_with("Line " + line) && n.ends_with("Playback Volume")) std::ranges::fill(c.values, controls.find("Master HW Playback Volume")->second.values.at(0));
     }
     return {};
   }
@@ -135,19 +147,19 @@ TEST_CASE("scarlett2 alsa: the state read from the driver's controls") {
   CHECK(c->firmware() == 1653);
   CHECK(c->serial() == "02002675");
 
-  f->at("Analogue Output 01 Playback Enum") = 1;   // Analogue 1
-  f->at("ADAT Output 3 Playback Enum") = 19;       // Mix A
-  f->at("PCM 18 Capture Enum") = 48;               // PCM 20
-  f->at("Mixer Input 02 Capture Enum") = 10;       // S/PDIF 2
-  f->at("Mix A Input 01 Playback Volume") = 98;    // -31 dB
-  f->at("Mix B Input 18 Playback Volume") = 184;   // +12 dB
-  f->at("Line 01 (Monitor L) Playback Volume") = 91;
-  f->at("Line 03 Playback Volume") = 113;
-  f->at("Line Out 01 Volume Control Playback Enum") = 1;
-  f->at("Line 05 Mute Playback Switch") = 1;
-  f->at("Dim Playback Switch") = 1;
-  f->at("Standalone Switch") = 0;
-  f->at("Sync Status") = 0;
+  f->set("Analogue Output 01 Playback Enum", 1);   // Analogue 1
+  f->set("ADAT Output 3 Playback Enum", 19);       // Mix A
+  f->set("PCM 18 Capture Enum", 48);               // PCM 20
+  f->set("Mixer Input 02 Capture Enum", 10);       // S/PDIF 2
+  f->set("Mix A Input 01 Playback Volume", 98);    // -31 dB
+  f->set("Mix B Input 18 Playback Volume", 184);   // +12 dB
+  f->set("Line 01 (Monitor L) Playback Volume", 91);
+  f->set("Line 03 Playback Volume", 113);
+  f->set("Line Out 01 Volume Control Playback Enum", 1);
+  f->set("Line 05 Mute Playback Switch", 1);
+  f->set("Dim Playback Switch", 1);
+  f->set("Standalone Switch", 0);
+  f->set("Sync Status", 0);
 
   DeviceState s;
   REQUIRE(c->readState(s));
@@ -178,7 +190,7 @@ TEST_CASE("scarlett2 alsa: the state read from the driver's controls") {
 TEST_CASE("scarlett2 alsa: the driver's levels, in destination order, back in the device's meter order") {
   FakeControls* f = nullptr;
   auto c = connect(f);
-  for (std::size_t d = 0; d < 56; ++d) f->at("Level Meter", d) = static_cast<long>(100 + d);
+  for (std::size_t d = 0; d < 56; ++d) f->set("Level Meter", static_cast<long>(100 + d), d);
   auto meters = c->readMeters();
   REQUIRE(meters);
   REQUIRE(meters->size() == 56);
@@ -270,8 +282,8 @@ TEST_CASE("scarlett2 backend: off the knob again, a pair gets back the level it 
   FakeControls* f = nullptr;
   auto backend = createScarlett2Backend({}, {}, ConnectionOpener([&f]() -> std::expected<std::unique_ptr<Connection>, std::string> {
                                           auto controls = std::make_unique<FakeControls>();
-                                          controls->at("Line 03 Playback Volume") = 113;  // -14 dB, its own; the knob at -36
-                                          controls->at("Line 04 Playback Volume") = 113;
+                                          controls->set("Line 03 Playback Volume", 113);  // -14 dB, its own; the knob at -36
+                                          controls->set("Line 04 Playback Volume", 113);
                                           f = controls.get();
                                           return connectAlsa(std::move(controls), m18i20(), "02002675");
                                         }),
@@ -303,7 +315,7 @@ TEST_CASE("scarlett2 backend: off the knob again, a pair gets back the level it 
 TEST_CASE("scarlett2 alsa: the clock source, with the driver's own choices") {
   FakeControls* f = nullptr;
   auto c = connect(f);
-  f->at("Clock Source Clock Source") = 2;  // ADAT
+  f->set("Clock Source Clock Source", 2);  // ADAT
   DeviceState s;
   REQUIRE(c->readState(s));
   CHECK(s.clockSources == std::vector<std::string>{"Internal", "S/PDIF", "ADAT"});

@@ -107,8 +107,8 @@ class AlsaClient {
       return;
     }
     snd_.seq.set_client_name(seq_, std::string(kClientName).c_str());
-    // Room for all of Tormix's ports at once, which used to have a client (and its kernel
-    // pools: 500 events out, 200 in) each. Non-blocking, a send the output pool can't take
+    // Room for all of Tormix's ports at once: they share this client and its kernel pools (500
+    // events out and 200 in unless asked for more). Non-blocking, a send the output pool can't take
     // fails, and so does one to a port whose client's input pool is full (Tormix's own, through
     // Midi Through). The kernel's most (2000 events), the buffers in front to match.
     using SizeFn = int (*)(snd_seq_t*, std::size_t);

@@ -36,7 +36,7 @@ How the code is written. Layout follows the code around it:
 Look in libplatform before writing a small helper: text (`lower`, `trim`, `containsNoCase`,
 `safeFileName`, `localTime`, `parseUnsigned`), levels (`dbToGain`, `gainToDb`, `meterFall`, `kSilenceDb`,
 `kFaderOffDb`), clock (`steadySeconds`), paths (`prefDir`, `homeDir`, `tildePath`). Little-endian
-byte helpers are in libmixer `bytes.hpp`; Roland SysEx in libmidi `sysex.hpp`. On Linux, a sound
+byte helpers are in `platform/bytes.hpp`; Roland SysEx in libmidi `sysex.hpp`. On Linux, a sound
 card's ALSA controls and its USB device in sysfs are in libmixer `alsa_card.hpp`; PipeWire's
 pieces (connecting, the default metadata, node names) in libaudio `pipewire_graph.hpp`.
 

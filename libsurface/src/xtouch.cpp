@@ -80,10 +80,8 @@ std::string fit7(const std::string& s) {
   return out;
 }
 
-// Arturia's display (KeyLab mkII): two lines of 16 characters. Not in Arturia's manuals;
-// the message Arturia's own Cubase and Bitwig scripts send, checked live 2026-12-01.
 // A KeyLab mkII button's colour (0-127 each), as Arturia's own DAW scripts send it: select
-// buttons 1-8 are 0x22-0x29. Not in Arturia's manuals; the user approved trying it (2026-12-02).
+// buttons 1-8 are 0x22-0x29. Not in Arturia's manuals.
 midi::Message arturiaColor(int button, std::uint32_t rgb) {
   midi::Message m;
   m.bytes = {0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42, 0x02, 0x00, 0x16, static_cast<std::uint8_t>(button),
@@ -92,6 +90,8 @@ midi::Message arturiaColor(int button, std::uint32_t rgb) {
   return m;
 }
 
+// Arturia's display (KeyLab mkII): two lines of 16 characters. Not in Arturia's manuals:
+// the message Arturia's own Cubase and Bitwig scripts send, checked on the device.
 midi::Message arturiaLcd(const std::string& top, const std::string& bottom) {
   std::vector<std::uint8_t> b{0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42, 0x04, 0x00, 0x60, 0x01};
   auto line = [&](const std::string& t) {
