@@ -32,13 +32,13 @@ the thread sanitizer finds one race, in a test's fixture (`tests/test_scarlett2_
 - [x] 16. **R** Undo reverts mix and view settings and removes tracks added since; it doesn't restore tempo changes and markers a take shifted (`libmidi/src/tape.cpp:762`).
 - [x] 17. **R** Loop recording with a pre-roll before 0:00 cuts the first pass short (`libmidi/src/tape.cpp:1503`).
 - [x] 18. **R** Notes hidden by trimming come back at 0:00 after save and load (`libmidi/src/reel.cpp:66`).
-- [ ] 19. **R** Copy, paste and combine get note ends wrong after a cut or trim (`libmidi/src/tape.cpp:1046, 1108`).
-- [ ] 20. **R** A third take brings back controls the second replaced (`libmidi/src/tape.cpp:184`).
-- [ ] 21. **R** MIDI clock stops after slowing down and bursts after speeding up (`libmidi/src/midi_clock.cpp:35`).
-- [ ] 22. **R** Notes and pedals the app releases aren't recorded as released (`libmidi/src/router.cpp:67, 159, 173`).
-- [ ] 23. **R** Pitch bend sticks when the selected track changes (`libmidi/src/router.cpp:60`).
-- [ ] 24. **R** Starting mid-song sends CC 6 before its RPN (`libmidi/src/tape.cpp:1444`).
-- [ ] 25. **P** Stop can race the deck thread and send a Note Off before its Note On; 20,000 cycles never showed it (`libmidi/src/deck.cpp:40`).
+- [x] 19. **R** Copy, paste and combine get note ends wrong after a cut or trim (`libmidi/src/tape.cpp:1046, 1108`).
+- [x] 20. **R** A third take brings back controls the second replaced (`libmidi/src/tape.cpp:184`).
+- [x] 21. **R** MIDI clock stops after slowing down and bursts after speeding up (`libmidi/src/midi_clock.cpp:35`).
+- [x] 22. **R** Notes and pedals the app releases aren't recorded as released (`libmidi/src/router.cpp:67, 159, 173`).
+- [x] 23. **R** Pitch bend sticks when the selected track changes (`libmidi/src/router.cpp:60`).
+- [x] 24. **R** Starting mid-song sends CC 6 before its RPN (`libmidi/src/tape.cpp:1444`).
+- [x] 25. **P** Stop can race the deck thread and send a Note Off before its Note On; 20,000 cycles never showed it (`libmidi/src/deck.cpp:40`).
 
 ## 3. Mixer and backends
 
@@ -75,7 +75,7 @@ the thread sanitizer finds one race, in a test's fixture (`tests/test_scarlett2_
 - [ ] 53. **T** A failed rig save still deletes slot snapshots and isn't retried (`midi_view.cpp:282`).
 - [ ] 54. **R** Ports that move keep the sound lists on the old location, and `sibling` isn't updated (`libmidi/src/rig.cpp:319`).
 - [ ] 55. **R** XML: `>` in an attribute ends the tag; a million nested tags overflow the stack (`libmidi/src/xml.cpp`).
-- [ ] 56. **T** A command button needs an extra press after opening the controller help (`libmidi/src/engine.cpp:205`).
+- [x] 56. **T** A command button needs an extra press after opening the controller help (`libmidi/src/engine.cpp:205`).
 
 ## 5. Plug-ins and audio
 

@@ -28,8 +28,12 @@ bool Engine::poll(std::vector<std::string>& log) {
   std::vector<PortRef> newOutputs;
   openPorts(events, newOutputs, log);
   if (events.empty()) return false;
-  std::lock_guard lock(mutex_);
-  return resolveRig(newOutputs, log);
+  std::unique_lock lock(mutex_);
+  const bool changed = resolveRig(newOutputs, log);
+  const auto released = scratch_;
+  lock.unlock();
+  tap(released);
+  return changed;
 }
 
 bool Engine::portListPartial(std::chrono::steady_clock::time_point now) {
@@ -73,13 +77,16 @@ void Engine::reconnectIfNeeded(bool partial, std::chrono::steady_clock::time_poi
   inputs_.clear();
   inputList_.clear();
   outputList_.clear();
+  std::vector<Routed> released;
   {
     std::lock_guard lock(mutex_);
     scratch_.clear();
     router_.releaseAll(scratch_);  // nothing held from inputs that are closed now
     sendLocked(scratch_);
+    released = scratch_;
     outputs_.clear();
   }
+  tap(released);
   ports_ = std::make_unique<Ports>();
   reconnectAt_ = now + std::chrono::seconds(3);
 }
@@ -94,10 +101,15 @@ void Engine::openPorts(const std::vector<PortEvent>& events, std::vector<PortRef
       if (in) {
         // Not under mutex_: closing waits for a callback in progress, which takes mutex_.
         if (inputs_.erase(ref) > 0) log.push_back(std::format("input gone: {}", ref.label()));
-        std::lock_guard lock(mutex_);
-        scratch_.clear();
-        router_.releaseFrom(ref, scratch_);
-        sendLocked(scratch_);
+        std::vector<Routed> released;
+        {
+          std::lock_guard lock(mutex_);
+          scratch_.clear();
+          router_.releaseFrom(ref, scratch_);
+          sendLocked(scratch_);
+          released = scratch_;
+        }
+        tap(released);
       } else {
         std::lock_guard lock(mutex_);
         router_.forgetSink(Sink{ref, Sink::Kind::Port, {}});
@@ -386,22 +398,21 @@ void Engine::setRig(Rig rig) {
   oldShared = std::exchange(shared_, std::move(shared));
   if (paused_) return;
   sendLocked(scratch_);
-  // A sound chosen in Tormix (a track's program): the recorder records it, as played.
-  std::vector<Routed> tapped;
-  for (const auto& r : scratch_)
-    if (!r.track.empty() && (r.msg.type() == Type::ProgramChange ||
-                             (r.msg.type() == Type::ControlChange && (r.msg.controller() == 0 || r.msg.controller() == 32))))
-      tapped.push_back(r);
+  // A sound chosen in Tormix (a track's program), and what was let go: the recorder records it, as
+  // played (the rest has no track).
+  const auto tapped = scratch_;
   lock.unlock();
   tap(tapped);
 }
 
 void Engine::setPaused(bool paused) {
-  std::lock_guard lock(mutex_);
+  std::unique_lock lock(mutex_);
   if (paused == paused_) return;
+  std::vector<Routed> released;
   scratch_.clear();
   if (paused) {
     router_.releaseAll(scratch_);  // notes and pedal still held
+    released = scratch_;
     for (const auto& p : played_)
       scratch_.push_back({p.sink, p.note < 0 ? Message::cc(p.channel, 64, 0) : Message::noteOff(p.channel, p.note), {}});
     played_.clear();
@@ -411,6 +422,8 @@ void Engine::setPaused(bool paused) {
     sendLocked(scratch_);
   }
   paused_ = paused;
+  lock.unlock();
+  tap(released);
 }
 
 bool Engine::paused() const {
@@ -470,15 +483,21 @@ int Engine::padBank(const PortRef& port) const {
 }
 
 void Engine::setInspecting(bool on) {
-  std::lock_guard lock(mutex_);
-  if (on == inspecting_) return;
-  inspecting_ = on;
-  inspected_.clear();
-  if (on) {  // a key held now would never be let go
-    scratch_.clear();
-    router_.releaseAll(scratch_);
-    sendLocked(scratch_);
+  std::vector<Routed> released;
+  {
+    std::lock_guard lock(mutex_);
+    if (on == inspecting_) return;
+    inspecting_ = on;
+    inspected_.clear();
+    if (on) {  // a key or button held now would never be let go
+      triggersDown_.clear();
+      scratch_.clear();
+      router_.releaseAll(scratch_);
+      sendLocked(scratch_);
+      released = scratch_;
+    }
   }
+  tap(released);
 }
 
 std::vector<Engine::Inspected> Engine::takeInspected() {

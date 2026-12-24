@@ -64,7 +64,16 @@ void Router::route(const Rig& rig, const PortRef& from, const Message& m, std::v
       const auto* t = rig.track(c.track);
       if (!c.sustain || (t && rig.plays(*t))) continue;
       c.sustain = false;
-      emit(out, start, c.sink, Message::cc(c.channel, 64, 0));
+      emit(out, start, c.sink, Message::cc(c.channel, 64, 0), c.track);
+    }
+  }
+  // So does the wheel, for a track it bent: it would stay out of tune.
+  if (type == Type::PitchBend) {
+    for (auto& c : controls_) {
+      const auto* t = rig.track(c.track);
+      if (!c.bent || c.from != from || (t && rig.plays(*t))) continue;
+      c.bent = m.pitchBend() != 0;
+      emit(out, start, c.sink, Message::pitchBend(c.channel, m.pitchBend()), c.track);
     }
   }
   for (const auto& t : rig.tracks) {
@@ -156,7 +165,7 @@ void Router::release(const std::vector<std::size_t>& heldIdx, std::vector<std::s
     const Held h = held_[*it];
     held_.erase(held_.begin() + static_cast<std::ptrdiff_t>(*it));
     if (sounding(h.sink, h.outChannel, h.outNote) == 0)
-      out.push_back({h.sink, Message::noteOff(h.outChannel, h.outNote)});
+      out.push_back({h.sink, Message::noteOff(h.outChannel, h.outNote), h.track});
   }
   std::ranges::sort(ctlIdx);
   std::vector<Controls> released;
@@ -170,8 +179,8 @@ void Router::release(const std::vector<std::size_t>& heldIdx, std::vector<std::s
         return x.sink == c.sink && x.channel == c.channel && x.*flag;
       });
     };
-    if (c.sustain && !others(&Controls::sustain)) emit(out, 0, c.sink, Message::cc(c.channel, 64, 0));
-    if (c.bent && !others(&Controls::bent)) emit(out, 0, c.sink, Message::pitchBend(c.channel, 0));
+    if (c.sustain && !others(&Controls::sustain)) emit(out, 0, c.sink, Message::cc(c.channel, 64, 0), c.track);
+    if (c.bent && !others(&Controls::bent)) emit(out, 0, c.sink, Message::pitchBend(c.channel, 0), c.track);
   }
 }
 

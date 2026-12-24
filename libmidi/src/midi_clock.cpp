@@ -33,9 +33,12 @@ void MidiClock::update(bool playing, double position, const TapeTempo& tempo, st
     return;
   }
   const double at = tempo.quarterAt(position) * 24.0;  // clocks from 0:00, on the tempo map
+  const bool regrid = state_ != State::Stopped && !tempo.sameGrid(grid_);
+  const bool moved = regrid && std::abs(at - grid_.quarterAt(position) * 24.0) > 0.5;  // to another place in the bars
+  if (state_ == State::Stopped || regrid) grid_ = tempo;
   if (state_ == State::Stopped) {
     begin(at, out);
-  } else if (position < last_ - 0.001 || position > last_ + 0.25) {  // a jump: locate, or a loop going round
+  } else if (moved || position < last_ - 0.001 || position > last_ + 0.25) {  // a jump: locate, or a loop going round
     if (state_ == State::Running) out.push_back(Message{0xFC});
     begin(at, out);
   }

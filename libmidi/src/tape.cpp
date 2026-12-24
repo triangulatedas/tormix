@@ -196,12 +196,12 @@ void flatten(TapeTrack& t) {
   std::vector<std::vector<std::pair<double, double>>> covers(t.takes.size());
   for (std::size_t j = 0; j < t.takes.size(); ++j) covers[j] = coverSpans(t.takes[j]);
   auto replacedHere = [&](std::size_t k, double time, const ControlKind& kind) {
-    for (std::size_t j = t.takes.size(); j-- > k + 1;)  // the newest take over it
+    for (std::size_t j = k + 1; j < t.takes.size(); ++j)  // any take over it
       for (const auto& [a, b] : covers[j])
-        if (time >= a && time < b)
-          return std::ranges::any_of(t.takes[j].events, [&](const TapeEvent& e) {
-            return e.time >= a && e.time < b && kind.matches(e.msg);
-          });
+        if (time >= a && time < b && std::ranges::any_of(t.takes[j].events, [&](const TapeEvent& e) {
+              return e.time >= a && e.time < b && kind.matches(e.msg);
+            }))
+          return true;
     return false;
   };
   for (std::size_t k = 0; k < t.takes.size(); ++k) {
@@ -1156,8 +1156,9 @@ std::vector<bool> inRange(const TapeTake& k, double from, double to) {
     } else if (m.isNoteOff()) {
       auto& q = notes[{m.channel(), m.note()}];
       if (!q.empty()) {
-        in[i] = q.front();
-        q.pop_front();
+        // It ends the last one started: an earlier one was struck again (or hidden by a cut).
+        in[i] = q.back();
+        q.clear();
       } else {
         in[i] = here;  // ends nothing: tidied away later
       }
@@ -1196,14 +1197,33 @@ std::vector<Covered> covered(const TapeTrack& t, const TapeSegment& s) {
   return out;
 }
 
-// The events of a take in from..to (see inRange), a pedal still down at the end let go there.
+// Ends the notes of `part` (some of `k`'s events) whose end isn't in it: where the key was struck
+// again, else, with `atEnd`, where the take ends.
+void endNotes(const TapeTake& k, std::vector<TapeEvent>& part, bool atEnd) {
+  std::map<std::pair<int, int>, double> open;  // channel, note -> when it started
+  for (const auto& e : part) {
+    if (e.msg.isNoteOn()) open[{e.msg.channel(), e.msg.note()}] = e.time;
+    else if (e.msg.isNoteOff()) open.erase({e.msg.channel(), e.msg.note()});
+  }
+  for (const auto& [key, start] : open) {
+    const auto again = std::ranges::find_if(k.events, [&](const TapeEvent& e) {
+      return e.time > start && e.msg.isNoteOn() && std::pair{e.msg.channel(), e.msg.note()} == key;
+    });
+    if (again != k.events.end()) part.push_back({std::min(again->time, k.end), Message::noteOff(key.first, key.second)});
+    else if (atEnd) part.push_back({std::max(start, k.end), Message::noteOff(key.first, key.second)});
+  }
+  sortEvents(part);
+}
+
+// The events of a take in from..to (see inRange) as it plays them: ended where the take ends. A pedal still down at the end let go there.
 // Note Offs past `to` stay; a pedal let go after the last note is let go with it.
 std::vector<TapeEvent> eventsIn(const TapeTake& k, double from, double to) {
   const auto in = inRange(k, from, to);
   std::vector<TapeEvent> out;
   for (std::size_t i = 0; i < k.events.size(); ++i)
-    if (in[i]) out.push_back(k.events[i]);
+    if (in[i]) out.push_back({std::min(k.events[i].time, k.end), k.events[i].msg});
   tidyEvents(out);
+  endNotes(k, out, true);
   double last = to;
   for (const auto& e : out)
     if (!isPedal(e.msg)) last = std::max(last, e.time);
@@ -1266,6 +1286,7 @@ bool Tape::deleteSegments(const std::vector<TapeSegment>& segments) {
         if (!in[i]) keep.push_back(k.events[i]);
       if (keep.size() == k.events.size()) continue;
       tidyEvents(keep);
+      endNotes(k, keep, false);
       k.events = std::move(keep);
       changed.insert(t);
     }
@@ -1486,6 +1507,10 @@ void Tape::chase(const TapeTrack& t, std::vector<TapeOut>& out) {
     std::array<int, 3> program{-1, -1, -1};
     std::map<int, std::optional<int>> cc;  // every controller used: its value here, if set yet
     std::optional<std::optional<int>> bend, pressure;
+    // Registered parameters (bend range, tuning ...): chosen with CC 98-101, then set with 6 and 38.
+    std::array<int, 3> chosen{-1, -1, -1};                    // RPN 0 or NRPN 1, MSB, LSB
+    std::map<std::array<int, 3>, std::pair<int, int>> params;  // their values (CC 6, 38), -1: not set
+    [[nodiscard]] bool hasChosen() const { return chosen[1] >= 0 && chosen[2] >= 0 && !(chosen[1] == 127 && chosen[2] == 127); }
   };
   std::map<int, State> chans;
   for (const auto& e : t.events) {
@@ -1496,6 +1521,17 @@ void Tape::chase(const TapeTrack& t, std::vector<TapeOut>& out) {
       case Type::ControlChange:
         if (m.controller() == 0 || m.controller() == 32) {
           if (before) (m.controller() == 0 ? s.msb : s.lsb) = m.value();
+        } else if (m.controller() >= 98 && m.controller() <= 101) {
+          if (!before) break;
+          const int kind = m.controller() >= 100 ? 0 : 1;
+          if (s.chosen[0] != kind) s.chosen = {kind, -1, -1};
+          s.chosen[m.controller() % 2 ? 1 : 2] = m.value();
+        } else if ((m.controller() == 6 || m.controller() == 38) && s.hasChosen()) {
+          if (!before) break;
+          auto& v = s.params.try_emplace(s.chosen, -1, -1).first->second;
+          (m.controller() == 6 ? v.first : v.second) = m.value();
+        } else if (m.controller() == 96 || m.controller() == 97 || m.controller() >= 120) {
+          break;  // steps and channel mode messages: things that happen, not a state
         } else {
           auto& v = s.cc[m.controller()];
           if (before) v = m.value();
@@ -1523,6 +1559,16 @@ void Tape::chase(const TapeTrack& t, std::vector<TapeOut>& out) {
       out.push_back({t.id, Message::programChange(ch, s.program[2])});
       programs_[key] = s.program;
     }
+    auto choose = [&](const std::array<int, 3>& p) {
+      out.push_back({t.id, Message::cc(ch, p[0] == 0 ? 101 : 99, p[1])});
+      out.push_back({t.id, Message::cc(ch, p[0] == 0 ? 100 : 98, p[2])});
+    };
+    for (const auto& [param, value] : s.params) {
+      choose(param);
+      if (value.first >= 0) out.push_back({t.id, Message::cc(ch, 6, value.first)});
+      if (value.second >= 0) out.push_back({t.id, Message::cc(ch, 38, value.second)});
+    }
+    if (s.chosen[1] >= 0 && s.chosen[2] >= 0) choose(s.chosen);  // what follows sets this one
     for (const auto& [cc, value] : s.cc) {
       const auto v = value ? value : restingValue(cc);
       if (!v) continue;

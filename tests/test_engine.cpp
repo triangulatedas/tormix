@@ -234,3 +234,28 @@ TEST_CASE("engine: a rig change lets go of what the removed track held - destroy
   const auto offs = sent.of(Type::NoteOff);
   CHECK(offs == std::vector{Message::noteOff(3, 60)});
 }
+
+TEST_CASE("engine: what Tormix lets go of is tapped for the recorder too") {
+  for (int which = 0; which < 3; ++which) {
+    CAPTURE(which);
+    Sent sent;
+    Engine e;
+    e.setEnabled(false);
+    attach(e, sent);
+    auto rig = synthRig();
+    e.setRig(rig);
+    e.playFromScreen(Message::noteOn(1, 60, 100));
+    e.playFromScreen(Message::cc(1, 64, 127));
+    sent.clear();
+    if (which == 0) {
+      rig.tracks[0].mute = true;
+      e.setRig(rig);
+    } else if (which == 1) {
+      e.setPaused(true);
+    } else {
+      e.setInspecting(true);
+    }
+    CHECK(std::ranges::count(sent.tapped, std::pair{std::string("piano"), Message::noteOff(3, 60)}) == 1);
+    CHECK(std::ranges::count(sent.tapped, std::pair{std::string("piano"), Message::cc(3, 64, 0)}) == 1);
+  }
+}

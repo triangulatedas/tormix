@@ -694,3 +694,17 @@ TEST_CASE("router: the same key again on two layered tracks of one part starts t
   CHECK(count(again, Type::NoteOn) == 1);
   CHECK(f.send(Message::noteOff(1, 60), kPads) == std::vector{to(kIntegra, Message::noteOff(1, 60))});
 }
+
+TEST_CASE("router: the wheel let go after another track was selected brings the first one's bend back") {
+  Fixture f;
+  f.add("a").outChannel = 1;
+  f.add("b", kJv).outChannel = 1;
+  f.rig.playMode = Rig::PlayMode::Selected;
+  f.rig.selected = {"a"};
+  f.send(Message::pitchBend(1, 4000));
+  f.edit([](Rig& r) { r.selected = {"b"}; });
+  auto got = f.send(Message::pitchBend(1, 0));
+  CHECK(std::ranges::count(got, Routed{kIntegra, Message::pitchBend(1, 0), "a"}) == 1);
+  got = f.send(Message::pitchBend(1, 500));  // back at the middle: no longer its track
+  CHECK(std::ranges::none_of(got, [](const Routed& r) { return r.sink == kIntegra; }));
+}

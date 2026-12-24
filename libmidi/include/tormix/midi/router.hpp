@@ -23,7 +23,7 @@ namespace tormix::midi {
 struct Routed {
   Sink sink;
   Message msg;
-  std::string track;  // id of the track that produced it ("" for releases and setup); not compared
+  std::string track;  // id of the track that produced it ("" for setup but its sound); not compared
 
   Routed(Sink s, Message m, std::string t = {}) : sink(std::move(s)), msg(std::move(m)), track(std::move(t)) {}
   bool operator==(const Routed& o) const { return sink == o.sink && msg == o.msg; }

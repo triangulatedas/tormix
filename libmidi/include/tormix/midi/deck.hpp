@@ -34,6 +34,7 @@ class Deck {
   // when stopping, and so on). Returns what `f` returns.
   template <class F>
   auto edit(F&& f) {
+    std::lock_guard order(sendMutex_);
     std::vector<TapeOut> out;
     if constexpr (std::is_void_v<decltype(f(tape_, 0.0, out))>) {
       {
@@ -54,6 +55,7 @@ class Deck {
   void run(std::stop_token stop);
   void send(const std::vector<TapeOut>& out);
   Engine& engine_;
+  std::mutex sendMutex_;  // taken before mutex_, kept until what came out is sent: it goes out in order
   std::mutex mutex_;
   Tape tape_;
   std::mutex clockMutex_;  // the outputs; never held while taking mutex_

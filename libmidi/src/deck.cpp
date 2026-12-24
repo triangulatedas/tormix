@@ -39,6 +39,7 @@ void Deck::run(std::stop_token stop) {
   while (!stop.stop_requested()) {
     out.clear();
     clock.clear();
+    std::unique_lock order(sendMutex_);
     {
       std::lock_guard lock(mutex_);
       const double t = now();
@@ -53,6 +54,7 @@ void Deck::run(std::stop_token stop) {
                     tempo, out, preview ? 0.0 : tape_.startPosition());
     }
     send(out);
+    order.unlock();
     if (!clock.empty()) {
       {
         std::lock_guard lock(clockMutex_);

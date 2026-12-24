@@ -9,7 +9,8 @@
 // - Started after bar 1: Song Position (F2, in 16ths) at once, then Continue (FB) on the next
 //   16th, just before its clock.
 // - The tape stopping: Stop (FC). A jump (locate, a loop going round) while running: Stop,
-//   the new position, and Continue on its next 16th.
+//   the new position, and Continue on its next 16th. The same when a tempo change puts the tape
+//   at another place in the bars.
 
 #include <string>
 #include <vector>
@@ -29,6 +30,7 @@ class MidiClock {
   long startPulse_ = 0;  // Waiting: where Start/Continue goes
   bool fromTop_ = false;  // Waiting: Start (bar 1) rather than Continue
   double last_ = 0;
+  TapeTempo grid_;  // the tempo map the clocks were counted on
   void begin(double at, std::vector<Message>& out);
 };
 

@@ -1948,3 +1948,103 @@ TEST_CASE("reel: notes hidden before 0:00 are still hidden there after saving an
   CHECK(back->tracks[0].takes[0].fileStart == 0);
   std::filesystem::remove_all(dir);
 }
+
+namespace {
+// A note 1..6 s in a take shown 0..4 s: it ends where the take does.
+Tape trimmedNote() {
+  Tape tape;
+  TapeTrack t;
+  t.id = "piano";
+  t.takes.push_back({.id = 1, .begin = 0, .end = 4,
+                     .events = {{1.0, Message::noteOn(1, 60, 100)}, {6.0, Message::noteOff(1, 60)}}, .clip = 1});
+  flatten(t);
+  tape.setTracks({t});
+  return tape;
+}
+}  // namespace
+
+TEST_CASE("tape: a copy of a trimmed note ends where the take ends") {
+  auto tape = trimmedNote();
+  const auto c = tape.copySegments({{"piano", 1, 0.0, 4.0}}, {"piano"});
+  REQUIRE(c.pieces.size() == 1);
+  REQUIRE(c.pieces[0].events.size() == 2);
+  CHECK(c.pieces[0].events[1].msg.isNoteOff());
+  CHECK(c.pieces[0].events[1].time == doctest::Approx(4.0));
+}
+
+TEST_CASE("tape: a note held across a cut is copied whole from the part after it") {
+  Tape tape;
+  TapeTrack t;
+  t.id = "piano";
+  t.takes.push_back({.id = 1, .begin = 0, .end = 8,
+                     .events = {{1.0, Message::noteOn(1, 60, 100)}, {6.0, Message::noteOff(1, 60)}}, .clip = 1});
+  flatten(t);
+  tape.setTracks({t});
+  REQUIRE(tape.cutTake("piano", 1, 3.0));
+  const auto right = tape.copySegments({{"piano", 1, 3.0, 8.0}}, {"piano"});
+  REQUIRE(right.pieces.size() == 1);
+  REQUIRE(right.pieces[0].events.size() == 2);
+  CHECK(right.pieces[0].events[0].time == doctest::Approx(0.0));
+  CHECK(right.pieces[0].events[1].time == doctest::Approx(3.0));  // 6 s, from 3 s
+  const auto left = tape.copySegments({{"piano", 1, 0.0, 3.0}}, {"piano"});
+  REQUIRE(left.pieces.size() == 1);
+  REQUIRE(left.pieces[0].events.size() == 2);
+  CHECK(left.pieces[0].events[1].time - left.pieces[0].events[0].time == doctest::Approx(2.0));  // 1 s to the cut
+}
+
+TEST_CASE("tape: controls a second take replaced stay replaced under a third") {
+  TapeTrack t;
+  t.id = "piano";
+  t.takes.push_back({.id = 1, .begin = 0, .end = 10, .events = {{5.0, Message::cc(1, 1, 11)}}, .clip = 1});
+  t.takes.push_back({.id = 2, .begin = 0, .end = 10, .events = {{4.0, Message::cc(1, 1, 22)}}, .clip = 2});
+  t.takes.push_back({.id = 3, .begin = 0, .end = 10,
+                     .events = {{2.0, Message::noteOn(1, 60, 100)}, {3.0, Message::noteOff(1, 60)}}, .clip = 3});
+  flatten(t);
+  const auto has = [&](int v) {
+    return std::ranges::any_of(t.events, [&](const TapeEvent& e) { return e.msg == Message::cc(1, 1, v); });
+  };
+  CHECK(has(22));
+  CHECK_FALSE(has(11));
+}
+
+TEST_CASE("tape: started in the middle, a parameter is chosen before its value is set") {
+  Tape tape;
+  TapeTrack t;
+  t.id = "piano";
+  // Bend range 12, then fine tuning, then the parameter is let go of.
+  t.events = {{0.1, Message::cc(1, 101, 0)}, {0.2, Message::cc(1, 100, 0)}, {0.3, Message::cc(1, 6, 12)},
+              {0.4, Message::cc(1, 100, 1)}, {0.5, Message::cc(1, 6, 70)},  {0.6, Message::cc(1, 101, 127)},
+              {0.7, Message::cc(1, 100, 127)}, {9.0, Message::noteOn(1, 60, 100)}, {9.5, Message::noteOff(1, 60)}};
+  tape.setTracks({t});
+  std::vector<TapeOut> out;
+  tape.locate(5.0, 0.0, out);
+  tape.play(0.0);
+  out.clear();
+  tape.advance(0.01, out);
+  // What a module makes of it: the parameter chosen when each value arrives.
+  int msb = -1, lsb = -1;
+  std::vector<std::pair<int, int>> set;
+  for (const auto& o : out) {
+    if (o.msg.controller() == 101) msb = o.msg.value();
+    else if (o.msg.controller() == 100) lsb = o.msg.value();
+    else if (o.msg.controller() == 6) set.emplace_back(msb * 128 + lsb, o.msg.value());
+  }
+  CHECK(set == std::vector<std::pair<int, int>>{{0, 12}, {1, 70}});
+  CHECK(msb == 127);
+  CHECK(lsb == 127);
+}
+
+TEST_CASE("midi clock: a tempo change while it runs keeps the clocks coming, at the new tempo") {
+  for (const double bpm : {60.0, 240.0}) {
+    CAPTURE(bpm);
+    MidiClock c;
+    TapeTempo tempo;  // 120
+    runClock(c, tempo, 0.0, 10.0);
+    tempo.set({1, bpm, 4, 4});
+    const auto got = runClock(c, tempo, 10.001, 11.0);
+    CHECK(count(got, 0xF8) >= static_cast<long>(bpm / 60 * 24) - 1);
+    CHECK(count(got, 0xF8) <= static_cast<long>(bpm / 60 * 24) + 1);
+    CHECK(count(got, 0xFC) == 1);  // Stop, the new place in the bars, Continue
+    CHECK(count(got, 0xFB) == 1);
+  }
+}
