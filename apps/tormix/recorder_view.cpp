@@ -2,6 +2,7 @@
 // tracks, the transport and following the deck. Drawing is in recorder_lanes.cpp,
 // recorder_mixer.cpp, recorder_toolbar.cpp and recorder_export_window.cpp.
 #include "recorder_view.hpp"
+#include "note_events.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -745,7 +746,7 @@ void RecorderView::findNotesMenu(const Track& t, const Track::Box& take) {
                             : !ready    ? "Needs a loaded take and a MIDI track to put the notes on, and no recording going on"
                                         : "The notes played in this take, as a new take on a MIDI track");
   if (!open) return;
-  auto tracks = [&](const char* label, const char* tip, audio::Voices voices) {
+  auto tracks = [&](const char* label, const char* tip, audio::Voices voices, bool bend = false) {
     const bool shown = ImGui::BeginMenu(label);
     if (!shown && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
     if (!shown) return;
@@ -753,29 +754,34 @@ void RecorderView::findNotesMenu(const Track& t, const Track::Box& take) {
     for (const auto& o : tracks_) {
       if (o.kind != Track::Kind::Midi) continue;
       ImGui::PushID(o.id.c_str());
-      if (ImGui::MenuItem(o.name.c_str())) findNotes(t, take, voices, o.id);
+      if (ImGui::MenuItem(o.name.c_str())) findNotes(t, take, voices, bend, o.id);
       ImGui::PopID();
     }
     ImGui::EndMenu();
   };
   tracks("One at a time", "Voice, bass, a lead: never two notes at once", audio::Voices::One);
+  tracks("One at a time, with pitch bend", "Slides and vibrato too, for an instrument that bends 2 semitones (most do)", audio::Voices::One, true);
   tracks("Chords", "Piano, guitar, keys", audio::Voices::Many);
   ImGui::EndMenu();
 }
 
-void RecorderView::findNotes(const Track& t, const Track::Box& take, audio::Voices voices, const std::string& to) {
+void RecorderView::findNotes(const Track& t, const Track::Box& take, audio::Voices voices, bool bend, const std::string& to) {
   auto sound = audio.sound ? audio.sound(take.file) : nullptr;
   if (!sound || noteSearch_) return;
   noteSearch_ = std::make_unique<NoteSearch>();
   noteSearch_->from = t.name;
   noteSearch_->to = to;
+  noteSearch_->bend = bend;
   noteSearch_->reel = reelName_;
   noteSearch_->at = take.begin;
   noteSearch_->length = take.end - take.begin;
   noteSearch_->notes = std::async(std::launch::async, [sound = std::move(sound), voices, from = take.begin - take.fileStart,
                                                        until = take.end - take.fileStart, stop = noteSearch_->stop.get_token()] {
     auto notes = audio::findNotes(*sound, voices, from, until, stop);
-    for (auto& n : notes) n.start -= from, n.end -= from;  // from the take's start
+    for (auto& n : notes) {  // from the take's start
+      n.start -= from, n.end -= from;
+      for (auto& b : n.bend) b.time -= from;
+    }
     return notes;
   });
   status_ = std::format("Finding the notes in {}...", t.name);
@@ -792,12 +798,8 @@ void RecorderView::updateNoteSearch() {
     status_ = std::format("No notes found in {}", search->from);
     return;
   }
-  midi::TapeCopied::Piece piece{.track = 0, .lane = 1, .from = 0, .to = search->length, .events = {}};
-  const int channel = midiSide.channel ? midiSide.channel(search->to) : 1;
-  for (const auto& n : notes) {
-    piece.events.push_back({n.start, midi::Message::noteOn(channel, n.key, n.velocity)});
-    piece.events.push_back({n.end, midi::Message::noteOff(channel, n.key)});
-  }
+  midi::TapeCopied::Piece piece{.track = 0, .lane = 1, .from = 0, .to = search->length,
+                                .events = noteEvents(notes, midiSide.channel ? midiSide.channel(search->to) : 1, search->bend)};
   bool done = false;
   editTape([&](midi::Tape& tape) { return done = tape.paste({{std::move(piece)}}, {search->to}, search->at); });
   status_ = done ? std::format("{} notes from {} on {}", notes.size(), search->from, nameOf(search->to))

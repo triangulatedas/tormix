@@ -7,6 +7,7 @@
 #include <stop_token>
 #include <vector>
 
+#include "note_events.hpp"
 #include "tormix/audio/find_notes.hpp"
 
 using namespace tormix::audio;
@@ -74,6 +75,39 @@ TEST_CASE("find notes: a sung scoop up into a note is part of it, a semitone tri
   std::vector<Played> trill;
   for (int i = 0; i < 12; ++i) trill.push_back({0.2 + i * 0.12, 0.31 + i * 0.12, 64 + i % 2});
   checkSame(findNotes(play(trill, 2), Voices::One, 0, 2), trill);
+}
+
+TEST_CASE("find notes: slides and vibrato come along as bends, against the recording's tuning") {
+  // Vibrato of 40 cents at 5.5 Hz, on an instrument 30 cents flat, from 1 s into the sound.
+  const auto notes = findNotes(play({{1.2, 2.4, 60}}, 3, 48000, 1, -30, 40), Voices::One, 1, 3);
+  REQUIRE(notes.size() == 1);
+  const auto& bend = notes[0].bend;
+  REQUIRE(bend.size() > 20);
+  CHECK(bend.front().time == notes[0].start);
+  double worst = 0;
+  for (const auto& b : bend)
+    if (b.time > 1.3 && b.time < 2.3) worst = std::max(worst, std::abs(b.keys - 0.4 * std::sin(2 * std::numbers::pi * 5.5 * (b.time - 1.2))));
+  CHECK(worst < 0.12);
+  // A slide up into the note starts low and arrives; a plain note hardly bends.
+  const auto slid = findNotes(play({{0.2, 1.0, 60}}, 1.2, 48000, 1, 0, 0, 150), Voices::One, 0, 1.2);
+  REQUIRE(slid.size() == 1);
+  CHECK(slid[0].bend.front().keys < -0.3);
+  CHECK(std::abs(slid[0].bend.back().keys) < 0.05);
+  for (const auto& b : findNotes(play({{0.2, 1.0, 60}}, 1.2), Voices::One, 0, 1.2).at(0).bend) CHECK(std::abs(b.keys) < 0.05);
+  CHECK(findNotes(play(kChords, 3), Voices::Many, 0, 3).at(0).bend.empty());
+}
+
+TEST_CASE("find notes: as a track's events") {
+  using tormix::midi::Message;
+  const std::vector<FoundNote> notes{{1.0, 2.0, 60, 90, {{1.0, -0.5}, {1.2, 0.0}, {1.5, 3.0}}}, {2.0, 3.0, 64, 80, {{2.0, 0.25}}}};
+  using Events = std::vector<tormix::midi::TapeEvent>;
+  CHECK(tormix::desktop::noteEvents(notes, 5, false) ==
+        Events{{1.0, Message::noteOn(5, 60, 90)}, {2.0, Message::noteOff(5, 60)}, {2.0, Message::noteOn(5, 64, 80)}, {3.0, Message::noteOff(5, 64)}});
+  // The bend comes before its note, stops at the wheel's end, and is back at rest at the last.
+  CHECK(tormix::desktop::noteEvents(notes, 5, true) ==
+        Events{{1.0, Message::pitchBend(5, -2048)}, {1.0, Message::noteOn(5, 60, 90)}, {1.2, Message::pitchBend(5, 0)},
+               {1.5, Message::pitchBend(5, 8191)}, {2.0, Message::noteOff(5, 60)}, {2.0, Message::pitchBend(5, 1024)},
+               {2.0, Message::noteOn(5, 64, 80)}, {3.0, Message::noteOff(5, 64)}, {3.5, Message::pitchBend(5, 0)}});
 }
 
 TEST_CASE("find notes: chords") {

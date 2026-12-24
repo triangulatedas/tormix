@@ -68,6 +68,7 @@ add_executable(tormix MACOSX_BUNDLE
   xtouch_link.cpp
   controller_screen.cpp
   recorder_view.cpp
+  note_events.cpp
   recorder_lanes.cpp
   recorder_mixer.cpp
   recorder_toolbar.cpp

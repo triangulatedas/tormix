@@ -534,6 +534,7 @@ class RecorderView {
   struct NoteSearch {
     std::string from, to, reel;  // the audio track, the MIDI track, the reel it was asked in
     double at = 0, length = 0;   // the take on the tape
+    bool bend = false;           // slides and vibrato too, as pitch bend
     // Asks the search to stop before waiting for it (~future), so quitting doesn't hang on it.
     std::stop_source stop;
     std::future<std::vector<audio::FoundNote>> notes;
@@ -544,7 +545,7 @@ class RecorderView {
   };
   std::unique_ptr<NoteSearch> noteSearch_;
   void findNotesMenu(const Track& t, const Track::Box& take);  // in the take's right-click menu
-  void findNotes(const Track& t, const Track::Box& take, audio::Voices voices, const std::string& to);
+  void findNotes(const Track& t, const Track::Box& take, audio::Voices voices, bool bend, const std::string& to);
   void updateNoteSearch();
   // Renames the open reel (its folder too); "" when done, else why not.
   std::string renameReel(const std::string& name);

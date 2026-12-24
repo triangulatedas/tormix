@@ -10,6 +10,7 @@
 // the keys played). Drums and full mixes have no answer here. Any thread; takes seconds for
 // minutes of sound. Tested.
 
+#include <cstdint>
 #include <stop_token>
 #include <vector>
 
@@ -17,9 +18,18 @@
 
 namespace tormix::audio {
 
+// How far a note's pitch is from its key at a time, in keys (0.5: 50 cents up), against the
+// recording's tuning. It holds until the next one.
+struct NoteBend {
+  double time = 0;  // seconds, as the note's
+  double keys = 0;
+  bool operator==(const NoteBend&) const = default;
+};
+
 struct FoundNote {
   double start = 0, end = 0;    // seconds from the sound's first sample
   int key = 60, velocity = 100;  // velocity: from the note's level against the loudest ones
+  std::vector<NoteBend> bend{};  // Voices::One: slides and vibrato, the first at `start`
   bool operator==(const FoundNote&) const = default;
 };
 

@@ -428,9 +428,11 @@ class Tape {
   std::vector<std::pair<std::string, std::vector<TapeEvent>>> take_;
   // ARMED: the last seconds per track, by wall time.
   std::vector<std::pair<std::string, std::deque<Buffered>>> buffer_;
-  // Playback: notes and pedals the tape has started, to release on stop.
+  // Playback: notes, pedals and bends the tape has started, to release on stop.
   std::vector<Sounding> sounding_;
   std::vector<std::pair<std::string, int>> pedals_;  // track, channel
+  std::vector<std::pair<std::string, int>> bent_;    // track, channel: pitch bend off its centre
+  void sentBend(const std::string& track, int channel, int value);
   // Programs the tape has sent since it started, per (track, channel): bank MSB, LSB, program.
   // Chasing skips one already in place (a loop going round doesn't reload the sound).
   std::map<std::pair<std::string, int>, std::array<int, 3>> programs_;

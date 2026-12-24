@@ -1688,6 +1688,24 @@ TEST_CASE("tape: a controller's value changed in place, undoable") {
   CHECK(tape.track("piano")->events[1].msg == Message::cc(1, 1, 40));
 }
 
+TEST_CASE("tape: stopping in a bend puts the wheel back at rest") {
+  Tape tape;
+  tape.ensure("lead").events = {{1.0, Message::pitchBend(3, 1500)}, {1.0, Message::noteOn(3, 60, 100)},
+                                {2.0, Message::noteOff(3, 60)}, {2.5, Message::pitchBend(3, 0)}};
+  auto rest = [](const std::vector<TapeOut>& v) { return std::ranges::contains(v, TapeOut{"lead", Message::pitchBend(3, 0)}); };
+  std::vector<TapeOut> out;
+  tape.play(0.0);
+  (void)playUntil(tape, 0.0, 1.5);
+  tape.pause(1.5, out);
+  CHECK(rest(out));
+  // Started again there it is bent again (chased), and stopping past the bend has nothing to undo.
+  tape.play(10.0);
+  CHECK(std::ranges::contains(playUntil(tape, 10.0, 11.4), TapeOut{"lead", Message::pitchBend(3, 1500)}));
+  out.clear();
+  tape.pause(11.4, out);
+  CHECK_FALSE(rest(out));
+}
+
 TEST_CASE("tape: a new take replaces the notes and pedals under it, and only the controls it plays") {
   Tape tape;
   auto& t = tape.ensure("keys");

@@ -1379,6 +1379,8 @@ void Tape::playUpTo(double pos, std::vector<TapeOut>& out) {
       } else if (m.type() == Type::ControlChange && (m.controller() == 0 || m.controller() == 32)) {
         auto& b = banks_.try_emplace({t.id, m.channel()}, -1, -1).first->second;
         (m.controller() == 0 ? b.first : b.second) = m.value();
+      } else if (m.type() == Type::PitchBend) {
+        sentBend(t.id, m.channel(), m.pitchBend());
       } else if (m.type() == Type::ProgramChange) {
         const auto b = banks_.try_emplace({t.id, m.channel()}, -1, -1).first->second;
         programs_[{t.id, m.channel()}] = {b.first, b.second, m.program()};
@@ -1457,7 +1459,10 @@ void Tape::chase(const TapeTrack& t, std::vector<TapeOut>& out) {
         if (*v >= 64) pedals_.emplace_back(t.id, ch);
       }
     }
-    if (s.bend) out.push_back({t.id, Message::pitchBend(ch, s.bend->value_or(0))});
+    if (s.bend) {
+      out.push_back({t.id, Message::pitchBend(ch, s.bend->value_or(0))});
+      sentBend(t.id, ch, s.bend->value_or(0));
+    }
     if (s.pressure)
       out.push_back({t.id, Message{static_cast<std::uint8_t>(0xD0 | (ch - 1)), static_cast<std::uint8_t>(s.pressure->value_or(0))}});
   }
@@ -1526,8 +1531,16 @@ void Tape::advance(double now, std::vector<TapeOut>& out) {
 void Tape::releaseAll(std::vector<TapeOut>& out) {
   for (const auto& s : sounding_) out.push_back({s.track, Message::noteOff(s.channel, s.note)});
   for (const auto& [track, ch] : pedals_) out.push_back({track, Message::cc(ch, 64, 0)});
+  // The wheel back at rest: what is played live next is in tune.
+  for (const auto& [track, ch] : bent_) out.push_back({track, Message::pitchBend(ch, 0)});
   sounding_.clear();
   pedals_.clear();
+  bent_.clear();
+}
+
+void Tape::sentBend(const std::string& track, int channel, int value) {
+  std::erase(bent_, std::pair{track, channel});
+  if (value != 0) bent_.emplace_back(track, channel);
 }
 
 std::vector<std::pair<double, double>> subtractSpan(const std::vector<std::pair<double, double>>& spans, double begin,

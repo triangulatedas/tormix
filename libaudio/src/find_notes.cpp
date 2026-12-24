@@ -256,8 +256,38 @@ std::vector<std::vector<Candidate>> steady(const std::vector<std::vector<Candida
   return out;
 }
 
+// Each note's pitch as it moved, from the pitches as they were heard (not steadied).
+void addBends(std::vector<FoundNote>& notes, const std::vector<std::vector<Candidate>>& heard, double tuning) {
+  constexpr float kFar = 2.5f;     // keys: farther is an octave or a partial, not this note
+  constexpr float kSure = 0.3f;    // a candidate's weight
+  // Frames at a note's ends whose window reaches out of it, where the pitch reads wrong.
+  constexpr std::size_t kIn = 2, kOut = 4;
+  constexpr double kStep = 0.02;   // keys: smaller moves aren't heard, and only fill the wire
+  for (auto& n : notes) {
+    const auto from = static_cast<std::size_t>(std::lround(n.start / kHop));
+    const auto to = std::min(heard.size(), static_cast<std::size_t>(std::lround(n.end / kHop)));
+    std::vector<std::pair<std::size_t, float>> line;  // frame, keys from the note's
+    for (std::size_t t = from + kIn; t + kOut < to; ++t) {
+      const Candidate* best = nullptr;
+      for (const auto& c : heard[t])
+        if (std::abs(c.key - static_cast<float>(tuning) - static_cast<float>(n.key)) < kFar && c.weight > kSure && (!best || c.weight > best->weight)) best = &c;
+      if (best) line.emplace_back(t, best->key - static_cast<float>(tuning) - static_cast<float>(n.key));
+    }
+    for (std::size_t i = 0; i < line.size(); ++i) {
+      // The median of the 5 around it: no single-frame slips.
+      std::array<float, 5> near{};
+      for (std::size_t j = 0; j < near.size(); ++j) near[j] = line[std::min(line.size() - 1, std::max<std::size_t>(i + j, 2) - 2)].second;
+      std::ranges::nth_element(near, near.begin() + 2);
+      const double keys = near[2];
+      if (n.bend.empty()) n.bend.push_back({n.start, keys});  // before it is sure: as it first is
+      else if (std::abs(keys - n.bend.back().keys) >= kStep) n.bend.push_back({static_cast<double>(line[i].first) * kHop, keys});
+    }
+  }
+}
+
 std::vector<FoundNote> findOne(const Mono& m, const std::stop_token& stop) {
-  const auto found = steady(pitches(m, stop));
+  const auto heard = pitches(m, stop);
+  const auto found = steady(heard);
   if (stop.stop_requested()) return {};
   const auto level = levels(m, 0.02);
   const float loud = percentile(level, 0.98);
@@ -353,7 +383,7 @@ std::vector<FoundNote> findOne(const Mono& m, const std::stop_token& stop) {
       for (std::size_t i = 0; i < starts.size(); ++i) {
         const auto from = starts[i], to = i + 1 < starts.size() ? starts[i + 1] : b;
         if (to - from < 5) continue;
-        notes.push_back({static_cast<double>(from) * kHop, static_cast<double>(to) * kHop, path[a] + kLowKey, 100});
+        notes.push_back({static_cast<double>(from) * kHop, static_cast<double>(to) * kHop, path[a] + kLowKey, 100, {}});
         loudness.push_back(*std::max_element(level.begin() + static_cast<std::ptrdiff_t>(from),
                                              level.begin() + static_cast<std::ptrdiff_t>(std::min(to, from + 20))));
       }
@@ -361,6 +391,7 @@ std::vector<FoundNote> findOne(const Mono& m, const std::stop_token& stop) {
     a = b;
   }
   setVelocities(notes, loudness);
+  addBends(notes, heard, tuning);
   return notes;
 }
 
@@ -690,7 +721,7 @@ std::vector<FoundNote> findMany(const Mono& m, const std::stop_token& stop) {
     float peak = 0;
     auto finish = [&](int end) {
       if (start >= 0 && end - start >= kShortest) {
-        notes.push_back({start * kHop, end * kHop, k + kLowKey, 100});
+        notes.push_back({start * kHop, end * kHop, k + kLowKey, 100, {}});
         loudness.push_back(peak);
       }
       start = -1;
@@ -739,6 +770,7 @@ std::vector<FoundNote> findNotes(const Sound& sound, Voices voices, double from,
   for (auto& n : notes) {
     n.start += from;
     n.end = std::min(n.end, length) + from;
+    for (auto& b : n.bend) b.time += from;
   }
   std::ranges::sort(notes, [](const FoundNote& a, const FoundNote& b) { return a.start != b.start ? a.start < b.start : a.key < b.key; });
   return notes;

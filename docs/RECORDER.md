@@ -205,11 +205,15 @@ notes away again. It runs in the background (a second or two for minutes of audi
 | Choose | For |
 |---|---|
 | *One at a time* | voice, bass, a lead: never two notes at once. Vibrato stays one note |
+| *One at a time, with pitch bend* | the same, and slides and vibrato come along as pitch bend |
 | *Chords* | piano, electric piano, guitar |
 
 - Starts and lengths are as played, nothing is quantised. Velocities follow the notes' levels
-  against the loudest in the take. Pitch bend and the sustain pedal are not written: a note held
-  by the pedal is as long as it sounds.
+  against the loudest in the take. The sustain pedal is not written: a note held by the pedal is
+  as long as it sounds.
+- The pitch bend is for an instrument that bends 2 semitones each way, as most do unless set
+  otherwise; with another range it plays out of tune. A slide of more than 2 semitones within one
+  note stops there. A take can be edited as any other: the bend shows in the control lane.
 - An instrument tuned a little off (30 cents, say) still gives the keys played.
 - It is a good first draft, not a perfect one: expect a stray or missing note here and there.
   Clean recordings of one instrument work best. Piano, electric piano, nylon guitar and bass come

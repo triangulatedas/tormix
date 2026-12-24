@@ -34,6 +34,7 @@ add_executable(tormix_tests
   test_daw_watch.cpp
   test_freedesktop.cpp
   ${PROJECT_SOURCE_DIR}/apps/tormix/tape_export.cpp
+  ${PROJECT_SOURCE_DIR}/apps/tormix/note_events.cpp
   ${PROJECT_SOURCE_DIR}/apps/tormix/daw_watch.cpp)
 # The recorder's export and the DAW watch (apps/tormix/*): app code without UI, compiled in here.
 target_include_directories(tormix_tests PRIVATE ${PROJECT_SOURCE_DIR}/apps/tormix)
