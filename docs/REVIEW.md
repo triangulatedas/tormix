@@ -162,3 +162,11 @@ Left as they are:
 - [x] Every push to main is built and tested on Linux and Windows, warnings as errors (`.github/workflows/build.yml`). Not on macOS, on purpose.
 - [x] Stale or misplaced comments. Two were wrong: the recorder's tap is called with the engine's lock let go (`deck.hpp`, `engine.hpp`).
 - [x] The race in the test's fake sound card (`tests/test_scarlett2_alsa.cpp`).
+
+## Review of the changes
+
+6d8c147..7cdba94, read again by a second reviewer. Three faults, all from the fixes above; none from the restructuring.
+
+- [x] **R** (the tape's half; the engine's is traced) A module switched on while recording: the sound Tormix sends it again was recorded, as a take over what is there. Only what is let go of is recorded then.
+- [x] **R** Loopback sends Tormix turned on were taken for the user's after a restart, or when the interface had been away, and never turned off. They are kept in the layout, and until their interface is back.
+- [x] **P** Saving failed on a file system that can't flush to the disk.
