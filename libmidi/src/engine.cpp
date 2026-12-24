@@ -30,7 +30,9 @@ bool Engine::poll(std::vector<std::string>& log) {
   if (events.empty()) return false;
   std::unique_lock lock(mutex_);
   const bool changed = resolveRig(newOutputs, log);
-  const auto released = scratch_;
+  // Not the sound sent again to a module that came back: nobody chose it now, and on the tape it
+  // would be a take of its own, over what is there.
+  const auto released = Router::released(scratch_);
   lock.unlock();
   tap(released);
   return changed;

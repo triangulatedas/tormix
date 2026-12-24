@@ -324,6 +324,24 @@ TEST_CASE("router: program, bank, volume and pan") {
   CHECK(out.empty());
 }
 
+TEST_CASE("router: a sound sent again isn't something let go of") {
+  Track t;
+  t.id = "a";
+  t.out = Sink{PortRef{"Module", 0}, Sink::Kind::Port, {}};
+  t.program = 5;
+  t.bankMsb = 87;
+  t.bankLsb = 64;
+  std::vector<Routed> sent;
+  Router::setup(t, nullptr, sent);
+  REQUIRE(sent.size() >= 3);
+  sent.emplace_back(t.out, Message::noteOff(1, 60), "a");
+  sent.emplace_back(t.out, Message::cc(1, 64, 0), "a");
+  std::vector<Message> tapped;
+  for (const auto& r : Router::released(sent))
+    if (!r.track.empty()) tapped.push_back(r.msg);
+  CHECK(tapped == std::vector<Message>{Message::noteOff(1, 60), Message::cc(1, 64, 0)});
+}
+
 TEST_CASE("router: panic and releaseAll") {
   Fixture f;
   f.add("a");

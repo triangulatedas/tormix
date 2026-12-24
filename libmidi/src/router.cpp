@@ -247,6 +247,15 @@ void Router::setup(const Track& t, const InstrumentProfile* profile, std::vector
   if (t.pan >= 0 && (!profile || profile->panCc)) out.push_back({t.out, Message::cc(ch, 10, t.pan)});
 }
 
+std::vector<Routed> Router::released(const std::vector<Routed>& sent) {
+  auto out = sent;
+  std::erase_if(out, [](const Routed& r) {
+    return r.msg.type() == Type::ProgramChange ||
+           (r.msg.type() == Type::ControlChange && (r.msg.controller() == 0 || r.msg.controller() == 32));
+  });
+  return out;
+}
+
 void Router::releaseAll(std::vector<Routed>& out) {
   std::vector<std::size_t> heldIdx(held_.size()), ctlIdx(controls_.size());
   for (std::size_t i = 0; i < heldIdx.size(); ++i) heldIdx[i] = i;

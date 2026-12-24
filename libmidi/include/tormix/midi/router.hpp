@@ -42,6 +42,9 @@ class Router {
   // The profile (may be null) says which of them the device understands.
   static void setup(const Track& t, const InstrumentProfile* profile, std::vector<Routed>& out);
 
+  // What of `sent` was let go of (notes, pedals, bends): all but the sound setup() gives a track.
+  static std::vector<Routed> released(const std::vector<Routed>& sent);
+
   // Releases every held note, pedal and bend (e.g. when the engine stops).
   void releaseAll(std::vector<Routed>& out);
 
