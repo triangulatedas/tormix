@@ -6,20 +6,9 @@
 #include <iterator>
 
 #include "tormix/backends/registry.hpp"
+#include "tormix/platform/text.hpp"
 
 namespace tormix::desktop {
-
-namespace {
-
-// "route.adat.10" -> 10; 0 when there is no number.
-int trailingNumber(std::string_view id) {
-  const auto dot = id.find_last_of('.');
-  int n = 0;
-  if (dot != std::string_view::npos) std::from_chars(id.data() + dot + 1, id.data() + id.size(), n);
-  return n;
-}
-
-}  // namespace
 
 std::string DeviceSet::sync(std::vector<std::string>& wanted, const std::string& focusHint, const std::filesystem::path& stateDir) {
   std::erase_if(wanted, [](const std::string& id) {
@@ -248,7 +237,7 @@ std::optional<DeviceSet::Arrival> DeviceSet::linkArrival(surface::LayoutStore& l
   const std::string& self = devices_[focus_].backend;
   for (const auto& l : layouts.links) {
     if (l.from != self || !id.starts_with(l.fromPrefix)) continue;
-    const int k = trailingNumber(id);
+    const int k = platform::trailingNumber(id);
     if (k < 1 || k > l.count) continue;
     const auto* dst = sessionFor(l.to);
     if (!dst || !dst->model()) return std::nullopt;

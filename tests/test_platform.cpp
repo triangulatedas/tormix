@@ -170,6 +170,42 @@ TEST_CASE("platform: text helpers") {
   CHECK_FALSE(parseUnsigned("99999999999999999999999"));
 }
 
+TEST_CASE("platform: spaces and numbers in names and ids") {
+  CHECK(collapseSpaces("  ADAT  13 ") == "ADAT 13");
+  CHECK(collapseSpaces("   ").empty());
+  CHECK(firstNumber("USB 3/4") == 3);
+  CHECK(firstNumber("Mic") == 0);
+  CHECK(trailingNumber("route.adat.10") == 10);
+  CHECK(trailingNumber("route.adat") == 0);
+  CHECK(trailingNumber("7") == 0);
+}
+
+TEST_CASE("platform: decodeXml") {
+  CHECK(decodeXml("a &amp; b &lt;c&gt; &quot;d&apos;") == "a & b <c> \"d'");
+  CHECK(decodeXml("&#228;&#xE4;") == "\xC3\xA4\xC3\xA4");
+  CHECK(decodeXml("R&B &amp; soul") == "R&B & soul");  // a bare '&' doesn't hide the entity after it
+  CHECK(decodeXml("&nope; &#0; &#12x; &#x110000; &") == "&nope; &#0; &#12x; &#x110000; &");
+}
+
+TEST_CASE("platform: replaceFile puts the new file in the old one's place, or takes it away") {
+  const auto dir = tormix::test::tempPath("tormix-replace");
+  std::filesystem::create_directories(dir);
+  const auto file = dir / "a.wav", part = dir / "a.wav.part";
+  REQUIRE(writeFileAtomic(file, "old"));
+  REQUIRE(writeFileAtomic(part, "new"));
+  REQUIRE(replaceFile(part, file));
+  CHECK(readFile(file).value_or("") == "new");
+  CHECK_FALSE(std::filesystem::exists(part));
+  CHECK_FALSE(replaceFile(part, file));  // nothing written
+  CHECK(readFile(file).value_or("") == "new");
+  // It can't go there: the old stays, the new is removed.
+  std::filesystem::create_directories(dir / "folder" / "in");
+  REQUIRE(writeFileAtomic(part, "new"));
+  CHECK_FALSE(replaceFile(part, dir / "folder"));
+  CHECK_FALSE(std::filesystem::exists(part));
+  std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("platform: appendUtf8 writes one to four bytes, and nothing for what isn't a character") {
   std::string s;
   for (const std::uint32_t c : {0x41u, 0xF8u, 0x20ACu, 0x1F3B9u}) CHECK(tormix::platform::appendUtf8(s, c));

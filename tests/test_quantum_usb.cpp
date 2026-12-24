@@ -14,7 +14,7 @@
 #include <utility>
 #include <mutex>
 
-#include "tormix/mixer/bytes.hpp"
+#include "tormix/platform/bytes.hpp"
 #include "tormix/mixer/device_settings.hpp"
 #include "tormix/mixer/taper.hpp"
 #include "tormix/quantum/pipewire_pairs.hpp"

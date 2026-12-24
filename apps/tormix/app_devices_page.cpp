@@ -436,7 +436,7 @@ void App::drawRouterView(const DeviceModel& m, float height) {
     ImGui::TextDisabled("This device has nothing to route.");
     return;
   }
-  for (auto& [g, ps] : groups) std::ranges::sort(ps, {}, [](const Param* p) { return trailingNumber(p->info.id); });
+  for (auto& [g, ps] : groups) std::ranges::sort(ps, {}, [](const Param* p) { return platform::trailingNumber(p->info.id); });
   std::vector<std::pair<std::string, bool>> order;  // group, linked
   for (const auto& [g, ps] : groups)
     order.emplace_back(g, std::ranges::any_of(ps, [&](const Param* p) { return devices_.linkArrival(layouts_, p->info.id).has_value(); }));

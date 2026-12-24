@@ -106,15 +106,20 @@ the thread sanitizer finds one race, in a test's fixture (`tests/test_scarlett2_
 
 ## Duplication
 
-About 1 % is copy-paste. These have drifted apart, most useful first:
+- [x] The two input strips share `drawFaderSection`; the pan and width of a pair, `setStereoWidth`.
+- [x] Mock and system backend: `setWithPair` and `scenes::` in `soft_model.hpp`. The system backend says when its mix can't be saved.
+- [x] Tape edits end in `Tape::edited`, and `playTakes` after takes changed. The recorder's take notes come from `pairNotes`.
+- [x] Snapping: `snapTargets`. Patches: `InstrumentProfile::patch`.
+- [x] Write beside, then rename: `platform::replaceFile`, which also syncs to the disk.
+- [x] `wantsInputs` takes the exact name first, as `Output::open`.
+- [x] `decodeXml`, `collapseSpaces`, `lower`, `firstNumber`, `trailingNumber` in `platform/text.hpp`; little-endian readers in `platform/bytes.hpp`.
 
-- `drawInputStrip` / `drawSoftLinkedStrip` (45), and the pan/width write in `app_mixer_page.cpp` and `app_surface.cpp`.
-- Backend state files: three copies (32). Set, pair and refresh: mock, system, quantum USB (26). The thread skeleton: scarlett2, quantum USB, flow8.
-- Note On/Off pairing: about six ways (19). Tape edits: about 15 functions repeat before, change, flatten, `saveUndo`, `++version_`.
-- `resolvePorts` / `forEachPort` (54). Snapping: `windTo`, `snapSegment`, `snapDrag`. Patch lookup by bank and program: five versions.
-- Write beside, then rename: `encode()`, `savePreset`, `dawproject.cpp`; only `platform::writeFileAtomic` syncs to disk.
-- Exact name, then partial match: `findSystemDevice`, `Output::open`, `endpointVolume`, `mixers::wantsInputs`.
-- Entity decoding: `xml::decode` and `preset_info.cpp`. `collapseSpaces`, `lower`, `trailingNumber`, `sourceFamily`, slugs, little-endian readers: twice or more each.
+Left apart on purpose:
+
+- The other note pairings: a key struck again counts differently for what a take covers, a cut, a segment and the display.
+- The backends' state files share the reading and writing; what they hold differs. Their threads wake in different ways.
+- `endpointVolume` (Windows) and `Output::open`: one walks Windows' own list, the other keeps every match to try.
+- `systemDeviceId` and `instrumentId` make ids that are saved: their rules can't change.
 
 ## Complexity
 

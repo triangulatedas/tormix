@@ -3,6 +3,7 @@
 // checks, what a linked pair does, and scenes kept as snapshots. One copy, so they agree.
 
 #include <expected>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -11,6 +12,7 @@
 #include <vector>
 
 #include "tormix/mixer/backend.hpp"
+#include "tormix/mixer/event_queue.hpp"
 #include "tormix/mixer/types.hpp"
 
 namespace tormix {
@@ -43,8 +45,26 @@ struct PairedChanges {
 };
 [[nodiscard]] PairedChanges pairedChanges(const DeviceModel& m, std::string_view paramId, const ParamValue& value);
 
+// Writes one value of the model, and tells about it.
+using PutParam = std::function<void(const std::string& id, const ParamValue& value)>;
+
+// A checked value (checkSet) set, with all that follows from it: the pair's other channel or
+// link (pairedChanges), the channels' stereo partners and labels.
+void setWithPair(DeviceModel& m, std::string_view paramId, const ParamValue& value, const PutParam& put);
+
 // Scenes as snapshots of parameters, by name.
 using Scenes = std::map<std::string, std::map<std::string, ParamValue>>;
 [[nodiscard]] ScenesEvent scenesEvent(const std::string& deviceId, const Scenes& scenes);
+
+// IMixerBackend's scene calls on such snapshots, their events into `events`. `keeps`: whether a
+// scene holds that parameter.
+namespace scenes {
+void store(Scenes& all, std::string_view name, const DeviceModel& m, const std::function<bool(const Param&)>& keeps,
+           EventQueue<BackendEvent>& events);
+std::expected<void, Error> recall(const Scenes& all, std::string_view name, DeviceModel& m, const PutParam& put,
+                                  EventQueue<BackendEvent>& events);
+std::expected<void, Error> remove(Scenes& all, std::string_view name, const DeviceModel& m,
+                                  EventQueue<BackendEvent>& events);
+}  // namespace scenes
 
 }  // namespace tormix

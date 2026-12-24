@@ -15,19 +15,10 @@ namespace tormix::desktop {
 std::map<std::string, RecorderAudio::Stream::Loopback> LoopbackSends::connect(const std::vector<RecorderView::SurfaceTrack>& tracks,
                                                                               int instrumentsPair, DeviceSet& devices,
                                                                               const SetParam& setParam) {
-  auto firstNumber = [](const std::string& t) {
-    int n = 0;
-    bool in = false;
-    for (const char c : t) {
-      if (std::isdigit(static_cast<unsigned char>(c))) n = n * 10 + (c - '0'), in = true;
-      else if (in) break;
-    }
-    return n;
-  };
   std::map<std::string, RecorderAudio::Stream::Loopback> result;
   std::set<std::pair<std::string, std::string>> keep, ours;  // the sends in use, and those of them Tormix turned on
   for (const auto& t : tracks) {
-    if (!t.audio || !platform::lower(t.source).starts_with("usb") || firstNumber(t.source) - 1 == instrumentsPair) continue;
+    if (!t.audio || !platform::lower(t.source).starts_with("usb") || platform::firstNumber(t.source) - 1 == instrumentsPair) continue;
     auto& out = result[t.id];
     // The track's channel: its id is "in:<device id>:<channel>" (recordId).
     const auto colon = t.id.rfind(':');

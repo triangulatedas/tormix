@@ -16,17 +16,7 @@ namespace tormix::desktop {
 
 namespace {
 
-// The first number in a label ("USB 3/4" -> 3); 0 when none.
-int firstNumber(const std::string& s) {
-  int n = 0;
-  bool in = false;
-  for (const char c : s) {
-    if (std::isdigit(static_cast<unsigned char>(c))) n = n * 10 + (c - '0'), in = true;
-    else if (in) break;
-  }
-  return n;
-}
-
+using platform::firstNumber;
 using platform::lower;
 
 }  // namespace

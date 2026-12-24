@@ -1,6 +1,6 @@
 #pragma once
-// Little-endian numbers in byte buffers, for the device protocols (UCNet, Scarlett2): one
-// copy for std::uint8_t and std::byte buffers alike. Reads past the end give 0.
+// Little-endian numbers in byte buffers, for the device protocols (UCNet, Scarlett2) and
+// file formats (WAV, .vstpreset): one copy for std::uint8_t and std::byte buffers alike. Reads past the end give 0.
 
 #include <cstddef>
 #include <cstdint>
@@ -31,6 +31,11 @@ void putLe(std::vector<B>& out, std::uint32_t v, int n) {
 }
 [[nodiscard]] inline std::uint32_t readLe32(std::span<const std::uint8_t> b, std::size_t at) { return detail::le(b, at, 4); }
 [[nodiscard]] inline std::uint32_t readLe32(std::span<const std::byte> b, std::size_t at) { return detail::le(b, at, 4); }
+
+[[nodiscard]] inline std::uint64_t readLe64(std::span<const std::uint8_t> b, std::size_t at) {
+  if (at + 8 > b.size()) return 0;
+  return readLe32(b, at) | (static_cast<std::uint64_t>(readLe32(b, at + 4)) << 32);
+}
 
 inline void appendLe16(std::vector<std::uint8_t>& out, std::uint16_t v) { detail::putLe(out, v, 2); }
 inline void appendLe16(std::vector<std::byte>& out, std::uint16_t v) { detail::putLe(out, v, 2); }

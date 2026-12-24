@@ -247,15 +247,8 @@ class SystemBackend final : public IMixerBackend {
     if (!model_) return std::unexpected(Error{Error::Code::NotConnected, "the device isn't there"});
     auto checked = checkSet(*model_, deviceId, paramId, std::move(value));
     if (!checked) return std::unexpected(checked.error());
-    value = std::move(*checked);
-    setLocked(std::string(paramId), value);
+    setWithPair(*model_, paramId, *checked, [this](const std::string& id, const ParamValue& v) { setLocked(id, v); });
     if (paramId == "device.usbSource") sendUsbSourceLocked(true);
-    const auto paired = pairedChanges(*model_, paramId, value);
-    for (const auto& [id, v] : paired.writes) {
-      setLocked(id, v);
-    }
-    if (paired.linked) model_->refreshStereoPairs();
-    model_->refreshLabel(paramId);
     gainsDirty_ = true;
     if (!hardwareParam(paramId)) changedAt_ = Clock::now(), saveDirty_ = true;
     return {};
@@ -272,34 +265,22 @@ class SystemBackend final : public IMixerBackend {
   std::expected<void, Error> storeScene(std::string_view name) override {
     std::scoped_lock lock(mutex_);
     if (!model_) return std::unexpected(Error{Error::Code::NotConnected, "the device isn't there"});
-    auto& snap = scenes_[std::string(name)];
-    snap.clear();
-    for (const auto& [id, p] : model_->params)
-      if (sceneParam(id)) snap[id] = p.value;
-    events_.push(SceneEvent{model_->info.id, SceneEvent::Kind::Stored, std::string(name)});
-    pushScenesLocked();
+    scenes::store(scenes_, name, *model_, [](const Param& p) { return sceneParam(p.info.id); }, events_);
     saveDirty_ = true;
     return {};
   }
   std::expected<void, Error> recallScene(std::string_view name) override {
     std::scoped_lock lock(mutex_);
     if (!model_) return std::unexpected(Error{Error::Code::NotConnected, "the device isn't there"});
-    auto it = scenes_.find(std::string(name));
-    if (it == scenes_.end()) return std::unexpected(Error{Error::Code::NotFound, "no such scene"});
-    for (const auto& [id, v] : it->second)
-      if (model_->find(id)) putLocked(id, v);
-    model_->refreshStereoPairs();
-    for (const auto& [id, v] : it->second) model_->refreshLabel(id);
+    auto done = scenes::recall(scenes_, name, *model_, [this](const std::string& id, const ParamValue& v) { putLocked(id, v); }, events_);
+    if (!done) return done;
     gainsDirty_ = saveDirty_ = true;
-    events_.push(SceneEvent{model_->info.id, SceneEvent::Kind::Recalled, std::string(name)});
     return {};
   }
   std::expected<void, Error> deleteScene(std::string_view name) override {
     std::scoped_lock lock(mutex_);
     if (!model_) return std::unexpected(Error{Error::Code::NotConnected, "the device isn't there"});
-    if (!scenes_.erase(std::string(name))) return std::unexpected(Error{Error::Code::NotFound, "no such scene"});
-    events_.push(SceneEvent{model_->info.id, SceneEvent::Kind::Deleted, std::string(name)});
-    pushScenesLocked();
+    if (auto done = scenes::remove(scenes_, name, *model_, events_); !done) return done;
     saveDirty_ = true;
     return {};
   }
@@ -371,8 +352,9 @@ class SystemBackend final : public IMixerBackend {
       scenes[name] = std::move(s);
     }
     root["scenes"] = std::move(scenes);
-    // A backend has no status line; the mix is kept in memory and saved again on the next change.
-    (void)platform::writeFileAtomic(file, platform::jsonText(root) + "\n");
+    // The mix stays in memory, and is saved again on the next change.
+    if (auto r = platform::writeFileAtomic(file, platform::jsonText(root) + "\n"); !r)
+      events_.push(LogEvent{LogEvent::Level::Warn, std::format("{}: keeping the mix: {}", shape_.shortName, r.error())});
   }
 
   // ---- the driver's own controls (docs/INTERFACES.md) ----

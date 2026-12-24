@@ -237,6 +237,14 @@ void flatten(TapeTrack& t) {
   t.events = std::move(out);
 }
 
+namespace {
+// What the track plays after its takes changed: them, or nothing when none is left.
+void playTakes(TapeTrack& t) {
+  if (t.takes.empty()) t.events.clear();
+  else flatten(t);
+}
+}  // namespace
+
 // ---------- tracks ----------
 
 const TapeTrack* Tape::track(const std::string& id) const {
@@ -780,6 +788,12 @@ void Tape::changeTempo(const TapeTempo& t) {
   }
 }
 
+bool Tape::edited(std::vector<TapeTrack> before) {
+  saveUndo(std::move(before));
+  ++version_;
+  return true;
+}
+
 void Tape::saveUndo(std::vector<TapeTrack> before, std::string removed, double quarters) {
   // An edit while recording: undone after the take is, when the reel is back where it was.
   if (recording_ && takeQuarters_ != 0) shiftTracks(before, -quarterSeconds(takeQuarters_, tempo_));
@@ -843,9 +857,7 @@ bool Tape::moveTake(const std::string& track, int take, double by) {
   auto before = tracks_;
   shiftTake(*k, by);
   flatten(*t);
-  saveUndo(std::move(before));
-  ++version_;
-  return true;
+  return edited(std::move(before));
 }
 
 void Tape::placeInClip(TapeTrack& t, TapeTake& k, int lane) {
@@ -903,14 +915,11 @@ bool Tape::moveClip(const std::string& from, int clip, const std::string& to, do
       k.clip = newClip;
       dst->takes.push_back(std::move(k));
     }
-    if (src->takes.empty()) src->events.clear();  // nothing left: nothing plays
-    else flatten(*src);
+    playTakes(*src);
     dst->hidden = false;
     flatten(*dst);
   }
-  saveUndo(std::move(before));
-  ++version_;
-  return true;
+  return edited(std::move(before));
 }
 
 bool Tape::moveTakeTo(const std::string& from, int take, const std::string& to, int lane, double by) {
@@ -940,14 +949,11 @@ bool Tape::moveTakeTo(const std::string& from, int take, const std::string& to, 
     const int want = lane > 0 ? lane : k.lane;
     dst->takes.push_back(std::move(k));
     placeInClip(*dst, dst->takes.back(), want);
-    if (src->takes.empty()) src->events.clear();
-    else flatten(*src);
+    playTakes(*src);
     dst->hidden = false;
     flatten(*dst);
   }
-  saveUndo(std::move(before));
-  ++version_;
-  return true;
+  return edited(std::move(before));
 }
 
 bool Tape::deleteClip(const std::string& track, int clip) {
@@ -955,11 +961,8 @@ bool Tape::deleteClip(const std::string& track, int clip) {
   if (!t || recording_ || std::ranges::none_of(t->takes, [&](const TapeTake& k) { return k.clip == clip; })) return false;
   auto before = tracks_;
   std::erase_if(t->takes, [&](const TapeTake& k) { return k.clip == clip; });
-  if (t->takes.empty()) t->events.clear();
-  else flatten(*t);
-  saveUndo(std::move(before));
-  ++version_;
-  return true;
+  playTakes(*t);
+  return edited(std::move(before));
 }
 
 bool Tape::trimTake(const std::string& track, int take, double begin, double end) {
@@ -973,9 +976,7 @@ bool Tape::trimTake(const std::string& track, int take, double begin, double end
   k->end = end;
   k->pre = std::clamp(k->pre, begin, end);
   flatten(*t);
-  saveUndo(std::move(before));
-  ++version_;
-  return true;
+  return edited(std::move(before));
 }
 
 bool Tape::deleteTake(const std::string& track, int take) {
@@ -983,11 +984,8 @@ bool Tape::deleteTake(const std::string& track, int take) {
   if (!findTake(track, take, &t)) return false;
   auto before = tracks_;
   std::erase_if(t->takes, [&](const TapeTake& k) { return k.id == take; });
-  flatten(*t);
-  if (t->takes.empty()) t->events.clear();
-  saveUndo(std::move(before));
-  ++version_;
-  return true;
+  playTakes(*t);
+  return edited(std::move(before));
 }
 
 bool Tape::deleteTakes(const std::vector<std::pair<std::string, int>>& takes) {
@@ -998,12 +996,9 @@ bool Tape::deleteTakes(const std::vector<std::pair<std::string, int>>& takes) {
     if (auto* t = this->track(track); t && std::erase_if(t->takes, [&](const TapeTake& k) { return k.id == take; }) > 0) changed.insert(t);
   if (changed.empty()) return false;
   for (auto* t : changed) {
-    if (t->takes.empty()) t->events.clear();
-    else flatten(*t);
+    playTakes(*t);
   }
-  saveUndo(std::move(before));
-  ++version_;
-  return true;
+  return edited(std::move(before));
 }
 
 bool Tape::deleteControls(const std::string& track, const ControlKind& kind, double from, double to) {
@@ -1019,9 +1014,7 @@ bool Tape::deleteControls(const std::string& track, const ControlKind& kind, dou
   if (!any) return false;
   flatten(*t);
   tidyEvents(t->events);
-  saveUndo(std::move(before));
-  ++version_;
-  return true;
+  return edited(std::move(before));
 }
 
 bool Tape::setVelocities(const std::string& track, const std::vector<NoteVelocity>& notes) {
@@ -1043,9 +1036,7 @@ bool Tape::setVelocities(const std::string& track, const std::vector<NoteVelocit
   if (t->takes.empty()) set(t->events);
   else flatten(*t);
   if (!any) return false;
-  saveUndo(std::move(before));
-  ++version_;
-  return true;
+  return edited(std::move(before));
 }
 
 bool Tape::changeEvents(const std::string& track, const std::vector<EventChange>& changes) {
@@ -1066,9 +1057,7 @@ bool Tape::changeEvents(const std::string& track, const std::vector<EventChange>
   if (t->takes.empty()) change(t->events);
   else flatten(*t);
   if (!any) return false;
-  saveUndo(std::move(before));
-  ++version_;
-  return true;
+  return edited(std::move(before));
 }
 
 bool Tape::deletePre(const std::string& track, int take) {
@@ -1109,9 +1098,7 @@ bool Tape::cutTake(const std::string& track, int take, double at) {
   *it = std::move(left);
   t->takes.insert(it + 1, std::move(right));
   flatten(*t);
-  saveUndo(std::move(before));
-  ++version_;
-  return true;
+  return edited(std::move(before));
 }
 
 bool Tape::cutAll(double at) {
@@ -1130,9 +1117,7 @@ bool Tape::cutAll(double at) {
     flatten(t);
   }
   if (!any) return false;
-  saveUndo(std::move(before));
-  ++version_;
-  return true;
+  return edited(std::move(before));
 }
 
 // ---------- data ----------
@@ -1293,9 +1278,7 @@ bool Tape::deleteSegments(const std::vector<TapeSegment>& segments) {
   }
   if (changed.empty()) return false;
   for (auto* t : changed) flatten(*t);
-  saveUndo(std::move(before));
-  ++version_;
-  return true;
+  return edited(std::move(before));
 }
 
 bool Tape::paste(const TapeCopied& copied, const std::vector<std::string>& targets, double at) {
@@ -1324,9 +1307,7 @@ bool Tape::paste(const TapeCopied& copied, const std::vector<std::string>& targe
   }
   if (changed.empty()) return false;
   for (auto* t : changed) flatten(*t);
-  saveUndo(std::move(before));
-  ++version_;
-  return true;
+  return edited(std::move(before));
 }
 
 bool Tape::combine(const std::string& track, int clip, const std::vector<TapeSegment>& segments) {
@@ -1360,9 +1341,7 @@ bool Tape::combine(const std::string& track, int clip, const std::vector<TapeSeg
   std::erase_if(t->takes, [&](const TapeTake& k) { return k.clip == clip; });
   t->takes.push_back(std::move(comp));
   flatten(*t);
-  saveUndo(std::move(before));
-  ++version_;
-  return true;
+  return edited(std::move(before));
 }
 
 bool Tape::setComp(const std::string& track, int take) {
@@ -1376,9 +1355,7 @@ bool Tape::setComp(const std::string& track, int take) {
   std::erase_if(t->takes, [&](const TapeTake& o) { return o.clip == clip && o.id != take; });
   findTake(track, take)->lane = 1;
   flatten(*t);
-  saveUndo(std::move(before));
-  ++version_;
-  return true;
+  return edited(std::move(before));
 }
 
 void Tape::input(const std::string& id, const Message& m, double now) {

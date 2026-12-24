@@ -1,4 +1,5 @@
 #include "tormix/audio/audio_tape.hpp"
+#include "tormix/platform/bytes.hpp"
 #include "tormix/platform/clock.hpp"
 #include "tormix/platform/levels.hpp"
 #include "tormix/platform/files.hpp"
@@ -53,12 +54,6 @@ bool writeHeader(std::FILE* f, int channels, unsigned rate, std::uint64_t dataBy
   return std::fseek(f, 0, SEEK_SET) == 0 && std::fwrite(h.data(), 1, h.size(), f) == h.size();
 }
 
-std::uint32_t le32(const unsigned char* p) {
-  return p[0] | (p[1] << 8) | (p[2] << 16) | (static_cast<std::uint32_t>(p[3]) << 24);
-}
-std::uint16_t le16(const unsigned char* p) { return static_cast<std::uint16_t>(p[0] | (p[1] << 8)); }
-std::uint64_t le64(const unsigned char* p) { return le32(p) | (static_cast<std::uint64_t>(le32(p + 4)) << 32); }
-
 // A WAV file's layout, from its first `bytes` (all of it, or only its start) and its full size.
 struct WavLayout {
   int format = 0, channels = 0, bits = 0;
@@ -75,8 +70,8 @@ std::optional<WavLayout> scanWav(std::span<const unsigned char> bytes, std::uint
   bool hasData = false;
   std::uint64_t ds64Data = 0;  // RF64: the data chunk's real size
   for (std::size_t at = 12; at + 8 <= bytes.size();) {
-    std::uint64_t size = le32(&bytes[at + 4]);
-    const unsigned char* body = bytes.data() + at + 8;  // the end itself when the chunk is empty
+    std::uint64_t size = bytes::readLe32(bytes, at + 4);
+    const std::size_t body = at + 8;  // the end itself when the chunk is empty
     const std::uint64_t room = fileSize - at - 8;
     const std::size_t inHand = bytes.size() - at - 8;
     const bool isData = std::memcmp(&bytes[at], "data", 4) == 0;
@@ -86,13 +81,13 @@ std::optional<WavLayout> scanWav(std::span<const unsigned char> bytes, std::uint
     else if (isData && (size == 0 || size == 0xFFFFFFFFull)) size = room;
     const std::uint64_t have = std::min(size, room);
     if (std::memcmp(&bytes[at], "ds64", 4) == 0 && have >= 16 && inHand >= 16) {
-      ds64Data = le64(body + 8);
+      ds64Data = bytes::readLe64(bytes, body + 8);
     } else if (std::memcmp(&bytes[at], "fmt ", 4) == 0 && have >= 16 && inHand >= 16) {
-      w.format = le16(body);
-      w.channels = le16(body + 2);
-      w.rate = le32(body + 4);
-      w.bits = le16(body + 14);
-      if (w.format == 0xFFFE && have >= 26 && inHand >= 26) w.format = le16(body + 24);  // extensible: its sub-format
+      w.format = bytes::readLe16(bytes, body);
+      w.channels = bytes::readLe16(bytes, body + 2);
+      w.rate = bytes::readLe32(bytes, body + 4);
+      w.bits = bytes::readLe16(bytes, body + 14);
+      if (w.format == 0xFFFE && have >= 26 && inHand >= 26) w.format = bytes::readLe16(bytes, body + 24);  // extensible: its sub-format
     } else if (isData) {
       hasData = true;
       w.dataOffset = at + 8;
@@ -131,13 +126,13 @@ std::shared_ptr<const Sound> loadWav(const std::filesystem::path& file) {
     if (format == 3 && bits == 32) {
       std::memcpy(&v, p, 4);
     } else if (format == 1 && bits == 16) {
-      v = static_cast<float>(static_cast<std::int16_t>(le16(p))) / 32768.0f;
+      v = static_cast<float>(static_cast<std::int16_t>(bytes::readLe16({p, 2}, 0))) / 32768.0f;
     } else if (format == 1 && bits == 24) {
       std::int32_t s = p[0] | (p[1] << 8) | (p[2] << 16);
       if (s & 0x800000) s -= 0x1000000;
       v = static_cast<float>(s) / 8388608.0f;
     } else if (format == 1 && bits == 32) {
-      v = static_cast<float>(static_cast<std::int32_t>(le32(p))) / 2147483648.0f;
+      v = static_cast<float>(static_cast<std::int32_t>(bytes::readLe32({p, 4}, 0))) / 2147483648.0f;
     } else {
       return nullptr;
     }

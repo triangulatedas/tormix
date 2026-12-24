@@ -1,4 +1,5 @@
 #include "tormix/audio/encode.hpp"
+#include "tormix/platform/files.hpp"
 #include "tormix/platform/text.hpp"
 
 #include <algorithm>
@@ -257,10 +258,8 @@ std::string encode(const std::filesystem::path& file, const Sound& s, const Enco
   };
   auto error = write();
   std::error_code ec;
-  if (error.empty()) {
-    std::filesystem::rename(part, file, ec);
-    if (ec) error = std::format("cannot write {}: {}", file.string(), ec.message());
-  }
+  if (error.empty())
+    if (auto r = platform::replaceFile(part, file); !r) error = std::move(r.error());
   if (!error.empty()) {
     std::filesystem::remove(part, ec);
     // The messages name the file being written: the user's name for it.

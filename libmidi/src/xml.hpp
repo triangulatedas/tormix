@@ -30,7 +30,5 @@ struct Node {
 // The document as a tree under a nameless root; nullopt when a tag never closes its '>', or they
 // nest hundreds deep.
 std::optional<Node> parse(std::string_view text);
-// Text with its entities (&amp; &lt; &#233; ...) decoded, as UTF-8.
-std::string decode(std::string_view s);
 
 }  // namespace tormix::midi::xml

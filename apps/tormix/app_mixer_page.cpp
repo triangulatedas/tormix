@@ -812,27 +812,35 @@ void App::drawPan(const Channel& ch, float w, bool enabled) {
   ImGui::PopID();
 }
 
+std::optional<float> App::stereoWidth(int first, int second) const {
+  const auto panL = std::format("mix.main.input.{}.pan", first), panR = std::format("mix.main.input.{}.pan", second);
+  if (!session().param(panL) || !session().param(panR)) return std::nullopt;
+  return surface::widthFromPans(session().getFloat(panL).value_or(0.0f), session().getFloat(panR).value_or(1.0f));
+}
+
+void App::setStereoWidth(int first, int second, float width) {
+  const auto [l, r] = surface::pansForWidth(width);
+  setParam(std::format("mix.main.input.{}.pan", first), l);
+  setParam(std::format("mix.main.input.{}.pan", second), r);
+  // Universal Control also sends the width itself, as stereopan on both channels.
+  for (const int n : {first, second})
+    if (const auto id = std::format("input.{}.x.stereopan", n); session().param(id)) setParam(id, width);
+}
+
 void App::drawWidth(const Channel& ch, float w, bool enabled) {
   const int first = std::min(ch.number, *ch.stereoPartner);
   const int second = std::max(ch.number, *ch.stereoPartner);
   const auto panL = std::format("mix.main.input.{}.pan", first);
   const auto panR = std::format("mix.main.input.{}.pan", second);
   ImGui::PushID("width");
-  if (enabled && session().param(panL) && session().param(panR)) {
-    float width = surface::widthFromPans(session().getFloat(panL).value_or(0.0f), session().getFloat(panR).value_or(1.0f));
+  if (const auto now = stereoWidth(first, second); enabled && now) {
+    float width = *now;
     const bool changed = ui::stereoWidth("w", &width, w);
     if (ImGui::IsItemActivated()) {
       session().beginEdit(panL);
       session().beginEdit(panR);
     }
-    if (changed) {
-      const auto [l, r] = surface::pansForWidth(width);
-      setParam(panL, l);
-      setParam(panR, r);
-      // Universal Control also sends the width itself, as stereopan on both channels.
-      for (const int n : {first, second})
-        if (const auto id = std::format("input.{}.x.stereopan", n); session().param(id)) setParam(id, width);
-    }
+    if (changed) setStereoWidth(first, second, width);
     if (ImGui::IsItemDeactivated()) {
       session().endEdit(panL);
       session().endEdit(panR);
@@ -890,6 +898,68 @@ void App::drawLinkButton(const DeviceModel& m, surface::DeviceLayout& layout, co
   }
 }
 
+void App::drawFaderSection(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& ch, const Channel* partner,
+                           float w, ImU32 accent, const std::string& blocked) {
+  const int n = ch.number;
+  const Channel* soft = partner && layout.softPartner(m, n) ? partner : nullptr;
+  // Mute / solo (channel-wide on the Quantum, stored under the main mix), fader, value.
+  ImGui::Dummy(ImVec2(0, 4));
+  Inset faderPanel(w);
+  const std::string mainSend = std::format("mix.main.input.{}", n);
+  // Mute, Solo and Record (the recorder), a third each, as M S R on a console.
+  const float sp = ImGui::GetStyle().ItemSpacing.x;
+  const float third = (w - 2.0f * sp) / 3.0f;
+  std::vector<std::string> inMixer;  // a mixer whose inputs are routed into it (Scarlett): in it or not
+  for (const auto* c : {&ch, soft})
+    if (c && session().param(std::format("input.{}.mixer", c->number))) inMixer.push_back(std::format("input.{}.mixer", c->number));
+  const auto in = std::ranges::count_if(inMixer, [&](const std::string& id) { return on(session(), id); });
+  const bool allIn = in == std::ssize(inMixer);
+  ImGui::BeginDisabled(mixerBypassed(session()));
+  if (!session().param(mainSend + ".mute") && !inMixer.empty()) {
+    if (ui::toggle("In mix", allIn, ImVec2(w - third - sp, ImGui::GetFrameHeight()), kNeutralOn))
+      for (const auto& id : inMixer) setParam(id, allIn ? 0.0f : 1.0f);
+    if (ImGui::IsItemHovered()) {
+      if (soft) ImGui::SetTooltip(allIn ? "Both in the mixer. Click to take them out" : "Not both in the mixer. Click to add them");
+      else ImGui::SetTooltip(allIn ? "In the mixer. Click to take it out (frees its mixer input)"
+                                   : "Not in the mixer. Click (or move the fader) to add it");
+    }
+  } else {
+    linkedToggle(m, layout, mainSend + ".mute", "Mute", third, kMuteColor, ui::Icon::Mute);
+    ImGui::SameLine();
+    linkedToggle(m, layout, mainSend + ".solo", kSoloTip, third, kSoloColor, ui::Icon::Solo);
+  }
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  recordButton(m, layout, n, third);
+
+  // The fader of the selected mix; a software-linked pair's sets both channels.
+  const std::string levelId = std::format("mix.{}.input.{}.level", layout.mix, n);
+  const float valueH = ImGui::GetTextLineHeightWithSpacing() + 4.0f;
+  std::vector<std::string> meterIds{std::format("input.{}", n)};
+  if (partner) meterIds.push_back(std::format("input.{}", partner->number));
+  if (const auto f = stripFader("level", levelId, w, valueH, accent, meterIds, !blocked.empty(),
+                                recorder_.recordMarked(recordId(m, n)))) {
+    linkedFloat(m, layout, levelId, f->changed && blocked.empty(), f->value);
+    const float other =
+        soft ? session().getFloat(std::format("mix.{}.input.{}.level", layout.mix, soft->number)).value_or(f->value) : f->value;
+    if (!blocked.empty()) {
+      blockedValue(blocked, w);
+    } else if (!inMixer.empty() && in == 0) {
+      centeredText("not in mix", w, theme::kTextMuted);
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Not in the mixer: moving the fader adds it");
+    } else if (std::abs(other - f->value) > 0.002f) {
+      centeredText(std::format("{} | {:.3f}", shownValue(*f->param), other), w, theme::kValueMismatch);
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("L and R levels differ; moving the fader sets both");
+    } else {
+      centeredText(shownValue(*f->param), w);
+    }
+  } else {
+    ImGui::Dummy(ImVec2(w, std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH)));
+    centeredText("-", w);
+  }
+  faderPanel.end();
+}
+
 void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& ch, float height) {
   const int n = ch.number;
   if (auto soft = layout.softPartner(m, n)) {
@@ -945,49 +1015,7 @@ void App::drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, co
   if (layout.showSends) drawSends(m, layout, n, w);
   ImGui::EndDisabled();
 
-  // Fader section: mute / solo (channel-wide on the Quantum, stored under the main mix), fader, value
-  ImGui::Dummy(ImVec2(0, 4));
-  Inset faderPanel(w);
-  const std::string mainSend = std::format("mix.main.input.{}", n);
-  // Mute, Solo and Record (the recorder), a third each, as M S R on a console.
-  const float sp = ImGui::GetStyle().ItemSpacing.x;
-  const float third = (w - 2.0f * sp) / 3.0f;
-  const std::string inMixer = std::format("input.{}.mixer", n);
-  ImGui::BeginDisabled(mixerOff);
-  if (!session().param(mainSend + ".mute") && session().param(inMixer)) {
-    // A mixer without mute/solo whose inputs are routed into it (Scarlett): in it or not.
-    linkedToggle(m, layout, inMixer, "In mix", w - third - sp, kNeutralOn);
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip(on(session(), inMixer) ? "In the mixer. Click to take it out (frees its mixer input)"
-                                               : "Not in the mixer. Click (or move the fader) to add it");
-  } else {
-    linkedToggle(m, layout, mainSend + ".mute", "Mute", third, kMuteColor, ui::Icon::Mute);
-    ImGui::SameLine();
-    linkedToggle(m, layout, mainSend + ".solo", kSoloTip, third, kSoloColor, ui::Icon::Solo);
-  }
-  ImGui::EndDisabled();
-  ImGui::SameLine();
-  recordButton(m, layout, n, third);
-
-  const std::string levelId = std::format("mix.{}.input.{}.level", layout.mix, n);
-  const float valueH = ImGui::GetTextLineHeightWithSpacing() + 4.0f;
-  std::vector<std::string> meterIds{std::format("input.{}", n)};
-  if (partner) meterIds.push_back(std::format("input.{}", partner->number));
-  if (const auto f = stripFader("level", levelId, w, valueH, colors.header, meterIds, !blocked.empty(),
-                                recorder_.recordMarked(recordId(m, n)))) {
-    linkedFloat(m, layout, levelId, f->changed && blocked.empty(), f->value);
-    const bool outOfMixer = session().param(inMixer) && !on(session(), inMixer);
-    if (!blocked.empty()) {
-      blockedValue(blocked, w);
-    } else {
-      centeredText(outOfMixer ? std::string("not in mix") : shownValue(*f->param), w, outOfMixer ? theme::kTextMuted : 0u);
-      if (outOfMixer && ImGui::IsItemHovered()) ImGui::SetTooltip("Not in the mixer: moving the fader adds it");
-    }
-  } else {
-    ImGui::Dummy(ImVec2(w, std::max(60.0f, ImGui::GetContentRegionAvail().y - valueH)));
-    centeredText("-", w);
-  }
-  faderPanel.end();
+  drawFaderSection(m, layout, ch, partner, w, colors.header, blocked);
   markOnSurface();
   stripSelection(n);
 
@@ -1021,6 +1049,7 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
                                 kSoftLinkColor);
   headerMenu("##hdrmenu", hp, w, pairHardwareLabel(a.hardwareLabel, b.hardwareLabel), {a.id + ".name", b.id + ".name"},
              {a.id + ".color", b.id + ".color"}, [&] { recordMenuItem(m, layout, a.number); });
+  if (const auto id = recordId(m, a.number); recorder_.onTape(id)) recorder_.renameAudio(id, stripName(layout, a, &b));
   const bool mixerOff = mixerBypassed(session());
   auto blocked = blockedWhy(session(), {a.number, b.number});
   if (blocked.empty() && mixerOff) blocked = kMixerOffWhy;
@@ -1064,49 +1093,7 @@ void App::drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layou
   if (layout.showSends) drawSends(m, layout, a.number, w);
   ImGui::EndDisabled();
 
-  // Fader section: shared mute / solo, shared fader for the selected mix (sets both channels)
-  ImGui::Dummy(ImVec2(0, 4));
-  Inset faderPanel(w);
-  const std::string mainSend = std::format("mix.main.input.{}", a.number);
-  const float sp = style.ItemSpacing.x, third = (w - 2.0f * sp) / 3.0f;  // Mute, Solo, Record
-  const std::string inMixA = std::format("input.{}.mixer", a.number), inMixB = std::format("input.{}.mixer", b.number);
-  ImGui::BeginDisabled(mixerOff);
-  if (!session().param(mainSend + ".mute") && session().param(inMixA)) {
-    // In the mixer or not, for both (Scarlett).
-    const bool in = on(session(), inMixA) && on(session(), inMixB);
-    if (ui::toggle("In mix", in, ImVec2(w - third - sp, ImGui::GetFrameHeight()), kNeutralOn)) {
-      setParam(inMixA, in ? 0.0f : 1.0f);
-      setParam(inMixB, in ? 0.0f : 1.0f);
-    }
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip(in ? "Both in the mixer. Click to take them out" : "Not both in the mixer. Click to add them");
-  } else {
-    linkedToggle(m, layout, mainSend + ".mute", "Mute", third, kMuteColor, ui::Icon::Mute);
-    ImGui::SameLine();
-    linkedToggle(m, layout, mainSend + ".solo", kSoloTip, third, kSoloColor, ui::Icon::Solo);
-  }
-  ImGui::EndDisabled();
-  ImGui::SameLine();
-  recordButton(m, layout, a.number, third);
-
-  const std::string levelA = std::format("mix.{}.input.{}.level", layout.mix, a.number);
-  const std::string levelB = std::format("mix.{}.input.{}.level", layout.mix, b.number);
-  const std::array meterIds{std::format("input.{}", a.number), std::format("input.{}", b.number)};
-  if (const auto f = stripFader("level", levelA, w, ImGui::GetTextLineHeightWithSpacing() + 4.0f, colors.header, meterIds,
-                                !blocked.empty(), recorder_.recordMarked(recordId(m, a.number)))) {
-    const float v = f->value;
-    linkedFloat(m, layout, levelA, f->changed && blocked.empty(), v);
-    const float vb = session().getFloat(levelB).value_or(v);
-    if (!blocked.empty()) {
-      blockedValue(blocked, w);
-    } else if (std::abs(vb - v) > 0.002f) {
-      centeredText(std::format("{} | {:.3f}", shownValue(*f->param), vb), w, theme::kValueMismatch);
-      if (ImGui::IsItemHovered()) ImGui::SetTooltip("L and R levels differ; moving the fader sets both");
-    } else {
-      centeredText(shownValue(*f->param), w);
-    }
-  }
-  faderPanel.end();
+  drawFaderSection(m, layout, a, &b, w, colors.header, blocked);
   markOnSurface();
   stripSelection(a.number);
   ImGui::EndChild();

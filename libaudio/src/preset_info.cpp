@@ -12,23 +12,12 @@
 #include <zlib.h>
 #include <string_view>
 
+#include "tormix/platform/bytes.hpp"
 #include "tormix/platform/files.hpp"
 
 namespace tormix::audio {
 
 namespace {
-
-std::int64_t le64(std::span<const std::uint8_t> b, std::size_t at) {
-  std::uint64_t v = 0;
-  for (int i = 7; i >= 0; --i) v = (v << 8) | b[at + static_cast<std::size_t>(i)];
-  return static_cast<std::int64_t>(v);
-}
-
-std::int32_t le32(std::span<const std::uint8_t> b, std::size_t at) {
-  std::uint32_t v = 0;
-  for (int i = 3; i >= 0; --i) v = (v << 8) | b[at + static_cast<std::size_t>(i)];
-  return static_cast<std::int32_t>(v);
-}
 
 std::string_view text(std::span<const std::uint8_t> b) { return {reinterpret_cast<const char*>(b.data()), b.size()}; }
 
@@ -36,61 +25,20 @@ std::string_view text(std::span<const std::uint8_t> b) { return {reinterpret_cas
 // the chunk list's offset; the list: "List", count, then id (4), offset (8), size (8) each.
 std::optional<std::span<const std::uint8_t>> chunk(std::span<const std::uint8_t> f, std::string_view id) {
   if (f.size() < 48 || text(f.first(4)) != "VST3") return std::nullopt;
-  const auto list = le64(f, 40);
+  const auto list = static_cast<std::int64_t>(bytes::readLe64(f, 40));
   if (list < 48 || static_cast<std::uint64_t>(list) + 8 > f.size()) return std::nullopt;
   const auto at = static_cast<std::size_t>(list);
   if (text(f.subspan(at, 4)) != "List") return std::nullopt;
-  const auto count = le32(f, at + 4);
+  const auto count = static_cast<std::int32_t>(bytes::readLe32(f, at + 4));
   for (std::int32_t i = 0; i < count && i < 64; ++i) {
     const std::size_t e = at + 8 + static_cast<std::size_t>(i) * 20;
     if (e + 20 > f.size()) break;
     if (text(f.subspan(e, 4)) != id) continue;
-    const auto off = le64(f, e + 4), size = le64(f, e + 12);
+    const auto off = static_cast<std::int64_t>(bytes::readLe64(f, e + 4)), size = static_cast<std::int64_t>(bytes::readLe64(f, e + 12));
     if (off < 0 || size < 0 || static_cast<std::uint64_t>(off) + static_cast<std::uint64_t>(size) > f.size()) return std::nullopt;
     return f.subspan(static_cast<std::size_t>(off), static_cast<std::size_t>(size));
   }
   return std::nullopt;
-}
-
-// &amp; &lt; &gt; &quot; &apos; and numeric references (to UTF-8).
-std::string unescape(std::string_view s) {
-  std::string out;
-  for (std::size_t i = 0; i < s.size(); ++i) {
-    if (s[i] != '&') {
-      out += s[i];
-      continue;
-    }
-    const auto semi = s.find(';', i);
-    if (semi == std::string_view::npos || semi - i > 10) {
-      out += s[i];
-      continue;
-    }
-    const auto ent = s.substr(i + 1, semi - i - 1);
-    std::uint32_t cp = 0;
-    if (ent == "amp") cp = '&';
-    else if (ent == "lt") cp = '<';
-    else if (ent == "gt") cp = '>';
-    else if (ent == "quot") cp = '"';
-    else if (ent == "apos") cp = '\'';
-    else if (!ent.empty() && ent[0] == '#') {
-      const bool hex = ent.size() > 1 && (ent[1] == 'x' || ent[1] == 'X');
-      for (const char c : ent.substr(hex ? 2 : 1)) {
-        const int d = c >= '0' && c <= '9' ? c - '0' : hex && c >= 'a' && c <= 'f' ? c - 'a' + 10 : hex && c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
-        if (d < 0) {
-          cp = 0;
-          break;
-        }
-        cp = cp * (hex ? 16 : 10) + static_cast<std::uint32_t>(d);
-        if (cp > 0x10FFFF) break;
-      }
-    }
-    if (!platform::appendUtf8(out, cp)) {
-      out += s[i];
-      continue;
-    }
-    i = semi;
-  }
-  return out;
 }
 
 // The value of `attr="..."` in the tag starting at `from`.
@@ -102,7 +50,7 @@ std::string attribute(std::string_view xml, std::size_t from, std::string_view a
   if (at == std::string_view::npos) return {};
   const auto v0 = at + key.size();
   const auto v1 = tag.find('"', v0);
-  return v1 == std::string_view::npos ? std::string{} : unescape(tag.substr(v0, v1 - v0));
+  return v1 == std::string_view::npos ? std::string{} : platform::decodeXml(tag.substr(v0, v1 - v0));
 }
 
 }  // namespace

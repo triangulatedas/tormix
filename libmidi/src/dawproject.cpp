@@ -1,4 +1,5 @@
 #include "tormix/midi/dawproject.hpp"
+#include "tormix/platform/files.hpp"
 #include "tormix/platform/levels.hpp"
 
 #include <algorithm>
@@ -328,10 +329,7 @@ std::expected<void, std::string> writeDawProject(const fs::path& file, const Daw
     if (why.empty() && !zip.finish()) why = std::format("cannot write {}", file.string());
   }  // closed before it is moved or taken away
   if (!why.empty()) return failed(std::move(why));
-  std::error_code ec;
-  fs::rename(tmp, file, ec);
-  if (ec) return failed(std::format("{}: {}", file.string(), ec.message()));
-  return {};
+  return platform::replaceFile(tmp, file);
 }
 
 }  // namespace tormix::midi

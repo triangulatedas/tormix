@@ -148,15 +148,7 @@ void RecorderView::rebuildLanes() {
     t.takes.clear();
     for (const auto& k : tt.takes) {
       Track::Box box{k.id, k.begin, k.end, k.pre, k.begin, k.end, {}};
-      std::map<std::pair<int, int>, std::pair<double, int>> on;
-      for (const auto& e : k.events) {
-        if (e.msg.isNoteOn()) on[{e.msg.channel(), e.msg.note()}] = {e.time, e.msg.velocity()};
-        else if (e.msg.isNoteOff())
-          if (auto it = on.find({e.msg.channel(), e.msg.note()}); it != on.end()) {
-            box.notes.push_back({it->second.first, e.time - it->second.first, e.msg.note(), it->second.second});
-            on.erase(it);
-          }
-      }
+      for (const auto& n : midi::pairNotes(k.events)) box.notes.push_back({n.start, n.end - n.start, n.key, n.velocity});
       for (const auto& n : box.notes) box.from = std::min(box.from, n.start), box.to = std::max(box.to, n.start + n.length);
       if (!k.file.empty()) {  // audio: all of its file, also what trimming hides
         box.file = k.file;
@@ -964,10 +956,15 @@ void RecorderView::addSegment(Segment s) {
   segments_.push_back(std::move(s));
 }
 
-double RecorderView::snapSegment(double t) const {
+std::vector<double> RecorderView::snapTargets() const {
   std::vector<double> targets{0.0, playhead_};
   if (markers_.left > 0 || markers_.range()) targets.push_back(markers_.left);
   if (markers_.right > 0) targets.push_back(markers_.right);
+  return targets;
+}
+
+double RecorderView::snapSegment(double t) const {
+  auto targets = snapTargets();
   if (tempo_.bars) targets.push_back(tempo_.timeOfBeat(std::round(tempo_.beatAt(t))));
   const double reach = 8.0 / zoom_;
   double best = reach, out = t;

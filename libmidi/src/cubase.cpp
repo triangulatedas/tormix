@@ -183,7 +183,7 @@ CubaseExport exportCubaseNames(std::string_view xml, const Rig& rig, const std::
         const auto it = std::ranges::find(list, uid, &PortInfo::uniqueId);
         port = it == list.end() ? nullptr : &*it;
       } else {
-        auto sys = trim(xml::decode(id[2].str()));
+        auto sys = trim(platform::decodeXml(id[2].str()));
         port = onlyNamed(list, sys, true);
         listedWin.insert({dir, std::move(sys)});
       }

@@ -24,7 +24,7 @@
 #include <string_view>
 #include <vector>
 
-#include "tormix/mixer/bytes.hpp"
+#include "tormix/platform/bytes.hpp"
 
 namespace tormix::scarlett2 {
 

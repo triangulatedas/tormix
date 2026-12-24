@@ -367,12 +367,7 @@ void App::drawShortcutsTable() {
     static const auto sorted = [] {
       std::vector<const surface::CommandInfo*> v;
       for (const auto& info : surface::kCommands) v.push_back(&info);
-      const auto lower = [](std::string_view t) {
-        std::string out(t);
-        for (auto& ch : out) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        return out;
-      };
-      std::ranges::stable_sort(v, {}, [&](const surface::CommandInfo* i) { return lower(i->label); });
+      std::ranges::stable_sort(v, {}, [&](const surface::CommandInfo* i) { return platform::lower(i->label); });
       return v;
     }();
     for (const auto* infoPtr : sorted) {

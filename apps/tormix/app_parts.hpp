@@ -17,6 +17,7 @@
 #include "tormix/mixer/session.hpp"
 #include "tormix/mixer/soft_model.hpp"
 #include "tormix/surface/layout.hpp"
+#include "tormix/platform/text.hpp"
 #include "ui_common.hpp"
 
 namespace tormix::desktop {
@@ -105,9 +106,7 @@ inline std::optional<MixerSwitch> mixerSwitch(const Param& p, std::optional<std:
   const auto& labels = p.info.enumLabels;
   std::optional<std::size_t> bypass, firstOn;
   for (std::size_t i = 0; i < labels.size(); ++i) {
-    std::string l = labels[i];
-    for (auto& c : l) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    if (!bypass && l.find("bypass") != std::string::npos) bypass = i;
+    if (!bypass && platform::containsNoCase(labels[i], "bypass")) bypass = i;
     else if (!firstOn) firstOn = i;
   }
   if (!bypass || !firstOn) return std::nullopt;
@@ -149,14 +148,6 @@ inline std::vector<std::pair<std::string, std::string>> settingRows(const Device
 
 // A parameter as a person reads it, from the device's own labels: "LED brightness",
 // "Mic / Line 1 gain", "Main: USB 1 level", "Out 3/4 master". The id when nothing names it.
-// "route.adat.10" -> 10, for ordering numbered params; 0 when there is no number.
-inline int trailingNumber(std::string_view id) {
-  const auto dot = id.find_last_of('.');
-  int n = 0;
-  if (dot != std::string_view::npos) std::from_chars(id.data() + dot + 1, id.data() + id.size(), n);
-  return n;
-}
-
 // An import's changes written to the device (Settings > Devices, Import rig): how many went, and
 // the first that didn't ("" when all did). Straight to the session, the mix too while the mixer
 // is off: the device has it when it's turned on.

@@ -54,10 +54,7 @@ std::string sourceLabel(const midi::Rig& rig, const midi::Source& s) {
 }
 
 const midi::Patch* currentPatch(const midi::InstrumentProfile* profile, const midi::Track& t) {
-  if (!profile || t.program < 0) return nullptr;
-  for (const auto& p : profile->patches)
-    if (p.program == t.program && p.bankMsb == t.bankMsb && p.bankLsb == t.bankLsb) return &p;
-  return nullptr;
+  return profile && t.program >= 0 ? profile->patch(t.bankMsb, t.bankLsb, t.program) : nullptr;
 }
 
 std::string patchText(const midi::InstrumentProfile* profile, const midi::Track& t) {

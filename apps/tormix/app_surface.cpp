@@ -219,14 +219,9 @@ surface::SurfaceSnapshot App::surfaceSnapshot(const surface::XTouch& unit) {
       case surface::EncoderMode::Pan: {
         const std::string panA = std::format("mix.main.input.{}.pan", n);
         if (const Channel* pair = devicePair(m, *layout, *ch)) {
-          const std::string panB = std::format("mix.main.input.{}.pan", pair->number);
-          if (session().param(panA) && session().param(panB)) {
-            const bool aFirst = n < pair->number;
-            const float l = session().getFloat(aFirst ? panA : panB).value_or(0.0f);
-            const float r = session().getFloat(aFirst ? panB : panA).value_or(1.0f);
-            const float w = surface::widthFromPans(l, r);
-            s.knob = w;
-            s.knobText = std::format("W{:.0f}%", static_cast<double>(w * 100.0f));
+          if (const auto w = stereoWidth(std::min(n, pair->number), std::max(n, pair->number))) {
+            s.knob = *w;
+            s.knobText = std::format("W{:.0f}%", static_cast<double>(*w * 100.0f));
           }
         } else if (session().param(panA)) {
           const float p = session().getFloat(panA).value_or(0.5f);
@@ -448,15 +443,8 @@ void App::applySurface(const surface::SurfaceAction& a) {
             break;
           }
           const int first = std::min(ch, partner->number), second = std::max(ch, partner->number);
-          const auto panL = std::format("mix.main.input.{}.pan", first), panR = std::format("mix.main.input.{}.pan", second);
-          if (!session().param(panL) || !session().param(panR)) break;
-          const float w0 = surface::widthFromPans(session().getFloat(panL).value_or(0.0f), session().getFloat(panR).value_or(1.0f));
-          const float w = push ? 1.0f : std::clamp(w0 + 0.02f * static_cast<float>(a.delta), 0.0f, 1.0f);
-          const auto [l, r] = surface::pansForWidth(w);
-          setParam(panL, l);
-          setParam(panR, r);
-          for (const int c : {first, second})
-            if (const auto id = std::format("input.{}.x.stereopan", c); session().param(id)) setParam(id, w);
+          if (const auto now = stereoWidth(first, second))
+            setStereoWidth(first, second, push ? 1.0f : std::clamp(*now + 0.02f * static_cast<float>(a.delta), 0.0f, 1.0f));
           break;
         }
         case surface::EncoderMode::Track: {

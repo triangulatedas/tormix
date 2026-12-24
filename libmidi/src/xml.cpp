@@ -29,36 +29,6 @@ std::size_t tagEnd(std::string_view s, std::size_t lt) {
 
 }  // namespace
 
-std::string decode(std::string_view s) {
-  std::string out;
-  for (std::size_t i = 0; i < s.size(); ++i) {
-    if (s[i] != '&') {
-      out += s[i];
-      continue;
-    }
-    const auto semi = s.find(';', i);
-    if (semi == std::string_view::npos) {
-      out += s[i];
-      continue;
-    }
-    const auto e = s.substr(i + 1, semi - i - 1);
-    if (e == "amp") out += '&';
-    else if (e == "lt") out += '<';
-    else if (e == "gt") out += '>';
-    else if (e == "quot") out += '"';
-    else if (e == "apos") out += '\'';
-    else if (e.starts_with('#')) {
-      unsigned cp = 0;
-      const bool hex = e.size() > 1 && (e[1] == 'x' || e[1] == 'X');
-      const auto digits = e.substr(hex ? 2 : 1);
-      std::from_chars(digits.data(), digits.data() + digits.size(), cp, hex ? 16 : 10);
-      if (!platform::appendUtf8(out, cp)) out.append(s.substr(i, semi - i + 1));  // no character: left as it is
-    } else out.append(s.substr(i, semi - i + 1));
-    i = semi;
-  }
-  return out;
-}
-
 std::optional<Node> parse(std::string_view s) {
   Node root;
   std::vector<Node*> stack{&root};
@@ -66,7 +36,7 @@ std::optional<Node> parse(std::string_view s) {
   while (i < s.size()) {
     const auto lt = s.find('<', i);
     if (lt == std::string_view::npos) break;
-    stack.back()->text += decode(s.substr(i, lt - i));
+    stack.back()->text += platform::decodeXml(s.substr(i, lt - i));
     if (s.substr(lt, 4) == "<!--") {
       const auto end = s.find("-->", lt);
       i = end == std::string_view::npos ? s.size() : end + 3;
@@ -100,7 +70,7 @@ std::optional<Node> parse(std::string_view s) {
       if (q == std::string_view::npos) break;
       const auto qe = tag.find(tag[q], q + 1);
       if (qe == std::string_view::npos) break;
-      node.attr[key] = decode(tag.substr(q + 1, qe - q - 1));
+      node.attr[key] = platform::decodeXml(tag.substr(q + 1, qe - q - 1));
       a = qe + 1;
     }
     stack.back()->kids.push_back(std::move(node));

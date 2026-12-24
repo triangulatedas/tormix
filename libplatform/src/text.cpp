@@ -23,6 +23,30 @@ std::string_view trim(std::string_view s) {
   return s;
 }
 
+std::string collapseSpaces(std::string_view s) {
+  std::string out;
+  for (const char c : s) {
+    if (c == ' ' && (out.empty() || out.back() == ' ')) continue;
+    out.push_back(c);
+  }
+  if (!out.empty() && out.back() == ' ') out.pop_back();
+  return out;
+}
+
+int firstNumber(std::string_view label) {
+  int n = 0;
+  if (const auto at = label.find_first_of("0123456789"); at != std::string_view::npos)
+    std::from_chars(label.data() + at, label.data() + label.size(), n);
+  return n;
+}
+
+int trailingNumber(std::string_view id) {
+  int n = 0;
+  if (const auto dot = id.find_last_of('.'); dot != std::string_view::npos)
+    std::from_chars(id.data() + dot + 1, id.data() + id.size(), n);
+  return n;
+}
+
 bool containsNoCase(std::string_view text, std::string_view part) {
   if (part.empty()) return true;
   return !std::ranges::search(text, part, [](char a, char b) { return lowerChar(a) == lowerChar(b); }).empty();
@@ -76,6 +100,28 @@ bool appendUtf8(std::string& out, std::uint32_t codePoint) {
     tail(0);
   }
   return true;
+}
+
+std::string decodeXml(std::string_view s) {
+  // The character of an entity's name ("amp", "#228", "#xE4"); 0 when it isn't one.
+  const auto character = [](std::string_view name) -> std::uint32_t {
+    if (name == "amp") return '&';
+    if (name == "lt") return '<';
+    if (name == "gt") return '>';
+    if (name == "quot") return '"';
+    if (name == "apos") return '\'';
+    if (!name.starts_with('#')) return 0;
+    const bool hex = name.starts_with("#x") || name.starts_with("#X");
+    const auto code = parseUnsigned(name.substr(hex ? 2 : 1), hex ? 16 : 10);
+    return code && *code <= 0x10FFFF ? static_cast<std::uint32_t>(*code) : 0;
+  };
+  std::string out;
+  for (std::size_t i = 0; i < s.size(); ++i) {
+    const auto end = s[i] == '&' ? s.find(';', i) : std::string_view::npos;
+    if (end != std::string_view::npos && appendUtf8(out, character(s.substr(i + 1, end - i - 1)))) i = end;
+    else out += s[i];
+  }
+  return out;
 }
 
 std::string localTime(const char* format) {

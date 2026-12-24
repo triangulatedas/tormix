@@ -1,4 +1,5 @@
 #include "tormix/quantum/model.hpp"
+#include "tormix/platform/text.hpp"
 
 #include <algorithm>
 #include <array>
@@ -97,16 +98,6 @@ std::vector<std::string_view> split(std::string_view s, char sep, std::size_t ma
   return parts;
 }
 
-std::string collapseSpaces(std::string_view s) {
-  std::string out;
-  for (char c : s) {
-    if (c == ' ' && (out.empty() || out.back() == ' ')) continue;
-    out.push_back(c);
-  }
-  while (!out.empty() && out.back() == ' ') out.pop_back();
-  return out;
-}
-
 std::string busCanonical(std::string_view busId, std::string_view key) {
   if (auto s = lookup(kBusKeys, key, true)) return std::format("mix.{}.{}", busId, *s);
   return std::format("mix.{}.x.{}", busId, key);
@@ -150,7 +141,7 @@ void addParams(DeviceModel& model, std::string_view nativePrefix, const json& no
       p.value = raw.is_boolean() ? (raw.get<bool>() ? 1.0f : 0.0f) : raw.get<float>();
       if (strings.contains(key) && strings[key].is_array()) {
         p.info.kind = ParamKind::Enum;
-        for (const auto& label : strings[key]) p.info.enumLabels.push_back(collapseSpaces(label.get<std::string>()));
+        for (const auto& label : strings[key]) p.info.enumLabels.push_back(platform::collapseSpaces(label.get<std::string>()));
       } else if (contains(kToggleKeys, key)) {
         p.info.kind = ParamKind::Toggle;
       } else {
@@ -325,8 +316,8 @@ std::expected<DeviceModel, Error> buildModel(const json& sync, DeviceInfo info) 
     Channel ch;
     ch.number = n;
     ch.id = std::format("input.{}", n);
-    ch.hardwareLabel = collapseSpaces(values.value("chnum", std::string{}));
-    ch.userLabel = collapseSpaces(values.value("username", std::string{}));
+    ch.hardwareLabel = platform::collapseSpaces(values.value("chnum", std::string{}));
+    ch.userLabel = platform::collapseSpaces(values.value("username", std::string{}));
     if (ch.userLabel == ch.hardwareLabel) ch.userLabel.clear();
     ch.kind = kindFromLabel(ch.hardwareLabel);
     if (values.value("link", 0.0) >= 0.5) ch.stereoPartner = values.value("linkmaster", 0.0) >= 0.5 ? n + 1 : n - 1;
@@ -334,10 +325,10 @@ std::expected<DeviceModel, Error> buildModel(const json& sync, DeviceInfo info) 
   }
 
   auto busHardware = [](const json& node) {
-    return collapseSpaces(node.value("values", json::object()).value("chnum", std::string{}));
+    return platform::collapseSpaces(node.value("values", json::object()).value("chnum", std::string{}));
   };
   auto busLabel = [&](const json& node) {
-    auto label = collapseSpaces(node.value("values", json::object()).value("username", std::string{}));
+    auto label = platform::collapseSpaces(node.value("values", json::object()).value("username", std::string{}));
     return label.empty() ? busHardware(node) : label;
   };
 

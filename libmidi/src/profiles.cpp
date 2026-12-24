@@ -19,6 +19,12 @@ std::span<const EmbeddedFile> embeddedProfiles();
 
 namespace tormix::midi {
 
+const Patch* InstrumentProfile::patch(int bankMsb, int bankLsb, int program) const {
+  const auto it = std::ranges::find_if(
+      patches, [&](const Patch& p) { return p.program == program && p.bankMsb == bankMsb && p.bankLsb == bankLsb; });
+  return it == patches.end() ? nullptr : &*it;
+}
+
 namespace {
 
 // General MIDI Level 1 sound set, programs 1..128, in families of 8.

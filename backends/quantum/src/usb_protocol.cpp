@@ -5,7 +5,7 @@
 #include <functional>
 #include <format>
 
-#include "tormix/mixer/bytes.hpp"
+#include "tormix/platform/bytes.hpp"
 
 namespace tormix::quantum::usb {
 

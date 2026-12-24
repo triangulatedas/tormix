@@ -395,6 +395,8 @@ class RecorderView {
   void pasteMenuItem();    // "Paste here" in a right-click menu
   void combineSegments();
   void setAsComp(const std::string& track, int take);
+  // What everything snaps to: 0:00, the playhead and the markers.
+  [[nodiscard]] std::vector<double> snapTargets() const;
   double snapSegment(double t) const;
   // Where each track's lanes are this frame (screen y), for dragging takes onto another track.
   struct LaneSpan {

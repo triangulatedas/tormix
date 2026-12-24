@@ -16,6 +16,11 @@ namespace tormix::platform {
 // one removed; the error names the file and the reason.
 std::expected<void, std::string> writeFileAtomic(const std::filesystem::path& file, std::string_view text);
 
+// Puts `written`, a finished file next to `file`, in its place: flushed to the disk, then
+// renamed over it. For files other code writes (a sound, a zip). On failure `file` is untouched
+// and `written` removed.
+std::expected<void, std::string> replaceFile(const std::filesystem::path& written, const std::filesystem::path& file);
+
 // The whole file, or why it couldn't be read.
 std::expected<std::string, std::string> readFile(const std::filesystem::path& file);
 

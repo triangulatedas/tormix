@@ -643,12 +643,7 @@ void MidiView::drawLoadedParts(midi::Track& t, const midi::InstrumentProfile& pr
   bool showOthers = false;
   auto drawPart = [&](const midi::integra::Part* p) {
     const bool mine = p->channel == ch;
-    const midi::Patch* tone = nullptr;
-    for (const auto& pt : profile.patches)
-      if (pt.bankMsb == p->bankMsb && pt.bankLsb == p->bankLsb && pt.program == p->program) {
-        tone = &pt;
-        break;
-      }
+    const midi::Patch* tone = profile.patch(p->bankMsb, p->bankLsb, p->program);
     const std::string toneName =
         tone ? tone->name : std::format("{}/{} #{}", p->bankMsb, p->bankLsb, p->program + 1);
     const std::string row = std::format("ch {:<2}  {}{}", p->channel, toneName, p->level == 0 ? "  (level 0)" : "");

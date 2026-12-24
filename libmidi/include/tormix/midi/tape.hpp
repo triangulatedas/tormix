@@ -464,6 +464,8 @@ class Tape {
   void placeInClip(TapeTrack& t, TapeTake& k, int lane);
   std::pair<std::string, int> lastTake_;
 
+  // An edit is done: it can be undone, and the tracks are new. Returns true, for the edit to return.
+  bool edited(std::vector<TapeTrack> before);
   void saveUndo(std::vector<TapeTrack> before, std::string removed = {}, double quarters = 0);
   TapeTake* findTake(const std::string& track, int take, TapeTrack** t = nullptr);
   static bool recordable(const Message& m);

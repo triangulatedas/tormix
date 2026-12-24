@@ -22,6 +22,16 @@ namespace {
 std::string reason() { return std::generic_category().message(errno); }
 
 #if !defined(_WIN32)
+// Flushes what was written to `fd` to the disk.
+bool flush(int fd) {
+#if defined(__APPLE__)
+  // fsync only reaches the drive's cache on macOS; F_FULLFSYNC reaches the medium. Some file
+  // systems (network, FAT) don't support it: fall back to fsync.
+  if (::fcntl(fd, F_FULLFSYNC) == 0) return true;
+#endif
+  return ::fsync(fd) == 0;
+}
+
 // Writes all of `text` to `fd` and flushes it to the disk.
 bool writeAll(int fd, std::string_view text) {
   while (!text.empty()) {
@@ -32,12 +42,7 @@ bool writeAll(int fd, std::string_view text) {
     }
     text.remove_prefix(static_cast<std::size_t>(n));
   }
-#if defined(__APPLE__)
-  // fsync only reaches the drive's cache on macOS; F_FULLFSYNC reaches the medium. Some file
-  // systems (network, FAT) don't support it: fall back to fsync.
-  if (::fcntl(fd, F_FULLFSYNC) == 0) return true;
-#endif
-  return ::fsync(fd) == 0;
+  return flush(fd);
 }
 #endif
 
@@ -71,6 +76,26 @@ std::expected<void, std::string> writeFileAtomic(const std::filesystem::path& fi
   std::filesystem::rename(tmp, file, ec);  // atomic replace
   if (ec) return fail(ec.message());
   return {};
+}
+
+std::expected<void, std::string> replaceFile(const std::filesystem::path& written, const std::filesystem::path& file) {
+  std::string why;
+#if !defined(_WIN32)
+  if (const int fd = ::open(written.c_str(), O_RDONLY | O_CLOEXEC); fd < 0) {
+    why = reason();
+  } else {
+    if (!flush(fd)) why = reason();
+    ::close(fd);
+  }
+#endif
+  std::error_code ec;
+  if (why.empty()) {
+    std::filesystem::rename(written, file, ec);
+    if (!ec) return {};
+    why = ec.message();
+  }
+  std::filesystem::remove(written, ec);
+  return std::unexpected(std::format("cannot write {}: {}", tildePath(file), why));
 }
 
 std::expected<std::string, std::string> readFile(const std::filesystem::path& file) {

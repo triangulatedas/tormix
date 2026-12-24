@@ -2,6 +2,7 @@
 #if defined(__linux__)
 #include <poll.h>
 #endif
+#include "tormix/platform/files.hpp"
 #include "tormix/platform/paths.hpp"
 #include "tormix/platform/text.hpp"
 
@@ -733,13 +734,7 @@ std::expected<void, std::string> Instrument::savePreset(const std::filesystem::p
       return std::unexpected(std::format("{} didn't give its settings", d.name));
     }
   }
-  std::filesystem::rename(tmp, file, ec);
-  if (ec) {
-    const auto why = ec.message();
-    std::filesystem::remove(tmp, ec);
-    return std::unexpected(std::format("can't write {}: {}", file.string(), why));
-  }
-  return {};
+  return platform::replaceFile(tmp, file);
 }
 
 std::vector<std::filesystem::path> Instrument::presets() const { return presetsOf(impl_->vendor, impl_->name); }

@@ -39,6 +39,9 @@ struct InstrumentProfile {
   bool programChange = true;
   Bank bank = Bank::MsbLsb;   // which bank select messages it understands
   std::vector<Patch> patches;
+
+  // The patch with that bank and program, null when there is none.
+  [[nodiscard]] const Patch* patch(int bankMsb, int bankLsb, int program) const;
   std::map<int, std::string> drumNotes;  // note -> name, for the drum channel
   std::map<int, std::string> ccNames;    // e.g. 74 = "Cutoff", for later knob mapping
 

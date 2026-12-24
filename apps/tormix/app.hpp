@@ -230,6 +230,10 @@ class App {
   void drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& ch, float height);
   void drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& a, const Channel& b,
                            float height);
+  // A strip's lower part: mute, solo, record, the fader and its value. `partner`: the other channel
+  // shown in the same strip, linked in the hardware or in software.
+  void drawFaderSection(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& ch, const Channel* partner,
+                        float w, ImU32 accent, const std::string& blocked);
   // `partner`: the other channel of a hardware-linked pair shown in the same strip.
   void drawPreamp(const Channel& ch, float width, const Channel* partner = nullptr);
   // An analog input with a working preamp (gain, 48V, pad). The Quantum's line inputs have a
@@ -243,6 +247,9 @@ class App {
   // Channels fed by another device's outputs (a DeviceLink): that output's level and source.
   void drawLinkMeters(const Channel& ch, const Channel* partner, float width);
   void drawPan(const Channel& ch, float width, bool enabled);
+  // The width of a hardware-linked pair (nullopt without pans), and setting it: both pans.
+  [[nodiscard]] std::optional<float> stereoWidth(int first, int second) const;
+  void setStereoWidth(int first, int second, float width);
   void drawWidth(const Channel& ch, float width, bool enabled);  // hardware-linked pair
   void drawLinkButton(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& ch, float size);
   void drawMixStrip(const DeviceModel& m, surface::DeviceLayout& layout, float height);

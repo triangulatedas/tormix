@@ -189,13 +189,12 @@ std::shared_ptr<SoftMixer> find(std::string_view device) {
 
 bool wantsInputs(std::string_view setting) {
   std::lock_guard lock(mutex);
-  for (const auto& [name, e] : entries) {
-    if (!e.mixer || !e.mixer->mixing()) continue;
-    // As Output::open() picks: the system output, the exact name, or part of it.
-    const bool match = setting.empty() ? e.isDefault : matchDevice(name, setting);
-    if (match) return true;
-  }
-  return false;
+  const auto mixing = [](const auto& entry) { return entry.second.mixer && entry.second.mixer->mixing(); };
+  // As Output::open() picks: the system output, the exact name, or part of it.
+  if (const auto exact = entries.find(setting); exact != entries.end()) return mixing(*exact);
+  return std::ranges::any_of(entries, [&](const auto& entry) {
+    return mixing(entry) && (setting.empty() ? entry.second.isDefault : matchDevice(entry.first, setting));
+  });
 }
 
 unsigned generation() { return gen.load(); }

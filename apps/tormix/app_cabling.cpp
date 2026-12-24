@@ -85,7 +85,7 @@ std::vector<RigJack> outputJacks(const DeviceModel& m) {
   std::map<std::string, std::vector<std::string>> groups;
   for (const auto& [id, prm] : m.params)
     if (id.starts_with("route.") && !id.starts_with("route.mixer.") && !id.starts_with("route.usb.") && !prm.info.group.empty() &&
-        trailingNumber(id) > 0)
+        platform::trailingNumber(id) > 0)
       groups[id.substr(0, id.find_last_of('.') + 1)].push_back(id);
   // "Line out 1 (Monitor L)" -> "Line out 1": the jack, not what the user calls it.
   auto plain = [](std::string label) {
@@ -94,7 +94,7 @@ std::vector<RigJack> outputJacks(const DeviceModel& m) {
   };
   std::vector<RigJack> out;
   for (auto& [prefix, ids] : groups) {
-    std::ranges::sort(ids, {}, [](const std::string& x) { return trailingNumber(x); });
+    std::ranges::sort(ids, {}, [](const std::string& x) { return platform::trailingNumber(x); });
     const auto* f = m.find(ids.front());
     const auto* l = m.find(ids.back());
     out.push_back({prefix, f && l && !f->info.label.empty() ? rangeLabel(plain(f->info.label), plain(l->info.label)) : prefix,

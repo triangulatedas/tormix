@@ -1,5 +1,5 @@
 #include "tormix/quantum/ucnet.hpp"
-#include "tormix/mixer/bytes.hpp"
+#include "tormix/platform/bytes.hpp"
 
 #include <algorithm>
 #include <array>

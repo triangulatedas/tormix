@@ -1,4 +1,5 @@
 #include "tormix/platform/processes.hpp"
+#include "tormix/platform/text.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -19,11 +20,6 @@
 namespace tormix::platform {
 
 namespace {
-
-std::string lower(std::string s) {
-  std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return s;
-}
 
 std::string baseName(const std::string& path) {
   auto pos = path.find_last_of("/\\");

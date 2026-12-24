@@ -303,9 +303,7 @@ double RecorderView::snapDrag(const Drag& d, double mouse) {
   std::vector<double> edges;  // the dragged take's edges where the mouse puts them
   if (d.kind != Drag::Kind::TrimEnd) edges.push_back(d.begin + by);
   if (d.kind != Drag::Kind::TrimBegin) edges.push_back(d.end + by);
-  std::vector<double> targets{0.0, playhead_};
-  if (markers_.left > 0 || markers_.range()) targets.push_back(markers_.left);
-  if (markers_.right > 0) targets.push_back(markers_.right);
+  auto targets = snapTargets();
   for (const auto& t : tracks_)
     for (const auto& k : t.takes) {
       if (t.id == d.track && (k.id == d.take || (d.kind == Drag::Kind::MoveClip && k.clip == d.clip))) continue;

@@ -14,6 +14,15 @@ namespace tormix::platform {
 // Without leading and trailing whitespace (space, tab, CR, LF, FF, VT).
 [[nodiscard]] std::string_view trim(std::string_view s);
 
+// Runs of spaces as one, none at either end: devices pad their names ("ADAT  13").
+[[nodiscard]] std::string collapseSpaces(std::string_view s);
+
+// The first number in a label ("USB 3/4" -> 3); 0 when there is none.
+[[nodiscard]] int firstNumber(std::string_view label);
+
+// The number an id ends with ("route.adat.10" -> 10), for ordering; 0 when there is none.
+[[nodiscard]] int trailingNumber(std::string_view id);
+
 // Whether `text` contains `part`, ignoring ASCII case. An empty `part` is contained.
 [[nodiscard]] bool containsNoCase(std::string_view text, std::string_view part);
 
@@ -35,6 +44,10 @@ namespace tormix::platform {
 // Appends the character `codePoint` as UTF-8. False, and nothing appended, for one that isn't a
 // character (0, a surrogate, past U+10FFFF).
 bool appendUtf8(std::string& out, std::uint32_t codePoint);
+
+// XML text with its entities (&amp; &lt; &gt; &quot; &apos; and numeric references) as the
+// characters they stand for; anything else after an '&' is left as it is.
+[[nodiscard]] std::string decodeXml(std::string_view s);
 
 // The local time now, as strftime() writes it with `format` ("%Y-%m-%d %H:%M").
 [[nodiscard]] std::string localTime(const char* format);

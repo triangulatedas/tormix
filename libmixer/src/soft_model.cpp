@@ -71,10 +71,52 @@ PairedChanges pairedChanges(const DeviceModel& m, std::string_view paramId, cons
   return out;
 }
 
+void setWithPair(DeviceModel& m, std::string_view paramId, const ParamValue& value, const PutParam& put) {
+  put(std::string(paramId), value);
+  const auto paired = pairedChanges(m, paramId, value);
+  for (const auto& [id, v] : paired.writes) put(id, v);
+  if (paired.linked) m.refreshStereoPairs();
+  m.refreshLabel(paramId);
+}
+
 ScenesEvent scenesEvent(const std::string& deviceId, const Scenes& scenes) {
   ScenesEvent ev{deviceId, {}};
   for (const auto& [name, snap] : scenes) ev.scenes.push_back(name);
   return ev;
 }
+
+namespace scenes {
+
+void store(Scenes& all, std::string_view name, const DeviceModel& m, const std::function<bool(const Param&)>& keeps,
+           EventQueue<BackendEvent>& events) {
+  auto& snap = all[std::string(name)];
+  snap.clear();
+  for (const auto& [id, p] : m.params)
+    if (keeps(p)) snap[id] = p.value;
+  events.push(SceneEvent{m.info.id, SceneEvent::Kind::Stored, std::string(name)});
+  events.push(scenesEvent(m.info.id, all));
+}
+
+std::expected<void, Error> recall(const Scenes& all, std::string_view name, DeviceModel& m, const PutParam& put,
+                                  EventQueue<BackendEvent>& events) {
+  const auto it = all.find(std::string(name));
+  if (it == all.end()) return std::unexpected(Error{Error::Code::NotFound, "no such scene"});
+  for (const auto& [id, v] : it->second)
+    if (m.find(id)) put(id, v);
+  m.refreshStereoPairs();
+  for (const auto& [id, v] : it->second) m.refreshLabel(id);
+  events.push(SceneEvent{m.info.id, SceneEvent::Kind::Recalled, std::string(name)});
+  return {};
+}
+
+std::expected<void, Error> remove(Scenes& all, std::string_view name, const DeviceModel& m,
+                                  EventQueue<BackendEvent>& events) {
+  if (!all.erase(std::string(name))) return std::unexpected(Error{Error::Code::NotFound, "no such scene"});
+  events.push(SceneEvent{m.info.id, SceneEvent::Kind::Deleted, std::string(name)});
+  events.push(scenesEvent(m.info.id, all));
+  return {};
+}
+
+}  // namespace scenes
 
 }  // namespace tormix
