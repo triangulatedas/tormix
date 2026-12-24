@@ -302,107 +302,164 @@ void App::letGo(const std::string& strip) {
   held_.erase(it);
 }
 
+// The aux mix's level, by steps.
+void App::nudgeAuxLevel(int steps, const DeviceModel& m, const surface::DeviceLayout& layout) {
+  const auto aux = auxMix(m, layout);
+  if (aux.empty()) return;
+  const auto id = std::format("mix.{}.level", aux);
+  if (!session().param(id)) return;
+  const float v = std::clamp(session().getFloat(id).value_or(0.0f) + 0.01f * static_cast<float>(steps), 0.0f, 1.0f);
+  setParam(id, v);
+}
+
+void App::recallSceneNumber(int n, const DeviceModel* model, surface::DeviceLayout* layout) {
+  const auto& scenes = session().scenes();
+  if (!model || !model->caps.scenes) {
+    status_ = std::format("F{}: {} has no scenes", n + 1, model ? model->info.name : std::string("no mixer connected"));
+  } else if (scenes.empty()) {
+    (void)session().requestScenes();  // the list comes as an event
+    status_ = "Reading the mixer's scenes ... press again";
+  } else if (n < static_cast<int>(scenes.size())) {
+    recallScene(*model, *layout, scenes[static_cast<std::size_t>(n)]);
+  }
+}
+
+// The actions that aren't a channel strip's. False: another.
+bool App::applySurfaceGlobal(const surface::SurfaceAction& a, const DeviceModel* model, surface::DeviceLayout* layout) {
+  using K = surface::SurfaceAction::Kind;
+  switch (a.kind) {
+    case K::Command:
+      commandFrom_ = CommandFrom::Surface;
+      run(a.command, model, layout);
+      commandFrom_ = CommandFrom::Other;
+      return true;
+    case K::WindRelease: recorder_.windRelease(); return true;
+    case K::Record:  // a strip's REC: mark its track to record
+      if (a.page == surface::SurfacePage::MidiTracks) recorder_.toggleRecordMark(a.strip);
+      else if (model && layout) toggleChannelRecord(*model, *layout, std::stoi(a.strip));
+      return true;
+    // The jog wheel in the recorder: free, half a second a click; in bars, a beat (Shift: finer).
+    case K::Scrub: recorder_.jog(a.delta, a.value > 0.5f); return true;
+    // ... in zoom mode: around the playhead.
+    case K::Zoom: recorder_.zoomBy(std::pow(a.value > 0.5f ? 1.03 : 1.15, a.delta)); return true;
+    case K::JogMode:
+      recorder_.note(a.value > 1.5f   ? "Jog wheel: the selected track's sound, as you turn (push: the playhead)"
+                     : a.value > 0.5f ? "Jog wheel: zoom (ZOOM: the playhead; a keyboard's jog push: sounds)"
+                                      : "Jog wheel: the playhead");
+      return true;
+    case K::SoundBrowse: midi_->browseSelectedSound(a.delta, a.value > 0.5f); return true;
+    case K::SoundLoad: midi_->loadSelectedSound(); return true;
+    case K::AuxLevel:
+      if (model && layout) nudgeAuxLevel(a.delta, *model, *layout);
+      return true;
+    case K::RecallPerformance: midi_->recallFromSurface(a.delta); return true;
+    case K::RecallSlot: status_ = midi_->recallSoundSlot(a.delta); return true;
+    case K::StoreSlot: status_ = midi_->storeSoundSlot(a.delta); return true;
+    case K::RecallScene: recallSceneNumber(a.delta, model, layout); return true;
+    default: return false;
+  }
+}
+
+// Begins or sets an edit on this value (with its software-linked partner); letGo ends it.
+void App::surfaceEdit(const surface::SurfaceAction& a, surface::SurfaceAction::Kind k, float v, const std::string& id,
+                      const DeviceModel& m, const surface::DeviceLayout& layout) {
+  using K = surface::SurfaceAction::Kind;
+  auto ids = surface::linkedTargets(layout, m, id);
+  if (k == K::FaderRelease || k == K::MasterRelease) return;
+  if (k == K::FaderTouch || k == K::MasterTouch) {
+    const std::string strip = k == K::MasterTouch ? std::string{} : a.strip;
+    letGo(strip);
+    for (const auto& i : ids) session().beginEdit(i);
+    held_[strip] = {devices_.focused().backend, std::move(ids)};
+    return;
+  }
+  for (const auto& i : ids) setParam(i, v);
+}
+
+// An encoder turned by its steps, or pushed: to `pushTo`.
+void App::nudge(const surface::SurfaceAction& a, const DeviceModel& m, const surface::DeviceLayout& layout,
+                const std::string& id, float step, float pushTo) {
+  using K = surface::SurfaceAction::Kind;
+  if (!session().param(id)) return;
+  const float v = a.kind == K::EncoderPush
+                      ? pushTo
+                      : std::clamp(session().getFloat(id).value_or(0.0f) + step * static_cast<float>(a.delta), 0.0f, 1.0f);
+  for (const auto& i : surface::linkedTargets(layout, m, id)) setParam(i, v);
+}
+
+void App::encoderPan(const surface::SurfaceAction& a, const DeviceModel& m, const surface::DeviceLayout& layout,
+                     const Channel& channel) {
+  const bool push = a.kind == surface::SurfaceAction::Kind::EncoderPush;
+  const int ch = channel.number;
+  const Channel* partner = devicePair(m, layout, channel);
+  const std::string panA = std::format("mix.main.input.{}.pan", ch);
+  if (!partner) {
+    if (session().param(panA)) {
+      const float v = push ? 0.5f : std::clamp(session().getFloat(panA).value_or(0.5f) + 0.01f * static_cast<float>(a.delta), 0.0f, 1.0f);
+      setParam(panA, v);
+    }
+    return;
+  }
+  const int first = std::min(ch, partner->number), second = std::max(ch, partner->number);
+  if (const auto now = stereoWidth(first, second))
+    setStereoWidth(first, second, push ? 1.0f : std::clamp(*now + 0.02f * static_cast<float>(a.delta), 0.0f, 1.0f));
+}
+
+void App::encoderTrack(const surface::SurfaceAction& a, const DeviceModel& m, const surface::DeviceLayout& layout,
+                       const Channel& channel) {
+  const bool push = a.kind == surface::SurfaceAction::Kind::EncoderPush;
+  const int ch = channel.number;
+  const std::string in = std::format("input.{}", ch);
+  if (hasPreamp(ch, channel.kind)) {
+    if (!push) setParam(in + ".gain", std::clamp(session().getFloat(in + ".gain").value_or(0.0f) +
+                                                               static_cast<float>(a.delta) / 150.0f, 0.0f, 1.0f));
+  } else if (hasTrim(ch, channel.kind)) {
+    nudge(a, m, layout, in + ".trim", 1.0f / 96.0f, 0.5f);  // trim: push = 0 dB
+  }
+}
+
+void App::encoderSend(const surface::SurfaceAction& a, const DeviceModel& m, const surface::DeviceLayout& layout,
+                      const Channel& channel) {
+  const bool push = a.kind == surface::SurfaceAction::Kind::EncoderPush;
+  const auto routes = activeRoutes(m, layout);
+  if (push) {  // next aux
+    if (routes.empty()) return;
+    auto it = std::ranges::find_if(routes, [&](const Mix* x) { return x->id == sendAux_; });
+    sendAux_ = (it == routes.end() || it + 1 == routes.end()) ? routes.front()->id : (*(it + 1))->id;
+    status_ = std::format("X-Touch sends to {}", sendAux(m, layout)->label);
+    return;
+  }
+  if (const auto* aux = sendAux(m, layout)) nudge(a, m, layout, std::format("mix.{}.input.{}.level", aux->id, channel.number), 0.01f, 0.0f);
+}
+
+void App::applyEncoder(const surface::SurfaceAction& a, const DeviceModel& m, const surface::DeviceLayout& layout) {
+  const auto* channel = m.input(std::stoi(a.strip));
+  if (!channel) return;
+  switch (a.mode) {
+    case surface::EncoderMode::Pan: encoderPan(a, m, layout, *channel); break;
+    case surface::EncoderMode::Track: encoderTrack(a, m, layout, *channel); break;
+    case surface::EncoderMode::Send: encoderSend(a, m, layout, *channel); break;
+    default: break;
+  }
+}
+
 void App::applySurface(const surface::SurfaceAction& a) {
   using K = surface::SurfaceAction::Kind;
   if (a.kind == K::MasterRelease) letGo({});
   if (a.kind == K::FaderRelease && a.page == surface::SurfacePage::Inputs) letGo(a.strip);
   const auto& model = session().model();
   auto* layout = model ? &layouts_.forDevice(model->info.id) : nullptr;
-  if (a.kind == K::Command) {
-    commandFrom_ = CommandFrom::Surface;
-    run(a.command, model ? &*model : nullptr, layout);
-    commandFrom_ = CommandFrom::Other;
-    return;
-  }
-  if (a.kind == K::WindRelease) {
-    recorder_.windRelease();
-    return;
-  }
-  if (a.kind == K::Record) {
-    // A strip's REC: mark its track to record. Mixer channels as audio tracks come later.
-    if (a.page == surface::SurfacePage::MidiTracks) recorder_.toggleRecordMark(a.strip);
-    else if (model && layout) toggleChannelRecord(*model, *layout, std::stoi(a.strip));
-    return;
-  }
-  if (a.kind == K::Scrub) {  // the jog wheel in the recorder: free, half a second a click; in bars, a beat (Shift: finer)
-    recorder_.jog(a.delta, a.value > 0.5f);
-    return;
-  }
-  if (a.kind == K::Zoom) {  // the jog wheel in zoom mode: around the playhead
-    recorder_.zoomBy(std::pow(a.value > 0.5f ? 1.03 : 1.15, a.delta));
-    return;
-  }
-  if (a.kind == K::JogMode) {
-    recorder_.note(a.value > 1.5f   ? "Jog wheel: the selected track's sound, as you turn (push: the playhead)"
-                   : a.value > 0.5f ? "Jog wheel: zoom (ZOOM: the playhead; a keyboard's jog push: sounds)"
-                                    : "Jog wheel: the playhead");
-    return;
-  }
-  if (a.kind == K::SoundBrowse) {
-    midi_->browseSelectedSound(a.delta, a.value > 0.5f);
-    return;
-  }
-  if (a.kind == K::SoundLoad) {
-    midi_->loadSelectedSound();
-    return;
-  }
-  if (a.kind == K::AuxLevel) {
-    if (!model || !layout) return;
-    const auto aux = auxMix(*model, *layout);
-    if (aux.empty()) return;
-    const auto id = std::format("mix.{}.level", aux);
-    if (!session().param(id)) return;
-    const float v = std::clamp(session().getFloat(id).value_or(0.0f) + 0.01f * static_cast<float>(a.delta), 0.0f, 1.0f);
-    setParam(id, v);
-    return;
-  }
-  if (a.kind == K::RecallPerformance) {
-    midi_->recallFromSurface(a.delta);
-    return;
-  }
-  if (a.kind == K::RecallSlot) {
-    status_ = midi_->recallSoundSlot(a.delta);
-    return;
-  }
-  if (a.kind == K::StoreSlot) {
-    status_ = midi_->storeSoundSlot(a.delta);
-    return;
-  }
-  if (a.kind == K::RecallScene) {
-    const auto& scenes = session().scenes();
-    if (!model || !model->caps.scenes) {
-      status_ = std::format("F{}: {} has no scenes", a.delta + 1, model ? model->info.name : std::string("no mixer connected"));
-    } else if (scenes.empty()) {
-      (void)session().requestScenes();  // the list comes as an event
-      status_ = "Reading the mixer's scenes ... press again";
-    } else if (a.delta < static_cast<int>(scenes.size())) {
-      recallScene(*model, *layout, scenes[static_cast<std::size_t>(a.delta)]);
-    }
-    return;
-  }
+  if (applySurfaceGlobal(a, model ? &*model : nullptr, layout)) return;
   if (a.page == surface::SurfacePage::MidiTracks && recorderView() && applyRecorderSurface(a)) return;
   if (!model) {
     if (a.page == surface::SurfacePage::MidiTracks) midi_->applySurface(a);
     return;
   }
   const auto& m = *model;
-  // Begin or set an edit on these ids (with the software-linked partner); letGo ends it.
-  auto edit = [&](const std::string& id, K k, float v) {
-    auto ids = surface::linkedTargets(*layout, m, id);
-    if (k == K::FaderRelease || k == K::MasterRelease) return;
-    if (k == K::FaderTouch || k == K::MasterTouch) {
-      const std::string strip = k == K::MasterTouch ? std::string{} : a.strip;
-      letGo(strip);
-      for (const auto& i : ids) session().beginEdit(i);
-      held_[strip] = {devices_.focused().backend, std::move(ids)};
-      return;
-    }
-    for (const auto& i : ids) setParam(i, v);
-  };
   switch (a.kind) {
     case K::Master:
     case K::MasterTouch:
-    case K::MasterRelease: edit(std::format("mix.{}.level", layout->mix), a.kind, a.value); return;
+    case K::MasterRelease: surfaceEdit(a, a.kind, a.value, std::format("mix.{}.level", layout->mix), m, *layout); return;
     default: break;
   }
   if (a.page == surface::SurfacePage::MidiTracks) {
@@ -413,66 +470,15 @@ void App::applySurface(const surface::SurfaceAction& a) {
   switch (a.kind) {
     case K::Fader:
     case K::FaderTouch:
-    case K::FaderRelease: edit(std::format("mix.{}.input.{}.level", layout->mix, n), a.kind, a.value); break;
+    case K::FaderRelease: surfaceEdit(a, a.kind, a.value, std::format("mix.{}.input.{}.level", layout->mix, n), m, *layout); break;
     case K::Mute:
     case K::Solo: {
       const std::string id = std::format("mix.main.input.{}.{}", n, a.kind == K::Mute ? "mute" : "solo");
-      edit(id, K::Fader, on(session(), id) ? 0.0f : 1.0f);
+      surfaceEdit(a, K::Fader, on(session(), id) ? 0.0f : 1.0f, id, m, *layout);
       break;
     }
     case K::Encoder:
-    case K::EncoderPush: {
-      const int ch = std::stoi(n);
-      const auto* channel = m.input(ch);
-      if (!channel) break;
-      const bool push = a.kind == K::EncoderPush;
-      auto nudge = [&](const std::string& id, float step, float pushTo) {
-        if (!session().param(id)) return;
-        const float v = push ? pushTo : std::clamp(session().getFloat(id).value_or(0.0f) + step * static_cast<float>(a.delta), 0.0f, 1.0f);
-        for (const auto& i : surface::linkedTargets(*layout, m, id)) setParam(i, v);
-      };
-      switch (a.mode) {
-        case surface::EncoderMode::Pan: {
-          const Channel* partner = devicePair(m, *layout, *channel);
-          const std::string panA = std::format("mix.main.input.{}.pan", ch);
-          if (!partner) {
-            if (session().param(panA)) {
-              const float v = push ? 0.5f : std::clamp(session().getFloat(panA).value_or(0.5f) + 0.01f * static_cast<float>(a.delta), 0.0f, 1.0f);
-              setParam(panA, v);
-            }
-            break;
-          }
-          const int first = std::min(ch, partner->number), second = std::max(ch, partner->number);
-          if (const auto now = stereoWidth(first, second))
-            setStereoWidth(first, second, push ? 1.0f : std::clamp(*now + 0.02f * static_cast<float>(a.delta), 0.0f, 1.0f));
-          break;
-        }
-        case surface::EncoderMode::Track: {
-          const std::string in = std::format("input.{}", ch);
-          if (hasPreamp(ch, channel->kind)) {
-            if (!push) setParam(in + ".gain", std::clamp(session().getFloat(in + ".gain").value_or(0.0f) +
-                                                                       static_cast<float>(a.delta) / 150.0f, 0.0f, 1.0f));
-          } else if (hasTrim(ch, channel->kind)) {
-            nudge(in + ".trim", 1.0f / 96.0f, 0.5f);  // trim: push = 0 dB
-          }
-          break;
-        }
-        case surface::EncoderMode::Send: {
-          const auto routes = activeRoutes(m, *layout);
-          if (push) {  // next aux
-            if (routes.empty()) break;
-            auto it = std::ranges::find_if(routes, [&](const Mix* x) { return x->id == sendAux_; });
-            sendAux_ = (it == routes.end() || it + 1 == routes.end()) ? routes.front()->id : (*(it + 1))->id;
-            status_ = std::format("X-Touch sends to {}", sendAux(m, *layout)->label);
-            break;
-          }
-          if (const auto* aux = sendAux(m, *layout)) nudge(std::format("mix.{}.input.{}.level", aux->id, ch), 0.01f, 0.0f);
-          break;
-        }
-        default: break;
-      }
-      break;
-    }
+    case K::EncoderPush: applyEncoder(a, m, *layout); break;
     case K::Select: selectedInput_ = std::stoi(n); break;
     default: break;
   }

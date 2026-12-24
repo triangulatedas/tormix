@@ -61,6 +61,9 @@ std::string sourceFamily(const std::string& label) {
   return sp == std::string::npos ? label : label.substr(0, sp);
 }
 
+// The routing matrix: a cell's width, the gap between families, the names' and meters' height.
+constexpr float kCellW = 22.0f, kGapW = 8.0f, kNameLen = 96.0f, kMeterLen = 48.0f;
+
 // What an import writes to the device of `model`: the changes in a table (now, from the file),
 // and how many are left out, why in the tooltip.
 void drawImportPlan(const DeviceModel& model, const ImportPlan& plan) {
@@ -426,66 +429,68 @@ void App::drawInterfaceChoice() {
   if (fixedDevices_) ImGui::TextDisabled("Chosen on the command line (--backend) for this run.");
 }
 
-void App::drawRouterView(const DeviceModel& m, float height) {
-  auto& layout = layouts_.forDevice(m.info.id);
-  // Rows: routing params by group; groups with a linked output first.
+// What the routing matrix shows: the outputs by group, and the sources across.
+struct App::RouteMatrix {
+  RouteMatrix(const DeviceModel& model, surface::DeviceLayout& deviceLayout) : m(model), layout(deviceLayout) {
+    for (const auto& [id, p] : m.params)
+      if (p.info.kind == ParamKind::Enum && !p.info.group.empty() && p.info.group != "Device") groups[p.info.group].push_back(&p);
+    for (auto& [g, ps] : groups) std::ranges::sort(ps, {}, [](const Param* p) { return platform::trailingNumber(p->info.id); });
+    if (!groups.empty()) labels = groups.begin()->second.front()->info.enumLabels;
+  }
+  const DeviceModel& m;
+  surface::DeviceLayout& layout;
   std::map<std::string, std::vector<const Param*>> groups;
-  for (const auto& [id, p] : m.params)
-    if (p.info.kind == ParamKind::Enum && !p.info.group.empty() && p.info.group != "Device") groups[p.info.group].push_back(&p);
-  if (groups.empty()) {
-    ImGui::TextDisabled("This device has nothing to route.");
-    return;
-  }
-  for (auto& [g, ps] : groups) std::ranges::sort(ps, {}, [](const Param* p) { return platform::trailingNumber(p->info.id); });
-  std::vector<std::pair<std::string, bool>> order;  // group, linked
-  for (const auto& [g, ps] : groups)
-    order.emplace_back(g, std::ranges::any_of(ps, [&](const Param* p) { return devices_.linkArrival(layouts_, p->info.id).has_value(); }));
-  std::ranges::stable_sort(order, [](const auto& a, const auto& b) { return a.second && !b.second; });
+  std::vector<std::pair<std::string, bool>> order;  // group, linked; the linked first
+  // The sources every routing param offers (its enum labels; 0 = Off).
+  std::vector<std::string> labels;
+  std::vector<std::string> families;  // those not always shown, in order
+  std::vector<int> cols;              // the sources shown; kGap: a gap between families
+  std::pair<int, int> hover{-1, -1};  // row, source of the cell under the mouse
+  static constexpr int kGap = -1;
 
-  // Columns: the sources every routing param offers (its enum labels; 0 = Off). Physical inputs
-  // always; other families (computer playback, mixes) when switched on.
-  const auto& labels = groups.begin()->second.front()->info.enumLabels;
-  const auto nLabels = labels.size();
-  auto inputFor = [&](const std::string& label) -> const Channel* {
-    const auto it = std::ranges::find(m.inputs, label, &Channel::hardwareLabel);
+  [[nodiscard]] const Channel* inputFor(int src) const {
+    const auto it = std::ranges::find(m.inputs, labels[static_cast<std::size_t>(src)], &Channel::hardwareLabel);
     return it == m.inputs.end() ? nullptr : &*it;
-  };
-  // Always shown: the physical inputs. The rest (the computer's playback, the mixes) by family, when switched on.
-  auto alwaysShown = [&](const std::string& label) {
-    const auto* ch = inputFor(label);
-    return ch && ch->kind != ChannelKind::Playback;
-  };
-  std::vector<std::string> families;  // other families, in order
-  for (std::size_t i = 1; i < nLabels; ++i)
-    if (!alwaysShown(labels[i]) && std::ranges::find(families, sourceFamily(labels[i])) == families.end())
-      families.push_back(sourceFamily(labels[i]));
-  struct Col {
-    int source = -1;  // -1: a gap between families
-  };
-  std::vector<Col> cols;
-  std::string prevFamily;
-  for (std::size_t i = 1; i < nLabels; ++i) {
-    const bool input = alwaysShown(labels[i]);
-    const auto fam = sourceFamily(labels[i]);
-    if (!input && !matrixShown_.contains(fam)) continue;
-    if (!prevFamily.empty() && fam != prevFamily) cols.push_back({});
-    cols.push_back({static_cast<int>(i)});
-    prevFamily = fam;
   }
-  auto sourceName = [&](int src) {
-    if (const auto* ch = inputFor(labels[static_cast<std::size_t>(src)])) return layout.labelFor(*ch);
-    return labels[static_cast<std::size_t>(src)];
-  };
-  auto sourceTitle = [&](int src) {  // "TD-25 L (In 3)"
+  // Always shown: the physical inputs. The rest (the computer's playback, the mixes) by
+  // family, when switched on.
+  [[nodiscard]] bool alwaysShown(int src) const {
+    const auto* ch = inputFor(src);
+    return ch && ch->kind != ChannelKind::Playback;
+  }
+  [[nodiscard]] std::string sourceName(int src) const {
+    const auto* ch = inputFor(src);
+    return ch ? layout.labelFor(*ch) : labels[static_cast<std::size_t>(src)];
+  }
+  [[nodiscard]] std::string sourceTitle(int src) const {  // "TD-25 L (In 3)"
     const auto name = sourceName(src);
     const auto& hw = labels[static_cast<std::size_t>(src)];
     return name == hw ? name : std::format("{} ({})", name, hw);
-  };
+  }
+  [[nodiscard]] bool used(int src) const {  // some output takes it
+    return std::ranges::any_of(groups, [&](const auto& g) {
+      return std::ranges::any_of(g.second, [&](const Param* q) { return enumIndex(*q) == static_cast<std::size_t>(src); });
+    });
+  }
+  void chooseColumns(const std::set<std::string>& shownFamilies) {
+    std::string prevFamily;
+    for (int i = 1; i < static_cast<int>(labels.size()); ++i) {
+      const bool input = alwaysShown(i);
+      const auto fam = sourceFamily(labels[static_cast<std::size_t>(i)]);
+      if (!input && !std::ranges::contains(families, fam)) families.push_back(fam);
+      if (!input && !shownFamilies.contains(fam)) continue;
+      if (!prevFamily.empty() && fam != prevFamily) cols.push_back(kGap);
+      cols.push_back(i);
+      prevFamily = fam;
+    }
+  }
+};
 
-  // Header line: what the view is, what else can be shown.
+// What the view is, and what else can be shown.
+void App::routerFamilies(const RouteMatrix& x) {
   ImGui::AlignTextToFramePadding();
   ImGui::TextDisabled("Click a cell to send that source to that output. Each output takes one source; a source can feed any number.");
-  for (const auto& fam : families) {
+  for (const auto& fam : x.families) {
     ImGui::SameLine();
     bool on = matrixShown_.contains(fam);
     const auto label = fam == "Playback" ? std::string("From the computer") : fam == "Mix" ? std::string("Internal mixes") : fam;
@@ -494,187 +499,221 @@ void App::drawRouterView(const DeviceModel& m, float height) {
       else matrixShown_.erase(fam);
     }
   }
+}
 
-  const float cellW = 22.0f, gapW = 8.0f, rowH = ImGui::GetFrameHeight();
-  const float nameLen = 96.0f, meterLen = 48.0f;
+// A source's name at the mouse's right-click or double-click.
+void App::renameSource(const Channel& ch, surface::DeviceLayout& layout) {
+  auto& rename = sourceRename_;
+  if (ImGui::IsItemClicked(ImGuiMouseButton_Right) ||
+      (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))) {
+    const auto cur = layout.labelFor(ch);
+    copyToBuffer(rename, cur != ch.hardwareLabel ? cur : std::string{});
+    ImGui::OpenPopup("##rename");
+  }
+  if (ImGui::BeginPopup("##rename")) {
+    ImGui::TextDisabled("Name for %s on this device (empty: %s)", ch.hardwareLabel.c_str(), ch.hardwareLabel.c_str());
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(220);
+    if (ImGui::InputText("##name", rename.data(), rename.size(), ImGuiInputTextFlags_EnterReturnsTrue)) {
+      layout.channels[ch.number].label = rename.data();
+      markLayoutDirty();
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+  }
+}
+
+// A column's top: the source's name (standing up) and its level.
+void App::routerSource(RouteMatrix& x, int source) {
+  auto* dl = ImGui::GetWindowDrawList();
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  if (source == matrixHover_.second) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, theme::kSurfaceCardHover);
+  const auto* ch = x.inputFor(source);
+  const bool used = x.used(source);
+  const float lineH = ImGui::GetTextLineHeight();
+  verticalText(dl, ImVec2(p.x + (kCellW - lineH) * 0.5f, p.y + kNameLen), x.sourceName(source),
+               used ? theme::kText : theme::kTextMuted, kNameLen - 4.0f);
+  if (ch) {
+    const float mx = p.x + kCellW * 0.5f - 3.0f;
+    vMeter(dl, ImVec2(mx, p.y + kNameLen + 6), ImVec2(mx + 6, p.y + kNameLen + 6 + kMeterLen),
+           meterView(ch->id).value_or(ui::MeterView{}));
+  }
+  ImGui::PushID(source);
+  ImGui::InvisibleButton("##src", ImVec2(kCellW, kNameLen + kMeterLen + 10));
+  if (ch) renameSource(*ch, x.layout);
+  ImGui::PopID();
+  if (ImGui::IsItemHovered() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) {
+    const auto v = ch ? meterView(ch->id) : std::nullopt;
+    ImGui::SetTooltip("%s%s%s", x.sourceTitle(source).c_str(),
+                      !ch ? "" : !used ? "\nNot sent anywhere" : v && v->peakDb > ui::kMeterFloorDb ? std::format("\nPeak {:.0f} dBFS", v->peakDb).c_str() : "\nSilent",
+                      ch ? "\nDouble-click to name it" : "");
+    x.hover = {-1, source};
+  }
+}
+
+// A group of outputs: its name (folds it) and where it is cabled to. Returns whether it is open.
+bool App::routerGroup(const RouteMatrix& x, const std::string& g, bool linked) {
+  const auto& ps = x.groups.at(g);
+  ImGui::TableNextRow(0, ImGui::GetFrameHeight() + (linked ? ImGui::GetTextLineHeight() : 0.0f) + 6.0f);
+  ImGui::TableNextColumn();
+  ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.0f);
+  const auto fed = std::ranges::count_if(ps, [](const Param* q) { return enumIndex(*q) != 0; });
+  ImGui::SetNextItemOpen(ps.size() <= 10, ImGuiCond_FirstUseEver);
+  const bool open = ImGui::TreeNodeEx(std::format("{}##grp", g).c_str(), ImGuiTreeNodeFlags_NoTreePushOnOpen);
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%zd of %zu fed", fed, ps.size());
+  if (linked) routerLink(ps);
+  for (std::size_t c = 0; c < x.cols.size() + 1; ++c) ImGui::TableNextColumn();
+  return open;
+}
+
+// Where a group's outputs are cabled to (a rig link), as a hint: the device, not its channels.
+void App::routerLink(const std::vector<const Param*>& ps) {
+  std::string dev, first, last;
+  for (const auto* q : ps)
+    if (auto a = devices_.linkArrival(layouts_, q->info.id)) {
+      if (dev.empty()) dev = a->device, first = q->info.label;
+      last = q->info.label;
+    }
+  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetTreeNodeToLabelSpacing());
+  ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateLink), "Linked to %s", dev.c_str());
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("%s to %s are cabled to the %s.\nSet up under Devices (the ... in the device switcher).",
+                      first.c_str(), last.c_str(), dev.c_str());
+}
+
+// Where an output (it takes `cur`) and a source meet: lit when it takes it, a cross when it can't.
+void App::routerCell(RouteMatrix& x, const Param& p, int cur, int r, int source) {
+  auto* dl = ImGui::GetWindowDrawList();
+  const float rowH = ImGui::GetFrameHeight();
+  const std::string& id = p.info.id;
+  const auto& label = p.info.label.empty() ? id : p.info.label;
+  const auto si = static_cast<std::size_t>(source);
+  const std::string& why = si < p.info.enumBlocked.size() ? p.info.enumBlocked[si] : std::string{};
+  const bool lit = cur == source;
+  if (source == matrixHover_.second && r != matrixHover_.first) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, theme::kSurfaceCardHover);
+  const ImVec2 a = ImGui::GetCursorScreenPos();
+  ImGui::InvisibleButton(std::format("##{}", source).c_str(), ImVec2(kCellW, rowH));
+  const bool hov = ImGui::IsItemHovered();
+  const ImVec2 c(a.x + kCellW * 0.5f, a.y + rowH * 0.5f);
+  if (hov) {
+    x.hover = {r, source};
+    dl->AddRectFilled(ImVec2(a.x + 1, a.y + 1), ImVec2(a.x + kCellW - 1, a.y + rowH - 1), theme::kControlHover, 3.0f);
+  }
+  if (lit) {
+    dl->AddCircleFilled(c, 6.5f, theme::kStateCheck);
+  } else if (!why.empty()) {
+    const float k = 3.0f;
+    dl->AddLine(ImVec2(c.x - k, c.y - k), ImVec2(c.x + k, c.y + k), theme::kControl, 1.5f);
+    dl->AddLine(ImVec2(c.x - k, c.y + k), ImVec2(c.x + k, c.y - k), theme::kControl, 1.5f);
+  } else {
+    dl->AddCircleFilled(c, 2.5f, hov ? theme::kTextMuted : theme::kControlActive);
+  }
+  if (hov) {
+    const auto src = x.sourceTitle(source);
+    if (!why.empty()) ImGui::SetTooltip("%s can't take %s:\n%s", label.c_str(), src.c_str(), why.c_str());
+    else if (lit) ImGui::SetTooltip("%s gets %s.\nClick: turn it off", label.c_str(), src.c_str());
+    else ImGui::SetTooltip("Click: %s gets %s\n(now: %s)", label.c_str(), src.c_str(), cur == 0 ? "nothing" : x.sourceTitle(cur).c_str());
+  }
+  if (ImGui::IsItemClicked() && why.empty()) setParam(id, enumValue(lit ? 0 : si, x.labels.size()));
+}
+
+// An output: its name, a cell per source, its level.
+void App::routerOutput(RouteMatrix& x, const Param& p, int r) {
+  auto* dl = ImGui::GetWindowDrawList();
+  const float rowH = ImGui::GetFrameHeight();
+  const std::string& id = p.info.id;
+  const auto cur = static_cast<int>(enumIndex(p).value_or(0));
+  const auto to = devices_.linkArrival(layouts_, id);
+  ImGui::PushID(id.c_str());
+  ImGui::TableNextRow(0, rowH);
+  if (r == matrixHover_.first) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, theme::kSurfaceCardHover);
+  ImGui::TableNextColumn();
+  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetTreeNodeToLabelSpacing());
+  ImGui::AlignTextToFramePadding();
+  const auto& label = p.info.label.empty() ? id : p.info.label;
+  if (cur == 0 && to) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", label.c_str());
+  else ImGui::TextUnformatted(label.c_str());
+  if (ImGui::IsItemHovered()) {
+    x.hover = {r, -1};
+    if (to) ImGui::SetTooltip("%s\nCabled to the %s (%s)%s", label.c_str(), to->device.c_str(), to->hardware.c_str(),
+                              cur == 0 ? "\nNothing feeds it: that input gets silence" : "");
+  }
+
+  for (const int col : x.cols) {
+    ImGui::TableNextColumn();
+    if (col == RouteMatrix::kGap) continue;
+    routerCell(x, p, cur, r, col);
+  }
+
+  // Its level, and its source when that column is hidden.
+  ImGui::TableNextColumn();
+  {
+    const ImVec2 a = ImGui::GetCursorScreenPos();
+    const auto v = cur == 0 ? std::nullopt : meterView(id);
+    hMeter(dl, ImVec2(a.x + 10, a.y + rowH * 0.5f - 3), ImVec2(a.x + 80, a.y + rowH * 0.5f + 3), v.value_or(ui::MeterView{}));
+    ImGui::Dummy(ImVec2(84, rowH));
+    const bool shown = std::ranges::contains(x.cols, cur);
+    if (cur != 0 && !shown) {
+      ImGui::SameLine();
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextDisabled("<- %s", x.sourceTitle(cur).c_str());
+    }
+  }
+  ImGui::PopID();
+}
+
+void App::drawRouterView(const DeviceModel& m, float height) {
+  RouteMatrix x(m, layouts_.forDevice(m.info.id));
+  if (x.groups.empty()) {
+    ImGui::TextDisabled("This device has nothing to route.");
+    return;
+  }
+  for (const auto& [g, ps] : x.groups)
+    x.order.emplace_back(g, std::ranges::any_of(ps, [&](const Param* p) { return devices_.linkArrival(layouts_, p->info.id).has_value(); }));
+  std::ranges::stable_sort(x.order, [](const auto& a, const auto& b) { return a.second && !b.second; });
+  x.chooseColumns(matrixShown_);
+  routerFamilies(x);
+
   const ImGuiTableFlags flags = ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit |
                                 ImGuiTableFlags_NoPadInnerX | ImGuiTableFlags_BordersOuter;
   ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(0, 0));
-  if (!ImGui::BeginTable("##matrix", static_cast<int>(cols.size()) + 2, flags, ImVec2(0, height - ImGui::GetFrameHeightWithSpacing()))) {
+  if (!ImGui::BeginTable("##matrix", static_cast<int>(x.cols.size()) + 2, flags, ImVec2(0, height - ImGui::GetFrameHeightWithSpacing()))) {
     ImGui::PopStyleVar();
     return;
   }
   ImGui::TableSetupScrollFreeze(1, 1);
   ImGui::TableSetupColumn("out", ImGuiTableColumnFlags_WidthFixed, 230.0f);
-  for (std::size_t c = 0; c < cols.size(); ++c)
-    ImGui::TableSetupColumn(std::format("##c{}", c).c_str(), ImGuiTableColumnFlags_WidthFixed, cols[c].source < 0 ? gapW : cellW);
+  for (std::size_t c = 0; c < x.cols.size(); ++c)
+    ImGui::TableSetupColumn(std::format("##c{}", c).c_str(), ImGuiTableColumnFlags_WidthFixed, x.cols[c] == RouteMatrix::kGap ? kGapW : kCellW);
   ImGui::TableSetupColumn("level", ImGuiTableColumnFlags_WidthFixed, 220.0f);
 
-  auto* dl = ImGui::GetWindowDrawList();
-  std::pair<int, int> hover{-1, -1};
-  const auto [hoverRow, hoverSrc] = matrixHover_;
-
   // Header row: source names (standing up) and their levels.
-  ImGui::TableNextRow(ImGuiTableRowFlags_Headers, nameLen + meterLen + 14.0f);
+  ImGui::TableNextRow(ImGuiTableRowFlags_Headers, kNameLen + kMeterLen + 14.0f);
   ImGui::TableNextColumn();
   {
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    dl->AddText(ImVec2(p.x + 8, p.y + nameLen + meterLen - ImGui::GetTextLineHeight()), theme::kTextCaption, "Outputs");
-    dl->AddText(ImVec2(p.x + 8, p.y + 4), theme::kTextCaption, "Sources");
+    ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + 8, p.y + kNameLen + kMeterLen - ImGui::GetTextLineHeight()), theme::kTextCaption, "Outputs");
+    ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + 8, p.y + 4), theme::kTextCaption, "Sources");
   }
-  for (const auto& col : cols) {
+  for (const int source : x.cols) {
     ImGui::TableNextColumn();
-    if (col.source < 0) continue;
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    if (col.source == hoverSrc) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, theme::kSurfaceCardHover);
-    const auto* ch = inputFor(labels[static_cast<std::size_t>(col.source)]);
-    bool used = false;
-    for (const auto& [g, ps] : groups)
-      used = used || std::ranges::any_of(ps, [&](const Param* q) { return enumIndex(*q) == static_cast<std::size_t>(col.source); });
-    const float lineH = ImGui::GetTextLineHeight();
-    verticalText(dl, ImVec2(p.x + (cellW - lineH) * 0.5f, p.y + nameLen), sourceName(col.source),
-                 used ? theme::kText : theme::kTextMuted, nameLen - 4.0f);
-    if (ch) {
-      const float mx = p.x + cellW * 0.5f - 3.0f;
-      vMeter(dl, ImVec2(mx, p.y + nameLen + 6), ImVec2(mx + 6, p.y + nameLen + 6 + meterLen),
-             meterView(ch->id).value_or(ui::MeterView{}));
-    }
-    ImGui::PushID(col.source);
-    ImGui::InvisibleButton("##src", ImVec2(cellW, nameLen + meterLen + 10));
-    auto& rename = sourceRename_;
-    if (ch && (ImGui::IsItemClicked(ImGuiMouseButton_Right) ||
-               (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)))) {
-      const auto cur = layout.labelFor(*ch);
-      copyToBuffer(rename, cur != ch->hardwareLabel ? cur : std::string{});
-      ImGui::OpenPopup("##rename");
-    }
-    if (ch && ImGui::BeginPopup("##rename")) {
-      ImGui::TextDisabled("Name for %s on this device (empty: %s)", ch->hardwareLabel.c_str(), ch->hardwareLabel.c_str());
-      if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-      ImGui::SetNextItemWidth(220);
-      if (ImGui::InputText("##name", rename.data(), rename.size(), ImGuiInputTextFlags_EnterReturnsTrue)) {
-        layout.channels[ch->number].label = rename.data();
-        markLayoutDirty();
-        ImGui::CloseCurrentPopup();
-      }
-      ImGui::EndPopup();
-    }
-    ImGui::PopID();
-    if (ImGui::IsItemHovered() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) {
-      const auto v = ch ? meterView(ch->id) : std::nullopt;
-      ImGui::SetTooltip("%s%s%s", sourceTitle(col.source).c_str(),
-                        !ch ? "" : !used ? "\nNot sent anywhere" : v && v->peakDb > ui::kMeterFloorDb ? std::format("\nPeak {:.0f} dBFS", v->peakDb).c_str() : "\nSilent",
-                        ch ? "\nDouble-click to name it" : "");
-      hover = {-1, col.source};
-    }
+    if (source != RouteMatrix::kGap) routerSource(x, source);
   }
   ImGui::TableNextColumn();
 
   // Rows: per group, a header (fold, link hint), then one row per output.
   int row = 0;
-  for (const auto& [g, linked] : order) {
-    const auto& ps = groups[g];
-    ImGui::TableNextRow(0, rowH + (linked ? ImGui::GetTextLineHeight() : 0.0f) + 6.0f);
-    ImGui::TableNextColumn();
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.0f);
-    const auto fed = std::ranges::count_if(ps, [](const Param* q) { return enumIndex(*q) != 0; });
-    ImGui::SetNextItemOpen(ps.size() <= 10, ImGuiCond_FirstUseEver);
-    const bool open = ImGui::TreeNodeEx(std::format("{}##grp", g).c_str(), ImGuiTreeNodeFlags_NoTreePushOnOpen);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%zd of %zu fed", fed, ps.size());
-    if (linked) {
-      // Where these outputs are cabled to (a rig link), as a hint: the device, not its channels.
-      std::string dev, first, last;
-      for (const auto* q : ps)
-        if (auto a = devices_.linkArrival(layouts_, q->info.id)) {
-          if (dev.empty()) dev = a->device, first = q->info.label;
-          last = q->info.label;
-        }
-      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetTreeNodeToLabelSpacing());
-      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateLink), "Linked to %s", dev.c_str());
-      if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s to %s are cabled to the %s.\nSet up under Devices (the ... in the device switcher).",
-                          first.c_str(), last.c_str(), dev.c_str());
-    }
-    for (std::size_t c = 0; c < cols.size() + 1; ++c) ImGui::TableNextColumn();
-    if (!open) {
+  for (const auto& [g, linked] : x.order) {
+    const auto& ps = x.groups.at(g);
+    if (!routerGroup(x, g, linked)) {
       row += static_cast<int>(ps.size());
       continue;
     }
-
-    for (const auto* p : ps) {
-      const int r = row++;
-      const std::string& id = p->info.id;
-      const auto cur = static_cast<int>(enumIndex(*p).value_or(0));
-      const auto to = devices_.linkArrival(layouts_, id);
-      ImGui::PushID(id.c_str());
-      ImGui::TableNextRow(0, rowH);
-      if (r == hoverRow) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, theme::kSurfaceCardHover);
-      ImGui::TableNextColumn();
-      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetTreeNodeToLabelSpacing());
-      ImGui::AlignTextToFramePadding();
-      const auto& label = p->info.label.empty() ? id : p->info.label;
-      if (cur == 0 && to) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(theme::kStateWarning), "%s", label.c_str());
-      else ImGui::TextUnformatted(label.c_str());
-      if (ImGui::IsItemHovered()) {
-        hover = {r, -1};
-        if (to) ImGui::SetTooltip("%s\nCabled to the %s (%s)%s", label.c_str(), to->device.c_str(), to->hardware.c_str(),
-                                  cur == 0 ? "\nNothing feeds it: that input gets silence" : "");
-      }
-
-      for (const auto& col : cols) {
-        ImGui::TableNextColumn();
-        if (col.source < 0) continue;
-        const auto si = static_cast<std::size_t>(col.source);
-        const std::string& why = si < p->info.enumBlocked.size() ? p->info.enumBlocked[si] : std::string{};
-        const bool lit = cur == col.source;
-        if (col.source == hoverSrc && r != hoverRow) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, theme::kSurfaceCardHover);
-        const ImVec2 a = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton(std::format("##{}", col.source).c_str(), ImVec2(cellW, rowH));
-        const bool hov = ImGui::IsItemHovered();
-        const ImVec2 c(a.x + cellW * 0.5f, a.y + rowH * 0.5f);
-        if (hov) {
-          hover = {r, col.source};
-          dl->AddRectFilled(ImVec2(a.x + 1, a.y + 1), ImVec2(a.x + cellW - 1, a.y + rowH - 1), theme::kControlHover, 3.0f);
-        }
-        if (lit) {
-          dl->AddCircleFilled(c, 6.5f, theme::kStateCheck);
-        } else if (!why.empty()) {
-          const float k = 3.0f;
-          dl->AddLine(ImVec2(c.x - k, c.y - k), ImVec2(c.x + k, c.y + k), theme::kControl, 1.5f);
-          dl->AddLine(ImVec2(c.x - k, c.y + k), ImVec2(c.x + k, c.y - k), theme::kControl, 1.5f);
-        } else {
-          dl->AddCircleFilled(c, 2.5f, hov ? theme::kTextMuted : theme::kControlActive);
-        }
-        if (hov) {
-          const auto src = sourceTitle(col.source);
-          if (!why.empty()) ImGui::SetTooltip("%s can't take %s:\n%s", label.c_str(), src.c_str(), why.c_str());
-          else if (lit) ImGui::SetTooltip("%s gets %s.\nClick: turn it off", label.c_str(), src.c_str());
-          else ImGui::SetTooltip("Click: %s gets %s\n(now: %s)", label.c_str(), src.c_str(), cur == 0 ? "nothing" : sourceTitle(cur).c_str());
-        }
-        if (ImGui::IsItemClicked() && why.empty())
-          setParam(id, enumValue(lit ? 0 : si, nLabels));
-      }
-
-      // Its level, and its source when that column is hidden.
-      ImGui::TableNextColumn();
-      {
-        const ImVec2 a = ImGui::GetCursorScreenPos();
-        const auto v = cur == 0 ? std::nullopt : meterView(id);
-        hMeter(dl, ImVec2(a.x + 10, a.y + rowH * 0.5f - 3), ImVec2(a.x + 80, a.y + rowH * 0.5f + 3), v.value_or(ui::MeterView{}));
-        ImGui::Dummy(ImVec2(84, rowH));
-        const bool shown = std::ranges::any_of(cols, [&](const Col& c) { return c.source == cur; });
-        if (cur != 0 && !shown) {
-          ImGui::SameLine();
-          ImGui::AlignTextToFramePadding();
-          ImGui::TextDisabled("<- %s", sourceTitle(cur).c_str());
-        }
-      }
-      ImGui::PopID();
-    }
+    for (const auto* p : ps) routerOutput(x, *p, row++);
   }
   ImGui::EndTable();
   ImGui::PopStyleVar();
-  matrixHover_ = hover;
+  matrixHover_ = x.hover;
 }
 
 }  // namespace tormix::desktop

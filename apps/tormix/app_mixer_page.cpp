@@ -120,6 +120,11 @@ void blockedMark(ImVec2 headerPos, float width, const std::string& why) {
   if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(c.x - r - 2, c.y - r - 2), ImVec2(c.x + r + 2, c.y + r + 2))) ImGui::SetTooltip("%s", why.c_str());
 }
 
+std::string mixTitle(const surface::DeviceLayout& layout, const Mix& mix) {
+  const auto name = layout.mixLabelFor(mix);
+  return name == mix.hardwareLabel || mix.hardwareLabel.empty() ? name : std::format("{} ({})", name, mix.hardwareLabel);
+}
+
 }  // namespace
 
 void App::floatControl(const std::string& id, bool changed, float value) { floatControl(std::span(&id, 1), changed, value); }
@@ -192,160 +197,161 @@ void App::markOnSurface() {
   if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(wp, ImVec2(wp.x + w, wp.y + 6))) ImGui::SetTooltip("On the controllers' faders");
 }
 
-void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& layout) {
-  auto popupBelowItem = [] { Toolbar::popupBelowItem(); };
+ImU32 App::swatchOf(const Mix& mix) const { return mix.id == "main" ? theme::kControlOn : mixColor(mix.id); }
 
-  // FADERS: what the faders control, Main L/R or one of the chosen aux mixes.
-  auto mixTitle = [&layout](const Mix& mix) {
-    const auto name = layout.mixLabelFor(mix);
-    return name == mix.hardwareLabel || mix.hardwareLabel.empty() ? name : std::format("{} ({})", name, mix.hardwareLabel);
-  };
+// The aux mixes to use: each gets a send knob on every channel and an aux master strip.
+void App::auxChecklist(const DeviceModel& m, surface::DeviceLayout& layout) {
+  ImGui::TextDisabled("Each gets a place here, a send knob on every channel and an aux master strip");
+  ImGui::Separator();
+  for (const auto& mix : m.mixes) {
+    if (mix.id == "main") continue;
+    bool use = layout.activeRoutes.contains(mix.id);
+    const auto why = mixBlockedWhy(session(), mix.id);
+    if (!why.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    if (ImGui::Checkbox(std::format("{}##{}", mixTitle(layout, mix), mix.id).c_str(), &use)) {
+      if (use) layout.activeRoutes.insert(mix.id);
+      else layout.activeRoutes.erase(mix.id);
+      markLayoutDirty();
+    }
+    if (!why.empty()) {
+      ImGui::PopStyleColor();
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", why.c_str());
+    }
+  }
+}
+
+void App::faderMixList(surface::DeviceLayout& layout, const std::vector<const Mix*>& faderMixes) {
+  caption("FADERS CONTROL");
+  for (const auto* mix : faderMixes) {
+    // A mix the mixer doesn't feed now (the Quantum's ADAT Out mixes in Analog Out): greyed,
+    // still choosable, as its sends are kept.
+    const auto why = mixBlockedWhy(session(), mix->id);
+    if (!why.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    const bool picked = ui::dropItem(std::format("##fm{}", mix->id).c_str(), layout.mixLabelFor(*mix),
+                                     !why.empty() ? std::string("not fed now")
+                                     : mix->hardwareLabel == layout.mixLabelFor(*mix) ? std::string{}
+                                                                                       : mix->hardwareLabel,
+                                     mix->id == layout.mix, 0, swatchOf(*mix));
+    if (!why.empty()) {
+      ImGui::PopStyleColor();
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", why.c_str());
+    }
+    if (picked) {
+      showMix(layout, mix->id);
+      ImGui::CloseCurrentPopup();
+    }
+  }
+}
+
+// FADERS: what the faders control, Main L/R or one of the chosen aux mixes.
+void App::drawMixMenu(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& layout) {
   std::vector<const Mix*> faderMixes;
-  const bool hasMixes = !m.mixes.empty();  // a device without a mixer (an interface's routing only)
   for (const auto& mix : m.mixes)  // main, the chosen aux mixes, and whatever is shown right now
     if (mix.id == "main" || layout.activeRoutes.contains(mix.id) || mix.id == layout.mix) faderMixes.push_back(&mix);
-  // The aux mixes to use: each gets a send knob on every channel and an aux master strip.
-  auto auxChecklist = [&] {
-    ImGui::TextDisabled("Each gets a place here, a send knob on every channel and an aux master strip");
+  // One dropdown: the mix the faders control, then the aux mixes you use; the list of
+  // aux mixes to use is in it too.
+  const float w = std::round(ImGui::GetFrameHeight() * 7.0f);
+  tb.beginGroup("", w);
+  const auto curIt = std::ranges::find(m.mixes, layout.mix, &Mix::id);
+  const Mix* cur = curIt != m.mixes.end() ? &*curIt : faderMixes.front();
+  if (ui::dropButton("##mixdrop", cur->label, w, {ui::Icon::Fader, 0, swatchOf(*cur), 0})) ImGui::OpenPopup("##mixlist");
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip(cur->id == "main" ? "Faders control the main mix" : "Faders control the sends to %s  (G toggles)",
+                      mixTitle(layout, *cur).c_str());
+  Toolbar::popupBelowItem();
+  if (ImGui::BeginPopup("##mixlist")) {
+    faderMixList(layout, faderMixes);
     ImGui::Separator();
-    for (const auto& mix : m.mixes) {
-      if (mix.id == "main") continue;
-      bool use = layout.activeRoutes.contains(mix.id);
-      const auto why = mixBlockedWhy(session(), mix.id);
-      if (!why.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-      if (ImGui::Checkbox(std::format("{}##{}", mixTitle(mix), mix.id).c_str(), &use)) {
-        if (use) layout.activeRoutes.insert(mix.id);
-        else layout.activeRoutes.erase(mix.id);
-        markLayoutDirty();
-      }
-      if (!why.empty()) {
-        ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", why.c_str());
-      }
+    if (ImGui::BeginMenu("Aux mixes you use")) {
+      auxChecklist(m, layout);
+      ImGui::EndMenu();
     }
-  };
-  if (hasMixes) {
-    // One dropdown: the mix the faders control, then the aux mixes you use; the list of
-    // aux mixes to use is in it too.
-    const float w = std::round(ImGui::GetFrameHeight() * 7.0f);
-    tb.beginGroup("", w);
-    const auto curIt = std::ranges::find(m.mixes, layout.mix, &Mix::id);
-    const Mix* cur = curIt != m.mixes.end() ? &*curIt : faderMixes.front();
-    auto swatchOf = [&](const Mix& mix) { return mix.id == "main" ? theme::kControlOn : mixColor(mix.id); };
-    if (ui::dropButton("##mixdrop", cur->label, w, {ui::Icon::Fader, 0, swatchOf(*cur), 0})) ImGui::OpenPopup("##mixlist");
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip(cur->id == "main" ? "Faders control the main mix" : "Faders control the sends to %s  (G toggles)",
-                        mixTitle(*cur).c_str());
-    popupBelowItem();
-    if (ImGui::BeginPopup("##mixlist")) {
-      caption("FADERS CONTROL");
-      for (const auto* mix : faderMixes) {
-        // A mix the mixer doesn't feed now (the Quantum's ADAT Out mixes in Analog Out): greyed,
-        // still choosable, as its sends are kept.
-        const auto why = mixBlockedWhy(session(), mix->id);
-        if (!why.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        const bool picked = ui::dropItem(std::format("##fm{}", mix->id).c_str(), layout.mixLabelFor(*mix),
-                                         !why.empty() ? std::string("not fed now")
-                                         : mix->hardwareLabel == layout.mixLabelFor(*mix) ? std::string{}
-                                                                                           : mix->hardwareLabel,
-                                         mix->id == layout.mix, 0, swatchOf(*mix));
-        if (!why.empty()) {
-          ImGui::PopStyleColor();
-          if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", why.c_str());
-        }
-        if (picked) {
-          showMix(layout, mix->id);
-          ImGui::CloseCurrentPopup();
-        }
-      }
-      ImGui::Separator();
-      if (ImGui::BeginMenu("Aux mixes you use")) {
-        auxChecklist();
-        ImGui::EndMenu();
-      }
-      ImGui::EndPopup();
-    }
-    // The same checklist on its own, where a strip's SENDS asked for it (at the mouse).
-    if (std::exchange(openRoutes_, false)) ImGui::OpenPopup("##auxmixes");
-    if (ImGui::BeginPopup("##auxmixes")) {
-      caption("AUX MIXES YOU USE");
-      auxChecklist();
-      ImGui::EndPopup();
-    }
-    tb.endGroup();
+    ImGui::EndPopup();
   }
-
-  // SCENE: the device's mix (stored on the device) and the channels shown with it, then the
-  // channel options. Beside it "All channels": everything on screen for a moment, recalls nothing.
-  {
-    const bool hasScenes = m.caps.scenes;
-    const float w = std::round(ImGui::GetFrameHeight() * 6.5f);
-    tb.beginGroup("", w + 1.0f + ui::iconSegmentWidth());
-    const std::string current = !hasScenes                ? std::string("Channels")
-                                : layout.activeScene.empty() ? std::string("No scene")
-                                                             : layout.activeScene + (layout.sceneModified ? " *" : "");
-    if (ui::dropButton("##scenedrop", current, w, {ui::Icon::Scenes})) {
-      ImGui::OpenPopup("##scenelist");
-      if (hasScenes) (void)session().requestScenes();  // the list comes as an event; the popup shows it then
-    }
-    anchorWindow(&showChannels_);
-    if (ImGui::IsItemHovered()) {
-      if (!hasScenes) ImGui::SetTooltip("Which channels are shown (the %s has no scenes)", m.info.name.c_str());
-      else if (layout.sceneModified)
-        ImGui::SetTooltip("Scene: the %s's mix and the channels shown\n* channels shown or hidden since it was stored",
-                          m.info.name.c_str());
-      else ImGui::SetTooltip("Scene: the %s's mix and the channels shown", m.info.name.c_str());
-    }
-    popupBelowItem();
-    if (ImGui::BeginPopup("##scenelist")) {
-      if (hasScenes) {
-        caption("SCENES");
-        const auto& scenes = session().scenes();
-        if (scenes.empty()) ImGui::TextDisabled("No scenes on the %s yet (or it has not answered)", m.info.name.c_str());
-        for (std::size_t i = 0; i < scenes.size(); ++i) {
-          const auto& name = scenes[i];
-          const auto it = layout.sceneChannels.find(name);
-          std::string shown = it == layout.sceneChannels.end()
-                                  ? std::string("all channels")
-                                  : std::format("{} channel{}", it->second.size(), it->second.size() == 1 ? "" : "s");
-          if (i < 8) shown = std::format("F{}  {}", i + 1, shown);
-          if (ui::dropItem(std::format("##scene{}", name).c_str(), name, shown, name == layout.activeScene)) {
-            recallScene(m, layout, name);
-            ImGui::CloseCurrentPopup();
-          }
-          if (ImGui::IsItemHovered()) ImGui::SetTooltip("Recall: the mix on the %s and its channels", m.info.name.c_str());
-        }
-        ImGui::Separator();
-        const bool onDevice = std::ranges::find(scenes, layout.activeScene) != scenes.end();
-        if (ImGui::MenuItem(std::format("Store \"{}\"", layout.activeScene).c_str(), nullptr, false, onDevice))
-          storeScene(m, layout, layout.activeScene);
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-          ImGui::SetTooltip("Stores the mix as it is now and the channels shown");
-        if (ImGui::MenuItem("Store as a new scene...")) showNewScene_ = true;
-        if (ImGui::MenuItem(std::format("Delete \"{}\"...", layout.activeScene).c_str(), nullptr, false, onDevice))
-          showDeleteScene_ = true;
-        ImGui::Separator();
-      }
-      if (ImGui::MenuItem("Choose channels...", nullptr, showChannels_)) showChannels_ = !showChannels_;
-      if (ImGui::MenuItem("Stereo pairs as one strip", nullptr, layout.mergeStereo)) {
-        layout.mergeStereo = !layout.mergeStereo;
-        markLayoutDirty();
-      }
-      if (ImGui::MenuItem("Color whole strips", nullptr, layout.colorStrips)) {
-        layout.colorStrips = !layout.colorStrips;
-        markLayoutDirty();
-      }
-      ImGui::EndPopup();
-    }
-    ImGui::SameLine(0, 1);
-    if (ui::iconSegment("##allchannels", ui::Icon::Eye, layout.showAll, kNeutralOn, ui::Seg::Only))
-      layout.showAll = !layout.showAll;
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip(layout.showAll ? "All channels: on. Click to show the scene's channels again"
-                                       : "All channels: show every channel for a moment (changes and recalls nothing)");
-    tb.endGroup();
+  // The same checklist on its own, where a strip's SENDS asked for it (at the mouse).
+  if (std::exchange(openRoutes_, false)) ImGui::OpenPopup("##auxmixes");
+  if (ImGui::BeginPopup("##auxmixes")) {
+    caption("AUX MIXES YOU USE");
+    auxChecklist(m, layout);
+    ImGui::EndPopup();
   }
+  tb.endGroup();
+}
 
+void App::sceneList(const DeviceModel& m, surface::DeviceLayout& layout) {
+  caption("SCENES");
+  const auto& scenes = session().scenes();
+  if (scenes.empty()) ImGui::TextDisabled("No scenes on the %s yet (or it has not answered)", m.info.name.c_str());
+  for (std::size_t i = 0; i < scenes.size(); ++i) {
+    const auto& name = scenes[i];
+    const auto it = layout.sceneChannels.find(name);
+    std::string shown = it == layout.sceneChannels.end()
+                            ? std::string("all channels")
+                            : std::format("{} channel{}", it->second.size(), it->second.size() == 1 ? "" : "s");
+    if (i < 8) shown = std::format("F{}  {}", i + 1, shown);
+    if (ui::dropItem(std::format("##scene{}", name).c_str(), name, shown, name == layout.activeScene)) {
+      recallScene(m, layout, name);
+      ImGui::CloseCurrentPopup();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Recall: the mix on the %s and its channels", m.info.name.c_str());
+  }
+  ImGui::Separator();
+  const bool onDevice = std::ranges::find(scenes, layout.activeScene) != scenes.end();
+  if (ImGui::MenuItem(std::format("Store \"{}\"", layout.activeScene).c_str(), nullptr, false, onDevice))
+    storeScene(m, layout, layout.activeScene);
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ImGui::SetTooltip("Stores the mix as it is now and the channels shown");
+  if (ImGui::MenuItem("Store as a new scene...")) showNewScene_ = true;
+  if (ImGui::MenuItem(std::format("Delete \"{}\"...", layout.activeScene).c_str(), nullptr, false, onDevice))
+    showDeleteScene_ = true;
+  ImGui::Separator();
+}
+
+// SCENE: the device's mix (stored on the device) and the channels shown with it, then the
+// channel options. Beside it "All channels": everything on screen for a moment, recalls nothing.
+void App::drawSceneMenu(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& layout) {
+  const bool hasScenes = m.caps.scenes;
+  const float w = std::round(ImGui::GetFrameHeight() * 6.5f);
+  tb.beginGroup("", w + 1.0f + ui::iconSegmentWidth());
+  const std::string current = !hasScenes                ? std::string("Channels")
+                              : layout.activeScene.empty() ? std::string("No scene")
+                                                           : layout.activeScene + (layout.sceneModified ? " *" : "");
+  if (ui::dropButton("##scenedrop", current, w, {ui::Icon::Scenes})) {
+    ImGui::OpenPopup("##scenelist");
+    if (hasScenes) (void)session().requestScenes();  // the list comes as an event; the popup shows it then
+  }
+  anchorWindow(&showChannels_);
+  if (ImGui::IsItemHovered()) {
+    if (!hasScenes) ImGui::SetTooltip("Which channels are shown (the %s has no scenes)", m.info.name.c_str());
+    else if (layout.sceneModified)
+      ImGui::SetTooltip("Scene: the %s's mix and the channels shown\n* channels shown or hidden since it was stored",
+                        m.info.name.c_str());
+    else ImGui::SetTooltip("Scene: the %s's mix and the channels shown", m.info.name.c_str());
+  }
+  Toolbar::popupBelowItem();
+  if (ImGui::BeginPopup("##scenelist")) {
+    if (hasScenes) sceneList(m, layout);
+    if (ImGui::MenuItem("Choose channels...", nullptr, showChannels_)) showChannels_ = !showChannels_;
+    if (ImGui::MenuItem("Stereo pairs as one strip", nullptr, layout.mergeStereo)) {
+      layout.mergeStereo = !layout.mergeStereo;
+      markLayoutDirty();
+    }
+    if (ImGui::MenuItem("Color whole strips", nullptr, layout.colorStrips)) {
+      layout.colorStrips = !layout.colorStrips;
+      markLayoutDirty();
+    }
+    ImGui::EndPopup();
+  }
+  ImGui::SameLine(0, 1);
+  if (ui::iconSegment("##allchannels", ui::Icon::Eye, layout.showAll, kNeutralOn, ui::Seg::Only))
+    layout.showAll = !layout.showAll;
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip(layout.showAll ? "All channels: on. Click to show the scene's channels again"
+                                     : "All channels: show every channel for a moment (changes and recalls nothing)");
+  tb.endGroup();
+}
+
+void App::drawNewScene(const DeviceModel& m, surface::DeviceLayout& layout) {
   if (showNewScene_) {
     ImGui::OpenPopup("New scene");
     showNewScene_ = false;
@@ -369,7 +375,9 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
     if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
   }
+}
 
+void App::drawDeleteScene(const DeviceModel& m, surface::DeviceLayout& layout) {
   if (showDeleteScene_) {
     ImGui::OpenPopup("Delete scene?");
     showDeleteScene_ = false;
@@ -392,25 +400,33 @@ void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& 
     if (ImGui::Button("Cancel", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
   }
+}
 
-  // SHOW: optional strip sections.
-  if (hasMixes) {
-    tb.beginGroup("", ui::jackSegmentWidth() * 2.0f + 1.0f);
-    const std::array items{std::tuple{"Aux sends##show", &layout.showSends, "Aux sends: a knob per aux mix on every channel strip"},
-                           std::tuple{"Aux masters##show", &layout.showReturns,
-                                      "Aux masters: a strip per aux mix beside Main L/R, its output level"}};
-    for (std::size_t i = 0; i < items.size(); ++i) {
-      auto [label, flag, tip] = items[i];
-      if (i) ImGui::SameLine(0, 1);
-      if (ui::jackSegment(label, i == 0, *flag, segPos(i, items.size()))) {
-        *flag = !*flag;
-        markLayoutDirty();
-      }
-      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+// SHOW: optional strip sections.
+void App::drawSectionSwitches(Toolbar& tb, surface::DeviceLayout& layout) {
+  tb.beginGroup("", ui::jackSegmentWidth() * 2.0f + 1.0f);
+  const std::array items{std::tuple{"Aux sends##show", &layout.showSends, "Aux sends: a knob per aux mix on every channel strip"},
+                         std::tuple{"Aux masters##show", &layout.showReturns,
+                                    "Aux masters: a strip per aux mix beside Main L/R, its output level"}};
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    auto [label, flag, tip] = items[i];
+    if (i) ImGui::SameLine(0, 1);
+    if (ui::jackSegment(label, i == 0, *flag, segPos(i, items.size()))) {
+      *flag = !*flag;
+      markLayoutDirty();
     }
-    tb.endGroup();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
   }
+  tb.endGroup();
+}
 
+void App::drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& layout) {
+  const bool hasMixes = !m.mixes.empty();  // a device without a mixer (an interface's routing only)
+  if (hasMixes) drawMixMenu(tb, m, layout);
+  drawSceneMenu(tb, m, layout);
+  drawNewScene(m, layout);
+  drawDeleteScene(m, layout);
+  if (hasMixes) drawSectionSwitches(tb, layout);
 }
 
 void App::drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float height) {

@@ -226,6 +226,14 @@ class App {
   // ---- app_mixer_page.cpp: the strips of the focused device ----
   // Options above the strips: the mix on the faders, scenes, the channels shown, the sections.
   void drawToolbar(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& layout);
+  void drawMixMenu(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& layout);
+  void faderMixList(surface::DeviceLayout& layout, const std::vector<const Mix*>& faderMixes);
+  void auxChecklist(const DeviceModel& m, surface::DeviceLayout& layout);
+  void drawSceneMenu(Toolbar& tb, const DeviceModel& m, surface::DeviceLayout& layout);
+  void sceneList(const DeviceModel& m, surface::DeviceLayout& layout);
+  void drawNewScene(const DeviceModel& m, surface::DeviceLayout& layout);
+  void drawDeleteScene(const DeviceModel& m, surface::DeviceLayout& layout);
+  void drawSectionSwitches(Toolbar& tb, surface::DeviceLayout& layout);
   void drawStrips(const DeviceModel& m, surface::DeviceLayout& layout, float height);
   void drawInputStrip(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& ch, float height);
   void drawSoftLinkedStrip(const DeviceModel& m, surface::DeviceLayout& layout, const Channel& a, const Channel& b,
@@ -282,6 +290,7 @@ class App {
   void stripSelection(int n);  // at the end of a strip: click to select, the outline
   void markOnSurface();        // at the top of a strip on the controllers' faders: the mark
   [[nodiscard]] ImU32 mixColor(const std::string& mixId) const;
+  [[nodiscard]] ImU32 swatchOf(const Mix& mix) const;  // the mix's colour in the menu
   [[nodiscard]] std::optional<std::uint32_t> channelColor(int channel) const;  // 0xRRGGBB set on the device
   // Smoothed meter for a device meter id (fast attack, slow fall, peak hold); nullopt if the device has none.
   std::optional<ui::MeterView> meterView(const std::string& id);
@@ -342,6 +351,14 @@ class App {
   // A device without a mixer (an interface that only routes): a routing matrix, sources
   // (with levels) across, outputs down, a lit cell where they connect. Instead of strips.
   void drawRouterView(const DeviceModel& m, float height);
+  struct RouteMatrix;  // what it shows
+  void routerFamilies(const RouteMatrix& x);
+  void routerSource(RouteMatrix& x, int source);
+  void renameSource(const Channel& ch, surface::DeviceLayout& layout);
+  bool routerGroup(const RouteMatrix& x, const std::string& g, bool linked);
+  void routerLink(const std::vector<const Param*>& ps);
+  void routerOutput(RouteMatrix& x, const Param& p, int r);
+  void routerCell(RouteMatrix& x, const Param& p, int cur, int r, int source);
   std::vector<audio::SystemDevice> systemDevices_;  // the devices list: every interface that plays, read now and then
   double systemDevicesAt_ = -10.0;
   std::array<char, 32> sourceRename_{};      // a routing source's name being typed
@@ -446,6 +463,20 @@ class App {
   std::map<std::string, Held> held_;
   void letGo(const std::string& strip);
   void applySurface(const surface::SurfaceAction& a);
+  bool applySurfaceGlobal(const surface::SurfaceAction& a, const DeviceModel* model, surface::DeviceLayout* layout);
+  void nudgeAuxLevel(int steps, const DeviceModel& m, const surface::DeviceLayout& layout);
+  void recallSceneNumber(int n, const DeviceModel* model, surface::DeviceLayout* layout);
+  void surfaceEdit(const surface::SurfaceAction& a, surface::SurfaceAction::Kind k, float v, const std::string& id,
+                   const DeviceModel& m, const surface::DeviceLayout& layout);
+  void nudge(const surface::SurfaceAction& a, const DeviceModel& m, const surface::DeviceLayout& layout,
+             const std::string& id, float step, float pushTo);
+  void applyEncoder(const surface::SurfaceAction& a, const DeviceModel& m, const surface::DeviceLayout& layout);
+  void encoderPan(const surface::SurfaceAction& a, const DeviceModel& m, const surface::DeviceLayout& layout,
+                  const Channel& channel);
+  void encoderTrack(const surface::SurfaceAction& a, const DeviceModel& m, const surface::DeviceLayout& layout,
+                    const Channel& channel);
+  void encoderSend(const surface::SurfaceAction& a, const DeviceModel& m, const surface::DeviceLayout& layout,
+                   const Channel& channel);
   bool applyRecorderSurface(const surface::SurfaceAction& a);  // a strip in the recorder view
   [[nodiscard]] surface::SurfaceSnapshot surfaceSnapshot(const surface::XTouch& unit);
   // What a message from a surface would do, as a card in the controller help.

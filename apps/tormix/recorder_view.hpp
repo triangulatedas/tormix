@@ -527,6 +527,21 @@ class RecorderView {
   [[nodiscard]] std::filesystem::path exportFolder() const;  // the last export's folder, else ~/Music
   [[nodiscard]] std::filesystem::path exportTarget() const;
   void drawExportWindow();
+  void exportKinds();
+  [[nodiscard]] std::string exportSummary(const std::vector<MasterRow>& rows);
+  [[nodiscard]] bool inMaster(const MasterRow& r) const;
+  void exportMasterRows(const std::vector<MasterRow>& rows);
+  void exportMasterRow(const MasterRow& row, const std::vector<AudioChoice>& choices);
+  bool masterToggle(const MasterRow& row);
+  void masterCaption(const MasterRow& row, bool on, const std::vector<AudioChoice>& choices);
+  void masterReturn(const MasterRow& row, bool on, const std::vector<AudioChoice>& choices);
+  void exportFormat();
+  void exportLoudness();
+  void exportWhere(const std::filesystem::path& target);
+  void exportStatus(bool busy) const;
+  void startExport(const std::filesystem::path& target);
+  [[nodiscard]] float labelWidth() const;
+  [[nodiscard]] float fieldWidth() const;
   // Where to write: the save panel, starting where the last export went; "" = cancelled.
   std::filesystem::path chooseExport(const std::string& title, const std::string& name, const std::string& extension);
   std::filesystem::path exportDir_;  // the last export's folder (recorder.json)
@@ -614,6 +629,67 @@ class RecorderView {
   [[nodiscard]] double xToTime(float x, float x0) const { return scroll_ + (x - x0) / zoom_; }
   void drawRuler(ImDrawList* dl, ImVec2 a, ImVec2 b);
   void drawLaneContent(ImDrawList* dl, const Track& t, ImVec2 a, ImVec2 b, bool large);
+  // Where the view's parts are on screen.
+  struct Body {
+    ImVec2 topA, topB, lowA, lowB;  // the docks' frames
+    float lowLine = 0;              // the lower frame's top edge, through its title
+    ImVec2 origin;                  // the upper dock's content, `width` by `topH`
+    float width = 0, topH = 0;
+    float x0 = 0, x1 = 0;  // the lanes' time area
+  };
+  [[nodiscard]] Body layOutBody(float height);
+  void bodyKeys();
+  void followPlayhead(float x0, float x1);
+  void drawPlayhead(ImDrawList* d, const Body& g, float yA, float yB) const;
+  void drawArmedBand(ImDrawList* d, const Body& g, float yA, float yB) const;
+  void rulerMenu(float x0);
+  void drawRulerRow(ImDrawList* dl, const Body& g);
+  void drawLaneRow(ImDrawList* ldl, const Body& g, std::size_t i, float y);
+  void drawOverLanes(ImDrawList* ldl, const Body& g, float yA, float yB) const;
+  void drawLanes(const Body& g);
+  void drawSplitter(ImDrawList* dl, const Body& g);
+  void drawLowerDock(ImDrawList* dl, const Body& g);
+  void drawDockTitle(ImDrawList* dl, const Body& g);
+  void drawDockTabs(ImDrawList* dl, const Body& g);
+  // Where a track header's parts are.
+  struct HeaderPlaces {
+    ImVec2 a, b;
+    float y = 0;               // the buttons, on the name row
+    float row2 = 0, row3 = 0;  // the middles of rows 2 and 3
+    float rowRight = 0;        // rows 2 and 3 end here
+    float laneLeft = 0, takesLeft = 0, recLeft = 0, takesW = 0;
+    std::string why;  // audio: why it can't record
+  };
+  [[nodiscard]] HeaderPlaces layOutHeader(const Track& t, ImVec2 a, ImVec2 b) const;
+  void headerSource(const Track& t, const HeaderPlaces& g);
+  bool headerSymbol(const Track& t, ImVec2 ic, float is);
+  void headerSound(const Track& t, const HeaderPlaces& g, float tx, bool iconHot);
+  void headerLevel(const Track& t, const HeaderPlaces& g);
+  void headerWarning(const HeaderPlaces& g) const;
+  // The buttons: true when clicked.
+  bool takesButton(const Track& t, const HeaderPlaces& g) const;
+  bool controlLaneButton(Track& t, const HeaderPlaces& g);
+  bool recordButton(const Track& t, const HeaderPlaces& g) const;
+  bool muteButton(const Track& t, const HeaderPlaces& g) const;
+  void headerMenu(const Track& t);
+  // A control lane on screen, and what it shows.
+  struct ControlArea {
+    ImVec2 a, b;
+    float x0;           // where 0:00 is
+    float top, bottom;  // the highest and the lowest value
+    ImU32 col;
+    float alpha;
+    const midi::ControlKind& k;
+    bool bend;
+  };
+  void drawProgramFlags(ImDrawList* dl, const Track& t, const ControlArea& l) const;
+  void drawControlCurve(ImDrawList* dl, const Track& t, const ControlArea& l) const;
+  void controlTip(const Track& t, const ControlArea& l) const;
+  [[nodiscard]] const midi::TapeEvent* controlPointAt(const Track& t, const ControlArea& l, float mx) const;
+  void dragControlPoint(const ControlArea& l, float mouseY);
+  void releaseControl(const Track& t, const ControlArea& l, double tm);
+  void showControlPoint(ImDrawList* dl, const Track& t, const ControlArea& l, const midi::TapeEvent* hot) const;
+  void editControlLane(ImDrawList* dl, const Track& t, const ControlArea& l, const char* id);
   void drawTrackHeader(Track& t, ImVec2 a, ImVec2 b);
   void drawAddAudio(ImVec2 a, ImVec2 b);
   void drawRemoveAsk();
