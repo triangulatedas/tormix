@@ -98,6 +98,26 @@ TEST_CASE("engine: the screen keyboard plays a software instrument's track, on i
   CHECK(sent.toInstrument.size() == 1);
 }
 
+TEST_CASE("engine: pausing lets go of what the tape plays") {
+  Sent sent;
+  Engine e;
+  e.setEnabled(false);
+  attach(e, sent);
+  e.setRig(synthRig());
+  e.playOnTrack("piano", Message::noteOn(1, 60, 90));
+  e.playOnTrack("piano", Message::noteOn(1, 64, 90));
+  e.playOnTrack("piano", Message::cc(1, 64, 127));
+  e.playOnTrack("piano", Message::noteOff(1, 60));  // ended by itself
+  sent.clear();
+  e.setPaused(true);
+  CHECK(sent.of(Type::NoteOff) == std::vector{Message::noteOff(3, 64)});
+  CHECK(sent.of(Type::ControlChange) == std::vector{Message::cc(3, 64, 0)});
+  e.setPaused(false);
+  sent.clear();
+  e.setPaused(true);  // nothing left to let go of
+  CHECK(sent.of(Type::NoteOff).empty());
+}
+
 TEST_CASE("engine: paused, nothing routes and held notes are let go - resuming sends the setup again") {
   Sent sent;
   Engine e;

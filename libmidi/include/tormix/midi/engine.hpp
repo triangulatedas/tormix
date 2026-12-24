@@ -71,7 +71,8 @@ class Engine {
   using TrackTap = std::function<void(const std::string& track, const Message& m)>;
   void setTrackTap(TrackTap tap);
   // Plays a message on a track: to its output as it is now, on its output channel (when it
-  // sets one). Not tapped, so playback isn't recorded again. Nothing while paused.
+  // sets one). Not tapped, so playback isn't recorded again. Nothing while paused, and pausing
+  // lets go of the notes and pedals played this way too.
   void playOnTrack(const std::string& track, Message m);
 
   // Sends one message straight to an output (e.g. a sysex request). False if it isn't open.
@@ -192,6 +193,13 @@ class Engine {
   PadBanker padBanks_;
   std::set<std::string> held_;          // buttons triggers are held with ("Shift"), held now
   bool paused_ = false;
+  // Notes and pedals (note -1) playOnTrack started and hasn't ended.
+  struct Played {
+    Sink sink;
+    int channel, note;
+    bool operator==(const Played&) const = default;
+  };
+  std::vector<Played> played_;
 
   std::atomic<std::uint64_t> received_{0};
   std::atomic<std::uint64_t> sent_{0};

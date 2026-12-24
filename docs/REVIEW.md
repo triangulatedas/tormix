@@ -25,8 +25,8 @@ the thread sanitizer finds one race, in a test's fixture (`tests/test_scarlett2_
 - [x] 9. **R** Found notes can end before they start, and hang (`libaudio/src/find_notes.cpp:366`).
 - [x] 10. **R** The last pitch-bend reset is dropped at the take's end (`note_events.cpp:27`).
 - [x] 11. **R** One long, mostly quiet take gives "No notes found" (`libaudio/src/find_notes.cpp:293, 624`).
-- [ ] 12. **R** A tempo change while recording puts the take outside its range (`libmidi/src/tape.cpp:726`).
-- [ ] 13. **R** A sounding tape note hangs when its track is muted, recorded over, or its take deleted or moved (`libmidi/src/tape.cpp:1363`). **T** Also when a DAW pauses the engine (`libmidi/src/engine.cpp:298, 393`).
+- [x] 12. **R** A tempo change while recording puts the take outside its range (`libmidi/src/tape.cpp:726`).
+- [x] 13. **R** A sounding tape note hangs when its track is muted, recorded over, or its take deleted or moved (`libmidi/src/tape.cpp:1363`). **T** Also when a DAW pauses the engine (`libmidi/src/engine.cpp:298, 393`).
 - [ ] 14. **R** A gap in the audio stream while recording isn't filled: what follows is early (`libaudio/src/audio_tape.cpp:609`). **T** A new sample rate keeps the old one in the file.
 - [ ] 15. **R** Silence for a slow disk goes before the audio still queued (`libaudio/src/audio_tape.cpp:545`).
 - [ ] 16. **R** Undo reverts mix and view settings and removes tracks added since; it doesn't restore tempo changes and markers a take shifted (`libmidi/src/tape.cpp:762`).

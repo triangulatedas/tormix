@@ -7,6 +7,7 @@
 #include <format>
 #include <optional>
 #include <set>
+#include <utility>
 
 namespace tormix::midi {
 
@@ -664,6 +665,7 @@ void Tape::finishTake(double now, std::optional<double> endAt) {
     takeStart_ += by;
     takePre_ += by;
     startPos_ += by;
+    played_ += by;  // the playhead with it: nothing it has played comes again
   }
   const double takeEnd = endAt ? *endAt : position(now);
   for (auto& [id, events] : take_) {
@@ -747,12 +749,6 @@ void Tape::changeTempo(const TapeTempo& t) {
   for (auto& u : undo_) moveTracks(u);
   for (auto& r : redo_) moveTracks(r);
   if (beforeTake_) moveTracks(*beforeTake_);
-  for (auto& [track, events] : take_)
-    for (auto& e : events) e.time = move(e.time);
-  if (recording_) {
-    takeStart_ = move(takeStart_);
-    takePre_ = move(takePre_);
-  }
   if (markers_.range() || markers_.left > 0 || markers_.right > 0) {
     markers_.left = move(markers_.left);
     markers_.right = move(markers_.right);
@@ -1360,7 +1356,43 @@ void Tape::setRecord(const std::string& id, bool on, double now) {
   }
 }
 
+void Tape::releaseLost(std::vector<TapeOut>& out) {
+  if (sounding_.empty() && pedals_.empty()) return;
+  const bool edited = std::exchange(lostChecked_, version_) != version_;
+  // The last event for which `about` holds, up to where the tape has played.
+  const auto lastOf = [&](const TapeTrack& t, const auto& about) -> const Message* {
+    for (auto it = std::ranges::upper_bound(t.events, played_, {}, &TapeEvent::time); it != t.events.begin();)
+      if (about((--it)->msg)) return &it->msg;
+    return nullptr;
+  };
+  const auto silent = [&](const std::string& id) {
+    const auto* t = track(id);
+    return !t || t->mute || (recording_ && std::ranges::contains(recTracks_, id));
+  };
+  std::erase_if(sounding_, [&](const Sounding& s) {
+    bool lost = silent(s.track);
+    if (!lost && edited) {
+      const auto* m = lastOf(*track(s.track), [&](const Message& x) {
+        return (x.isNoteOn() || x.isNoteOff()) && x.channel() == s.channel && x.note() == s.note;
+      });
+      lost = !m || !m->isNoteOn();
+    }
+    if (lost) out.push_back({s.track, Message::noteOff(s.channel, s.note)});
+    return lost;
+  });
+  std::erase_if(pedals_, [&](const std::pair<std::string, int>& p) {
+    bool lost = silent(p.first);
+    if (!lost && edited) {
+      const auto* m = lastOf(*track(p.first), [&](const Message& x) { return isPedal(x) && x.channel() == p.second; });
+      lost = !m || m->value() < 64;
+    }
+    if (lost) out.push_back({p.first, Message::cc(p.second, 64, 0)});
+    return lost;
+  });
+}
+
 void Tape::playUpTo(double pos, std::vector<TapeOut>& out) {
+  releaseLost(out);
   for (const auto& t : tracks_) {
     if (t.mute || t.audio) continue;
     if (recording_ && std::ranges::contains(recTracks_, t.id)) continue;  // being replaced

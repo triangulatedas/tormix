@@ -248,7 +248,8 @@ The tempo is a guide. It never changes what you recorded in seconds, but MIDI fo
   accent colour). Click it for project settings; scroll over it to change that tempo (Shift:
   by 0.1).
 - **A tempo change moves MIDI takes** so they keep their place in quarter notes, as in a DAW.
-  Audio takes stay in seconds. Opening a reel moves nothing.
+  Audio takes stay in seconds, and so does a take while it is recorded: it stays where it was
+  played. Opening a reel moves nothing.
 - **Free or bars:** a reel works in seconds, or in bars and beats (counter, jog wheel,
   winding, the bar row and snapping follow the grid). The click and MIDI clock run either way.
 - **The click** plays while the tape runs and in the pre-roll. It is either Tormix's own

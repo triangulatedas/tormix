@@ -301,6 +301,12 @@ void Engine::playOnTrack(const std::string& track, Message m) {
   const auto it = std::ranges::find(rig_.tracks, track, &Track::id);
   if (it == rig_.tracks.end() || it->out.none()) return;
   if (it->outChannel > 0) m.setChannel(it->outChannel);
+  const bool pedal = m.type() == Type::ControlChange && m.controller() == 64;
+  if (pedal || m.isNoteOn() || m.isNoteOff()) {
+    const Played p{it->out, m.channel(), pedal ? -1 : m.note()};
+    std::erase(played_, p);
+    if (pedal ? m.value() >= 64 : m.isNoteOn()) played_.push_back(p);
+  }
   scratch_.clear();
   scratch_.push_back({it->out, std::move(m), it->id});
   sendLocked(scratch_);
@@ -396,6 +402,9 @@ void Engine::setPaused(bool paused) {
   scratch_.clear();
   if (paused) {
     router_.releaseAll(scratch_);  // notes and pedal still held
+    for (const auto& p : played_)
+      scratch_.push_back({p.sink, p.note < 0 ? Message::cc(p.channel, 64, 0) : Message::noteOff(p.channel, p.note), {}});
+    played_.clear();
     sendLocked(scratch_);
   } else {
     for (const auto& t : rig_.tracks) Router::setup(t, rig_.profile(t.profile), scratch_);

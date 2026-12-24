@@ -2,6 +2,7 @@
 #include <fstream>
 
 #include <algorithm>
+#include <functional>
 
 #include <nlohmann/json.hpp>
 #include "tormix/midi/tape.hpp"
@@ -1592,6 +1593,88 @@ TEST_CASE("tempo change: MIDI takes keep their place in the bars - audio, undo a
   // A loaded reel's tempo moves nothing.
   tape.setTempo(t120);
   CHECK(tape.track("piano")->events[0].time == doctest::Approx(before[0].time));
+}
+
+TEST_CASE("tempo change while recording: the take stays where it was played, the takes before it follow") {
+  Tape tape;  // 120
+  tape.ensure("piano").record = true;
+  TapeTrack old;
+  old.id = "old";
+  old.takes.push_back({.id = 90, .begin = 0, .end = 4, .events = {{2.0, Message::noteOn(1, 40, 90)}, {3.0, Message::noteOff(1, 40)}}});
+  flatten(old);
+  tape.setTracks({*tape.track("piano"), old});
+  std::vector<TapeOut> out;
+  tape.locate(20.0, 0.0, out);
+  tape.record(0.0, out);
+  tape.input("piano", Message::noteOn(1, 60, 100), 1.0);
+  tape.input("piano", Message::noteOff(1, 60), 2.0);
+  auto t60 = tape.tempo();
+  t60.bpm = 60;
+  tape.changeTempo(t60);
+  tape.input("piano", Message::noteOn(1, 62, 100), 3.0);
+  tape.input("piano", Message::noteOff(1, 62), 4.0);
+  tape.pause(5.0, out);
+  REQUIRE(tape.track("piano")->takes.size() == 1);
+  const auto& take = tape.track("piano")->takes[0];
+  CHECK(take.begin == doctest::Approx(20.0));
+  CHECK(take.end == doctest::Approx(25.0));
+  const auto& ev = tape.track("piano")->events;
+  REQUIRE(ev.size() == 4);
+  for (int i = 0; i < 4; ++i) CHECK(ev[static_cast<std::size_t>(i)].time == doctest::Approx(21.0 + i));
+  CHECK(tape.track("old")->events[0].time == doctest::Approx(4.0));
+}
+
+TEST_CASE("tape: punching out after a pre-roll before 0:00 plays on from there, not what the reel moved past") {
+  Tape tape;
+  TapeTrack old;
+  old.id = "old";
+  old.takes.push_back({.id = 90, .begin = 0, .end = 20, .events = {{0.5, Message::noteOn(1, 40, 90)}, {0.6, Message::noteOff(1, 40)},
+                       {10.0, Message::noteOn(1, 41, 90)}, {11.0, Message::noteOff(1, 41)}}});
+  flatten(old);
+  TapeTrack piano;
+  piano.id = "piano";
+  piano.record = true;
+  tape.setTracks({piano, old});
+  tape.setPreRoll(4);
+  std::vector<TapeOut> out;
+  tape.locate(0, 0, out);
+  tape.record(0.0, out);
+  tape.input("piano", Message::noteOn(1, 60, 100), 1.0);  // at -3 s: the reel moves
+  tape.input("piano", Message::noteOff(1, 60), 2.0);
+  CHECK(noteOns(playUntil(tape, 0.0, 5.0)) == 1);  // the old track's first note
+  tape.record(5.0, out);  // out, playing on
+  REQUIRE(tape.track("old")->events[0].time > 1.0);
+  CHECK(noteOns(playUntil(tape, 5.001, 6.0)) == 0);
+}
+
+TEST_CASE("tape: a sounding note is let go when its track goes silent or an edit takes it away") {
+  // A note from 1 to 3 s with the pedal down; at 2 s something happens to it.
+  auto after = [](const std::function<void(Tape&, std::vector<TapeOut>&)>& happens) {
+    Tape tape;
+    TapeTrack t;
+    t.id = "piano";
+    t.takes.push_back({.id = 1, .begin = 0, .end = 10, .events = {{0.5, Message::cc(1, 64, 127)}, {1.0, Message::noteOn(1, 60, 100)},
+                       {3.0, Message::noteOff(1, 60)}, {3.5, Message::cc(1, 64, 0)}, {9.0, Message::noteOn(1, 70, 1)}, {9.5, Message::noteOff(1, 70)}}});
+    flatten(t);
+    tape.setTracks({t});
+    std::vector<TapeOut> out;
+    tape.locate(0, 0, out);
+    tape.play(0);
+    CHECK(noteOns(playUntil(tape, 0, 2.0)) == 1);
+    happens(tape, out);
+    auto now = playUntil(tape, 2.001, 2.01);
+    out.insert(out.end(), now.begin(), now.end());
+    return out;
+  };
+  const std::vector<TapeOut> letGo{{"piano", Message::noteOff(1, 60)}, {"piano", Message::cc(1, 64, 0)}};
+  CHECK(after([](Tape& t, auto&) { t.track("piano")->mute = true; }) == letGo);
+  CHECK(after([](Tape& t, auto& out) { t.track("piano")->record = true; t.record(2.0, out); }) == letGo);
+  CHECK(after([](Tape& t, auto&) { (void)t.deleteTake("piano", 1); }) == letGo);
+  CHECK(after([](Tape& t, auto&) { (void)t.moveTake("piano", 1, 5.0); }) == letGo);
+  CHECK(after([](Tape& t, auto&) { t.remove("piano"); }) == letGo);
+  // An edit that leaves it there leaves it sounding.
+  CHECK(after([](Tape& t, auto&) { (void)t.moveTake("piano", 1, 0.5); }).empty());
+  CHECK(after([](Tape& t, auto&) { t.touch(); }).empty());
 }
 
 TEST_CASE("reel: an ARMED recording's caught first note, at the very start of the reel, survives saving and loading") {

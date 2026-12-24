@@ -305,9 +305,9 @@ class Tape {
     tempo_ = tidy(t);
     ++version_;
   }
-  // The user changes the tempo: when the grid changes, MIDI takes (in undo and redo too, and
-  // a take being recorded) and the markers keep their place in quarter notes; audio takes stay
-  // in seconds. The playhead stays where it is in seconds.
+  // The user changes the tempo: when the grid changes, MIDI takes (in undo and redo too) and
+  // the markers keep their place in quarter notes; audio takes stay in seconds. So do the
+  // playhead and a take being recorded: its notes stay where they were played.
   void changeTempo(const TapeTempo& t);
   [[nodiscard]] double position(double now) const;
   [[nodiscard]] double startPosition() const { return startPos_; }  // where it last started moving
@@ -459,6 +459,10 @@ class Tape {
   static bool recordable(const Message& m);
   std::vector<TapeEvent>* takeFor(const std::string& track);
   void releaseAll(std::vector<TapeOut>& out);
+  // Lets go of the notes and pedals whose end the tape won't play: their track is silent now
+  // (muted, recorded over, gone) or an edit took them away under the playhead.
+  void releaseLost(std::vector<TapeOut>& out);
+  std::uint64_t lostChecked_ = 0;  // version_ when it last looked through the events
   void finishTake(double now, std::optional<double> endAt = std::nullopt);
   void playUpTo(double pos, std::vector<TapeOut>& out);
 };
