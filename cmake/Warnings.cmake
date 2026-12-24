@@ -10,7 +10,7 @@ else()
   endif()
 endif()
 
-# Warnings as errors (CI, and before a release): -DTORMIX_WERROR=ON.
+# Warnings as errors (the Linux build in CI, and before a release): -DTORMIX_WERROR=ON.
 option(TORMIX_WERROR "Treat compiler warnings in Tormix's own code as errors" OFF)
 if(TORMIX_WERROR)
   if(MSVC)

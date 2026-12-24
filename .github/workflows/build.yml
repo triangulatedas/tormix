@@ -1,0 +1,82 @@
+name: Build
+
+# Builds Tormix and runs its tests on Linux and Windows for every push to main and every pull
+# request. macOS isn't built here: its code has to be built on a Mac. The Linux packages are
+# made by linux-packages.yml.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', '**.md']
+  pull_request:
+    paths-ignore: ['docs/**', '**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push replaces the build of an older one.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: ubuntu:26.04   # as the .deb
+    env:
+      AS_BUILDER: runuser -u builder -- env HOME=/home/builder LANG=C.UTF-8
+    steps:
+      - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git build-essential cmake \
+            ninja-build pkg-config file libasound2-dev libx11-dev libxext-dev libxrandr-dev \
+            libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev libxkbcommon-dev \
+            libwayland-dev wayland-protocols libdecor-0-dev libgl-dev libegl-dev libdbus-1-dev \
+            libsystemd-dev libpipewire-0.3-dev libjack-jackd2-dev zlib1g-dev pipewire-jack
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # with the tags: the version is the tag and the commit count
+          persist-credentials: false
+
+      # As a user, not root, with a UTF-8 locale: see linux-packages.yml.
+      - name: Build user
+        run: |
+          useradd -m builder
+          chown -R builder: "$GITHUB_WORKSPACE"
+
+      - name: Configure
+        run: $AS_BUILDER cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DTORMIX_WERROR=ON
+      - name: Build
+        run: $AS_BUILDER cmake --build build
+      - name: Test
+        run: $AS_BUILDER ctest --test-dir build --output-on-failure -j "$(nproc)"
+
+  # Warnings aren't errors here: Tormix hasn't been built with TORMIX_WERROR by MSVC.
+  windows:
+    name: Windows
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The compiler's environment lasts for one step, so configuring and building share it.
+      - name: Configure and build
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set "VS=%%i"
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo || exit /b 1
+          cmake --build build || exit /b 1
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -j %NUMBER_OF_PROCESSORS%

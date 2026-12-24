@@ -159,6 +159,6 @@ Left as they are:
 - Exceptions cross library boundaries in the JSON readers (2).
 - `encode()` returns an error string, not `std::expected`; `flow8_backend.cpp` has a `stopping_` flag; `rig_transfer.cpp` uses unordered JSON.
 - 1,489 lines are over 120 columns, 68 over 160; there is no `.clang-format`.
-- CI runs only on version tags or by hand, and never sets `TORMIX_WERROR`, though `cmake/Warnings.cmake` says so.
+- [x] Every push to main is built and tested on Linux (with `TORMIX_WERROR`) and Windows (`.github/workflows/build.yml`). Not on macOS, on purpose.
 - Stale or misplaced comments: `deck.hpp:6`, `engine.hpp:69`, `profiles.hpp`, `ports.cpp:110`, `tape.cpp:29`, `xtouch.cpp:82`,
   `app_parts.hpp:24, 150`, `midi_view.hpp:257`, `soft_synths.hpp:134`, `devices.hpp`, `rt_devices.hpp`, `soft_mixer.hpp`.
