@@ -21,6 +21,7 @@ class DeviceSet;
 
 class LoopbackSends {
  public:
+  using Sends = std::set<std::pair<std::string, std::string>>;  // {device id, send param}
   using SetParam = std::function<bool(MixerSession&, std::string_view, ParamValue)>;
   // Once a frame: the sends for `tracks` (the recorder's, as the surfaces see them), except the
   // USB pair the software instruments play on (`instrumentsPair`: its first output, 0-based).
@@ -28,8 +29,12 @@ class LoopbackSends {
   std::map<std::string, RecorderAudio::Stream::Loopback> connect(const std::vector<RecorderView::SurfaceTrack>& tracks,
                                                                  int instrumentsPair, DeviceSet& devices, const SetParam& setParam);
 
+  // Those Tormix turned on: kept in the layout, as the interface keeps its sends when Tormix quits.
+  [[nodiscard]] const Sends& sent() const { return sent_; }
+  void remember(Sends sent) { sent_ = std::move(sent); }
+
  private:
-  std::set<std::pair<std::string, std::string>> sent_;  // {device id, send param} turned on by Tormix
+  Sends sent_;
 };
 
 }  // namespace tormix::desktop

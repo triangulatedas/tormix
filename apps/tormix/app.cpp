@@ -176,6 +176,7 @@ App::App(std::vector<std::string> backends, BackendOptions options, std::filesys
   } else {
     status_ = "layout ignored: " + loaded.error().message;
   }
+  loopbacks_.remember(layouts_.loopbackSends);
   if (const auto dir = midi_->settingsDir(); !dir.empty()) {
     // Reels from before there was a choice (in the settings folder) move to where they go now.
     const auto old = dir / "Reels", now = projectsFolder();
@@ -257,8 +258,14 @@ void App::update() {
       }
       outputPeaks_ = midi_->takeOutputPeaks();
     }
-    midi_->setLoopbacks(loopbacks_.connect(recorder_.surfaceTracks(), midi_->instrumentsPair(), devices_,
-                                           [this](MixerSession& s, std::string_view id, ParamValue v) { return setParam(s, id, v); }));
+    if (recorder_.started()) {  // before, the reel's tracks aren't there, and their sends would go off
+      midi_->setLoopbacks(loopbacks_.connect(recorder_.surfaceTracks(), midi_->instrumentsPair(), devices_,
+                                             [this](MixerSession& s, std::string_view id, ParamValue v) { return setParam(s, id, v); }));
+      if (loopbacks_.sent() != layouts_.loopbackSends) {
+        layouts_.loopbackSends = loopbacks_.sent();
+        markLayoutDirty();
+      }
+    }
     if (lastFrame_ != std::chrono::steady_clock::time_point{}) recorder_.update(std::chrono::duration<double>(now - lastFrame_).count());
     lastFrame_ = now;
   }

@@ -16,7 +16,7 @@ std::map<std::string, RecorderAudio::Stream::Loopback> LoopbackSends::connect(co
                                                                               int instrumentsPair, DeviceSet& devices,
                                                                               const SetParam& setParam) {
   std::map<std::string, RecorderAudio::Stream::Loopback> result;
-  std::set<std::pair<std::string, std::string>> keep, ours;  // the sends in use, and those of them Tormix turned on
+  Sends keep, ours;  // the sends in use, and those of them Tormix turned on
   for (const auto& t : tracks) {
     if (!t.audio || !platform::lower(t.source).starts_with("usb") || platform::firstNumber(t.source) - 1 == instrumentsPair) continue;
     auto& out = result[t.id];
@@ -79,11 +79,14 @@ std::map<std::string, RecorderAudio::Stream::Loopback> LoopbackSends::connect(co
     }
     out.input = chosen->hardwareLabel;
   }
-  // Sends Tormix turned on that no track needs now: off again.
+  // Sends Tormix turned on that no track needs now: off again, once their interface is there.
+  Sends waiting;
   for (const auto& [deviceId, id] : sent_) {
     if (ours.contains({deviceId, id})) continue;
     if (auto* s = devices.sessionOf(deviceId)) setParam(*s, id, 0.0f);
+    else waiting.insert({deviceId, id});
   }
+  ours.merge(waiting);
   sent_ = std::move(ours);
   return result;
 }

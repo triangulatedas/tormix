@@ -11,6 +11,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "tormix/surface/calibration.hpp"
@@ -150,6 +151,8 @@ class LayoutStore {
   bool keepRunning = true;
   // Where the recorder keeps its reels (projects); "" = the default (~/Music/Tormix).
   std::string projectsFolder;
+  // The sends to loopbacks Tormix turned on to record other apps ({device id, send param}).
+  std::set<std::pair<std::string, std::string>> loopbackSends;
   ControllerSettings controller;
   // Devices in use, by backend id, in toolbar order; and the one the mixer view shows.
   std::vector<std::string> devices{"quantum", "scarlett2"};

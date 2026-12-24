@@ -358,3 +358,14 @@ TEST_CASE("layout: views and pages saved by name, unknown names refused") {
   REQUIRE(read);
   CHECK(read->view == AppView::Mixer);
 }
+
+TEST_CASE("layout: the loopback sends Tormix turned on are kept") {
+  LayoutStore store;
+  store.loopbackSends = {{"quantum-1", "mix.loop1.input.5.level"}, {"quantum-1", "mix.loop1.input.6.level"}};
+  auto back = LayoutStore::fromJson(store.toJson());
+  REQUIRE(back);
+  CHECK(back->loopbackSends == store.loopbackSends);
+  back = LayoutStore::fromJson(R"({"version": 1, "loopbackSends": [3, {"device": "q"}, {"device": "q", "send": "a"}]})");
+  REQUIRE(back);
+  CHECK(back->loopbackSends.size() == 1);
+}

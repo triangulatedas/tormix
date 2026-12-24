@@ -146,6 +146,7 @@ class RecorderView {
     bool mute = false, record = false, selected = false;
     double volumeDb = 0, pan = 0;  // audio
   };
+  [[nodiscard]] bool started() const { return started_; }  // the latest reel is loaded, if there is one
   [[nodiscard]] std::vector<SurfaceTrack> surfaceTracks() const;
   void setVolume(const std::string& id, double db);  // audio: playback volume (-60 = off .. +6)
   void setPan(const std::string& id, double pan);    // audio: -1 .. 1

@@ -177,6 +177,10 @@ std::string LayoutStore::toJson() const {
   root["showFps"] = showFps;
   root["keepRunning"] = keepRunning;
   if (!projectsFolder.empty()) root["projectsFolder"] = projectsFolder;
+  if (!loopbackSends.empty()) {
+    auto& list = root["loopbackSends"] = json::array();
+    for (const auto& [device, send] : loopbackSends) list.push_back({{"device", device}, {"send", send}});
+  }
   json surfaces = json::array();
   for (const auto& s : controller.surfaces) surfaces.push_back({{"unit", s.unit}, {"port", s.port}, {"enabled", s.enabled}});
   root["controller"] = {{"surfaces", std::move(surfaces)},
@@ -252,6 +256,10 @@ std::expected<LayoutStore, Error> LayoutStore::fromJson(std::string_view text) {
     store.showFps = jsonValue(root, "showFps", true);
     store.keepRunning = jsonValue(root, "keepRunning", true);
     store.projectsFolder = jsonValue(root, "projectsFolder", std::string{});
+    if (auto l = root.find("loopbackSends"); l != root.end() && l->is_array())
+      for (const auto& s : *l)
+        if (const auto device = jsonValue(s, "device", std::string{}), send = jsonValue(s, "send", std::string{}); !device.empty() && !send.empty())
+          store.loopbackSends.insert({device, send});
     if (auto c = root.find("controller"); c != root.end() && c->is_object()) {
       const ControllerSettings d;
       if (auto list = c->find("surfaces"); list != c->end() && list->is_array()) {
