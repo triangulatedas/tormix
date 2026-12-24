@@ -317,7 +317,8 @@ TEST_CASE("audio tape: a fader move ramps - the master level is the sum") {
   snd->rate = rate;
   snd->channels = 1;
   snd->samples.assign(10 * rate, 0.25f);
-  const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+  constexpr auto now = [] { return 1000.0; };  // stands still: a slow machine moves nothing
+  tape.useClock(now);
   auto play = [&](float a, float b) {
     tape.setPlayback({{.sound = snd, .fileStart = 0, .from = 0, .to = 10, .left = a, .right = a, .meter = 0},
                       {.sound = snd, .fileStart = 0, .from = 0, .to = 10, .left = b, .right = b, .meter = 1}},
@@ -349,7 +350,8 @@ TEST_CASE("audio tape: a piece fades in and out at its ends (no clicks at take b
   auto snd = std::make_shared<Sound>();
   snd->rate = rate;
   snd->samples.assign(10 * rate, 0.5f);
-  const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+  constexpr auto now = [] { return 1000.0; };  // stands still: a slow machine moves nothing
+  tape.useClock(now);
   tape.setPlayback({{.sound = snd, .fileStart = 0, .from = 1.0, .to = 1.05}}, 0);
   tape.setClock(true, 1.0, now());
   std::vector<float> out(outCh * frames);
@@ -456,7 +458,8 @@ TEST_CASE("audio tape: records inputs to a file, shifted by the latency - plays 
   tape.setSources({{.track = "vox", .name = "Vocal", .inputs = {2}}});
   std::vector<float> in(inCh * frames), out(outCh * frames);
   for (int f = 0; f < frames; ++f) in[f * inCh + 2] = 0.25f;
-  const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+  constexpr auto now = [] { return 1000.0; };  // stands still: a slow machine moves nothing
+  tape.useClock(now);
   tape.setClock(true, 5.0, now());
   tape.start({"vox"});
   for (int b = 0; b < 3; ++b) tape.process(in.data(), inCh, out.data(), outCh, frames);
@@ -621,7 +624,8 @@ TEST_CASE("audio tape: the click ticks on the beats, higher on the first - never
   AudioTape tape;
   tape.setStream(rate, 0.0);
   tape.setClick({.on = true, .sections = {{.start = 0, .beatSeconds = 0.25, .firstBeat = 0, .beats = 4}}, .gain = 1.0f, .pair = 2});
-  const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+  constexpr auto now = [] { return 1000.0; };  // stands still: a slow machine moves nothing
+  tape.useClock(now);
   tape.setClock(true, 0.0, now());
   std::vector<float> out(outCh * frames);
   tape.process(nullptr, 0, out.data(), outCh, frames);
@@ -651,7 +655,8 @@ TEST_CASE("audio tape: the click's first beat sounds when the tape starts on it 
   AudioTape tape;
   tape.setStream(rate, 0.02);  // the click runs ahead by half the way out
   tape.setClick({.on = true, .sections = {{.start = 0, .beatSeconds = 0.25, .firstBeat = 0, .beats = 4}}, .gain = 1.0f, .pair = 2});
-  const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+  constexpr auto now = [] { return 1000.0; };  // stands still: a slow machine moves nothing
+  tape.useClock(now);
   tape.setClock(true, 0.0, now() - 0.004);  // started on beat 1 a few ms before the first block
   std::vector<float> out(outCh * frames);
   tape.process(nullptr, 0, out.data(), outCh, frames);
@@ -833,7 +838,8 @@ TEST_CASE("audio tape: closing the tape while recording keeps everything in the 
     tape.setSources({{.track = "vox", .name = "Vocal", .inputs = {2}}});
     std::vector<float> in(inCh * frames), out(outCh * frames);
     for (int f = 0; f < frames; ++f) in[f * inCh + 2] = 0.5f;
-    const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    constexpr auto now = [] { return 1000.0; };  // stands still: a slow machine moves nothing
+    tape.useClock(now);
     tape.setClock(true, 1.0, now());
     tape.start({"vox"});
     for (int b = 0; b < 5; ++b) tape.process(in.data(), inCh, out.data(), outCh, frames);
@@ -857,7 +863,8 @@ TEST_CASE("audio tape: a recording started while one runs finishes the first - s
     tape.setSources({{.track = "vox", .name = "Vocal", .inputs = {2}}});
     std::vector<float> in(inCh * frames), out(outCh * frames);
     for (int f = 0; f < frames; ++f) in[f * inCh + 2] = 0.5f;
-    const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    constexpr auto now = [] { return 1000.0; };  // stands still: a slow machine moves nothing
+    tape.useClock(now);
     tape.setClock(true, 1.0, now());
     tape.start({"vox"});
     for (int b = 0; b < 3; ++b) tape.process(in.data(), inCh, out.data(), outCh, frames);
