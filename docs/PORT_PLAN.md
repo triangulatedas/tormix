@@ -224,8 +224,9 @@ tokens).
     clock and rate from its ALSA card. Per model only what it can't tell (`usb::findLayout`).
   - It can't tell the input names or the mix, so Tormix keeps them
     (`<stateDir>/quantum-<serial>.json`) and writes them at every connect once it holds them, as
-    Universal Control does. The mixer mode isn't kept: it is read from the output meters, since the
-    user drives the interface from more than one computer.
+    Universal Control does. The mixer mode is read from the output meters. The mode last chosen in
+    Tormix is kept too: an interface that comes up with its mixer off (seen after boots) is turned
+    on again at connect, unless it was turned off in Tormix.
   - Writes tried on the HD 8, each read back: LED brightness, every global setting and the
     preamps (48V included), the mixer mode, input names, the mix (a change sends the gains it
     changed; a connect sends all 1080). Not tried on the device: auto gain, the input link.

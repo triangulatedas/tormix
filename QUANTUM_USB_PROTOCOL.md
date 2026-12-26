@@ -95,8 +95,8 @@ exactly the ADAT Out mixes (5–12, meters 10–25). Only a mix with every sourc
 reads 0 when it plays, so Analog Out and Analog + ADAT with every ADAT mix's sources off look
 alike; with sources at the fader floor (−96, as Universal Control leaves them) a mix shows the
 noise floor and the meters tell the modes apart. Tormix reads the mode from the meters on every
-status read and keeps nothing between connects (the interface is used from more than one
-computer). Read this way on the HD 8 (2026-12-19): Analog + ADAT, every mix at about −169 dBFS. Turning the mixer on (to 3 or 5) makes the service send the whole gain matrix; to 1, none.
+status read. It keeps only the mode chosen in Tormix, to turn the mixer on again at connect when it
+is off; a mode set from another computer is followed but not kept. Read this way on the HD 8 (2026-12-19): Analog + ADAT, every mix at about −169 dBFS. Turning the mixer on (to 3 or 5) makes the service send the whole gain matrix; to 1, none.
 After every sample-rate or clock change the service sends ids 8, 10, 4 and 11 again; at 192 kHz it
 changed the main encoder from 6 (All + ADAT) to 5 (All) and left it there.
 
@@ -386,6 +386,8 @@ From the recording of the update and the 35 s after it (Universal Control in the
   mix the mode feeds shows at least its noise floor. Tormix takes it as bypass when at least half of the
   always-fed mixes' sides read 0. Not tried on the HD 8.
 - After the VM gave it back the mixer was off, though the service had left it on. Why isn't known.
+  The user also often finds it off after booting Linux. Tormix keeps the mode chosen in it and turns the
+  mixer on again at connect.
 
 ## Firmware update (HD 2, 1.64 to 3.03, recorded 2026-12-22)
 USB DFU 1.1 with one vendor step. Recorded only; Tormix does none of this. The firmware is Fender's: the

@@ -30,6 +30,10 @@
 // the mixer turned on, which write the whole matrix and make the copy. Once there is a copy, the
 // whole matrix is written at every connect. While the mixer is bypassed no gains are sent (as
 // Universal Control); turning it on sends the whole matrix.
+//
+// The mixer mode chosen in Tormix is kept in that file too ("mixerMode", the device's number for
+// it): a device that comes up bypassed while the kept mode is on is turned on again at connect,
+// and gets the whole matrix. A mode only seen in the meters isn't kept.
 
 #include <expected>
 #include <chrono>

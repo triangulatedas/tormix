@@ -1251,6 +1251,76 @@ TEST_CASE("quantum usb backend: the mix is written whole once, then by change, a
   std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("quantum usb backend: a mixer that comes up off is turned on again, unless Tormix turned it off") {
+  using namespace tormix;
+  using namespace std::chrono_literals;
+  const auto dir = test::tempPath("quantum-mixer-mode");
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  auto q = std::make_shared<FakeQuantum>();
+  auto meters = [&](int mode) {
+    std::lock_guard lock(q->m);
+    q->mixerMeters(mode);
+    q->gains.clear();
+    q->gainsWritten = 0;
+    q->writes = 0;
+  };
+  auto isMode = [](const ValueChangedEvent& e) { return e.paramId == "device.mixerMode"; };
+  // One run of Tormix: the mode at connect; then a mode set in it, or one the meters go to.
+  auto run = [&](std::optional<std::size_t> set, std::optional<int> elsewhere = {}) {
+    auto b = quantum::createQuantumUsbBackend({.stateDir = dir}, opener(q), kFast);
+    std::vector<BackendEvent> seen;
+    REQUIRE(b->start());
+    auto connected = test::waitEvent<ConnectedEvent>(*b, seen);
+    REQUIRE(connected);
+    if (set) {
+      REQUIRE(b->set("", "device.mixerMode", enumValue(*set, 3)));
+      REQUIRE(test::waitEvent<ValueChangedEvent>(*b, seen, isMode, 3s));
+    }
+    if (elsewhere) {
+      meters(*elsewhere);
+      REQUIRE(test::waitEvent<ValueChangedEvent>(*b, seen, isMode, 3s));
+    }
+    b->stop();
+    return formatValue(*connected->model.find("device.mixerMode"));
+  };
+  auto count = [&](int FakeQuantum::* n) {
+    std::lock_guard lock(q->m);
+    return (*q).*n;
+  };
+
+  // Never chosen in Tormix: left as it is.
+  meters(1);
+  CHECK(run({}) == "Mixer Bypass");
+  CHECK(count(&FakeQuantum::writes) == 0);
+
+  // Chosen, then off at the next connect: on again in the same mode, with the whole matrix.
+  run(2);
+  meters(1);
+  CHECK(run({}) == "Analog Out");
+  CHECK(count(&FakeQuantum::gainsWritten) == 1080);
+  {
+    const auto s = parseStatus(q->status, *findLayout(0x0210));
+    REQUIRE(s);
+    CHECK(mixerModesFromMeters(*findLayout(0x0210), *s).front() == 2);
+  }
+
+  // Going off by itself while connected doesn't replace the choice.
+  run({}, 1);
+  CHECK(run({}) == "Analog Out");
+
+  // Another mode that is on is left alone.
+  meters(3);
+  CHECK(run({}) == "Analog + ADAT");
+
+  // Turned off in Tormix: stays off.
+  run(0);
+  meters(1);
+  CHECK(run({}) == "Mixer Bypass");
+  CHECK(count(&FakeQuantum::writes) == 0);
+  std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("quantum usb backend: writes the LED brightness, and the status confirms it") {
   using namespace tormix;
   auto q = std::make_shared<FakeQuantum>();

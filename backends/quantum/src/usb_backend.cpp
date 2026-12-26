@@ -783,6 +783,7 @@ class QuantumUsbBackend final : public IMixerBackend {
   struct Copy {
     std::optional<std::vector<std::string>> names;  // by input, "" = Universal Control's; nullopt: no copy
     std::optional<UsbMix> mix;
+    std::optional<std::int64_t> mixerMode;  // the mode last chosen in Tormix, as the device numbers it
   };
   [[nodiscard]] nlohmann::ordered_json loadJson(const std::string& deviceId) {
     std::string unreadable;
@@ -806,6 +807,7 @@ class QuantumUsbBackend final : public IMixerBackend {
       for (const auto& [key, v] : it->items())
         if (v.is_number() || v.is_boolean()) (*copy.mix)[key] = v.is_boolean() ? (v.get<bool>() ? 1.0f : 0.0f) : v.get<float>();
     }
+    if (const auto it = root.find("mixerMode"); it != root.end() && it->is_number_integer()) copy.mixerMode = it->get<std::int64_t>();
     return copy;
   }
   void saveCopy(const std::string& deviceId, std::string_view key, nlohmann::ordered_json value) {
@@ -831,10 +833,35 @@ class QuantumUsbBackend final : public IMixerBackend {
     }
     saveCopy(deviceId, "mix", std::move(out));
   }
+  // Only a mode chosen in Tormix is kept, not one the meters show: the device can come up
+  // bypassed, and that must not replace the choice. m_ held.
+  void saveMixerMode(const Session& s) {
+    const auto* p = model_.find("device.mixerMode");
+    if (const auto i = p ? enumIndex(*p) : std::nullopt; i && *i < s.layout->mixerModes.size())
+      saveCopy(s.id, "mixerMode", s.layout->mixerModes[*i].value);
+  }
   [[nodiscard]] static bool bypassed(const DeviceModel& m, const usb::StatusLayout& l) {
     const auto* p = m.find("device.mixerMode");
     const auto i = p ? enumIndex(*p) : std::nullopt;
     return i && *i < l.mixerModes.size() && l.mixerModes[*i].bypass;
+  }
+  // Turns the mixer back on in the mode Tormix last set, when the device came up bypassed (as it
+  // can after a boot). True if it did; the whole matrix must follow.
+  bool restoreMixerMode(usb::Client& client, DeviceModel& model, const usb::StatusLayout& l, std::int64_t mode) {
+    const auto it = std::ranges::find_if(l.mixerModes, [&](const auto& x) { return x.value == mode; });
+    auto* p = model.find("device.mixerMode");
+    if (!p || it == l.mixerModes.end() || it->bypass || !bypassed(model, l)) return false;
+    const auto value = enumValue(static_cast<std::size_t>(it - l.mixerModes.begin()), l.mixerModes.size());
+    auto messages = usbWrite(model, l, "device.mixerMode", value);
+    if (!messages) return false;
+    for (auto& message : *messages)
+      if (auto r = client.write(std::move(message)); !r) {
+        log(LogEvent::Level::Warn, std::format("Quantum: turning the mixer back on: {}", r.error()));
+        return false;
+      }
+    p->value = value;
+    log(LogEvent::Level::Info, std::format("Quantum: the mixer was off; turned back on ({})", it->label));
+    return true;
   }
   // Sends gains, each message a write of its own; false if one wasn't taken.
   bool sendGains(usb::Client& client, std::span<const usb::Gain> gains) {
@@ -944,7 +971,8 @@ std::expected<QuantumUsbBackend::Session, std::string> QuantumUsbBackend::connec
   const auto copiedMix = copy.mix.value_or(UsbMix{});
   auto model = usbDeviceModel(s.dev, layout, *status, s.audio, copy.names.value_or(std::vector<std::string>{}), copiedMix);
   auto mix = usbFullMix(model, layout, copiedMix);
-  if (copy.mix && !bypassed(model, layout)) {
+  const bool turnedOn = copy.mixerMode && restoreMixerMode(*s.client, model, layout, *copy.mixerMode);
+  if (turnedOn || (copy.mix && !bypassed(model, layout))) {
     auto gains = usbMixGains(model, layout, mix);
     if (sendGains(*s.client, gains)) s.sent = std::move(gains);
   }
@@ -1092,6 +1120,7 @@ void QuantumUsbBackend::mergeStatus(Session& s, const usb::Status& status, const
   if (std::ranges::any_of(written.confirm,
                           [&](const std::string& pid) { return pid.ends_with(".name") && !written.failed.contains(pid); }))
     saveNames(s.id, model_, s.layout->inputs.size());
+  if (written.confirm.contains("device.mixerMode") && !written.failed.contains("device.mixerMode")) saveMixerMode(s);
 }
 
 // The mixer mode, from the meters: another one is followed once it has held.
